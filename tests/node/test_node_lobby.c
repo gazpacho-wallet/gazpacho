@@ -6714,7 +6714,8 @@ static void zd_gate_at(uint32_t seat)
     r->have_final[kick] = 0;
     CHECK(gz_c_zb_credit(c, t.scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
     CHECK(gz_c_zb_credit(c, t.scope, &fo, 100000, 100000, &p) == GZ_ZB_GATE_FAILED);
-    {   /* P4: the same answers with their reason; a leaf-pair round is never read as a solo one */
+    {   /* P4: the same answers with their reason; a leaf-pair round is never read as a solo one. Kills
+         * zb-held-always-solo, zb-why-kickoff. */
         gz_zb_reason_t why = {GZ_ZBW_OK, 0, 0};
         CHECK(gz_c_zb_credit_why(c, t.scope, &fo, 0, 1, &p, &why) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN &&
               why.why == GZ_ZBW_KICKOFF);

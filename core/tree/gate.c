@@ -366,8 +366,9 @@ int gz_tree_held_solo_check(const gz_tree_held_d2_t *h, gz_zb_reason_t *why)
             memcpy(h->scripts[i], script, 34);
         }
     }
-    if (gz_tree_d2_scripts((const uint8_t(*)[34])h->scripts, t->n_members, t->n_members, h->own, h->own_script, NULL)
-        != GZ_CHK_OK)
+    /* one key-path script per member, pairwise distinct, the member's own at its place (C2) */
+    if (GZ_CHK_OK != gz_tree_d2_scripts((const uint8_t(*)[34])h->scripts, t->n_members, t->n_members, h->own, h->own_script,
+                                        NULL))
         return zbw(why, GZ_ZBW_OWN_SCRIPT, GZ_ZB_ITEM_DISTRIBUTION, (int32_t)t->n_nodes);
     for (i = 0; i < ps->n; i++) {
         if (gz_payout_tx(ps, &ps->p[i], (const uint8_t(*)[34])h->scripts, h->buf, h->cap, &len, txid, sighash)

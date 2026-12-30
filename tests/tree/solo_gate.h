@@ -384,7 +384,8 @@ static void solo_gate_every_depth(void)
             sgt_hold(w, own);
             members++;
             if (m.d < 6) seen_depth[m.d]++;
-            /* all held: a credit. Kills solo-decide-never. */
+            /* all held: a credit. Kills solo-decide-never, solo-own-range, solo-payout-own-range, solo-verify-amount,
+             * solo-verify-payout-script, solo-sig-other-item, solo-witness-short. */
             CHECK(sgt_credit(sgt_ask(w, own)));
             for (uint16_t i = 0; i < w->n_items; i++) {
                 uint8_t what = m.what[i];
@@ -400,7 +401,7 @@ static void solo_gate_every_depth(void)
                 } else {
                     CHECK(w->have[i] && what == k);
                     /* its final signature not held. Kills solo-unsigned-ok, solo-tree-tx-unchecked,
-                     * solo-payout-unchecked. */
+                     * solo-payout-unchecked, solo-unsigned-reason. */
                     w->have[i] = 0;
                     CHECK(sgt_refused(sgt_ask(w, own), GZ_ZBW_UNSIGNED, what, i));
                     w->have[i] = 1;
@@ -415,10 +416,12 @@ static void solo_gate_every_depth(void)
                         sig_damaged++;
                     }
                 }
-                /* its bytes damaged (in its last output's script, and in its first output). Kills
-                 * solo-held-tree-bytes, solo-held-payout-bytes. */
+                /* its bytes damaged: the amount of its first output, and for an item of the path a byte of its
+                 * last output's script too. An amount in a transaction or payout that is not of the member's
+                 * path is seen by nothing but the comparison with the rebuild. Kills solo-held-tree-bytes,
+                 * solo-held-payout-bytes, solo-bytes-reason. */
                 if (what || first) {
-                    static const size_t from_end[2] = {5, 0};
+                    static const size_t from_end[2] = {0, 5};
                     for (int e = 0; e < (what ? 2 : 1); e++) {
                         size_t at = from_end[e] ? w->item_len[i] - from_end[e] : 50;
                         w->item[i][at] ^= 1;
@@ -470,7 +473,7 @@ static void solo_gate_foreign_signatures(void)
                 CHECK(memcmp(w->sig[i], x->sig[i], 64) != 0);
                 memcpy(keep, w->sig[i], 64);
                 memcpy(w->sig[i], x->sig[i], 64);
-                /* Kills solo-signature-any, solo-verify-amount, solo-verify-script, solo-verify-bytes. */
+                /* Kills solo-signature-any. */
                 CHECK(sgt_refused(sgt_ask(w, own), GZ_ZBW_SIGNATURE, m.what[i], i));
                 if (!sgt_refused(sgt_ask(w, own), GZ_ZBW_SIGNATURE, m.what[i], i)) printf("  %s, item %u\n", other[k].name, (unsigned)i);
                 memcpy(w->sig[i], keep, 64);
@@ -538,7 +541,7 @@ static void solo_gate_held_set(void)
     CHECK(w->n_nodes == 3 && w->n_items == 10);       /* exit.md 3.1a: 10 items in T1-4 */
     sgt_hold(w, own);
     CHECK(sgt_credit(sgt_ask(w, own)));
-    /* the round not Live (C11): no credit, the profile still SOLO, the reason said. Kills solo-decide-not-live. */
+    /* the round not Live (C11): no credit, the profile still SOLO, the reason said. Kills solo-decide-always. */
     a = sgt_ask_as(w, own, w->n_items, w->scripts[own], &w->bi, 0, &SGT_S1);
     CHECK(a.answer == GZ_ZB_REFUSED && a.profile == GZ_PROFILE_SOLO && a.why.why == GZ_ZBW_NOT_LIVE);
     /* one payout fewer at the end (m4's channel payout, not this member's): the set is not the rules'.
@@ -574,8 +577,8 @@ static void solo_gate_held_set(void)
     CHECK(sgt_refused(a, GZ_ZBW_OWN_SCRIPT, GZ_ZB_ITEM_DISTRIBUTION, w->n_nodes));
     a = sgt_ask_as(w, own, w->n_items, w->scripts[own ^ 1u], &w->bi, 1, &SGT_S1);    /* its neighbour's */
     CHECK(sgt_refused(a, GZ_ZBW_OWN_SCRIPT, GZ_ZB_ITEM_DISTRIBUTION, w->n_nodes));
-    /* the records name another tree: the leaf pair (no record 54), or spare rule 1. Kills solo-held-form,
-     * solo-held-rule. */
+    /* the records name another tree: the leaf pair (no record 54), spare rule 1, INTERIM. Kills solo-held-form,
+     * solo-held-rule, solo-held-profile. */
     bi = w->bi;
     bi.leaf_form = GZ_TREE_LEAF_FORM_PAIR;
     a = sgt_ask_as(w, own, w->n_items, w->scripts[own], &bi, 1, &SGT_S1);
@@ -600,6 +603,27 @@ static void solo_gate_held_set(void)
     /* a member that is not in the tree */
     a = sgt_ask_as(w, w->n, w->n_items, w->scripts[own], &w->bi, 1, &SGT_S1);
     CHECK(a.answer == GZ_ZB_REFUSED && a.profile == GZ_PROFILE_UNKNOWN && a.why.why == GZ_ZBW_REBUILD);
+    /* the verifier's own answer: only on the tree the profile read. Kills solo-adapter-tree. */
+    {
+        gz_tree_held_d2_t h;
+        memset(&h, 0, sizeof h);
+        for (uint16_t i = 0; i < w->n_items; i++) { SGT_S1.held_tx[i] = w->item[i]; SGT_S1.held_len[i] = w->item_len[i]; }
+        h.bi = &w->bi; h.crypto = &CR; h.end_height = SGT_E; h.own = own; h.own_script = w->scripts[own];
+        h.held_tx = SGT_S1.held_tx; h.held_len = SGT_S1.held_len; h.n_held = w->n_items;
+        h.t = &SGT_S1.t2; h.ps = &SGT_S1.ps2; h.scripts = SGT_S1.scripts; h.buf = SGT_S1.buf; h.cap = sizeof SGT_S1.buf;
+        CHECK(gz_tree_build(&w->bi, &CR, &SGT_TREE) == GZ_TREE_B_OK);
+        CHECK(gz_tree_held_solo_payouts(&h, &SGT_TREE) == 1);
+        SGT_TREE.node[2].tx[50] ^= 1;                                  /* another tree than the one held */
+        CHECK(gz_tree_held_solo_payouts(&h, &SGT_TREE) == 0);
+        SGT_TREE.node[2].tx[50] ^= 1;
+        SGT_TREE.n_nodes = (uint16_t)(w->n_items + 1u);                /* more transactions than items held */
+        CHECK(gz_tree_held_solo_payouts(&h, &SGT_TREE) == 0);
+        SGT_TREE.n_nodes = w->n_nodes;
+        CHECK(gz_tree_held_solo_payouts(&h, NULL) == 0);
+        /* a work space too small for a payout: refused before anything is built */
+        h.cap = GZ_PAYOUT_TX_MAX - 1;
+        CHECK(gz_tree_held_solo_check(&h, NULL) == 0);
+    }
     /* arguments: nothing held, nothing to verify with */
     {
         gz_zb_reason_t why = {GZ_ZBW_OK, 0, 0};
@@ -655,7 +679,7 @@ static void solo_gate_decision(void)
     /* SOLO, signed and live: every change may be made. Kills solo-decide-never. */
     for (size_t k = 0; k < sizeof owed / sizeof owed[0]; k++)
         CHECK(gz_tree_zb_decide_solo(GZ_PROFILE_SOLO, 1, owed[k][0], owed[k][1]) == GZ_ZB_OK);
-    /* SOLO, not signed or not live: as UNKNOWN. Kills solo-decide-always, solo-decide-not-live. */
+    /* SOLO, not signed or not live: as UNKNOWN. Kills solo-decide-always. */
     CHECK(gz_tree_zb_decide_solo(GZ_PROFILE_SOLO, 0, 0, 1) == GZ_ZB_REFUSED);
     CHECK(gz_tree_zb_decide_solo(GZ_PROFILE_SOLO, 0, 1, 1) == GZ_ZB_GATE_FAILED);
     CHECK(gz_tree_zb_decide_solo(GZ_PROFILE_SOLO, 0, 1, 0) == GZ_ZB_GATE_FAILED);

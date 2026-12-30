@@ -1,0 +1,39 @@
+# P4: the zero-balance gate on a solo tree's held set (core/tree/gate.c; spec/safety-rule.md 3a). Killed by
+# test_tree_gate (tests/tree/solo_gate.h), each named beside the assertion that kills it. Same format as
+# tests/tree/mutants.txt. Built on tentative owner decisions (2026-12-07).
+solo-decide-never	core/tree/gate.c	    if (profile == GZ_PROFILE_SOLO && solo_signed_live == 1) return GZ_ZB_OK;\n	
+solo-decide-always	core/tree/gate.c	if (profile == GZ_PROFILE_SOLO && solo_signed_live == 1) return GZ_ZB_OK;	if (profile == GZ_PROFILE_SOLO) return GZ_ZB_OK;
+solo-decide-nonzero	core/tree/gate.c	&& solo_signed_live == 1) return GZ_ZB_OK;	&& solo_signed_live) return GZ_ZB_OK;
+solo-decide-any-profile	core/tree/gate.c	if (profile == GZ_PROFILE_SOLO && solo_signed_live == 1)	if (solo_signed_live == 1)
+solo-unsigned-ok	core/tree/gate.c	if (i >= g->held->n_held || !g->have_final[i]) return zbw(	if (i >= g->held->n_held) return zbw(
+solo-unsigned-reason	core/tree/gate.c	return zbw(why, GZ_ZBW_UNSIGNED, what, (int32_t)i);	return zbw(why, GZ_ZBW_SIGNATURE, what, (int32_t)i);
+solo-signature-any	core/tree/gate.c	    if (!solo_item_signed(g, i, amount, script)) return zbw(why, GZ_ZBW_SIGNATURE, what, (int32_t)i);\n	
+solo-tree-tx-unchecked	core/tree/gate.c	        if (!solo_item(g, i, GZ_ZB_ITEM_TREE_TX, n->spent_amount, n->spent_script, why)) return 0;\n	
+solo-payout-unchecked	core/tree/gate.c	        if (!solo_item(g, item, payout_what(q), q->spent_amount, q->spent_script, why)) return 0;\n	
+solo-verify-amount	core/tree/gate.c	GZ_ZB_ITEM_TREE_TX, n->spent_amount, n->spent_script, why)	GZ_ZB_ITEM_TREE_TX, n->spent_amount + 1, n->spent_script, why)
+solo-verify-payout-script	core/tree/gate.c	payout_what(q), q->spent_amount, q->spent_script, why)	payout_what(q), q->spent_amount, t->node[0].spent_script, why)
+solo-sig-other-item	core/tree/gate.c	memcpy(w + ul, g->final_sig[i], 64);	memcpy(w + ul, g->final_sig[0], 64);
+solo-witness-short	core/tree/gate.c	return g->verify(g->verify_ctx, w, ul + 68, amount, script) == 1;	return g->verify(g->verify_ctx, w, ul + 67, amount, script) == 1;
+solo-own-range	core/tree/gate.c	        if (own < n->first || own - n->first >= n->count) continue;\n        if (n->parent != last) return 0;	        if (n->parent != last) return 0;
+solo-payout-own-range	core/tree/gate.c	        if (own < q->first || own - q->first >= q->count) continue;\n        if (q->kind == GZ_PAYOUT_DISTRIBUTION) {	        if (q->kind == GZ_PAYOUT_DISTRIBUTION) {
+solo-held-tree-bytes	core/tree/gate.c	        if (!held_equal(h, i, t->node[i].tx, t->node[i].tx_len))\n            return zbw(why, GZ_ZBW_BYTES, GZ_ZB_ITEM_TREE_TX, (int32_t)i);\n	
+solo-held-payout-bytes	core/tree/gate.c	        if (!held_equal(h, (size_t)t->n_nodes + i, h->buf, len))\n            return zbw(why, GZ_ZBW_BYTES, payout_what(&ps->p[i]), (int32_t)(t->n_nodes + i));\n	
+solo-bytes-reason	core/tree/gate.c	return zbw(why, GZ_ZBW_BYTES, payout_what(&ps->p[i]), (int32_t)(t->n_nodes + i));	return zbw(why, GZ_ZBW_BYTES, GZ_ZB_ITEM_NONE, (int32_t)(t->n_nodes + i));
+solo-held-count	core/tree/gate.c	    if (h->n_held != (size_t)t->n_nodes + ps->n) return zbw(why, GZ_ZBW_COUNT, GZ_ZB_ITEM_NONE, -1);\n	
+solo-held-own-script	core/tree/gate.c	    if (GZ_CHK_OK != gz_tree_d2_scripts(	    if (0 && GZ_CHK_OK != gz_tree_d2_scripts(
+solo-held-form	core/tree/gate.c	|| h->bi->leaf_form != GZ_TREE_LEAF_FORM_SOLO\n        || h->bi->spare_rule	|| h->bi->spare_rule
+solo-held-rule	core/tree/gate.c	\n        || h->bi->spare_rule != GZ_TREE_SPARE_RULE_0)	)
+solo-held-profile	core/tree/gate.c	if (h->bi->profile != GZ_TREE_PROFILE_D2 || h->bi->leaf_form != GZ_TREE_LEAF_FORM_SOLO	if (h->bi->leaf_form != GZ_TREE_LEAF_FORM_SOLO
+solo-adapter-tree	core/tree/gate.c	        if (!held_equal(h, i, t->node[i].tx, t->node[i].tx_len)) return 0;\n    return gz_tree_held_solo_check(h, NULL);	        (void)0;\n    return gz_tree_held_solo_check(h, NULL);
+solo-held-tree-check	core/tree/gate.c	    if (gz_tree_solo_tree_check(t, h->bi, h->crypto, &at) != GZ_CHK_OK) return 0;\n	
+solo-held-payout-rule	core/tree/gate.c	if (gz_tree_solo_payout_check(t, ps, (const uint8_t(*)[34])h->scripts, NULL, 0, h->buf, h->cap, &at) != GZ_CHK_OK)	if (0)
+solo-path-chain	core/tree/gate.c	        if (n->parent != last) return 0;\n	
+solo-path-last	core/tree/gate.c	if (on_path < 1 || last < 0 || !tr_eq(t->node[last].txid, ctxid, 32))	if (on_path < 1 || last < 0)
+solo-path-counts	core/tree/gate.c	    if (dist != 1) return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_DISTRIBUTION, -1);\n    if (tree_payouts != on_path - 1) return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_TREE_PAYOUT, -1);\n    if (chan_payouts != 1) return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_CHANNEL_PAYOUT, -1);\n	
+solo-path-channel-outpoint	core/tree/gate.c	if (q->count != 1 || !tr_eq(q->spent_txid, ctxid, 32) || q->spent_vout != cvout || q->spent_amount != camount)	if (0)
+# equivalent solo-held-tree-check: defence in depth: the tree checked is the rules' own rebuild from the same inputs (gz_tree_build just before), which gz_tree_solo_tree_check accepts by construction (test_tree_solo: the builder's trees pass it); the held bytes are then compared with that rebuild byte for byte, so no held tree reaches the check that the comparison would not refuse
+# equivalent solo-held-payout-rule: defence in depth: the payouts checked are the rules' own (gz_tree_payouts on the rebuild, the scripts already through gz_tree_d2_scripts), which gz_tree_solo_payout_check accepts by construction; every held payout is compared with them byte for byte first
+# equivalent solo-path-chain: defence in depth: in a tree gz_tree_build made and gz_tree_solo_tree_check passed, the nodes a member signs are a chain from the root in node order, so the parent of each is the one before; the set is refused before this function when it is not that tree
+# equivalent solo-path-last: defence in depth: in the rules' tree the last node a member signs is the one that pays its channel (gz_tree_solo_channel reads the same node); no other tree reaches here
+# equivalent solo-path-counts: defence in depth: the rules' payouts (gz_tree_payouts, then gz_tree_solo_payout_check) hold exactly one distribution, one payout per output into a node and one per channel, so a member's count is always 1, d - 1 and 1; each of them is then required signed by the loop above
+# equivalent solo-path-channel-outpoint: defence in depth: gz_tree_solo_payout_check has already bound each channel payout to the one member whose channel output it spends, so the payout that names the member spends gz_tree_solo_channel's outpoint and amount

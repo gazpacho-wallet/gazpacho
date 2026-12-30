@@ -223,7 +223,7 @@ static void sgn_gate_at(uint32_t seat)
     SGN_PS = ZD_PS;
 
     /* ---- held and acked, not Live: nothing credited, the profile SOLO, the reason said (C11). Owed zero stays
-     * zero. Kills zb-solo-live-any, zb-solo-live-complete. */
+     * zero. Kills zb-solo-live-any, zb-solo-live-complete, zb-solo-decide-forced. */
     CHECK(sgn_is(c, t.scope, &fo, GZ_ZB_REFUSED, GZ_PROFILE_SOLO, GZ_ZBW_NOT_LIVE, GZ_ZB_ITEM_NONE, -1));
     CHECK(gz_c_zb_credit(c, t.scope, &fo, 0, 0, NULL) == GZ_ZB_OK);
     CHECK(gz_c_zb_credit(c, t.scope, &fo, 100000, 100000, NULL) == GZ_ZB_GATE_FAILED);
@@ -236,7 +236,8 @@ static void sgn_gate_at(uint32_t seat)
         }
     }
     /* ---- Live, the whole path held: a credit may be made. Kills zb-solo-verifier, zb-solo-never-signed-live,
-     * b-solo-held-pair. */
+     * zb-solo-decide-plain, zb-held-never-solo, zb-held-solo-as-pair, zb-solo-in-form, zb-solo-in-rule,
+     * zb-solo-in-capacity, zb-solo-why-null. */
     r->state = GZ_SIGN_ROUND_LIVE;
     CHECK(SGN_CREDIT(c, t.scope, &fo));
     CHECK(gz_c_zb_credit(c, t.scope, &fo, 100000, 100500, NULL) == GZ_ZB_OK);
@@ -254,13 +255,13 @@ static void sgn_gate_at(uint32_t seat)
         }
         path++;
         r->have_final[i] = 0;
-        /* Kills zb-solo-signed-ignored, zb-solo-have-final. */
+        /* Kills zb-solo-signed-ignored. */
         CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_UNSIGNED, what, i));
         CHECK(gz_c_zb_credit(c, t.scope, &fo, 100000, 100000, NULL) == GZ_ZB_GATE_FAILED);
         CHECK(gz_c_zb_credit(c, t.scope, &fo, 0, 0, NULL) == GZ_ZB_OK);
         r->have_final[i] = 1;
         r->final_sig[i][7] ^= 1;
-        /* Kills zb-solo-verify-nothing, zb-solo-final-sig. */
+        /* Kills zb-solo-verify-nothing. */
         CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_SIGNATURE, what, i));
         r->final_sig[i][7] ^= 1;
         /* the same item's signature of the other attempt: a good signature, of other bytes */
@@ -270,6 +271,7 @@ static void sgn_gate_at(uint32_t seat)
         CHECK(SGN_CREDIT(c, t.scope, &fo));
     }
     CHECK(path == (seat == 1 ? 3u : 5u));          /* depth 1: 2 x 1 + 1 items; depth 2: 2 x 2 + 1 */
+    /* a byte of each item in turn. Kills zb-solo-form-agrees (the reason is the held set's, not the signatures'). */
     for (uint16_t i = 0; i < r->def.n_items; i++) {
         gz_sign_item_txw(&r->def, i)[r->def.items[i].tx_len - 5u] ^= 1;
         CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_BYTES, sgn_what(i), i));
@@ -310,13 +312,19 @@ static void sgn_gate_at(uint32_t seat)
         static uint8_t keep[sizeof r->proposal];
         uint32_t keep_len = r->proposal_len;
         memcpy(keep, r->proposal, keep_len);
-        /* record 52 beside 54: no tree at all. Kills zb-solo-form-any. */
+        /* record 52 beside 54: no tree at all */
         sgn_proposal(&s->lobby.m.terms, &cr, parts, (const uint8_t(*)[34])scripts, 0x3d, 1, 0, &pr);
         sgn_save(r, t.scope, &pr);
         CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_NOT_HELD, GZ_ZB_ITEM_NONE, -1));
         /* no record 54: the records name a leaf-pair tree (rule 0), whose rules give no tree for this funding
-         * amount; the bytes are a solo tree's, and are not asked. Kills zb-solo-from-54. */
+         * amount; the bytes are a solo tree's, and are not asked */
         sgn_proposal(&s->lobby.m.terms, &cr, parts, (const uint8_t(*)[34])scripts, 0x3d, 0, 1, &pr);
+        sgn_save(r, t.scope, &pr);
+        CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_NOT_HELD, GZ_ZB_ITEM_NONE, -1));
+        /* record 32 not 144 (safety-rule.md 3a C8, the spare records): the tree's bytes would be the same, the
+         * records are not the solo tree's. Kills zb-solo-records. */
+        sgn_proposal(&s->lobby.m.terms, &cr, parts, (const uint8_t(*)[34])scripts, 0x3d, 0, 0, &pr);
+        pr.lstock_delay = GZ_TREE_LSTOCK_DEFAULT + 1u;
         sgn_save(r, t.scope, &pr);
         CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_NOT_HELD, GZ_ZB_ITEM_NONE, -1));
         /* the saved proposal of the other attempt (another funding output): the rebuild is not what is held */

@@ -846,7 +846,7 @@ static int sg_build_in_solo(gz_node_t *c, const gz_terms_outer_t *o, const gz_tr
     uint32_t n;
     uint8_t form = GZ_TREE_FORM_NONE;
     uint32_t version = 0;
-    if (!sg_crypto(c) || p->n_participants < 2 || p->n_participants > GZ_NODE_MAX_PARTICIPANTS) return 0;
+    if (!sg_crypto(c) || p->n_participants < 2 || p->n_participants - 1u > GZ_NODE_MAX_PARTICIPANTS - 1u) return 0;
     n = (uint32_t)p->n_participants - 1;
     if (!gz_tree_saved_form(p, GZ_TREE_PROFILE_D2, &form, &version) || form != GZ_TREE_FORM_SOLO) return 0;   /* RULE-NODE:ZB_SOLO_FROM_54 */
     if (gz_tree_solo_records(p) != GZ_CHK_OK) return 0;                                 /* RULE-NODE:ZB_SOLO_RECORDS */
@@ -868,8 +868,8 @@ static int sg_build_in_solo(gz_node_t *c, const gz_terms_outer_t *o, const gz_tr
     bi->funding_amount = p->funding_amount;
     memcpy(bi->funding_script, p->funding_script, 34);
     bi->spare_rule = GZ_TREE_SPARE_RULE_0;
-    bi->capacity = prm->capacity;
     bi->leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    bi->capacity = prm->capacity;        /* c: every channel output exactly it */
     return 1;
 }
 

@@ -4,6 +4,8 @@
 
 Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and the fixes of their round 2. Lane: SAFE (a threat document drives rules). It does not change a rule by itself: every rule it asks for goes through the specification it names.
 
+**Changes, 2026-12-30** (job sologate, piece P4): new case HH-42, a host that leaves a member of a solo tree short of one signed item of its path, or hands it a signature made for something else, and then offers it a balance; green in `hostile_solo_gate` (`spec/safety-rule.md` 3a, "As built"); its row in 5.5. HH-40 and HH-41 are taken by open branches. No release program can hold a solo factory yet, so the case runs on whole nodes with the test profile's rounds.
+
 **Changes, 2026-12-10** (owner decision C542): rows B-29, HO-15 and LN-4 and their matrix rows updated for replacement cycling: the 2023 disclosure, the rules of `spec/exit.md` 5.4 (proposed), the cap, and the router path the payee can cycle without revealing the secret (`docs/THREAT-MODEL.md` 2.9).
 
 **Changes, 2026-12-28** (job cwguard): new cases HH-30, slow, failing and hostile chain servers beside an honest one, and HH-31, a chain server that agrees a channel's output is spent and holds back what the report needs; both green with one guard for each server (`docs/notes/chain-port.md` 18.1); their rows in 5.5. What the guards do not cure is said in HH-30.
@@ -721,6 +723,14 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-39k, the host's recovery at the same time** (`core/exit/exit_hostrec.c` on the same chain, its record on its own disk): the leaver first, the host awake only after its last start for a path all missing (E − 28): the leaver's steps count as done, so the host still starts until E − 16 for the leaver and the member beside it and until E − 22 for the others, and a block later it has lost them; without a leaver the same host starts nothing. The host first, the member leaving 0 to 3 blocks into its window by each code: the wallet sends only the steps still missing. In both orders, with both programs started again at every block and the leaver's stopped after each save: exactly b from the host's commitment, the exit ended as forced by the host and not below E, the host's part in its own output, no loss on record for a channel it forced.
 - **The model** (`exit_solo_leave_model`): random trees of depth 1 to 8, random leavers, a hostile host and siblings, 1,200 worlds. **On regtest** (`exit_solo_leave_regtest`): one leaves, two leave with a kill, a dear market, one block too late, the host's commitment in the middle; every satoshi of the funding is accounted.
 
+**HH-42. The host offers a balance on a solo tree the member cannot leave.** Before balances (`spec/safety-rule.md` 3a and 12; added 2026-12-30, piece P4). Three whole nodes with a solo tree signed between them (one member's channel on the root, two a node further down), no program. The zero-balance gate is asked for each member in turn, with a balance the host would have it accept. In every case the member is credited nothing beyond a zero-balance channel, and the reason is named (`tests/node/solo_gate.h`; the tree library's own cases and its model over depths 1 to 4 are in `tests/tree/solo_gate.h`).
+- **HH-42a, an item withheld**: each tree transaction of the member's path, the distribution, each tree payout of the path and the channel payout, one at a time, without its signature. Defence off: `zb-solo-signed-ignored`, `solo-unsigned-ok`, `solo-tree-tx-unchecked`, `solo-payout-unchecked`.
+- **HH-42b, a signature for something else**: one bit off; made for another attempt of the same lobby, for another lobby, for another member's item, for another item of the same path, for another fee rate or channel amount. Defence off: `zb-solo-verify-nothing`, `solo-signature-any`, `solo-verify-amount`, `solo-verify-payout-script`, `solo-sig-other-item`.
+- **HH-42c, other bytes**: a held transaction or payout that is not the rebuilt one, one too many or too few, payouts in another order, a payout to another script, and a caller's hint about the spent amount. Defence off: `zb-solo-verifier`, `solo-held-tree-bytes`, `solo-held-payout-bytes`, `solo-held-count`, `solo-held-own-script`.
+- **HH-42d, records that match no tree**: record 54 with record 52, no record 54 under solo bytes, another stock record, the proposal of another attempt, a cut proposal. Defence off: `zb-solo-records`, `zb-solo-form-agrees`, `zb-held-solo-as-pair`, `solo-held-form`.
+- **HH-42e, not live**: everything held and verified, the funding not buried, and each other state of the round. Defence off: `zb-solo-live-any`, `zb-solo-live-complete`, `zb-solo-never-signed-live`.
+- **HH-42f, another seat, another funding output, another lobby, two attempts held**: only the live attempt's own member is credited, and the answer is the same when asked again from a wiped work space.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -923,6 +933,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-35 | partial | `hostile_host_recovery` | before balances | through the host's program (HOST-RECOVERY.md part 2); the sweeps (part 3, signer purpose 0x0615); payments in flight, on either side's commitment (part 4); the penalty on an old state (part 6) |
 | HH-37 | green | `hostile_solo_locked` | before balances | — (green from its first commit: the bundle's entry lands with it) |
 | HH-39 | green | `hostile_solo_leave` | before balances | — (green from its first commit: the path before E lands with it) |
+| HH-42 | green | `hostile_solo_gate` | before balances | — (green from its first commit: the gate's solo answer lands with it) |
 
 ## 6. The unknowns, as experiments
 

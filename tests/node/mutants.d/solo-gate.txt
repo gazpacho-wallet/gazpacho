@@ -1,0 +1,26 @@
+# P4: the zero-balance gate on a held solo round in the node (core/node/zbgate.c, and the held set's reader in
+# core/node/signslot.c; spec/safety-rule.md 3a). Killed by test_node_lobby (tests/node/solo_gate.h, test_solo_gate;
+# the leaf-pair answers by test_zero_balance_gate_design2), each named beside the assertion that kills it.
+# Same format as tests/node/mutants.txt. Built on tentative owner decisions (2026-12-07).
+zb-solo-verifier	core/node/zbgate.c	            if (d2 == GZ_SG_HELD_SOLO) in.design2_payouts = gz_tree_held_solo_payouts;   /* RULE-NODE:ZB_SOLO_VERIFIER */\n	
+zb-solo-form-agrees	core/node/zbgate.c	if (p != GZ_PROFILE_SOLO) {                                                 /* RULE-NODE:ZB_SOLO_FORM_AGREES */	if (0) {                                                 /* RULE-NODE:ZB_SOLO_FORM_AGREES */
+zb-solo-signed-ignored	core/node/zbgate.c	} else if (!zb_solo_signed(c, r, &w)) {	} else if (!(zb_solo_signed(c, r, &w) | 1)) {
+zb-solo-live-any	core/node/zbgate.c	} else if (r->state != GZ_SIGN_ROUND_LIVE) {	} else if (0) {
+zb-solo-live-complete	core/node/zbgate.c	} else if (r->state != GZ_SIGN_ROUND_LIVE) {	} else if (r->state != GZ_SIGN_ROUND_LIVE && r->state != GZ_SIGN_ROUND_COMPLETE) {
+zb-solo-never-signed-live	core/node/zbgate.c	                solo_live = 1;	                solo_live = 0;
+zb-solo-decide-plain	core/node/zbgate.c	    if (p == GZ_PROFILE_SOLO) return gz_tree_zb_decide_solo(p, solo_live, owed_held, owed_new);\n	
+zb-solo-decide-forced	core/node/zbgate.c	return gz_tree_zb_decide_solo(p, solo_live, owed_held, owed_new);	return gz_tree_zb_decide_solo(p, 1, owed_held, owed_new);
+zb-solo-verify-nothing	core/node/zbgate.c	    return gz_sign_tx_verify((const secp256k1_context *)ctx, tx, len, amount, script);	    (void)ctx; (void)tx; (void)len; (void)amount; (void)script; return 1;
+zb-solo-why-null	core/node/zbgate.c	    if (why) *why = w;\n	    *why = w;\n
+zb-why-kickoff	core/node/zbgate.c	if (w.why == GZ_ZBW_OK && p != GZ_PROFILE_DESIGN2) w.why = GZ_ZBW_KICKOFF;	if (0) w.why = GZ_ZBW_KICKOFF;
+zb-solo-only-by-54	core/node/zbgate.c	} else if (p == GZ_PROFILE_SOLO) {                                              /* RULE-NODE:ZB_SOLO_ONLY_BY_54 */	} else if (0) {                                              /* RULE-NODE:ZB_SOLO_ONLY_BY_54 */
+zb-held-never-solo	core/node/signslot.c	    solo = p->has_leaf_form || p->has_slot_kinds;	    solo = 0;
+zb-held-solo-as-pair	core/node/signslot.c	    return solo ? GZ_SG_HELD_SOLO : GZ_SG_HELD_PAIR;	    return GZ_SG_HELD_PAIR;
+zb-held-always-solo	core/node/signslot.c	    return solo ? GZ_SG_HELD_SOLO : GZ_SG_HELD_PAIR;	    return GZ_SG_HELD_SOLO;
+zb-solo-records	core/node/signslot.c	    if (gz_tree_solo_records(p) != GZ_CHK_OK) return 0;                                 /* RULE-NODE:ZB_SOLO_RECORDS */\n	
+zb-solo-from-54	core/node/signslot.c	    if (!gz_tree_saved_form(p, GZ_TREE_PROFILE_D2, &form, &version) || form != GZ_TREE_FORM_SOLO) return 0;   /* RULE-NODE:ZB_SOLO_FROM_54 */\n	
+zb-solo-in-form	core/node/signslot.c	    bi->leaf_form = GZ_TREE_LEAF_FORM_SOLO;\n	
+zb-solo-in-rule	core/node/signslot.c	    bi->spare_rule = GZ_TREE_SPARE_RULE_0;\n    bi->leaf_form	    bi->spare_rule = GZ_TREE_SPARE_RULE_1;\n    bi->leaf_form
+zb-solo-in-capacity	core/node/signslot.c	    bi->capacity = prm->capacity;        /* c: every channel output exactly it */\n	
+# equivalent zb-solo-only-by-54: defence in depth: under records that name a leaf-pair tree the profile's verifier is gz_tree_held_d2_payouts, which rebuilds a leaf-pair tree and requires the held bytes to equal it; a leaf-pair tree's bytes are never SOLO (gz_tree_profile: the two never both hold), so SOLO cannot be answered there
+# equivalent zb-solo-from-54: defence in depth: gz_tree_solo_records on the next line refuses every mix of records 52, 54 and 56 that gz_tree_saved_form refuses or names another tree for (54 not 1, 52 present, 56 present); test_solo_gate's record cases pass through both
