@@ -39,13 +39,14 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
 
-from gzp_harness import free_port
+from gzp_harness import Proc, free_port
 
 TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools")
 P2A = "51024e73"                                          # pay-to-anchor, keyless
@@ -502,32 +503,95 @@ class RunClock:
     faster moves the clock instead of the check: before each block, every
     program of the run and every node (setmocktime, so that the block's header
     carries the same time) goes BLOCK_S ahead. BLOCK_S is that same 300 s and no
-    more: the check counts a block per 300 s of silence too, and a clock moved
-    faster than the blocks would make it judge its dates early.
+    more: the check also counts a block per 300 s of silence, and at 600 s it
+    would stand a block past the next one before that one is mined (test_pace in
+    tests/exit/test_exit_tdl.c; node_run_clock_regtest does not show it, each of
+    its rounds being a new start).
 
-    net: the run's Net (None: programs only). Every program is started with
-    args() (also when it is started again, or its clock would go back) and
-    stdin=True, then given to add(). Move the clock once the factory is Live: a
-    lobby's deadline, a signing budget and an invoice's expiry are times on it."""
+    For the same reason a host that sees no block at all still reaches its dates
+    on the moved clock: a notice on its date does not prove that it followed the
+    chain. So with a net the clock moves on only once every program's own seen
+    tip is the node's (check_seen), and mine() ends with the same check.
+
+    net: the run's Net (None: programs without a chain, nothing to compare).
+    Every program is started with start(), or by the test with args() and
+    stdin=True and then given to add(). It is started again with restart(): a
+    program back on the computer's clock ends some waits early (a member's wait
+    before its close request, core/node/leave.c), and a test could pass because
+    of it. A program the test stopped or killed is passed over until it is
+    started again; one that ended by itself with an error stops the run. A
+    locked program follows the clock too, and its watcher the chain; a locked
+    program that watches nothing sees no block, and check_seen says so.
+
+    Move the clock once the factory is Live: a lobby's deadline, a signing
+    budget and an invoice's expiry are times on it."""
 
     BLOCK_S = 300
+    SEEN_S = 60     # how long a program may take to see the node's tip
 
     def __init__(self, net=None):
-        self.net, self.ahead, self.procs = net, 0, []
+        self.net, self.ahead, self.procs, self.how = net, 0, [], {}
 
     def args(self):
         return ["--test-commands", "--test-clock-ahead", str(self.ahead)]
 
     def add(self, proc):
+        """A program the test started itself: refused when it was not given the present clock."""
+        a = list(proc.p.args)
+        given = a[len(a) - a[::-1].index("--test-clock-ahead")] if "--test-clock-ahead" in a else None
+        if given != str(self.ahead) or "--test-commands" not in a:
+            raise RuntimeError("%s was started with the clock %s, not %d: give it args()" % (proc.name, given, self.ahead))
         self.procs.append(proc)
         return proc
+
+    def start(self, name, args, log_dir, **kw):
+        """A program (Proc) on the run's clock; args: its command line without the clock's options."""
+        proc = self.add(Proc(name, list(args) + self.args(), log_dir, stdin=True, **kw))
+        self.how[proc] = (name, list(args), log_dir, kw)
+        return proc
+
+    def restart(self, proc, extra=()):
+        """A program start() made, stopped if it still runs and started again with the same command line, `extra` and
+        the clock as it is now. Returns the new Proc."""
+        name, args, log_dir, kw = self.how.pop(proc)
+        proc.stop()
+        self.procs.remove(proc)
+        new = self.start(name, args + list(extra), log_dir, **kw)
+        self.how[new] = (name, args, log_dir, kw)
+        return new
+
+    def live(self):
+        for p in self.procs:
+            if p.p.poll() not in (None, 0, -signal.SIGTERM, -signal.SIGKILL):
+                raise RuntimeError("%s ended by itself (exit %d)" % (p.name, p.p.returncode))
+        return [p for p in self.procs if p.p.returncode is None]
+
+    @staticmethod
+    def seen(proc):
+        """The tip the program itself saw last, from its own log (None: none yet)."""
+        with proc.cv:
+            for line in reversed(proc.lines):
+                m = re.search(r"\bchain-tip (?:told )?height=(\d+)|\bchain network=\S+ servers=\d+ tip=(\d+) hash=[0-9a-f]", line)
+                if m:
+                    return int(m.group(1) or m.group(2))
+        return None
+
+    def check_seen(self):
+        """Every live program's own seen tip is the node's, waited for; raises when it is not."""
+        if self.net is None:
+            return
+        for p in self.live():
+            if not wait_for(lambda: self.seen(p) == self.net.tip(), self.SEEN_S):
+                raise RuntimeError("%s saw the tip %s, the node's is %d: the clock stays"
+                                   % (p.name, self.seen(p), self.net.tip()))
 
     def forward(self, seconds):
         """Programs first, each one's answer waited for: no block is ever ahead of a program's clock."""
         if seconds < 0:
             raise ValueError("the run's clock never goes back")
+        self.check_seen()
         self.ahead += seconds
-        for p in [p for p in self.procs if p.p.poll() is None]:
+        for p in self.live():
             at = p.mark()
             p.send("clock-ahead %d" % self.ahead)
             m = p.wait_for(r"test-clock ahead=%d ok=(\d)" % self.ahead, start=at)
@@ -537,11 +601,12 @@ class RunClock:
             n.rpc("setmocktime", int(time.time()) + self.ahead)
 
     def mine(self, n=1, address=None):
-        """n blocks, one by one, the clock moved before each."""
+        """n blocks, one by one, the clock moved before each; every program has seen the last one."""
         hashes = []
         for _ in range(n):
             self.forward(self.BLOCK_S)
             hashes += self.net.mine(1, address)
+        self.check_seen()
         return hashes
 
 

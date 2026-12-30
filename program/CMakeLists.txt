@@ -1146,6 +1146,13 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_chain_throttle
     COMMAND ${GZP_PY} ${GZP_T}/chain_throttle.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_throttle)
   set_tests_properties(program_chain_throttle PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # The helper that moves the run's clock (regtest_kit.py, RunClock) with real blocks: a host and a member, unlocked and
+  # locked; the clock stops at the first block a program does not see.
+  if(TARGET gazpacho_chain_curl)
+    add_test(NAME program_run_clock_regtest
+      COMMAND ${GZP_PY} ${GZP_T}/run_clock_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/run_clock_regtest)
+    set_tests_properties(program_run_clock_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  endif()
   # Slice 1.5 plan, P7: the regtest helpers (peered nodes at chosen floors and Core versions,
   # reorganisations, the mempool filler, the look-alike's package, hide, freeze and minimum
   # options, operator names) each do what they claim. Core versions from GZ_BITCOIN_BIN and
