@@ -249,15 +249,6 @@ const gz_sign_round_t *gz_ct_round(const gz_node_t *c, const chp_idx_t *x)
     return NULL;
 }
 
-/* The order rule (docs/design-2026-12/SOLO-TREE.md 6): no build rebuilds a solo-tree factory before the piece that
- * loads one raises GZ_TREE_BUILDER_VERSION_MAX to 3 (the switch, with RULE:SOLO_NOT_LOADED and the signer's
- * GZ_SG_SOLO_HOLD). Until then a saved proposal with record 54 gives a channel no terms here, in every program;
- * the node's own solo test library (gazpacho_node_test_solo) defines it to 1 to run the code below, as the signer's
- * test does with GZ_SG_SOLO_HOLD; no program links that library. */
-#ifndef GZ_CT_SOLO
-#define GZ_CT_SOLO (GZ_TREE_BUILDER_VERSION_MAX >= 3u)
-#endif
-
 /* The solo tree of proposal p (terms.md 4.2b) into *t, as the signer's own rebuild makes it (signer/hold.c
  * rebuild_solo): the records of step 1, the solo builder under c and R_S(root), step 4 on the bytes. */
 static int ct_solo_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_params_t *prm,
@@ -289,6 +280,17 @@ static int ct_solo_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_p
     bi.capacity = prm->capacity;
     bi.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
     return gz_tree_build(&bi, cr, t) == GZ_TREE_B_OK && gz_tree_solo_tree_check(t, &bi, cr, &at) == GZ_CHK_OK;
+}
+
+int gz_ct_solo_held(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t)
+{
+    gz_tree_params_t prm;
+    uint8_t form = GZ_TREE_FORM_NONE;
+    uint32_t version = 0;
+    if (!gz_tree_saved_form(p, GZ_TREE_PROFILE_D2, &form, &version) || form != GZ_TREE_FORM_SOLO) return -1;
+    if (!GZ_CT_SOLO) return 0;                                                            /* RULE-NODE:XS_SOLO_SWITCH */
+    return p->has_distribution && c->sg_d2 && c->cfg.tree_crypto && ct_solo_tree(c, o, p, &prm, t) &&
+           gz_tree_payouts(t, p->end_height, p->tree_feerate, &c->sg_d2->ps) == GZ_PAYOUT_OK;
 }
 
 /* Round r's tree rebuilt into c->sg_tree, its proposal in c->sg_d2->prop.p and its parameters in *prm. */

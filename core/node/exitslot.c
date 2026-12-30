@@ -93,9 +93,20 @@ enum { XS_NONE = 0, XS_HOST = 1, XS_NOT_TREE_HALF = 2 };
                                                              : XS_ATTEMPTS * sizeof(xs_att_t))
 typedef char xs_att_aligned[_Alignof(xs_att_t) <= _Alignof(struct xs_hmem) ? 1 : -1];
 
+/* A member's end-date walk of a solo-tree factory (exit.md 6.4a), in a build that loads one (chanterms.h GZ_CT_SOLO):
+ * its state for each place of the table, last in the exit memory. */
+#if GZ_CT_SOLO
+#define XS_SOLO_AT \
+    ((XS_HOST_AT + XS_PART_SIZE + _Alignof(gz_xe_solo_t) - 1u) / _Alignof(gz_xe_solo_t) * _Alignof(gz_xe_solo_t))
+#endif
+
 size_t gz_node_exit_size(void)
 {
+#if GZ_CT_SOLO
+    return XS_SOLO_AT + GZ_NODE_EXIT_PLANS * sizeof(gz_xe_solo_t);
+#else
     return XS_HOST_AT + XS_PART_SIZE;
+#endif
 }
 
 /* ---- the table ------------------------------------------------------------ */
@@ -118,6 +129,38 @@ static int xs_find(const gz_node_t *c, const uint8_t scope[32])
     return -1;
 }
 
+/* A member's engine of place k, new. In a build that loads a solo tree its end-date walk is switched on, before any plan
+ * or record: with the wallet's port and its servers when the program gave them, else every payout goes with its
+ * anchor-only child. The person's start and the gate's are refused for such a plan (leave, xs_gate_failed_leave). */
+static gz_status_t xs_new(gz_node_t *c, size_t k, const uint8_t scope[32])
+{
+#if GZ_CT_SOLO
+    const gz_node_exit_solo_t *s = (const gz_node_exit_solo_t *)c->cfg.exit_solo;
+    gz_status_t st = gz_xe_init(xs_at(c, k), scope, s ? &s->wallet : NULL);
+    if (st != GZ_OK || c->cfg.exit_mem_size < gz_node_exit_size()) return st;   /* no room: a solo plan is refused */
+    return gz_xe_solo_on(xs_at(c, k), (gz_xe_solo_t *)(void *)((uint8_t *)c->xs_mem + XS_SOLO_AT) + k, NULL,
+                         s ? s->setting : NULL, s ? &s->servers : NULL);
+#else
+    return gz_xe_init(xs_at(c, k), scope, NULL);
+#endif
+}
+
+/* The walk is told b before every event it may act on (exit.md 6.4a, D-solo4b-17): the first tip after a start finds it
+ * known, and a change is known at the next block. Its own channel's, by the output it spends; never more than that
+ * output holds, so a record that cannot be read counts as all of it and nothing is bid. No channel: not told. */
+static void xs_tell_owed(const gz_node_t *c, gz_xe_t *x)
+{
+    const gz_xe_plan_t *p = &x->plan;
+    gz_outpoint_t op;
+    uint64_t b;
+    if (!x->have_plan || !p->solo) return;
+    memcpy(op.txid, p->node[p->n_nodes - 1u].txid, 32);
+    op.vout = p->chan_vout;
+    if (gz_chp_owed(c, x->scope, &op, &b) == 0) return;
+    if (b > p->node[p->n_nodes - 1u].chan_amount) b = p->node[p->n_nodes - 1u].chan_amount;   /* RULE-NODE:OWED_CAPPED */
+    gz_xe_set_owed(x, b);
+}
+
 /* A member's entry for `scope`: the one it has, or a free one made for it. -1: full. */
 static int xs_slot(gz_node_t *c, const uint8_t scope[32])
 {
@@ -127,7 +170,7 @@ static int xs_slot(gz_node_t *c, const uint8_t scope[32])
         if (pass == 1 && !xs_retire_ended(c)) break;   /* full: an ended exit gives its place */
         for (size_t k = 0; k < c->xs_cap; k++) {
             if (c->xs_used[k]) continue;
-            if (gz_xe_init(xs_at(c, k), scope, NULL) != GZ_OK) return -1;
+            if (xs_new(c, k, scope) != GZ_OK) return -1;
             gz_xe_set_fee_cap(xs_at(c, k), c->cfg.auto_fee_cap_sat);   /* B0-10, row 239 */
             c->xs_used[k] = 1;
             c->xs_id[k][0] = 0;
@@ -256,7 +299,10 @@ static int xs_att_over(const gz_node_t *c, const xs_att_t *a)
     int i = xs_find(c, a->held.scope);
     if (xs_is_ended(c, a->held.scope) || (i >= 0 && gz_xe_has_ended(xs_at(c, (size_t)i), &how))) return 1;
     for (size_t j = 0; j < a->held.n && j < GZ_XE_MAX_HELD; j++)
-        if (a->held.p[j].kind == GZ_PAYOUT_CHANNEL) return gz_chp_leaf_over(c, a->held.p[j].spent.txid);
+        if (a->held.p[j].kind == GZ_PAYOUT_CHANNEL) {
+            uint8_t id[32];   /* the channel's: of its output, which in a solo tree need not be 0 */
+            return gz_ct_channel_id(a->held.p[j].spent.txid, a->held.p[j].spent.vout, id) && gz_chp_leaf_over(c, id);   /* RULE-NODE:ATTEMPT_OWN_CHANNEL */
+        }
     return 0;
 }
 
@@ -337,7 +383,7 @@ static gz_status_t xs_att_load(gz_node_t *c, gz_xe_t *x, const gz_record_t *rec)
 {
     xs_att_t *a;
     if (!gz_xe_held_admitted()) return GZ_ERR_VERSION;           /* another build's: nothing of it acted on */
-    if (!(a = xs_att_place(c)) || !gz_xe_held_decode(rec->bytes.data, rec->bytes.len, &a->held)) return GZ_ERR_CORRUPT;
+    if (!(a = xs_att_place(c)) || !gz_xe_held_read(x, rec->bytes.data, rec->bytes.len, &a->held)) return GZ_ERR_CORRUPT;
     if (xs_att_find(c, x->scope, &a->held.funding)) return GZ_ERR_CORRUPT;              /* RULE-NODE:ATTEMPT_ONCE */
     a->used = 1;
     a->have_plan = a->watched = a->said = 0;
@@ -390,17 +436,13 @@ static gz_status_t xs_att_resume(gz_node_t *c, gz_action_list_t *out)
 
 void gz_c_channel_state(const gz_node_t *c, const uint8_t scope[32], int *has_channel, uint64_t *balance_sat)
 {
-    *has_channel = 0;
-    *balance_sat = 0;
+    *has_channel = gz_chp_owed(c, scope, NULL, balance_sat) > 0;                        /* RULE-NODE:CHANNEL_STATE_REAL */
 #ifdef GZ_TEST_KINDS
     for (size_t i = 0; i < GZ_NODE_EXIT_PLANS; i++)
         if (c->xs_chan[i].used && memcmp(c->xs_chan[i].scope, scope, 32) == 0) {
             *has_channel = c->xs_chan[i].has;
             *balance_sat = c->xs_chan[i].bal;
         }
-#else
-    (void)c;
-    (void)scope;   /* Slice 1.5: no channel engine, so no channel and no balance */
 #endif
 }
 
@@ -814,9 +856,21 @@ static gz_status_t xs_gate_failed_leave(gz_node_t *c, gz_action_list_t *out)
             continue;
         }
         x = xs_at(c, (size_t)i);
-        if (x->started || x->ended) { c->xs_gf[k].done = 1; continue; }
+        if (x->plan.solo) {
+            /* D-solo4c-1: leaving a solo tree early brings the member nothing before E and voids the distribution for
+             * every member, so nothing starts it here: its payouts go at E */
+            st = xs_gf_note(c, k, "gate-failed-waits-end-date: the payouts go at E", 0, out);   /* RULE-NODE:SOLO_GATE_WAITS */
+            c->xs_gf[k].done = 1;
+            continue;
+        }
+        /* An exit begun by itself at E is the payouts', not this leave: with the chain below E again (a false tip, a
+         * reorganisation) the gate's own is still due, by the engine's rule (D-exitreorg-6). */
+        if (!gz_xe_may_begin(x, GZ_XE_WHY_GATE_FAILED)) {                               /* RULE-NODE:GATE_AFTER_FALSE_TIP */
+            if (x->reason != GZ_XE_WHY_PAYOUT || !gz_xe_at_end(x)) c->xs_gf[k].done = 1;   /* RULE-NODE:GATE_NOT_LOST */
+            continue;
+        }
         for (size_t j = 0; j < c->xs_cap; j++)
-            if (c->xs_used[j] && xs_at(c, j)->started && !xs_at(c, j)->ended) n++;
+            if (c->xs_used[j] && (int)j != i && xs_at(c, j)->started && !xs_at(c, j)->ended) n++;
         if (n >= GZ_NODE_MAX_EXITS) {
             st = xs_gf_note(c, k, "exit-budget-full: gate failed, leave alone waits", (uint64_t)n, out);
             continue;
@@ -1709,6 +1763,11 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
     case GZ_XS_REC_HOLD: case GZ_XS_REC_DEST:
     case GZ_XE_REC_PAYOUTS_HELD:                  /* W1: the member's payouts, the engine's to check */
         break;
+#if GZ_CT_SOLO
+    case GZ_XSO_REC_HOLD:                         /* payout_hold: the solo walk's, a member's */   /* RULE-NODE:PAYOUT_HOLD_LOADED */
+        if (gz_xs_host_on(c)) return GZ_ERR_CORRUPT;
+        break;
+#endif
     default:
         return (rec->type & 1u) ? GZ_OK : GZ_ERR_CORRUPT;
     }
@@ -2006,19 +2065,21 @@ static gz_status_t leave(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_
         return xs_live_find(c, scope.data) >= 0 ? np_command_result(out, cmd, 409, "no_exit_plan")
                                                 : np_command_result(out, cmd, 404, "no_such_factory");
     x = xs_at(c, (size_t)i);
-    if (x->started || x->ended) return np_command_result(out, cmd, 409, "already_exiting");
+    if (x->plan.solo) return np_command_result(out, cmd, 409, "not_tree_half");         /* RULE-NODE:SOLO_NO_LEAVE */
+    if (!gz_xe_may_begin(x, GZ_XE_WHY_USER)) return np_command_result(out, cmd, 409, "already_exiting");   /* RULE-NODE:LEAVE_AFTER_FALSE_TIP */
     {
-        /* M5 again at the person's confirm, from the state now (review of #135, M4). */
+        /* M5 again at the person's confirm, from the state now (review of #135, M4). A design-2 member's payouts are
+         * held, and pay it at E wherever the path stops (W1): no refusal. */
         int has = 0;
         uint64_t bal = 0;
         gz_c_channel_state(c, scope.data, &has, &bal);
-        if (has || bal) return np_command_result(out, cmd, 409, "not_tree_half");
+        if ((has || bal) && !x->have_held) return np_command_result(out, cmd, 409, "not_tree_half");
     }
     {
         /* At most GZ_NODE_MAX_EXITS exits started at once: their watches are the budget (H2). */
         size_t n = 0;
         for (size_t k = 0; k < c->xs_cap; k++)
-            if (c->xs_used[k] && xs_at(c, k)->started && !xs_at(c, k)->ended) n++;
+            if (c->xs_used[k] && (int)k != i && xs_at(c, k)->started && !xs_at(c, k)->ended) n++;
         if (n >= GZ_NODE_MAX_EXITS) return np_command_result(out, cmd, 409, "too_many_exits");
     }
     if (xs_live_find(c, scope.data) < 0) return np_command_result(out, cmd, 409, "not_live");   /* planned at the ack */
@@ -2096,6 +2157,7 @@ static gz_status_t xs_handle(void *e, const gz_event_t *ev, gz_action_list_t *ou
                 (st = xs_att_at_end(c, i, ev->u.chain.height, out, &wait)) != GZ_OK)
                 return st;
             if (wait) continue;
+            xs_tell_owed(c, xs_at(c, i));                                               /* RULE-NODE:OWED_BEFORE_ACTING */
             if ((st = gz_xe_handle(xs_at(c, i), ev, out)) != GZ_OK) return st;
         }
         /* CN-18: after the engines took the tip, so a begin is judged from it */

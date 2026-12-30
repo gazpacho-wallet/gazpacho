@@ -1,0 +1,26 @@
+# The solo tree's end-date walk in the member's node (spec/exit.md 6.4a; D-enddatewalk-1 to -7): the switch, the
+# plan and the payouts of the ack, what the channel owes and when the walk is told, leaving early, the exit begun
+# late after a false tip (D-exitreorg-6), and a walk's state that belongs to one attempt. Format: mutants.txt.
+# Killed by test_node_solo (ctest hostile_solo_node; tests/node/solo_walk.h); node-solo-switch-open and the false-tip ones by test_node_lobby.
+node-solo-switch-open	core/node/chanterms.c	    if (!GZ_CT_SOLO) return 0;                                                            /* RULE-NODE:XS_SOLO_SWITCH */	    (void)0;
+node-exit-d2-unplanned	core/node/signslot.c	    in->d2 = p->has_distribution != 0;	    in->d2 = 0;
+node-exit-solo-unsaid	core/node/signslot.c	    in->solo = sg_solo(c->sg_tree);	    in->solo = 0;
+node-owed-any-output	core/node/chanpart.c	        if (op && (k->chan_vout != op->vout || memcmp(k->chan_txid, op->txid, 32) != 0)) continue;   /* RULE-NODE:OWED_OWN_OUTPUT */	        (void)op;
+node-owed-vout-only	core/node/chanpart.c	        if (op && (k->chan_vout != op->vout || memcmp(k->chan_txid, op->txid, 32) != 0)) continue;   /* RULE-NODE:OWED_OWN_OUTPUT */	        if (op && k->chan_vout != op->vout) continue;
+node-owed-unread-zero	core/node/chanpart.c	        if (!k->active && !k->have_snap) { *sat = UINT64_MAX; continue; }	        if (!k->active && !k->have_snap) continue;
+node-owed-own-only	core/node/chanpart.c	        *sat = sat_add(*sat, own > other ? own : other);	        *sat = sat_add(*sat, own);
+node-owed-other-only	core/node/chanpart.c	        *sat = sat_add(*sat, own > other ? own : other);	        *sat = sat_add(*sat, other);
+node-owed-not-told	core/node/exitslot.c	            xs_tell_owed(c, xs_at(c, i));                                               /* RULE-NODE:OWED_BEFORE_ACTING */\n            if ((st = gz_xe_handle(xs_at(c, i), ev, out)) != GZ_OK) return st;	            if ((st = gz_xe_handle(xs_at(c, i), ev, out)) != GZ_OK) return st;
+node-owed-uncapped	core/node/exitslot.c	    if (b > p->node[p->n_nodes - 1u].chan_amount) b = p->node[p->n_nodes - 1u].chan_amount;   /* RULE-NODE:OWED_CAPPED */	    (void)0;
+node-state-constant	core/node/exitslot.c	    *has_channel = gz_chp_owed(c, scope, NULL, balance_sat) > 0;	    *has_channel = 0; *balance_sat = 0; (void)c; (void)scope;
+node-solo-leaves	core/node/exitslot.c	    if (x->plan.solo) return np_command_result(out, cmd, 409, "not_tree_half");         /* RULE-NODE:SOLO_NO_LEAVE */	    (void)0;
+node-solo-gate-leaves	core/node/exitslot.c	        if (x->plan.solo) {\n            /* D-solo4c-1	        if (0) {\n            /* D-solo4c-1
+node-leave-after-false-tip	core/node/exitslot.c	    if (!gz_xe_may_begin(x, GZ_XE_WHY_USER)) return np_command_result(	    if (x->started || x->ended) return np_command_result(
+node-gate-after-false-tip	core/node/exitslot.c	        if (!gz_xe_may_begin(x, GZ_XE_WHY_GATE_FAILED)) {	        if (x->started || x->ended) {
+node-gate-lost	core/node/exitslot.c	            if (x->reason != GZ_XE_WHY_PAYOUT || !gz_xe_at_end(x)) c->xs_gf[k].done = 1;   /* RULE-NODE:GATE_NOT_LOST */	            c->xs_gf[k].done = 1;
+node-hold-refused	core/node/exitslot.c	    case GZ_XSO_REC_HOLD:                         /* payout_hold: the solo walk's, a member's */   /* RULE-NODE:PAYOUT_HOLD_LOADED */\n        if (gz_xs_host_on(c)) return GZ_ERR_CORRUPT;\n        break;	    case GZ_XSO_REC_HOLD: return GZ_ERR_CORRUPT;
+node-hold-at-host	core/node/exitslot.c	        if (gz_xs_host_on(c)) return GZ_ERR_CORRUPT;\n        break;\n#endif	        break;\n#endif
+node-attempt-output-zero	core/node/exitslot.c	            return gz_ct_channel_id(a->held.p[j].spent.txid, a->held.p[j].spent.vout, id) &&	            return gz_ct_channel_id(a->held.p[j].spent.txid, 0, id) &&
+node-sign-tip-kept	core/exit/exit_solo.c	    if (st->sign_tip > obs->tip) st->sign_tip = obs->tip;                               /* RULE:SOLO_SIGN_TIP_GONE */	    (void)0;
+node-solo-state-kept	core/exit/exit_engine.c	    memset(s, 0, sizeof *s);\n    s->params = params;	    s->params = params;
+node-solo-owed-kept	core/exit/exit_engine.c	    x->owed_known = 0;                                                          /* RULE-EXIT:SOLO_OWED_ONE_CHANNEL */	    (void)0;

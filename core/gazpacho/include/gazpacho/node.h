@@ -441,6 +441,10 @@ typedef struct {
     const void *exit_port;
     int (*exit_owed)(void *ctx, uint32_t member);
     void *exit_owed_ctx;
+    /* A member's end-date walk of a solo-tree factory (exit.md 6.4a): a gz_node_exit_solo_t (node_exit.h), what the
+     * walk asks of the program, for the node's whole life. NULL: nothing, so every payout goes with its anchor-only
+     * child. Read only by a build that loads a solo-tree factory (chanterms.h GZ_CT_SOLO): no release build. */
+    const void *exit_solo;
     /* The cooperative close (spec/close.md; closeslot.c): its state, in the
      * caller's memory, at least gz_node_close_size() bytes, suitably aligned,
      * for the node's whole life. NULL: no close (its commands answer 503

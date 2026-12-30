@@ -12,6 +12,8 @@ Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and 
 
 **Changes, 2026-12-28** (job fixc7): new case HH-27, a host that has a member sign a second tree on a funding output that was buried too late to be live, green with C7's record kept for good (`spec/safety-rule.md` section 2, C7); its row in 5.5. HH-24 to HH-26 are taken by open pull requests (#427, #430), so this one is 27.
 
+**Changes, 2026-12-30** (solo-4 part 2d, first half): new case HH-44, a solo-tree member's end date in a whole node, green in `hostile_solo_node`; its row in 5.5. HH-40 to HH-43 are taken by open branches, so this one is 44.
+
 **Changes, 2026-12-29** (solo-4 part 2c): new case HH-39, a member leaving a solo tree before its end date, for the leaver and for every sibling, green in `hostile_solo_leave`; its row in 5.5. Not built: leaving brings no money before E, since the commitment is not sent (`SOLO-TREE.md` D-solo4c-1), and a wallet that locks half way is not told so (D-solo4c-7). HH-38 is taken by an open branch, so this one is 39. Merged with the host's recovery (HH-35) on 2026-12-29: HH-39k runs both engines on one chain.
 
 **Changes, 2026-12-29** (solo-4 part 2b): new case HH-37, a wallet locked over the end date of a solo tree, green in `hostile_solo_locked`; its row in 5.5. No rule of the walk changes. HH-35 and HH-36 are taken by open branches, so this one is 37.
@@ -735,6 +737,16 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-39k, the host's recovery at the same time** (`core/exit/exit_hostrec.c` on the same chain, its record on its own disk): the leaver first, the host awake only after its last start for a path all missing (E − 28): the leaver's steps count as done, so the host still starts until E − 16 for the leaver and the member beside it and until E − 22 for the others, and a block later it has lost them; without a leaver the same host starts nothing. The host first, the member leaving 0 to 3 blocks into its window by each code: the wallet sends only the steps still missing. In both orders, with both programs started again at every block and the leaver's stopped after each save: exactly b from the host's commitment, the exit ended as forced by the host and not below E, the host's part in its own output, no loss on record for a channel it forced.
 - **The model** (`exit_solo_leave_model`): random trees of depth 1 to 8, random leavers, a hostile host and siblings, 1,200 worlds. **On regtest** (`exit_solo_leave_regtest`): one leaves, two leave with a kill, a dear market, one block too late, the host's commitment in the middle; every satoshi of the funding is accounted.
 
+**HH-44. The end date of a solo tree in a whole node.** Before balances (`spec/exit.md` 6.4a; added 2026-12-30, solo-4 part 2d, first half). The member's node on a real signed solo tree, its channel opened, its payouts and plan saved at the ack, started from its journal over a pretend chain (`tests/node/solo_walk.h`), at each seat. In every case: nothing below E, no transaction of the path, one payout, and the member's coin and its fee equal the journal's `exit_spend` to the satoshi.
+- **HH-44a, killed after each save of the exit**: the same payout and child go again; paid once. Defence off: `node-hold-refused`.
+- **HH-44b, a source that says a height past E**, with and without a restart: nothing of it is mined; at the true E the payout goes, and a raise waits the preset's blocks. Defence off: `node-sign-tip-kept`.
+- **HH-44c, a source that makes up a spend of the funding, and a fee server that makes up a conflict**: paid at the ordinary fee.
+- **HH-44d, a reorganisation across E** after the payout confirmed, with and without a restart: silent below E, sent again, paid once.
+- **HH-44e, a journal that takes no save**: nothing goes that is not on record; what is on record goes on; paid once there is room.
+- **HH-44f, a wallet locked at E**: the payout with its anchor-only child; unlocked later, its own child.
+- **HH-44g, two creations of the lobby**, the chain holding either, and a source that first says the other: the funded one's payouts, and b of its own channel only. Defence off: `node-owed-vout-only`, `node-attempt-output-zero`.
+- **HH-44h, the host's latest state on chain by E**: ended as forced by the host, at exactly b. A start with b risen and that commitment in the mempools: b is known at the first block, and no child leaves the member less than b. Defence off: `node-owed-not-told`.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -938,6 +950,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-35 | partial | `hostile_host_recovery` | before balances | through the host's program (HOST-RECOVERY.md part 2); the sweeps (part 3, signer purpose 0x0615); payments in flight, on either side's commitment (part 4); the penalty on an old state (part 6) |
 | HH-37 | green | `hostile_solo_locked` | before balances | — (green from its first commit: the bundle's entry lands with it) |
 | HH-39 | green | `hostile_solo_leave` | before balances | — (green from its first commit: the path before E lands with it) |
+| HH-44 | green | `hostile_solo_node` | before balances | — (green from its first commit: the walk in the node lands with it) |
 
 ## 6. The unknowns, as experiments
 
@@ -1025,6 +1038,7 @@ Added 2026-12-28, fix round 2026-12-29 (job exitreorg, HH-36):
 `[OPTIONS] D-exitreorg-5 A source quiet for ever about a reorganisation — options: also send again when the count told lags the tip; wait — choice: wait, as D-solo4b-11, except for a count the new tip makes impossible (row 8): the exit never ends on a count nobody told, and the payout is sent again once the source tells, or is asked again — revisit with the comparison of servers.`
 
 `[UNCLEAR] D-exitreorg-6 The node answers already_exiting for any started exit, and the gate's own start counts it as done — found: test builds journal end-date payouts (core/node/signslot.c), load them into the engine (core/node/exitslot.c) and give them to the locked watcher, so there this happens today; release builds hold none, because switch S-A refuses a design-2 lobby — choice: not changed here — the node must use the new begin rule, for the person and for the gate, before switch S-A is turned on — revisit then.`
+**Closed 2026-12-30** (`SOLO-TREE.md` D-enddatewalk-7): the node asks the engine's begin rule for both; tests in `tests/node/chan_exit_choice.h` `ea_leaves_early`.
 
 `[OPTIONS] D-exitreorg-7 How the journal says that this engine sent a step itself — options: a new field in exit_step; the exit_spend of what 1 (a tree step), saved with every first send since 2026-12-12 — choice: the exit_spend, so no new record or field, and a program from before this change reads the journal as before. A journal without it loads, and its steps are read as not sent by this engine. That is the safe way for the member: a step held back wrongly only waits for E, a few blocks, and is sent there if it is still needed; a step sent wrongly cannot be taken back, helps a late host put its leaf on chain, and can cost the member its kickoff payout — revisit at the journal freeze.`
 

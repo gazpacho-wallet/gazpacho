@@ -494,6 +494,26 @@ int gz_sg_own_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t *depth
     return 1;
 }
 
+static int sg_solo(const gz_tree_t *t) { return t->leaf_form == GZ_TREE_LEAF_FORM_SOLO; }
+
+/* The tree of a proposal this member holds signed: a leaf pair's (sg_tree), or a solo tree's in a build that loads one
+ * (gz_ct_solo_held); a design-2 one's payouts in c->sg_d2->ps. */
+static int sg_held_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t)
+{
+    int solo = gz_ct_solo_held(c, o, p, t);
+    return solo < 0 ? sg_tree(c, o, p, t) : solo;
+}
+
+/* The last transaction of member m's (from 0) path: its leaf transaction, or in a solo tree the one its channel is an
+ * output of (exit.md 3.1a). -1: none. */
+static int sg_last(const gz_tree_t *t, uint32_t m)
+{
+    if (sg_solo(t)) return m < t->n_members && t->leaf_state[m] < t->n_nodes ? (int)t->leaf_state[m] : -1;
+    for (uint32_t k = 0; k < t->n_nodes; k++)
+        if (t->node[k].kind == GZ_NODE_LEAF_STATE && t->node[k].first == m) return (int)k;
+    return -1;
+}
+
 /* B9-2 (DESIGN-2-BUILD.md 4.1 G2; exit.md 3.3 and 6.6; d2-open.md 3.2 R6), the signing engine's `held`
  * hook, member: the payouts of its path and its leaf transaction, each with its final signature from r,
  * checked against what it spends (gz_xe_held_make), as the payouts_held record that joins round_completed's
@@ -518,15 +538,14 @@ static size_t sg_held(void *ctx, const gz_sign_round_t *r, gz_record_t *recs, si
         gz_rmsg_propose_decode(d->msg.records, d->msg.records_len, &d->prop) != GZ_RMSG_OK)
         return 0;
     p = &d->prop.p;
-    if (!p->has_distribution || !sg_tree(c, &s->lobby.m.terms, p, c->sg_tree) ||
+    if (!p->has_distribution || !sg_held_tree(c, &s->lobby.m.terms, p, c->sg_tree) ||
         (size_t)c->sg_tree->n_nodes + d->ps.n != r->def.n_items)
         return 0;
     own = (uint32_t)r->me - 1u;
-    for (uint16_t k = 0; k < c->sg_tree->n_nodes; k++)
-        if (c->sg_tree->node[k].kind == GZ_NODE_LEAF_STATE && c->sg_tree->node[k].first == own) leaf = (int)k;
+    leaf = sg_last(c->sg_tree, own);
     if (leaf < 0 || !r->have_final[leaf]) return 0;
     if (gz_xe_held_make(r->def.outer_digest, c->sg_tree, &d->ps, p->payout_scripts, own,
-                        (const uint8_t(*)[64])r->final_sig[c->sg_tree->n_nodes], r->final_sig[leaf], sg_exit_verify,
+                        (const uint8_t(*)[64])r->final_sig[c->sg_tree->n_nodes], sg_solo(c->sg_tree) ? NULL : r->final_sig[leaf], sg_exit_verify,
                         (void *)(uintptr_t)c->cfg.secp, &d->xh) != GZ_XE_HELD_OK)        /* RULE-NODE:D2_HELD_CHECKED */
         return 0;
     if ((len = gz_xe_held_encode(&d->xh, d->xh_rec, sizeof d->xh_rec)) == 0) return 0;
@@ -953,7 +972,7 @@ static int sg_exit_round(gz_node_t *c, const gz_sign_round_t *r, const uint8_t s
 {
     const gz_tree_proposal_t *p = &c->xs_prop.p;
     uint32_t m = 0, n;
-    int leaf = -1;
+    int leaf;
     if (!gz_sign_decode(r->proposal, r->proposal_len, &c->xs_msg) || c->xs_msg.kind != GZ_KIND_ROUND_PROPOSE ||
         !sg_same(c->xs_msg.scope, scope, 32) ||
         gz_rmsg_propose_decode(c->xs_msg.records, c->xs_msg.records_len, &c->xs_prop) != GZ_RMSG_OK)
@@ -967,12 +986,10 @@ static int sg_exit_round(gz_node_t *c, const gz_sign_round_t *r, const uint8_t s
     while (m < n && !sg_same(p->participants[m + 1].factory_key, s->lobby.m.factory_key, 33)) m++;
     if (m == n || r->me != m + 1) return GZ_SG_EXIT_NOT_OURS;
     /* The tree the proposal names, rebuilt as C1 rebuilt it to sign. */
-    if (!c->sg_tree || !sg_tree(c, &s->lobby.m.terms, p, c->sg_tree) ||
+    if (!c->sg_tree || !sg_held_tree(c, &s->lobby.m.terms, p, c->sg_tree) ||
         (size_t)c->sg_tree->n_nodes + (p->has_distribution ? c->sg_d2->ps.n : 0u) != r->def.n_items)   /* B9-2: G1's payouts after */
         return GZ_SG_EXIT_TREE;
-    for (uint32_t k = 0; k < c->sg_tree->n_nodes; k++)
-        if (c->sg_tree->node[k].kind == GZ_NODE_LEAF_STATE && c->sg_tree->node[k].first == m) leaf = (int)k;
-    if (leaf < 0) return GZ_SG_EXIT_TREE;
+    if ((leaf = sg_last(c->sg_tree, m)) < 0) return GZ_SG_EXIT_TREE;
     {
         uint32_t steps = 0;
         for (int k = leaf; k >= 0; k = c->sg_tree->node[k].parent) {
@@ -987,6 +1004,10 @@ static int sg_exit_round(gz_node_t *c, const gz_sign_round_t *r, const uint8_t s
     in->member_keys = (const uint8_t(*)[33])c->sg_keys;
     in->n_members = n;
     in->end_height = p->end_height;
+    in->d2 = p->has_distribution != 0;   /* its payouts pay the member at E: a channel or a balance is no refusal (W1) */   /* RULE-NODE:EXIT_D2_PLANNED */
+#if GZ_CT_SOLO
+    in->solo = sg_solo(c->sg_tree);
+#endif
     in->c = gz_exit_signet();
     in->verify = sg_exit_verify;
     in->verify_ctx = (void *)(uintptr_t)c->cfg.secp;

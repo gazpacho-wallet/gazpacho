@@ -536,7 +536,7 @@ static void ea_cases(const ct_world_t *w)
     ea_tip(EA_E + 1);
     ea_answered(EA_E + 1);
     CHECK(ea_started(w) == 0);
-    /* an exit that has ended, a host's and a solo tree's walk are never set aside */
+    /* an exit that has ended and a host's are never set aside */
     {
         gz_status_t st = GZ_OK;
         x = ea_x(w);
@@ -546,9 +546,24 @@ static void ea_cases(const ct_world_t *w)
         x->plan.host = 1;
         CHECK(gz_xe_set_aside(x, NULL, &st) == 0 && x->started && x->have_plan);   /* kills ea-aside-host */
         x->plan.host = 0;
-        x->solo = (void *)x;
-        CHECK(gz_xe_set_aside(x, NULL, &st) == 0 && x->started && x->have_plan);   /* kills ea-aside-solo */
-        x->solo = NULL;
+        /* a solo tree's walk goes with the exit it was of: the engine keeps it switched on, as new, and what that
+         * channel owed is not the next one's */
+        {
+            gz_xe_solo_t *s = calloc(1, sizeof *s);
+            if (!s) abort();
+            s->params.stuck_conflict_blocks = 77;
+            s->lim.stuck_blocks = 78;
+            s->ready = s->late = 1;
+            s->st[0].h = 9000;
+            x->solo = s;
+            gz_xe_set_owed(x, 41000);
+            CHECK(gz_xe_set_aside(x, NULL, &st) == 1 && !x->started && !x->have_plan);
+            CHECK(x->solo == s);                                       /* kills ea-aside-solo-off */
+            CHECK(s->ready == 0 && s->late == 0 && s->st[0].h == 0 && !x->owed_known && x->owed_sat == 0);   /* kills ea-aside-solo, node-solo-state-kept, node-solo-owed-kept */
+            CHECK(s->params.stuck_conflict_blocks == 77 && s->lim.stuck_blocks == 78);
+            x->solo = NULL;
+            free(s);
+        }
     }
     op_replay_end();
     /* rev451b L-3: a Dead attempt's place is not used again while it is watched; a place taken has no watch */
@@ -694,6 +709,35 @@ static void ea_leaves_early(const ct_world_t *w)
     CHECK(ea_started(w) == 0 && ea_items() == 0);
     CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
     op_replay_end();
+    /* D-exitreorg-6: a source said a height past E, so the exit began by itself for its payouts; the chain is really
+     * below E. The person may still leave, and the failed gate's own leave is still due: neither waits for E */
+    for (int gate = 0; gate < 2; gate++) {
+        ea_begin(2);
+        ea_report(w, GZ_FUND_R_LIVE, 0);
+        ea_report(w, GZ_FUND_R_DEAD, 1);
+        ea_tip(EA_E - 9);
+        ea_answered(EA_E - 9);
+        ea_tip(EA_E + 500);
+        ea_answered(EA_E + 500);
+        CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_PAYOUT);
+        if (gate) {
+            CHECK(gz_xs_gate_failed(N[SCRATCH].n, w->scope) == 1);
+            ea_tip(EA_E + 501);                                        /* still false: not now, and not forgotten */
+            ea_answered(EA_E + 501);
+            CHECK((x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_PAYOUT);
+        } else {
+            CHECK(ea_leave_cmd(w) == -1);                              /* the exit runs, as far as this node knows */
+        }
+        ea_tip(EA_E - 8);
+        ea_answered(EA_E - 8);
+        if (!gate) CHECK(ea_leave_cmd(w) == 202);                      /* kills node-leave-after-false-tip */
+        CHECK((x = ea_x(w)) != NULL && x->started && x->reason == (gate ? GZ_XE_WHY_GATE_FAILED : GZ_XE_WHY_USER));   /* kills node-gate-after-false-tip, node-gate-lost */
+        CHECK(x && x->started_tip == EA_E - 8);
+        ea_restart();
+        CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == (gate ? GZ_XE_WHY_GATE_FAILED : GZ_XE_WHY_USER));
+        CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+        op_replay_end();
+    }
     /* the leave first, on the newest attempt, with no Live on record (an exit begun for a reason of its own, as the
      * failed gate's): that attempt is then Dead, and the exit is the funded one's from the next answered tip, still
      * below E and still the person's */

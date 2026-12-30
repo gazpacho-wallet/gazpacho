@@ -354,7 +354,7 @@ static uint64_t lg_fnv(uint64_t h, const uint8_t *p, size_t n)
 
 /* A record that may be saved again for the same act (a funding status saved again with a new deadline or
  * height, the same spend-back again), its identity: the status and txid, or the spend-back's bytes; a round's
- * release, its round id; a start, its check id; a values version, its number. 0 for every other act record:
+ * release, its round id; a start, its check id; a values version, its number; an exit's spend, its txid. 0 for every other act record:
  * each of those is an act of its own, and has an entry of its own, always (review qr186 H1). */
 static uint64_t lg_ident(const gz_record_t *r)
 {
@@ -368,6 +368,10 @@ static uint64_t lg_ident(const gz_record_t *r)
         return h;
     case GZ_SIGN_REC_EXPOSURE:
         return gz_rec_find(r->bytes, 2, &v) == 1 ? lg_fnv(h, v.data, v.len) : 0;
+    case GZ_XE_REC_SPEND:   /* the same spend refused or sent again: its what, verdict and txid */
+        if (gz_rec_find(r->bytes, 2, &v) != 1 || gz_rec_find(r->bytes, 12, &w) != 1) return 0;
+        h = lg_fnv(lg_fnv(h, v.data, v.len), w.data, w.len);
+        return gz_rec_find(r->bytes, 4, &v) == 1 ? lg_fnv(h, v.data, v.len) : 0;
     case GZ_REC_START_SENT:
     case GZ_REC_TERMS_VERSION:
         return gz_rec_find(r->bytes, 4, &v) == 1 ? lg_fnv(h, v.data, v.len) : 0;
@@ -391,7 +395,7 @@ static void lg_fail(int n, size_t b, const char *what, unsigned x)
 /* The kinds an act record allows (0: not an act); *scope its lobby, NULL if the record names none. */
 static int lg_allowed(int n, const h_batch_t *bt, const gz_record_t *r, uint8_t ks[4], const uint8_t **scope)
 {
-    gz_bytes_t v, s;
+    gz_bytes_t v, s, w;
     int host = N[n].n->cfg.host;
     *scope = gz_rec_find(r->bytes, 2, &s) == 1 && s.len == 32 ? s.data : NULL;
     switch (r->type) {
@@ -428,6 +432,13 @@ static int lg_allowed(int n, const h_batch_t *bt, const gz_record_t *r, uint8_t 
         case GZ_FUND_ST_FAILED: ks[0] = GZ_ACT_CREATION_ABANDONED; return 1;
         default: return 0;
         }
+    case GZ_XE_REC_SPEND:   /* an exit's automatic spend: one entry each, of its what (field 2), or asked (verdict 2) */
+        if (gz_rec_find(r->bytes, 2, &v) != 1 || v.len != 1 || gz_rec_find(r->bytes, 12, &s) != 1 || s.len != 1) return 0;
+        if (v.data[0] < 1 || v.data[0] > 4) return 0;   /* 5 and 6 have no entry yet (activity.c exit_act) */
+        *scope = gz_rec_find(r->bytes, 0, &w) == 1 && w.len == 32 ? w.data : NULL;
+        ks[0] = s.data[0] == 2 ? GZ_ACT_SPEND_ASKED : v.data[0] == 1 ? GZ_ACT_EXIT_STEP_SENT
+              : v.data[0] == 2 ? GZ_ACT_PAYOUT_SENT : v.data[0] == 3 ? GZ_ACT_FEE_BUMPED : GZ_ACT_HOST_RECOVERY_SWEPT;
+        return 1;
     case 0x00050016u:   /* chan_spend with a judged penalty (field 9): the member's answer to an old state, one entry */
         if (host || gz_rec_find(r->bytes, 9, &v) != 1) return 0;
         *scope = NULL;
@@ -10339,6 +10350,7 @@ static void test_chan_commit0_hook(void)
 #include "chan_terms.h"   /* B9c: the channel's terms and dates from its factory */
 #include "chan_opening.h" /* B9b: the openings O1 to O4 inside the creation round */
 #include "chan_solo.h"    /* CN-1a: a solo tree's channel on its own output of the last tree transaction */
+#include "solo_walk.h"    /* exit.md 6.4a: that member's end date in the whole node */
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
  * Live factory with a channel. While its guard has heard from the chain this start, a payment call passes the guard
@@ -13227,6 +13239,11 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcmp(argv[1], "solo")) {   /* the ctests node_solo_channel and node_solo_locked */
         RUN_COUNTED(test_chan_solo);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
+    if (argc > 1 && !strcmp(argv[1], "solo-walk")) {   /* the ctests hostile_solo_node (HH-44) and node_solo_walk_locked */
+        RUN_COUNTED(test_solo_walk);
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
