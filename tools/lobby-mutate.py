@@ -364,14 +364,21 @@ NAMED = [
     ("fit.c", "join rate: not asked",
      "if (!gz_join_rate_ok(o->chain, o->tree_feerate))", "if (0)"),
     ("member.c", "join rate: a creation handed over judged",
-     "GZ_TT_FIT_JOIN_RATE && (m->round_state >= GZ_LOBBY_FUNDING || gz_lobby_member_in_round(m))",
-     "GZ_TT_FIT_JOIN_RATE && gz_lobby_member_in_round(m)"),
+     "GZ_TT_FIT_CLAIM_DELAY) &&\n        (m->round_state >= GZ_LOBBY_FUNDING || gz_lobby_member_in_round(m))",
+     "GZ_TT_FIT_CLAIM_DELAY) && (gz_lobby_member_in_round(m))"),
     ("member.c", "join rate: a started round judged",
-     "GZ_TT_FIT_JOIN_RATE && (m->round_state >= GZ_LOBBY_FUNDING || gz_lobby_member_in_round(m))",
-     "GZ_TT_FIT_JOIN_RATE && m->round_state >= GZ_LOBBY_FUNDING"),
+     "GZ_TT_FIT_CLAIM_DELAY) &&\n        (m->round_state >= GZ_LOBBY_FUNDING || gz_lobby_member_in_round(m))",
+     "GZ_TT_FIT_CLAIM_DELAY) && (m->round_state >= GZ_LOBBY_FUNDING)"),
     ("member.c", "join rate: a seat not yet in a round kept ready",
-     "GZ_TT_FIT_JOIN_RATE && (m->round_state >= GZ_LOBBY_FUNDING || gz_lobby_member_in_round(m))",
-     "GZ_TT_FIT_JOIN_RATE"),
+     "GZ_TT_FIT_CLAIM_DELAY) &&\n        (m->round_state >= GZ_LOBBY_FUNDING || gz_lobby_member_in_round(m))",
+     "GZ_TT_FIT_CLAIM_DELAY)"),
+    # HH-38: the claim delay (test_lobby test_claim_delay)
+    ("fit.c", "claim delay: not asked",
+     "if (!gz_claim_delay_ok(o))", "if (0)"),
+    ("fit.c", "claim delay: a no that current values could turn",
+     "*term = GZ_TT_FIT_CLAIM_DELAY; return GZ_FIT_NO;", "*term = GZ_TT_FIT_CLAIM_DELAY; return GZ_FIT_NOW;"),
+    ("member.c", "claim delay: a started round judged",
+     "(term == GZ_TT_FIT_JOIN_RATE || term == GZ_TT_FIT_CLAIM_DELAY)", "(term == GZ_TT_FIT_JOIN_RATE)"),
 ]
 
 

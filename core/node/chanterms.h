@@ -3,9 +3,10 @@
  *
  * Every term that decides who can spend what and when has one source: the round the wallet signed (the saved,
  * host-signed proposal and the lobby's host-signed terms), the tree rebuilt from them, and the channel's place in
- * it. None is taken from an opening message, a software default or the clock. What the factory does not sign (the
- * delays W, W_host and D, and exit.md 4.3's A, B, M and M_host) is the protocol's constant when the channel opens,
- * and is saved with the rest, so that a later build with other constants never re-times an open channel. */
+ * it. None is taken from an opening message, a software default or the clock. The claim delay D is the host-signed
+ * terms' (term 44, terms.md 9; D-354-9). What the factory does not sign (the delays W and W_host, and exit.md 4.3's
+ * A, B, M and M_host) is the protocol's constant when the channel opens, and is saved with the rest, so that a later
+ * build with other constants never re-times an open channel. */
 #ifndef GZ_NODE_CHANTERMS_H
 #define GZ_NODE_CHANTERMS_H
 
@@ -21,7 +22,8 @@ typedef struct {
     uint32_t end_height;            /* E */
     uint32_t rate;                  /* R (term 32), sat/kvB: the tree's rate and commitment 0's */
     uint64_t capacity;              /* chan_amt: channel_sat + P(R), the held leaf's output 0 */
-    uint16_t W, W_host, claim_delay;
+    uint16_t W, W_host;
+    uint16_t claim_delay;           /* CE-1's D: the terms' (gz_ct_claim_delay), never a constant of this build */
     uint8_t A, B, M, M_host;
     /* worked out from the above alone (gz_ct_finish) */
     uint32_t n;                     /* d + 3 */
@@ -37,7 +39,7 @@ typedef struct {
 #define GZ_CT_HEIGHTS 500000000u   /* a lock time from here on is a time, not a height */
 #define GZ_CT_RECORD 32u            /* its length */
 
-/* The protocol's constants, into a cleared *t. */
+/* The protocol's constants, into a cleared *t. D is not one: it stays 0, which gz_ct_finish refuses. */
 void gz_ct_constants(gz_ct_t *t);
 /* Check the saved part and work out the rest: 1, or 0 (nothing to rely on) if a value is out of its bounds or a
  * date would wrap. */
@@ -47,12 +49,19 @@ int gz_ct_finish(gz_ct_t *t);
  * member's leaf transaction, *kick the transaction it spends (node indexes). */
 const char *gz_ct_of_tree(const gz_tree_t *t, const gz_tree_proposal_t *p, const gz_tree_params_t *prm, uint32_t m,
                           gz_ct_t *out, int *leaf, int *kick);
+/* D of a factory whose signed terms are `o`, for a channel that has `saved` (0: one being opened). An opening needs
+ * terms a member may join under as far as D goes (gz_claim_delay_ok). A channel already open keeps what its terms say
+ * without that judgement, so that no later floor takes a channel, and its claims, away from its owner; terms from
+ * before the term say GZ_CLAIM_DELAY_BEFORE_TERM. 0: none. The caller compares it with `saved`
+ * (gz_ct_same_factory). */
+uint16_t gz_ct_claim_delay(const gz_terms_outer_t *o, uint16_t saved);
 /* The first height at which this side takes nothing new: the host's host_stop_credit; the member's the earlier of
  * it and its own bound (SD-1's clamp). */
 uint32_t gz_ct_stop(const gz_ct_t *t, int member);
 void gz_ct_encode(const gz_ct_t *t, uint8_t b[GZ_CT_RECORD]);
 int gz_ct_decode(const uint8_t *b, size_t len, gz_ct_t *t);   /* 1, finished; 0 */
-/* 1 if both say the same of the factory (every saved term but the constants, which are the channel's own). */
+/* 1 if both say the same of the factory (every saved term, D among them, but the constants, which are the channel's
+ * own). */
 int gz_ct_same_factory(const gz_ct_t *a, const gz_ct_t *b);
 
 #endif

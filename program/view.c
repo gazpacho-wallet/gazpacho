@@ -124,6 +124,7 @@ static const char *att_code(uint8_t code)
     case GZ_ATT_WATCH_BUDGET_FULL: return "watch_budget_full";
     case GZ_ATT_FUNDED_NOT_LIVE: return "funded_not_live";
     case GZ_ATT_GATE_FAILED: return "gate_failed";
+    case GZ_ATT_EXIT_NOT_STARTED: return "exit_not_started";
 
     case GZ_ATT_FUNDING_REORGANISED: return "funding_reorganised";
     case GZ_ATT_FUNDING_DOUBLE_SPENT: return "funding_double_spent";
@@ -138,7 +139,7 @@ static int att_lobby_optional(uint8_t code)
 {
     return code == GZ_ATT_FUNDING_UNWATCHED || code == GZ_ATT_WATCH_DROPPED || code == GZ_ATT_FUNDED_NOT_LIVE ||
            code == GZ_ATT_FUNDING_REORGANISED || code == GZ_ATT_FUNDING_DOUBLE_SPENT || code == GZ_ATT_FUNDING_UNGUARDED ||
-           code == GZ_ATT_GATE_FAILED;
+           code == GZ_ATT_GATE_FAILED || code == GZ_ATT_EXIT_NOT_STARTED;
 }
 
 /* The lobby's role: its own view says it (kind 2 joined, kind 3 hosted);
@@ -251,7 +252,8 @@ static int att_build(const gzp_view_t *v, const gzp_view_obj_t *o, gzp_attention
         ap(params, cap, &w, "%s\"funding_txid\":\"%s\",\"why\":\"%s\"", w > 1 ? "," : "", txid, whys[y.data[0]]);
     }
     /* gate_failed (11.4): the factory's id when the core kept one */
-    if (code == GZ_ATT_GATE_FAILED && gz_rec_find(all, GZ_VAT_FACTORY_ID, &f) == 1 && printable_id(f.data, f.len))
+    if ((code == GZ_ATT_GATE_FAILED || code == GZ_ATT_EXIT_NOT_STARTED) && gz_rec_find(all, GZ_VAT_FACTORY_ID, &f) == 1 &&
+        printable_id(f.data, f.len))
         ap(params, cap, &w, "%s\"factory_id\":\"%.*s\"", w > 1 ? "," : "", (int)f.len, (const char *)f.data);
 
     /* funding_reorganised and funding_double_spent (11.4; spec/exit.md C-9): the funding txid (display order), and

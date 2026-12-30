@@ -69,8 +69,8 @@ uint32_t gz_ch_seq_member(uint8_t leaf_form);
  * channel_claim.h) can spend the output. A block count (BIP 68: bits 22 and
  * 31 clear), so 1 to 0xFFFF. Built on tentative owner decisions
  * (2026-12-07). */
-#define GZ_CH_CLAIM_DELAY_DEFAULT 144u  /* [TENTATIVE] owner choosing 144 or 288 (D-claimsafe-11, D-claim1-1) */
-#define GZ_CH_CLAIM_DELAY_MIN 36u       /* signet's proposed D (CLAIM-SAFETY 9.5, D-claimsafe-8); none shorter */
+#define GZ_CH_CLAIM_DELAY_DEFAULT 144u  /* where no signed term names D (spec/terms.md 9: a factory saved before it) */
+#define GZ_CH_CLAIM_DELAY_MIN 36u       /* the builder's own least; the terms' floor for each network is higher */
 #define GZ_CH_CLAIM_DELAY_MAX 0xFFFFu   /* BIP 68's 16-bit block count */
 /* A state built before CE-1 (#354, restored from a journal of the layout
  * before it, spec/journal.md 9.5): its host HTLC-timeouts were built and

@@ -100,8 +100,10 @@ static mark_t begin(gz_node_t *c, gz_action_list_t *out)
     c->nested_bytes = 0;
     memset(c->busy, 0, sizeof c->busy);
     c->n_sq = 0;
-    c->sg_touched = 0;
+    c->sg_touched = c->sg_cancel_due = 0;
     c->sg_defer = 0;
+    c->op_due = 0;
+    c->n_op = 0;
     return m;
 }
 
@@ -589,6 +591,8 @@ gz_status_t gz_node_handle(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
     gz_status_t st = dispatch(c, ev, out);
     /* Outcomes the signing engine reported to a lobby that was calling it (U1). */
     if (st == GZ_OK && c->n_sq) st = gz_sg_drain(c, out);
+    /* The first channels opened inside their creation round (B9b), and what they came to. */
+    if (st == GZ_OK) st = gz_op_drain(c, out);
 #if GZ_NODE_CHECKS
     /* DG-2's test-build invariants over the step's explanations, when the
      * side list is set (docs/notes/diag-explain.md 6.3). */

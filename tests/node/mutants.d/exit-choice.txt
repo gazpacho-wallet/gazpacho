@@ -1,0 +1,58 @@
+# Whose exit starts at the end date (docs/notes/d2-open.md 6.5; HH-33j; tests/node/chan_exit_choice.h). ea-one-left is the
+# fault review G of #439 found: with one attempt left, no question of whose plan the engine holds.
+ea-one-left	core/node/exitslot.c	    a = xs_att_pick(c, x->scope, &sure);\n    if (x->started) {	    if (n < 2 && !live) return GZ_OK;\n    a = xs_att_pick(c, x->scope, &sure);\n    if (x->started) {
+ea-dead-plan	core/node/exitslot.c	    if (!xs_plan_current(c, (int)i) && (st = xs_plan_scope(c, x->scope, out)) != GZ_OK) return st;\n    *wait = !xs_plan_current(c, (int)i); 	    *wait = 0; 
+ea-all-dead	core/node/exitslot.c	    if (!sure || (!a && !live)) {\n        *wait = 1; 	    if (!sure) {\n        *wait = 1; 
+ea-newest	core/node/exitslot.c	    *sure = n < 2;\n	    *sure = 1;\n
+ea-conflict	core/node/exitslot.c	    if (n > 1 && proved == 1) return b; 	    if (n > 1 && proved) return b; 
+ea-live-late	core/node/exitslot.c	    if (lv >= 0 && c->xs_live[lv].has_funding) return xs_att_find(c, scope, &c->xs_live[lv].funding); 	    (void)lv; 
+ea-not-buried	core/node/exitslot.c	        if (!a->watched || a->conf < a->depth) continue; 	        if (!a->watched || !a->conf) continue; 
+ea-no-deeper	core/node/exitslot.c	        else if (t->kind == GZ_CHAIN_WATCH_FAILED && t->is_tx) a->conf = UINT32_MAX;\n	
+ea-latched	core/node/exitslot.c	        else if (t->kind == GZ_CHAIN_TX_UNCONFIRMED) a->conf = 0; 	        else if (t->kind == GZ_CHAIN_TX_UNCONFIRMED) return GZ_OK; 
+ea-started-stays	core/node/exitslot.c	        if (!sure) return GZ_OK;                                   /* nothing certain	        if (1) return GZ_OK;                                   /* nothing certain
+ea-other-plan	core/node/exitslot.c	    *wait = !xs_plan_current(c, (int)i); 	    *wait = 0; 
+ea-own-date	core/node/exitslot.c	        due |= a->have_plan && height >= a->plan.end_height; 	        (void)height; 
+ea-watch-always	core/node/exitslot.c	due && B && !live && !x->ended && n && held > 1, B, out)	due && B && !live && !x->ended, B, out)
+ea-no-watch	core/node/exitslot.c	due && B && !live && !x->ended && n && held > 1, B, out)	0, B, out)
+ea-live-watched	core/node/exitslot.c	due && B && !live && !x->ended && n && held > 1, B, out)	due && B && !x->ended && n && held > 1, B, out)
+ea-load-changed	core/node/exitslot.c	            (void)gz_xe_set_aside(x, NULL, &st); 	            (void)st; 
+ea-load-unheld	core/node/exitslot.c	        if (!xs_same_op(&o, &x->plan.funding) && xs_att_find(c, x->scope, &o))\n	        if (!xs_same_op(&o, &x->plan.funding))\n
+ea-load-same	core/node/exitslot.c	        if (!xs_same_op(&o, &x->plan.funding) && xs_att_find(c, x->scope, &o))\n	        if (xs_att_find(c, x->scope, &o))\n
+ea-budget	core/node/watches.c	               gz_xs_attempt_watches(c) + 	               0u + 
+ea-aside-watches	core/exit/exit_engine.c	    if (out && (*st = unwatch_all(x, out)) != GZ_OK) return 0;\n	    (void)out;\n
+ea-aside-no-tip	core/exit/exit_engine.c	    x->tip = tip;\n    x->tip_known = tip_known;	    x->tip = tip;
+# A failed watch ("too deep") is a word nothing proved (rev451a M-1): ea-deep-as-proved is the fault found there.
+ea-deep-as-proved	core/node/exitslot.c	        if (a->conf == UINT32_MAX) deep++, d = a;\n        else proved++, b = a;	        if (0) deep++, d = a;\n        else proved++, b = a;
+ea-proved-first	core/node/exitslot.c	    if (n > 1 && proved == 1) return b; 	    if (n > 1 && proved == 1 && !deep) return b; 
+ea-deep-beside-proved	core/node/exitslot.c	    if (n > 1 && !proved && deep == 1) return d;	    if (n > 1 && deep == 1) return d;
+ea-deep-conflict	core/node/exitslot.c	    if (n > 1 && !proved && deep == 1) return d;	    if (n > 1 && !proved && deep) return d;
+ea-deep-latched	core/node/exitslot.c	        else if (t->kind == GZ_CHAIN_WATCH_SYNCED && t->is_tx && a->again == 2 && a->conf == UINT32_MAX) a->conf = 0; 	        else if (0) a->conf = 0; 
+ea-deep-not-asked	core/node/exitslot.c	        again = want && a->watched && a->again == 1; 	        again = 0; 
+ea-deep-asked-always	core/node/exitslot.c	        again = want && a->watched && a->again == 1; 	        again = want && a->watched && a->again; 
+ea-deep-kept-asking	core/node/exitslot.c	        a->again = a->conf == UINT32_MAX;\n	        a->again = 1;\n
+# The Low findings of review A of #451 (L-1 to L-5).
+ea-wait-no-line	core/node/exitslot.c	    c->xs_wait[i].why = (uint8_t)why;\n    if (why && 	    c->xs_wait[i].why = (uint8_t)why;\n    if (0 && 
+ea-wait-silent	core/node/exitslot.c	    return gz_view_attention_exit_waits(c, xs_at(c, i)->scope, c->xs_wait[i].id, !why, out); 	    return GZ_OK; 
+ea-wait-kept	core/node/exitslot.c	        if ((st = xs_waits(c, i, 0, name, n, out)) != GZ_OK) return st;\n        if (!sure) return GZ_OK; 	        if (!sure) return GZ_OK; 
+ea-live-unheld	core/node/exitslot.c	            if (!live || xs_same_op(&x->plan.funding, &c->xs_live[lv].funding)) return GZ_OK; 	            return GZ_OK; 
+ea-no-plan-silent	core/node/exitslot.c	                return xs_line(c, out, "exit-attempt-no-plan", x->scope, " started=", 1); 	                return GZ_OK; 
+ea-no-plan-repeated	core/node/exitslot.c	                if (c->xs_wait[i].no_plan) return GZ_OK;	                if (0) return GZ_OK;
+ea-reason-lost	core/node/exitslot.c	        if (!*wait && (why == GZ_XE_WHY_USER || why == GZ_XE_WHY_GATE_FAILED) &&	        if (0 && (why == GZ_XE_WHY_USER || why == GZ_XE_WHY_GATE_FAILED) &&
+ea-orphan-watch	core/node/exitslot.c	        if (ev->u.chain.kind == GZ_CHAIN_TIP_SYNCED && (st = xs_att_orphans(c, out)) != GZ_OK) return st;\n	
+# A Dead attempt whose funding the view says is buried stays watched and is said once (review A of #451, the missing row).
+ea-dead-unwatched	core/node/exitslot.c	        want = on; 	        want = on && !xs_att_over(c, a); 
+ea-dead-window	core/node/exitslot.c	due && B && !live && !x->ended && n && held > 1, B, out)	due && B && !live && !x->ended && n > 1, B, out)
+ea-dead-buried-silent	core/node/exitslot.c	        a->said = 1;\n        if ((st = xs_line(c, out, "exit-dead-attempt-buried", x->scope, " proved=", a->conf != UINT32_MAX)) != GZ_OK) 	        a->said = 1;\n        if (0) 
+ea-dead-buried-repeated	core/node/exitslot.c	        if (!a->used || !a->watched || a->said || a->conf < a->depth || memcmp(a->held.scope, x->scope, 32) != 0 ||	        if (!a->used || !a->watched || a->conf < a->depth || memcmp(a->held.scope, x->scope, 32) != 0 ||
+ea-dead-counted	core/node/exitslot.c	        if (was >= a->depth || a->conf < a->depth || xs_att_over(c, a)) return GZ_OK; 	        if (was >= a->depth || a->conf < a->depth) return GZ_OK; 
+# Changed lines that had no mutant (review B of #451, L-3).
+ea-place-watched	core/node/exitslot.c	        if (!xs_att(c, k)->watched && xs_att_over(c, xs_att(c, k))) {	        if (xs_att_over(c, xs_att(c, k))) {
+ea-place-fresh	core/node/exitslot.c	    if (!a->used) a->watched = a->said = 0;\n	
+ea-said-again	core/node/exitslot.c	        if (was >= a->depth || a->conf < a->depth || xs_att_over(c, a)) return GZ_OK; 	        if (a->conf < a->depth || xs_att_over(c, a)) return GZ_OK; 
+ea-aside-ended	core/exit/exit_engine.c	    if (x->ended || x->solo || (x->have_plan && x->plan.host)) return 0;	    if (x->solo || (x->have_plan && x->plan.host)) return 0;
+ea-aside-solo	core/exit/exit_engine.c	    if (x->ended || x->solo || (x->have_plan && x->plan.host)) return 0;	    if (x->ended || (x->have_plan && x->plan.host)) return 0;
+ea-aside-host	core/exit/exit_engine.c	    if (x->ended || x->solo || (x->have_plan && x->plan.host)) return 0;	    if (x->ended || x->solo) return 0;
+ea-load-not-started	core/node/exitslot.c	    if (x->started && gz_rec_find(rec->bytes, 4, &v) == 1 && v.len == 36) {	    if (gz_rec_find(rec->bytes, 4, &v) == 1 && v.len == 36) {
+ea-load-len	core/node/exitslot.c	    if (x->started && gz_rec_find(rec->bytes, 4, &v) == 1 && v.len == 36) {	    if (x->started && gz_rec_find(rec->bytes, 4, &v) == 1 && v.len >= 32) {
+# untested ea-load-not-started: with the fault, an engine that has not started and is given another held attempt's plan at a load is set aside first, so it also forgets what it had read back for the first plan (a child's spend verdict); the plan and payouts it ends with are the same. No node test's journal has such a record between two plans of a lobby that has not started; the started case is ea-load-changed.
+# untested ea-load-len: a guard for a damaged record. With the fault a funding field of 32 to 35 bytes in a plan after a start is read 36 bytes long, past the field. No test builds such a record; the outpoint read so names no held attempt unless the bytes behind the field are zero, so the load answers as without the fault.

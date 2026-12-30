@@ -224,6 +224,26 @@ static void hh_reorg(int confirmed)
     sound();
 }
 
+/* Another block at the height of the last one, the payout in neither and still waiting: it is a new block, so the
+ * payout's turn comes again in it, as in any block. One block only by its height would be the same block twice. */
+static void hh_same_height(int keep)
+{
+    size_t d;
+    world(0, E0);
+    d = pay_on(0);
+    MARKET = 60000;                                     /* no block takes the payout as it is */
+    step();
+    CHECK_EQ(pushes_now(d), 1); CHECK_EQ(gz_xe_payout_state(&X, d), GZ_XE_ST_SENT);
+    reorg_to(TIP - 1, keep); mine(); step();
+    CHECK_EQ(TIP, E0); CHECK(!X.ended);
+    /* mutant xsw-block-by-height */
+    CHECK_EQ(pushes_now(d), 1);
+    MARKET = 0;
+    next(); next(); next(); next();
+    CHECK(ended(GZ_XE_END_DISTRIBUTION));
+    sound();
+}
+
 /* HH-34c: the program dies right after its k-th save, for every k, in a run with a raise, a hold and a level down.
  * The journal then says what a run without a stop says: the same children, H, one alert. */
 static uint64_t run_c(int cut, int always, uint32_t *n_own, size_t *held, size_t *resolved, uint64_t *saves)
@@ -1082,6 +1102,8 @@ int main(int argc, char **argv)
         hh_dropped();
         hh_reorg(0);
         hh_reorg(1);
+        hh_same_height(1);
+        hh_same_height(0);
         hh_restart();
         hh_source();
         hh_stale_depth();
