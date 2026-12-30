@@ -1,0 +1,45 @@
+# Signer purpose 0x0612, the member's sweep of its own delayed outputs (signer/chan_sweep.c; signer-process.md 5.8),
+# which is OFF (D-sweeps-1): the shipped entry's refusal, killed by test_signer_msweep_off, and the operation behind
+# it, which only a test build compiles (GZ_SWEEP_TEST_HOOK), killed by test_signer_msweep. Each is named there beside
+# the assertion that kills it.
+# --- the shipped entry refuses
+sg-msweep-off	signer/chan_sweep.c	    if (out) memset(out, 0, sizeof *out);\n    return GZ_SG_E_KIND; 	    if (out) memset(out, 0, sizeof *out);\n    return GZ_SG_OK; 
+sg-msweep-off-zeroes	signer/chan_sweep.c	    if (out) memset(out, 0, sizeof *out);\n    return GZ_SG_E_KIND; 	    return GZ_SG_E_KIND; 
+# --- (d) the signer's own record: a member's, a bound channel, its own last commitment, one exit a channel
+sg-msweep-member-only	signer/chan_sweep.c	    if (sg->cfg.role != GZ_SG_ROLE_MEMBER) return GZ_SG_E_KIND; 	    (void)0; 
+sg-msweep-frozen	signer/chan_sweep.c	    if (sg->cfg.frozen) return GZ_SG_E_EPOCH;\n    if (handle == 0	    if (handle == 0
+sg-msweep-bound-channel	signer/chan_sweep.c	handle > GZ_SG_CH_MAX || !sg->chans[handle - 1].used) {	handle > GZ_SG_CH_MAX) {
+sg-msweep-own-record	signer/chan_sweep.c	ch->own_done == GZ_SG_CH_NONE || n != ch->own_done || 	ch->own_done == GZ_SG_CH_NONE || 
+sg-msweep-one-exit	signer/chan_sweep.c	(rec && rec->n != n)) {	(0)) {
+sg-msweep-own-key-leaf	signer/chan_sweep.c	matched[j].leaf.len < 33 || memcmp(matched[j].leaf.b + 1, dx, 32) != 0 || 	matched[j].leaf.len < 33 || 
+sg-msweep-delayed-key	signer/chan_sweep.c	e = sg_ch_secret(sg, ch->c, 0, base);	e = sg_ch_secret(sg, ch->c, 1, base);
+# --- (a) the destination index: the signer's cap, its own receive mark, the channel's pin
+sg-msweep-index-cap	signer/chan_sweep.c	    if (wallet_index >= sg->cfg.sweep_index_cap || 	    if (
+sg-msweep-index-own-mark	signer/chan_sweep.c	        (uint64_t)wallet_index >= (uint64_t)gzst_sg_recv_mark(sg) + GZ_SG_SWEEP_GAP || 	        
+sg-msweep-gap-edge	signer/chan_sweep.c	(uint64_t)wallet_index >= (uint64_t)gzst_sg_recv_mark(sg) + GZ_SG_SWEEP_GAP	(uint64_t)wallet_index > (uint64_t)gzst_sg_recv_mark(sg) + GZ_SG_SWEEP_GAP
+sg-msweep-pin	signer/chan_sweep.c	(rec && rec->pin != wallet_index)) {	(0)) {
+sg-msweep-mark-payout-pins	signer/chan_sweep.c	            m = sg->slots[i].pin_index + 1u; 	            (void)0; 
+sg-msweep-mark-sweep-pins	signer/chan_sweep.c	if (sg->msweep[i].used && sg->msweep[i].pin >= m) m = sg->msweep[i].pin + 1u;	(void)0;
+sg-msweep-mark-highest	signer/chan_sweep.c	if (sg->msweep[i].used && sg->msweep[i].pin >= m)	if (sg->msweep[i].used)
+# --- (b) the record and the pin
+sg-msweep-record-room	signer/chan_sweep.c	    if (!rec && !room) return GZ_SG_E_SLOT; 	    (void)0; 
+sg-msweep-record-by-outpoint	signer/chan_sweep.c	        if (r->funding_vout == ch->funding_vout && memcmp(r->funding_txid, ch->funding_txid, 32) == 0) return r;	        (void)ch;
+sg-msweep-pin-first	signer/chan_sweep.c	        rec->pin = wallet_index;	        rec->pin = 0;
+sg-msweep-record-n	signer/chan_sweep.c	        rec->n = n;	        rec->n = n + 1u;
+sg-msweep-record-count	signer/chan_sweep.c	    if (rec->count != UINT32_MAX) rec->count++;	    (void)0;
+sg-msweep-record-fee	signer/chan_sweep.c	    if (fee > rec->fee) rec->fee = fee;	    rec->fee = fee;
+sg-msweep-scratch	signer/chan_sweep.c	    memset(tx, 0, sizeof *tx);\n    if (e != GZ_SG_OK) memset(out, 0, sizeof *out);	    if (e != GZ_SG_OK) memset(out, 0, sizeof *out);
+sg-msweep-out-zeroes-first	signer/chan_sweep.c	    if (out) memset(out, 0, sizeof *out);\n    if (!sg_live(sg)	    if (!sg_live(sg)
+# --- (c) the fee: the signer's own ceiling and absolute limit, each under its compiled bound
+sg-msweep-rate-own	signer/chan_sweep.c	    pol.max_feerate = sg->cfg.msweep_ceiling;	    pol.max_feerate = GZ_SG_MSWEEP_CEILING_HARD_MAX;
+sg-msweep-fee-abs-own	signer/chan_sweep.c	    pol.max_fee = sg->cfg.msweep_fee_max;	    pol.max_fee = GZ_SG_MSWEEP_FEE_HARD_MAX;
+sg-msweep-ceiling-hard-max	signer/signer.c	    if (cfg->msweep_ceiling > GZ_SG_MSWEEP_CEILING_HARD_MAX) return GZ_SG_E_ARG;	
+sg-msweep-fee-hard-max	signer/signer.c	    if (cfg->msweep_fee_max > GZ_SG_MSWEEP_FEE_HARD_MAX) return GZ_SG_E_ARG;	
+sg-msweep-ceiling-default	signer/signer.c	    if (sg->cfg.msweep_ceiling == 0) sg->cfg.msweep_ceiling = GZ_SG_MSWEEP_CEILING_DEFAULT;	
+sg-msweep-fee-default	signer/signer.c	    if (sg->cfg.msweep_fee_max == 0) sg->cfg.msweep_fee_max = GZ_SG_MSWEEP_FEE_DEFAULT;	
+# --- the refusal codes
+sg-msweep-code-lock	signer/chan_sweep.c	    case GZS_WHY_LOCKTIME: return GZ_SG_E_SWEEP_LOCK;	    case GZS_WHY_LOCKTIME: return GZ_SG_E_ARG;
+sg-msweep-code-outpoint	signer/chan_sweep.c	    case GZS_WHY_TWICE: return GZ_SG_E_OUTPOINT;	    case GZS_WHY_TWICE: return GZ_SG_E_ARG;
+sg-msweep-code-seq	signer/chan_sweep.c	    case GZS_WHY_SEQUENCE: return GZ_SG_E_SWEEP_SEQ;	    case GZS_WHY_SEQUENCE: return GZ_SG_E_ARG;
+sg-msweep-code-dest	signer/chan_sweep.c	    case GZS_WHY_DEST: return GZ_SG_E_SWEEP_DEST;	    case GZS_WHY_DEST: return GZ_SG_E_ARG;
+sg-msweep-code-fee	signer/chan_sweep.c	    case GZS_WHY_FEE_ABS: return GZ_SG_E_FEE;	    case GZS_WHY_FEE_ABS: return GZ_SG_E_ARG;

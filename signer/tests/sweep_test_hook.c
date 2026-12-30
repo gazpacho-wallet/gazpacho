@@ -1,176 +1,187 @@
 /* TEST ONLY (sweep_test_hook.h): never shipped. */
+#include "../internal.h"
 #include "sweep_test_hook.h"
 
-#include <secp256k1_extrakeys.h>
-#include <secp256k1_schnorrsig.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifndef GZ_SWEEP_TEST_HOOK
 #error "sweep_test_hook.c is built only into the test library gazpacho_signer_sweep_test_hook"
 #endif
 
-gzs_err_t gzst_sweep_signer_init(gzst_sweep_signer_t *sg, const secp256k1_context *ctx, const uint8_t *seed,
-                                 size_t seed_len, gzw_network net, const gzs_policy_t *pol, uint32_t index_cap)
+static int seed_fn(void *c, uint8_t out[64])
 {
-    gzw_reason r = GZW_REASON_OK;
-    if (!sg || !ctx || !seed || !pol || pol->max_feerate == 0 || pol->max_fee == 0 || net == GZW_NET_MAINNET)
-        return GZS_E_ARG;
-    memset(sg, 0, sizeof *sg);
-    if (gzw_bip32_master(ctx, seed, seed_len, &sg->master, &r) != 1) {
-        gzw_wipe(sg, sizeof *sg);
-        return GZS_E_KEY;
+    memcpy(out, ((const gzst_sweep_signer_t *)c)->seed, 64);
+    return 1;
+}
+
+static void fill_fn(void *c, gz_random_purpose_t purpose, uint8_t *out, size_t len)
+{
+    gzst_sweep_signer_t *t = c;
+    size_t i;
+    (void)purpose;
+    for (i = 0; i < len; i++) {   /* xorshift64*: a test generator, never a wallet's */
+        t->rnd ^= t->rnd >> 12;
+        t->rnd ^= t->rnd << 25;
+        t->rnd ^= t->rnd >> 27;
+        out[i] = (uint8_t)((t->rnd * 2685821657736338717ull) >> 56);
     }
-    sg->ctx = ctx;
-    sg->net = net;
-    sg->pol = *pol;
-    sg->index_cap = index_cap ? index_cap : GZST_SWEEP_INDEX_CAP;
-    return GZS_OK;
 }
 
 gzs_err_t gzst_sweep_signer_init_words(gzst_sweep_signer_t *sg, const secp256k1_context *ctx, const char *phrase,
                                        gzw_network net, const gzs_policy_t *pol, uint32_t index_cap)
 {
-    uint8_t seed[64];
-    gzs_err_t e;
-    if (!phrase) return GZS_E_ARG;
-    if (gzw_phrase_to_seed(phrase, NULL, seed) != 1) return GZS_E_KEY;
-    e = gzst_sweep_signer_init(sg, ctx, seed, sizeof seed, net, pol, index_cap);
-    gzw_wipe(seed, sizeof seed);
-    return e;
+    gz_sg_config_t c;
+    if (!sg || !ctx || !phrase || !pol || pol->max_feerate == 0 || pol->max_fee == 0 || net == GZW_NET_MAINNET)
+        return GZS_E_ARG;
+    memset(sg, 0, sizeof *sg);
+    if (gzw_phrase_to_seed(phrase, NULL, sg->seed) != 1) {
+        gzw_wipe(sg, sizeof *sg);
+        return GZS_E_KEY;
+    }
+    sg->rnd = 0x9e3779b97f4a7c15ull;
+    memset(&c, 0, sizeof c);
+    c.secp = ctx;
+    c.role = GZ_SG_ROLE_MEMBER;
+    c.network = net;
+    c.max_feerate = 1000;
+    c.msweep_ceiling = pol->max_feerate;
+    c.msweep_fee_max = pol->max_fee;
+    c.sweep_index_cap = index_cap;
+    c.seed.seed = seed_fn;
+    c.seed.ctx = sg;
+    c.random.fill = fill_fn;
+    c.random.ctx = sg;
+    sg->sg = malloc(gz_signer_size());
+    if (!sg->sg || gz_signer_init(sg->sg, gz_signer_size(), &c) != GZ_SG_OK) {
+        free(sg->sg);
+        gzw_wipe(sg, sizeof *sg);
+        return GZS_E_ARG;
+    }
+    return GZS_OK;
 }
 
 gzs_err_t gzst_words_receive(const secp256k1_context *ctx, const char *phrase, gzw_network net, uint32_t index,
                              uint8_t spk[34])
 {
-    gzst_sweep_signer_t sg;
-    gzs_policy_t pol;
-    gzs_err_t e;
-    pol.max_feerate = 1;
-    pol.max_fee = 1;
-    e = gzst_sweep_signer_init_words(&sg, ctx, phrase, net, &pol, 0);
-    if (e == GZS_OK) e = gzst_sweep_signer_dest(&sg, index, spk);
-    gzst_sweep_signer_wipe(&sg);
+    gzw_bip86_output o;
+    gzw_xprv master;
+    gzw_reason r = GZW_REASON_OK;
+    uint8_t seed[64];
+    gzs_err_t e = GZS_OK;
+    if (!ctx || !phrase || !spk || index >= GZW_HARDENED || net == GZW_NET_MAINNET) return GZS_E_ARG;
+    if (gzw_phrase_to_seed(phrase, NULL, seed) != 1) return GZS_E_KEY;
+    if (gzw_bip32_master(ctx, seed, sizeof seed, &master, &r) != 1 ||
+        gzw_bip86_output_from_master(ctx, &master, net, 0, 0, index, &o, &r) != 1)
+        e = GZS_E_KEY;
+    else
+        memcpy(spk, o.script_pubkey, 34);
+    gzw_wipe(seed, sizeof seed);
+    gzw_wipe(&master, sizeof master);
     return e;
 }
 
 void gzst_sweep_signer_wipe(gzst_sweep_signer_t *sg)
 {
-    if (sg) gzw_wipe(sg, sizeof *sg);
+    if (!sg) return;
+    if (sg->sg) {
+        gz_signer_wipe(sg->sg);
+        free(sg->sg);
+    }
+    gzw_wipe(sg, sizeof *sg);
 }
 
-static gzst_sweep_ch_t *find(gzst_sweep_signer_t *sg, uint32_t handle)
+gzs_err_t gzst_sweep_signer_delayed(const gzst_sweep_signer_t *sg, uint8_t delayed[33])
 {
-    uint32_t k;
-    for (k = 0; k < GZST_SWEEP_CHANNELS; k++)
-        if (sg->ch[k].used && sg->ch[k].handle == handle) return &sg->ch[k];
-    return NULL;
+    uint8_t sk[32];
+    gzs_err_t e = GZS_OK;
+    if (!sg || !sg_live(sg->sg) || !delayed) return GZS_E_ARG;
+    if (sg_ch_secret(sg->sg, GZST_SWEEP_C, 0, sk) != GZ_SG_OK || sg_ch_point_of(sg->sg, sk, delayed) != GZ_SG_OK)
+        e = GZS_E_KEY;
+    gzw_wipe(sk, sizeof sk);
+    return e;
 }
 
-gzs_err_t gzst_sweep_signer_own_done(gzst_sweep_signer_t *sg, uint32_t handle, uint64_t n, const gz_ch_state_t *st,
-                                     const uint8_t delayed_secret[32])
+gzs_err_t gzst_sweep_signer_own_done(gzst_sweep_signer_t *sg, uint32_t handle, uint64_t n, const gz_ch_state_t *st)
 {
-    secp256k1_pubkey bp;
     uint8_t base[33];
-    size_t blen = 33;
-    gzst_sweep_ch_t *c;
-    uint32_t k;
-    if (!sg || !sg->ctx || !st || !delayed_secret) return GZS_E_ARG;
-    if (!secp256k1_ec_pubkey_create(sg->ctx, &bp, delayed_secret) ||
-        !secp256k1_ec_pubkey_serialize(sg->ctx, base, &blen, &bp, SECP256K1_EC_COMPRESSED) ||
-        memcmp(base, st->member.delayed, 33) != 0)
-        return GZS_E_KEY;
-    c = find(sg, handle);
-    for (k = 0; !c && k < GZST_SWEEP_CHANNELS; k++)
-        if (!sg->ch[k].used) c = &sg->ch[k];
-    if (!c) return GZS_E_ARG;
-    if (c->used && n < c->n) return GZS_E_ARG;   /* the signer's own number never goes back */
-    if (!c->used) memset(c, 0, sizeof *c);
-    c->used = 1;
-    c->handle = handle;
-    c->n = n;
-    c->st = *st;
-    memcpy(c->delayed_secret, delayed_secret, 32);
+    sg_ch_t *c;
+    gzs_err_t e;
+    if (!sg || !sg_live(sg->sg) || !st || handle == 0 || handle > GZ_SG_CH_MAX || n == GZ_SG_CH_NONE) return GZS_E_ARG;
+    e = gzst_sweep_signer_delayed(sg, base);
+    if (e != GZS_OK) return e;
+    if (memcmp(base, st->member.delayed, 33) != 0) return GZS_E_KEY;
+    c = &sg->sg->chans[handle - 1];
+    if (c->used && c->own_done != GZ_SG_CH_NONE && n < c->own_done) return GZS_E_ARG;   /* the number never goes back */
+    if (!c->used) {
+        memset(c, 0, sizeof *c);
+        c->used = 1;
+        c->c = GZST_SWEEP_C;
+        c->other_n = GZ_SG_CH_NONE;
+    }
+    memcpy(c->funding_txid, st->funding_txid, 32);
+    c->funding_vout = st->funding_vout;
+    c->amount = st->funding_amount;
+    c->own_done = n;
+    c->own_st = *st;
     return GZS_OK;
 }
 
-gzs_err_t gzst_sweep_signer_dest(const gzst_sweep_signer_t *sg, uint32_t index, uint8_t spk[34])
+gzs_err_t gzst_sweep_signer_payout_pin(gzst_sweep_signer_t *sg, uint32_t index)
 {
-    gzw_bip86_output o;
-    gzw_reason r = GZW_REASON_OK;
-    if (!sg || !sg->ctx || !spk || index >= GZW_HARDENED) return GZS_E_ARG;
-    if (gzw_bip86_output_from_master(sg->ctx, &sg->master, sg->net, 0, 0, index, &o, &r) != 1) return GZS_E_KEY;
-    memcpy(spk, o.script_pubkey, 34);
+    gz_sg_slot_t slot;
+    sg_slot_t *s;
+    uint8_t cp[33], fp[33];
+    if (!sg || !sg_live(sg->sg) || index >= sg->sg->cfg.sweep_index_cap) return GZS_E_ARG;
+    memset(&slot, 0, sizeof slot);
+    memset(slot.scope, 0x5c, sizeof slot.scope);
+    slot.scope[0] = (uint8_t)index;
+    slot.scope[1] = (uint8_t)(index >> 8);
+    slot.epoch = sg->sg->cfg.epoch;
+    slot.key_index = 2u * index;
+    s = sg_find(sg->sg, slot.scope);
+    if (!s && gz_sg_slot_add(sg->sg, &slot, cp, fp) != GZ_SG_OK) return GZS_E_ARG;
+    s = sg_find(sg->sg, slot.scope);
+    if (!s) return GZS_E_ARG;
+    s->have_pin = 1;
+    s->pin_index = index;
     return GZS_OK;
 }
 
-static gzs_err_t refuse(gzs_why_t *why, gzs_why_t w)
+uint32_t gzst_sweep_signer_mark(const gzst_sweep_signer_t *sg)
 {
-    if (why) *why = w;
-    return GZS_E_REFUSED;
+    return sg ? gzst_sg_recv_mark(sg->sg) : 0;
 }
 
 gzs_err_t gzst_sweep_sign_test_only(gzst_sweep_signer_t *sg, uint32_t handle, uint64_t n, gzt_tx *tx,
-                                    uint32_t wallet_index, uint32_t reported_mark, gzs_why_t *why)
+                                    uint32_t wallet_index, gzs_why_t *why)
 {
-    gzs_item_t matched[GZ_XSW_MAX_ITEMS];
-    gzt_spent_output spent[GZ_XSW_MAX_ITEMS];
-    secp256k1_keypair kp;
-    secp256k1_xonly_pubkey x;
-    uint8_t buf[66], tweak[32], sk[32], sh[32], sig[64], delayed_x[32], dest[34];
+    gz_sg_ch_sweep_t out;
+    uint8_t *raw;
+    size_t len = 0;
     uint32_t j;
-    gzst_sweep_ch_t *c;
-    gzs_err_t e;
+    int w = GZS_WHY_NONE;
+    gz_sg_err_t e;
     if (why) *why = GZS_WHY_NONE;
-    if (!sg || !sg->ctx || !tx) return GZS_E_ARG;
-    /* the channel state is the signer's own record of its completed commitment n */
-    c = find(sg, handle);
-    if (!c || c->n != n) return refuse(why, GZS_WHY_CHANNEL);                                /* RULE:SWP_OWN_RECORD */
-    /* the destination: bounded by the signer, derived by the signer */
-    if (wallet_index >= sg->index_cap || (uint64_t)wallet_index >= (uint64_t)reported_mark + GZST_SWEEP_GAP ||
-        (c->pinned && c->pin != wallet_index))
-        return refuse(why, GZS_WHY_INDEX);                                                    /* RULE:SWP_INDEX_BOUNDED */
-    e = gzst_sweep_signer_dest(sg, wallet_index, dest);
-    if (e != GZS_OK) return e;
-    e = gzs_check(sg->ctx, &c->st, tx, dest, &sg->pol, matched, why);
-    if (e != GZS_OK) return e;
-    memcpy(buf, c->st.pcp_member, 33);
-    memcpy(buf + 33, c->st.member.delayed, 33);
-    gz_ch_sha256(buf, 66, tweak);
-    memcpy(sk, c->delayed_secret, 32);
-    if (!secp256k1_ec_seckey_tweak_add(sg->ctx, sk, tweak) || !secp256k1_keypair_create(sg->ctx, &kp, sk) ||
-        !secp256k1_keypair_xonly_pub(sg->ctx, &x, NULL, &kp) || !secp256k1_xonly_pubkey_serialize(sg->ctx, delayed_x, &x)) {
-        memset(sk, 0, sizeof sk);
-        memset(&kp, 0, sizeof kp);
-        return GZS_E_KEY;
+    if (!sg || !sg_live(sg->sg) || !tx) return GZS_E_ARG;
+    raw = malloc(GZT_MAX_TX_BYTES);
+    if (!raw) return GZS_E_ARG;
+    /* the request carries the unsigned bytes: what the txid commits to */
+    if (gzt_tx_serialize(tx, GZT_SER_NO_WITNESS, raw, GZT_MAX_TX_BYTES, &len) != GZT_OK) {
+        /* a transaction that does not serialise is a shape the purpose refuses (no input, no output) */
+        free(raw);
+        if (why) *why = GZS_WHY_SHAPE;
+        return GZS_E_REFUSED;
     }
-    memset(sk, 0, sizeof sk);
-    for (j = 0; j < tx->n_in; j++) {
-        spent[j].amount = matched[j].core.value;
-        spent[j].script_len = 34;
-        memcpy(spent[j].script, matched[j].spk, 34);
+    e = gzst_sg_ch_sweep(sg->sg, handle, n, raw, len, wallet_index, &out, &w);
+    free(raw);
+    if (why) *why = (gzs_why_t)w;
+    if (e != GZ_SG_OK) {
+        if (w != GZS_WHY_NONE) return GZS_E_REFUSED;
+        return e == GZ_SG_E_INTERNAL ? GZS_E_KEY : GZS_E_ARG;
     }
-    for (j = 0; j < tx->n_in; j++) {
-        /* the leaf is the delay leaf of this very key (bytes 1..32 of it) */
-        if (matched[j].leaf.len < 33 || memcmp(matched[j].leaf.b + 1, delayed_x, 32) != 0 ||
-            gzs_sighash(tx, spent, j, matched[j].leaf_hash, sh) != GZS_OK ||
-            !secp256k1_schnorrsig_sign32(sg->ctx, sig, sh, &kp, NULL) ||
-            !secp256k1_schnorrsig_verify(sg->ctx, sig, sh, 32, &x)) {
-            memset(&kp, 0, sizeof kp);
-            return GZS_E_KEY;
-        }
-        /* the witness the construction put there: signature, leaf, control block */
-        tx->in[j].witness_count = 3;
-        tx->in[j].witness[1].len = matched[j].leaf.len;
-        memcpy(tx->in[j].witness[1].data, matched[j].leaf.b, matched[j].leaf.len);
-        tx->in[j].witness[2].len = matched[j].control_len;
-        memcpy(tx->in[j].witness[2].data, matched[j].control, matched[j].control_len);
-        if (gzs_attach(tx, j, sig) != GZS_OK) {
-            memset(&kp, 0, sizeof kp);
-            return GZS_E_ARG;
-        }
-    }
-    memset(&kp, 0, sizeof kp);
-    c->pinned = 1;                                                                            /* RULE:SWP_PIN_FIRST */
-    c->pin = wallet_index;
+    /* the witness the construction put there (gzs_build): signature, leaf, control block */
+    for (j = 0; j < tx->n_in && j < out.n; j++)
+        if (gzs_attach(tx, j, out.sig[j]) != GZS_OK) return GZS_E_ARG;
     return GZS_OK;
 }

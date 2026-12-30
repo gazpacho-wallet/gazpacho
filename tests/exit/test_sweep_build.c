@@ -46,7 +46,8 @@
 #define EXPIRY 500u
 #define HANDLE 1u
 #define NUM 7u          /* the own commitment number the signer completed */
-#define MARK 5u         /* the receive mark: indexes 0 to 4 were given out before the exit */
+#define MARK 5u         /* the receive mark: indexes 0 to 4 were given out before the exit, index 4 as the payout
+                         * index of the wallet's factory, which the signer pinned itself: its own mark is 5 too */
 
 static gz_ch_state_t ST;
 static gz_ch_commit_t OWN;
@@ -55,23 +56,31 @@ static uint32_t NH;
 static gzs_item_t IT[GZ_XSW_MAX_ITEMS];
 static uint32_t NI;
 static uint8_t DEST[1][34];   /* the channel's one destination: receive index MARK */
-static uint8_t SK[32];
 static int TL = -1, SUC = -1, TMO = -1;
 static gzst_sweep_signer_t SG;
 
-/* a fresh test signer with its own policy, having completed own commitment NUM of channel HANDLE on ST */
-static int signer(uint64_t max_feerate, uint64_t max_fee)
+/* a fresh test signer (the real signer, a member's, on the words' seed) with its own limits */
+static int signer_only(uint64_t max_feerate, uint64_t max_fee)
 {
     gzs_policy_t pol;
     pol.max_feerate = max_feerate;
     pol.max_fee = max_fee;
-    return gzst_sweep_signer_init_words(&SG, test_ctx(), SWF_PHRASE, GZW_NET_REGTEST, &pol, 0) == GZS_OK &&
-           gzst_sweep_signer_own_done(&SG, HANDLE, NUM, &ST, SK) == GZS_OK;
+    gzst_sweep_signer_wipe(&SG);
+    return gzst_sweep_signer_init_words(&SG, test_ctx(), SWF_PHRASE, GZW_NET_REGTEST, &pol, 0) == GZS_OK;
 }
 
+/* ... that pinned payout index MARK - 1 itself (its own receive mark is MARK) and completed own commitment NUM
+ * of channel HANDLE on ST */
+static int signer(uint64_t max_feerate, uint64_t max_fee)
+{
+    return signer_only(max_feerate, max_fee) && gzst_sweep_signer_payout_pin(&SG, MARK - 1u) == GZS_OK &&
+           gzst_sweep_signer_mark(&SG) == MARK && gzst_sweep_signer_own_done(&SG, HANDLE, NUM, &ST) == GZS_OK;
+}
+
+/* the request: the channel, the number, the sweep and the index; no mark is reported */
 static gzs_err_t sign_req(gzt_tx *tx, uint32_t index, gzs_why_t *why)
 {
-    return gzst_sweep_sign_test_only(&SG, HANDLE, NUM, tx, index, MARK, why);
+    return gzst_sweep_sign_test_only(&SG, HANDLE, NUM, tx, index, why);
 }
 
 static int setup(void)
@@ -80,6 +89,8 @@ static int setup(void)
     uint32_t i;
     memset(ftx, 0x11, 32);
     swf_state(&ST, ftx, 200000u + gz_tree_payout_reserve(RATE), gz_tree_payout_reserve(RATE), BAL, RATE, EXPIRY);
+    /* the member's delayed key is the signer's own, from the words' seed */
+    if (!signer_only(CEIL, MAXFEE) || !swf_own_delayed(&SG, &ST)) return 0;
     if (gz_ch_build_commitment(test_ctx(), &ST, GZ_CH_SIDE_MEMBER, &OWN) != GZ_CH_OK) return 0;
     if (gz_ch_build_htlc_txs(test_ctx(), &ST, &OWN, HT, GZ_CH_MAX_HTLC, &NH) != GZ_CH_OK || NH != 2) return 0;
     if (gzs_items(test_ctx(), &ST, &OWN, HT, NH, IT, GZ_XSW_MAX_ITEMS, &NI) != GZS_OK) return 0;
@@ -88,7 +99,6 @@ static int setup(void)
         if (IT[i].core.kind == GZ_XSW_SECOND_SUCCESS) SUC = (int)i;
         if (IT[i].core.kind == GZ_XSW_SECOND_TIMEOUT) TMO = (int)i;
     }
-    test_secret("member 1 delayed basepoint", SK);
     return swf_dest(MARK, DEST[0]) && signer(CEIL, MAXFEE);
 }
 
@@ -313,14 +323,14 @@ static void test_wider(void)
     why = GZS_WHY_SHAPE;
     CHECK(sign_req(&tx, MARK, &why) == GZS_OK && why == GZS_WHY_NONE);   /* Kills swp-fee-ceil. */
     CHECK(signer(CEIL, MAXFEE));
-    /* another key (the host's delayed basepoint) is not the signer's own record: refused at once */
+    /* a state with another delayed key (the host's basepoint) is not one this signer completed: no record */
     {
-        uint8_t hsk[32];
-        gzst_sweep_signer_t other = SG;
-        test_secret("host delayed basepoint", hsk);
-        CHECK(gzst_sweep_signer_own_done(&other, 2, 0, &ST, hsk) == GZS_E_KEY);
-        gzst_sweep_signer_wipe(&other);
+        gz_ch_state_t wrong = ST;
+        memcpy(wrong.member.delayed, ST.host.delayed, 33);
+        CHECK(gzst_sweep_signer_own_done(&SG, 2, 0, &wrong) == GZS_E_KEY);
+        CHECK(gzst_sweep_signer_own_done(&SG, 2, 0, &ST) == GZS_OK);
     }
+    CHECK(signer(CEIL, MAXFEE));
     for (j = 0; j < 1; j++) (void)spent[j];
 }
 
@@ -351,15 +361,15 @@ static void test_narrowed(void)
         CHECK(gzs_build(fit, fni, 1u, DEST[0], 14, &tx, spent, sh) == GZS_OK);
         refused("forged state", &tx, GZS_WHY_INPUT);
     }
-    /* another commitment number, another channel: no record, refused before anything is read. Kills
-     * swp-own-record. */
+    /* another commitment number, another channel: no record, refused before anything is read (the
+     * signer's own check: sg-msweep-own-record, sg-msweep-bound-channel, run in test_signer_msweep). */
     tx = base;
     why = GZS_WHY_NONE;
-    CHECK(gzst_sweep_sign_test_only(&SG, HANDLE, NUM + 1u, &tx, MARK, MARK, &why) == GZS_E_REFUSED &&
+    CHECK(gzst_sweep_sign_test_only(&SG, HANDLE, NUM + 1u, &tx, MARK, &why) == GZS_E_REFUSED &&
           why == GZS_WHY_CHANNEL && unsigned_sig(&tx));
-    CHECK(gzst_sweep_sign_test_only(&SG, HANDLE, NUM - 1u, &tx, MARK, MARK, &why) == GZS_E_REFUSED &&
+    CHECK(gzst_sweep_sign_test_only(&SG, HANDLE, NUM - 1u, &tx, MARK, &why) == GZS_E_REFUSED &&
           why == GZS_WHY_CHANNEL && unsigned_sig(&tx));
-    CHECK(gzst_sweep_sign_test_only(&SG, HANDLE + 1u, NUM, &tx, MARK, MARK, &why) == GZS_E_REFUSED &&
+    CHECK(gzst_sweep_sign_test_only(&SG, HANDLE + 1u, NUM, &tx, MARK, &why) == GZS_E_REFUSED &&
           why == GZS_WHY_CHANNEL && unsigned_sig(&tx));
     /* A HUGE FEE: review's 59,670 sat signed with a large request ceiling. The request has no ceiling now;
      * a signer whose own RATE ceiling would allow it (1,000,000 sat/kvB: 138,000 sat on 138 vB) still
@@ -376,23 +386,27 @@ static void test_narrowed(void)
     why = GZS_WHY_SHAPE;
     CHECK(sign_req(&tx, MARK, &why) == GZS_OK && why == GZS_WHY_NONE);
     /* AN INDEX FAR AWAY: the destination the signer derives at index MARK + 20 (and the script matches the
-     * request's): past the gap window of the reported mark. MARK + 19 is the last allowed. Kills
-     * swp-index-gap. */
+     * request's): past the gap window of the SIGNER'S OWN mark (it pinned payout index MARK - 1 itself; the
+     * request reports none). MARK + 19 is the last allowed. Kills sg-msweep-index-own-mark. */
     CHECK(signer(CEIL, MAXFEE));
     CHECK(swf_dest(MARK + GZST_SWEEP_GAP, far_spk));
     CHECK(gzs_build(IT, NI, 1u << TL, far_spk, 14, &tx, spent, sh) == GZS_OK);
     why = GZS_WHY_NONE;
     CHECK(sign_req(&tx, MARK + GZST_SWEEP_GAP, &why) == GZS_E_REFUSED && why == GZS_WHY_INDEX && unsigned_sig(&tx));
-    /* a reported mark inflated to reach it: the signer's own cap still bounds it (index 1,000) */
+    /* the signer's own cap bounds it too (index 1,000), and with a pin just below the cap it alone does */
     CHECK(swf_dest(GZST_SWEEP_INDEX_CAP, far_spk));
     CHECK(gzs_build(IT, NI, 1u << TL, far_spk, 14, &tx, spent, sh) == GZS_OK);
-    CHECK(gzst_sweep_sign_test_only(&SG, HANDLE, NUM, &tx, GZST_SWEEP_INDEX_CAP, GZST_SWEEP_INDEX_CAP, &why) ==
-              GZS_E_REFUSED && why == GZS_WHY_INDEX && unsigned_sig(&tx));   /* Kills swp-index-cap. */
+    CHECK(gzst_sweep_sign_test_only(&SG, HANDLE, NUM, &tx, GZST_SWEEP_INDEX_CAP, &why) ==
+              GZS_E_REFUSED && why == GZS_WHY_INDEX && unsigned_sig(&tx));
+    CHECK(gzst_sweep_signer_payout_pin(&SG, GZST_SWEEP_INDEX_CAP - 1u) == GZS_OK);
+    CHECK(gzst_sweep_sign_test_only(&SG, HANDLE, NUM, &tx, GZST_SWEEP_INDEX_CAP, &why) ==
+              GZS_E_REFUSED && why == GZS_WHY_INDEX && unsigned_sig(&tx));   /* Kills sg-msweep-index-cap. */
+    CHECK(signer(CEIL, MAXFEE));
     CHECK(swf_dest(MARK + GZST_SWEEP_GAP - 1u, far_spk));
     CHECK(gzs_build(IT, NI, 1u << TL, far_spk, 14, &tx, spent, sh) == GZS_OK);
     CHECK(sign_req(&tx, MARK + GZST_SWEEP_GAP - 1u, &why) == GZS_OK);
     /* the pin: that first signature pinned index MARK + 19 for the channel; index MARK is refused after it,
-     * so one channel's sweeps pay one address. Kills swp-pin. */
+     * so one channel's sweeps pay one address (the signer's sg-msweep-pin, run in test_signer_msweep). */
     tx = base;
     CHECK(sign_req(&tx, MARK, &why) == GZS_E_REFUSED && why == GZS_WHY_INDEX && unsigned_sig(&tx));
     /* a script for another index than the one named: the derived script differs */

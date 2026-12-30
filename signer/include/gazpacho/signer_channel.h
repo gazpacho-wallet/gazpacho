@@ -503,6 +503,49 @@ gz_sg_err_t gz_sg_ch_onion_ecdh(gz_signer_t *sg, const uint8_t scope[32], uint32
 gz_sg_err_t gz_sg_ch_invoice(gz_signer_t *sg, const uint8_t scope[32], uint32_t c, const bolt11_invoice_t *inv, char *out,
                              size_t cap);
 
+/* ---- Purpose 0x0612: the member's sweep of its own delayed outputs ----
+ * (signer/chan_sweep.c; docs/notes/signer-process.md 5.8; spec/exit.md 6.3
+ * step 7). THE PURPOSE IS OFF: the owner has not allowed it (D-sweeps-1,
+ * [OPTIONS][CRITICAL]). In every shipped build this entry refuses every
+ * request with GZ_SG_E_KIND, reads nothing of it, and zeroes `out`; the
+ * operation behind the refusal is not in the shipped library (ctests
+ * signer_msweep_off, signer_msweep_off_guard).
+ *
+ * The request the operation would take, once allowed: the channel's handle,
+ * the number n of the own commitment the member published, the unsigned
+ * sweep's bytes and the receive index its one output pays. What it would
+ * check, each against the signer's own records and settings and nothing of
+ * the request's, is written in signer/chan_sweep.c; its refusals would be
+ *   - not a member's signer                                   GZ_SG_E_KIND
+ *   - a frozen signer (a restore)                             GZ_SG_E_EPOCH
+ *   - no channel bound under `handle`; no room for its record GZ_SG_E_SLOT
+ *   - n is not the own commitment this signer completed last, or
+ *     another commitment of the channel was swept before      GZ_SG_E_NUMBER
+ *   - the index at or above the signer's index cap, at or above its own
+ *     receive mark + GZ_SG_SWEEP_GAP, not the channel's pin, or the
+ *     output not the script the signer derives for it         GZ_SG_E_SWEEP_DEST
+ *   - an input that is not a delayed output of that commitment the
+ *     signer rebuilds (its to_local, output 0 of one of its HTLC
+ *     transactions), or one named twice                       GZ_SG_E_OUTPOINT
+ *   - an nSequence that is not the delay the signer computes  GZ_SG_E_SWEEP_SEQ
+ *   - a lock time                                             GZ_SG_E_SWEEP_LOCK
+ *   - no fee, a fee above the signer's sweep ceiling on the signed
+ *     size, or above its absolute fee limit                   GZ_SG_E_FEE
+ *   - bytes that do not parse, another version than 2, a scriptSig,
+ *     not exactly one output, an output below 330 sat         GZ_SG_E_ARG
+ * and on GZ_SG_OK `out` would hold one BIP 340 signature per input
+ * (SIGHASH_DEFAULT, script path, the member's delayed key), the sweep's
+ * txid and its fee. */
+#define GZ_SG_CH_SWEEP_MAX_IN 16u
+typedef struct {
+    uint32_t n;                                  /* inputs signed */
+    uint8_t sig[GZ_SG_CH_SWEEP_MAX_IN][64];
+    uint8_t txid[32];
+    uint64_t fee;
+} gz_sg_ch_sweep_t;
+gz_sg_err_t gz_sg_ch_sweep(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, const uint8_t *raw, size_t len,
+                           uint32_t wallet_index, gz_sg_ch_sweep_t *out);
+
 #ifdef __cplusplus
 }
 #endif

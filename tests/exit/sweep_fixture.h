@@ -33,7 +33,7 @@ static inline void swf_state(gz_ch_state_t *st, const uint8_t funding_txid[32], 
     test_pub("host anchor basepoint", st->host.anchor);
     test_pub("host payment basepoint", st->host.payment);
     test_pub("member 1 revocation basepoint", st->member.revocation);
-    test_pub("member 1 delayed basepoint", st->member.delayed);
+    test_pub("member 1 delayed basepoint", st->member.delayed);   /* swf_own_delayed replaces it for a sweep's signer */
     test_pub("member 1 htlc basepoint", st->member.htlc);
     test_pub("member 1 anchor basepoint", st->member.anchor);
     test_pub("member 1 receive K", st->member_K);
@@ -62,6 +62,14 @@ static inline void swf_state(gz_ch_state_t *st, const uint8_t funding_txid[32], 
  * regtest. Its receive chain m/86'/1'/0'/0/n is where the sweeps pay: ONE index per channel, taken from the
  * receive mark (exit.md 3.4 "One allocator"; register row 89; fix round 1 of #410, M2). */
 #define SWF_PHRASE "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+
+/* The member's delayed-payment basepoint as the test signer `sg` derives it from the words' seed: the signer
+ * signs a sweep only of outputs carrying its own key (signer/chan_sweep.c), so the commitment a test sweeps is
+ * built with it. Call before the commitment is built. */
+static inline int swf_own_delayed(const gzst_sweep_signer_t *sg, gz_ch_state_t *st)
+{
+    return gzst_sweep_signer_delayed(sg, st->member.delayed) == GZS_OK;
+}
 
 /* The receive script at index n, derived from the words alone (what a restored wallet derives; the
  * derivation is the signer test hook's, so the seed stays under signer/). */

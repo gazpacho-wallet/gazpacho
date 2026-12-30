@@ -6,6 +6,10 @@ This document defines the check a member's software runs before it contributes t
 
 Companion documents: `signing-round.md` (draft 5), `messages.md` (draft 3), `terms.md` (draft 3) and `journal.md` (draft 4), all brought in line with this draft; `exit.md` (draft 4; draft 3 replaced draft 2's "no end-date payout in 1.0.0" with design 2's payouts on every shared output; draft 2 rules this document still cites are INTERIM there), `storage-encryption.md` (draft 3) and `local-api.md` (draft 6), which the alignment section below uses; `THREAT-MODEL.md` (`docs/`).
 
+## Changes, 2026-12-30: one more signing site in 3b.1, compiled into no shipped build (job sweeps2)
+
+SAFE lane; not itself reviewed. No rule of this document changes and no lock is loosened. **3b.1** gains one row: `signer/chan_sweep.c` `gzst_sg_ch_sweep`, the operation behind signer purpose 0x0612 (the member's sweep of its own delayed outputs; `docs/notes/signer-process.md` 5.8), which is off: the function is compiled only where `GZ_SWEEP_TEST_HOOK` is defined, which is on test targets alone, and the shipped entry `gz_sg_ch_sweep` in the same file refuses every request and holds no signing call (`signer_msweep_off`, `signer_msweep_off_guard`). The row is there because the table lists every function in the tree that makes a signature, whether or not a build ships it. Whether the sweep's saved re-fee versions are a family of 3b once the owner allows the purpose is D-sweeps2-6 [UNCLEAR], for the owner with D-sweeps-1.
+
 ## Changes, 2026-12-25: the claim ladder's journal sites labelled and admitted (job fixj1; second-opinion audit of J-1, M-388-1)
 
 SAFE lane; not itself reviewed. J-1 (`journal.md` 9.2a) journals and replays the claim ladder (AX-2), so by AX-R3 and AX-R4 its writer and its replay carry `GZ_AX_LABEL(CLAIM)` and ask `gz_ax_admit` first. 3b's AX-2 row now names `core/node/chanpart.c` and says what the engine does today; AX-R4's journal bullet gains the `release_ladder` record; AX-R5 no longer says the ladder is not wired. No family, label, state or bound changes, and no lock is loosened.
@@ -596,6 +600,7 @@ The register must be true of the code, not only of the map: review b found the d
 | `signer/signer.c` `sign32` | the signer's BIP 340 wrapper; each caller is a row here | both | — | no: a wrapper | — |
 | `signer/signer.c` `sg_sign32` | the same wrapper for the signer's other files | both | — | no: a wrapper | — |
 | `signer/sweep.c` `gz_sg_host_sweep` | the host's INTERIM sweep (row 24), signed and sent at once | host only | — | no: not pre-signed; the host's own | — |
+| `signer/chan_sweep.c` `gzst_sg_ch_sweep` | the member's sweep of its own delayed outputs after its forced exit (row 8's outputs; purpose 0x0612, **off**): compiled only into test targets (`GZ_SWEEP_TEST_HOOK`); the shipped `gz_sg_ch_sweep` refuses and signs nothing | member | — | no: in no shipped build; if allowed, signed at the member's own program's request and sent at once (D-sweeps2-6 [UNCLEAR]: its saved re-fee versions) | — (2026-12-30, job sweeps2) |
 | `signer/tower.c` `gz_sg_tw_sign` | tower protocol messages | both | — | no: a message | — |
 | `signer/tower_session.c` `gz_sg_tw_session_sign` | the member's tower session messages | member | — | no: a message | — |
 | `core/signing/signing.c` `sign_digest` | the signing engine's message signer; each caller is a row here | both | — | no: a message wrapper | — |

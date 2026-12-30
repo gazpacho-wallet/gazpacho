@@ -27,11 +27,11 @@
  *      here; no input twice; each nSequence equal to that output's delay;
  *      version 2, locktime 0, empty scriptSigs; exactly one output, paying
  *      the one script the signer derived itself from its own receive chain
- *      (the index bounded by the signer: signer/tests/sweep_test_hook.h), at
+ *      (the index bounded by the signer's own mark: signer/chan_sweep.c), at
  *      least 330 sat; a fee above 0, at most the signer's own max rate
  *      times the sweep's signed size AND at most the signer's own absolute
- *      fee ceiling. The test-only signing hook (signer/tests/
- *      sweep_test_hook.c) signs only what this passes.
+ *      fee ceiling. The signer's operation (signer/chan_sweep.c, purpose
+ *      0x0612, off: compiled only into tests) signs only what this passes.
  *   4. gzs_pays_own: whether a transaction that spent one of the outputs
  *      pays only this wallet's own receive chain (another copy of this
  *      wallet swept it: the engine's spender_ours).

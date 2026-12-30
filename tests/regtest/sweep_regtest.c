@@ -204,6 +204,15 @@ static int setup(char **argv, int print)
     uint64_t bal = strtoull(argv[6], NULL, 10);
     uint32_t X = (uint32_t)strtoul(argv[7], NULL, 10);
     swf_state(&ST, s->txid, s->out_amount[0], gz_tree_payout_reserve(RATE), bal, RATE, X);
+    {
+        /* the test signer first: the member's delayed key is the one it derives from the words' seed, so the
+         * commitment is built with it (the signer signs a sweep only of outputs carrying its own key) */
+        gzs_policy_t pol;
+        pol.max_feerate = CEIL;
+        pol.max_fee = GZ_FC_DEFAULT_SAT;
+        if (gzst_sweep_signer_init_words(&SG, test_ctx(), SWF_PHRASE, GZW_NET_REGTEST, &pol, 0) != GZS_OK ||
+            !swf_own_delayed(&SG, &ST)) { fprintf(stderr, "no test signer\n"); return 0; }
+    }
     if (gz_ch_build_commitment(test_ctx(), &ST, GZ_CH_SIDE_MEMBER, &OWN) != GZ_CH_OK) { fprintf(stderr, "no own commitment\n"); return 0; }
     NH = 0;
     if (X && (gz_ch_build_htlc_txs(test_ctx(), &ST, &OWN, HT, GZ_CH_MAX_HTLC, &NH) != GZ_CH_OK || NH != 2)) {
@@ -211,18 +220,8 @@ static int setup(char **argv, int print)
         return 0;
     }
     if (gzs_items(test_ctx(), &ST, &OWN, HT, NH, IT, GZ_XSW_MAX_ITEMS, &NI) != GZS_OK) { fprintf(stderr, "no items\n"); return 0; }
-    {
-        uint8_t sk[32];
-        gzs_policy_t pol;
-        int ok;
-        pol.max_feerate = CEIL;
-        pol.max_fee = GZ_FC_DEFAULT_SAT;
-        test_secret("member 1 delayed basepoint", sk);
-        ok = gzst_sweep_signer_init_words(&SG, test_ctx(), SWF_PHRASE, GZW_NET_REGTEST, &pol, 0) == GZS_OK &&
-             gzst_sweep_signer_own_done(&SG, HANDLE, 0, &ST, sk) == GZS_OK;
-        memset(sk, 0, sizeof sk);
-        if (!ok) { fprintf(stderr, "no test signer\n"); return 0; }
-    }
+    /* the signer's own record of member 1's completed commitment 0 (stands for gz_sg_ch_complete) */
+    if (gzst_sweep_signer_own_done(&SG, HANDLE, 0, &ST) != GZS_OK) { fprintf(stderr, "no record in the test signer\n"); return 0; }
     return 1;
 }
 
@@ -304,8 +303,9 @@ static void print_items(void)
 }
 
 /* build the sweep of `mask` at `fee` to receive index `index`, signed through the test-only hook (the request:
- * the channel's handle, its commitment number, the sweep, the index and the reported receive mark) */
-static int make_sweep(uint32_t mask, uint64_t fee, uint32_t index, uint32_t mark, uint8_t *buf, size_t cap, size_t *len,
+ * the channel's handle, its commitment number, the sweep and the index; the signer bounds the index by its own
+ * receive mark, which is 0 in this process: every run of this driver is a new signer, as after a restart) */
+static int make_sweep(uint32_t mask, uint64_t fee, uint32_t index, uint8_t *buf, size_t cap, size_t *len,
                       uint8_t txid[32])
 {
     static gzt_tx tx;
@@ -316,7 +316,7 @@ static int make_sweep(uint32_t mask, uint64_t fee, uint32_t index, uint32_t mark
         fprintf(stderr, "sweep not built\n");
         return 0;
     }
-    if (gzst_sweep_sign_test_only(&SG, HANDLE, 0, &tx, index, mark, &why) != GZS_OK) {
+    if (gzst_sweep_sign_test_only(&SG, HANDLE, 0, &tx, index, &why) != GZS_OK) {
         fprintf(stderr, "the purpose refused the sweep (why %d)\n", why);
         return 0;
     }
@@ -474,7 +474,7 @@ static int run(int argc, char **argv)
         } else if (a.kind == GZ_XSW_A_BUILD || a.kind == GZ_XSW_A_BUMP) {
             uint8_t txid[32];
             size_t len = 0;
-            if (!make_sweep(a.mask, a.fee, s.dest_index, mark, buf, sizeof buf, &len, txid) ||
+            if (!make_sweep(a.mask, a.fee, s.dest_index, buf, sizeof buf, &len, txid) ||
                 gz_xsw_built(&s, &a, txid, s.dest_index) != GZ_XSW_OK)
                 return 1;
             printf("%s %u txid ", a.kind == GZ_XSW_A_BUMP ? "bumped" : "built", a.sweep);
@@ -492,7 +492,7 @@ static int run(int argc, char **argv)
             uint8_t txid[32];
             size_t len = 0;
             if (!gz_xsw_may_send(&s, &v, a.sweep)) { fprintf(stderr, "a send before its time\n"); return 1; }
-            if (!make_sweep(w->mask, w->fee, s.dest_index, mark, buf, sizeof buf, &len, txid) || memcmp(txid, w->txid, 32) != 0) {
+            if (!make_sweep(w->mask, w->fee, s.dest_index, buf, sizeof buf, &len, txid) || memcmp(txid, w->txid, 32) != 0) {
                 fprintf(stderr, "the sweep signed again is not the one saved\n");
                 return 1;
             }
@@ -572,7 +572,7 @@ int main(int argc, char **argv)
         uint32_t index = argc == 11 ? (uint32_t)strtoul(argv[10], NULL, 10) : 0u;
         if (argc != 10 && argc != 11) return 2;
         if (!setup(argv, 0)) return 1;
-        if (!make_sweep((uint32_t)strtoul(argv[8], NULL, 10), strtoull(argv[9], NULL, 10), index, index + 1u, buf, sizeof buf,
+        if (!make_sweep((uint32_t)strtoul(argv[8], NULL, 10), strtoull(argv[9], NULL, 10), index, buf, sizeof buf,
                         &len, txid))
             return 1;
         printf("early txid ");
