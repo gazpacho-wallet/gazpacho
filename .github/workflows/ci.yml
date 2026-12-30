@@ -1615,12 +1615,14 @@ jobs:
   # spec/channel.md 10.3b rules 7 to 9) the list is 1,713 and 1,058 minutes by
   # the weights. 41 is the smallest count whose fullest shard is under the
   # alarm: 25.8 minutes in each, 41.2 at worst (69 %); 40 shards: 42.1 (70 %).
-  # 46 shards since 2026-12-29: merged with the chain guards' and the host
+  # 67 shards since 2026-12-30: merged with the chain guards' and the host
   # recovery's mutants, and with the backlog's mutants moved to the program's
   # runner (tests/lock/lock_program_mutants.d/resend.txt), the list is 1,828
-  # and 1,197 minutes by the weights. 46 is the smallest count whose fullest
-  # shard is under the alarm: 26.0 to 26.1 minutes in each, 41.5 at worst
-  # (69 %); 45 shards: 42.4 (71 %). No weight, factor, alarm or limit is changed.
+  # and 1,197 minutes by the weights. 67 is the count --plan names (the
+  # smallest within half the limit), as 54 was: 17.8 to 17.9 minutes in each
+  # shard, 29.9 at worst (50 %). The 41 above was the smallest count under
+  # the alarm, which left 69 % at worst; 46 would do the same for this list.
+  # No weight, factor, alarm or limit is changed.
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
@@ -1638,7 +1640,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
