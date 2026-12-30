@@ -1,6 +1,6 @@
 # The bundle's entries by attempt (program/bunset.c, note_retired; docs/notes/d2-open.md 6.4, AT-4; rev439f M-1): the entry of
 # an attempt whose channel index is retired goes, at that state only and of that channel only. program_composite case 17c.
 # tests: ^program_composite$
-bun-retired-kept	program/bunset.c	        if (!is) continue;	        continue;
+bun-retired-kept	program/bunset.c	        if (!is) continue;	        if (is >= 0) continue;
 bun-retired-any-state	program/bunset.c	        st.data[0] != INDEX_RETIRED)	        st.data[0] == 0)
 bun-retired-any-channel	program/bunset.c	        if (!is) continue;	        (void)is;
