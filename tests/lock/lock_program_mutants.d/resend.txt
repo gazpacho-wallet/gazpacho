@@ -2,11 +2,11 @@
 # rule 9; reviews e and f of #427): the penalties a tip sends again for breaches that are not confirmed. Run by
 # tools/mutate-lock-program.py, the runner that builds the program and runs a chosen ctest per file (as
 # chain-guards.txt does). The node's half (which penalties are marked, and their order) is tests/node/mutants.d/resend.txt.
-# tests: ^program_chain_real_(resends|backlog)$
+# tests: ^program_chain_real_(resends|backlog|swap)$
 ll-lane	program/pchain.c	if (again) r.lane = GZP_LANE_AGAIN;	;
-ll-one-at-a-time	program/pchain.c	if (r->lane == GZP_LANE_AGAIN && c->again_id) return GZ_CHAINW_BUSY;	;
-ll-again-stuck	program/pchain.c	if (w.broadcast.id == c->again_id) c->again_id = 0;	;
-ll-restart-stuck	program/pchain.c	    c->inflight = 0;\n    c->again_id = 0;	    c->inflight = 0;
+ll-one-at-a-time	program/pchain.c	    return r->lane == GZP_LANE_AGAIN && c->again_id != 0;	    return 0;
+ll-again-stuck	program/pchain.c	if (w.broadcast.id == c->again_id) again_clear(c);	;
+ll-restart-stuck	program/pchain.c	    c->inflight = 0;\n    again_clear(c);	    c->inflight = 0;
 ll-own-line	program/pchain.c	if (!c->n_guards && r->lane != GZP_LANE_AGAIN) r->lane = GZP_LANE_WATCH;	if (!c->n_guards) r->lane = GZP_LANE_WATCH;
 ll-twice	program/pchain.c	if (q->kind != REQ_BROADCAST || q->len != len || memcmp(q->tx, tx, len) != 0) continue;	if (again || q->kind != REQ_BROADCAST || q->len != len || memcmp(q->tx, tx, len) != 0) continue;
 ll-again-beside	program/pchain.c	        if (again) {\n            gzp_log("resend-waits-already	        if (again && q->lane == GZP_LANE_AGAIN) {\n            gzp_log("resend-waits-already
@@ -16,6 +16,18 @@ ll-copies	program/pchain.c	if (!again) copies = guards_copy(c, tx, len, hex);	co
 ll-full-fatal	program/pchain.c	            req_free(r);\n            return 1;\n        }\n        if (r->lane == GZP_LANE_WATCH) {	            req_free(r);\n            return -1;\n        }\n        if (r->lane == GZP_LANE_WATCH) {
 ll-full-grows	program/pchain.c	        if (r->lane == GZP_LANE_AGAIN) {   /* the node offers it again at the next tip */	        if (0) {
 ll-executor	program/executor.c	chain_answer(ex, a->u.broadcast.again\n	chain_answer(ex, 0\n
+# --- a change of chain servers does not wait for the last lane (reviews g and h of #427, Medium), and loses none of it
+# tests: ^program_chain_real_swap$
+ll-swap-waits	program/pchain.c	c->n_backlog > c->n_lane[GZP_LANE_AGAIN] || c->pend	c->n_backlog || c->pend
+ll-swap-waits-one	program/pchain.c	if (c->inflight > (c->again_id != 0) ||	if (c->inflight ||
+ll-swap-any-broadcast	program/pchain.c	if (c->inflight > (c->again_id != 0) ||	if (
+ll-swap-any-request	program/pchain.c	c->n_backlog > c->n_lane[GZP_LANE_AGAIN] || c->pend	c->pend
+ll-swap-drops	program/pchain.c	    again_back(c);\n    guards_close(c);	    again_back(c);\n    backlog_clear(c);\n    guards_close(c);
+ll-swap-loses-one	program/pchain.c	    again_back(c);\n    guards_close(c);	    c->inflight = 0;\n    again_clear(c);\n    guards_close(c);
+ll-swap-twice	program/pchain.c	        if (c->backlog[i].len == r.len && memcmp(c->backlog[i].tx, r.tx, r.len) == 0) {	        if (0) {
+ll-swap-last	program/pchain.c	    memmove(&c->backlog[1], &c->backlog[0], c->n_backlog * sizeof *c->backlog);\n    c->backlog[0] = r;	    c->backlog[c->n_backlog] = r;
+ll-idle-turns	program/pchain.c	if (c->active && c->n_backlog > (c->again_id ? c->n_lane[GZP_LANE_AGAIN] : 0)) return GZP_CHAIN_RETRY_MS;	if (c->active && c->n_backlog) return GZP_CHAIN_RETRY_MS;
+ll-line-twice	program/pchain.c	        if (!c->n_guards) {\n            gzp_log("broadcast-waits-already	        if (0) {\n            gzp_log("broadcast-waits-already
 # tests: ^program_chain_backlog$
 ll-left-unsaid	program/pchain.c	gzp_log("chain-resend-left-out id=%llu	if (0) gzp_log("chain-resend-left-out id=%llu
 ll-test-command	program/executor.c	a2 && !strcmp(a2, "again") ? gzp_chain_broadcast_again(ex->chain, tx, n)	0 ? gzp_chain_broadcast_again(ex->chain, tx, n)
