@@ -78,14 +78,6 @@ static void fair_blocks(uint32_t n)
     while (n--) { mine(100, 1); read_view(0, 1); host_run(FAIR); }
 }
 
-/* The members' payouts, pushed by whoever watches for them: in every block from E that can hold one. */
-static void push_payouts(void)
-{
-    if (CH.tip < E0) return;
-    for (uint32_t e = 0; e < NENT; e++)
-        if (ENT[e].kind == K_PAYOUT) { CH.wait[e] = 1000; (void)offer(e); }
-}
-
 static void put_conf(uint32_t op, uint8_t kind, uint32_t m, uint32_t v, uint32_t k, uint32_t at)
 {
     for (uint32_t e = 0; e < NENT; e++)
@@ -686,9 +678,30 @@ static void test_where(void)
     memset(&H.ch[0], 0, sizeof H.ch[0]);
     CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK_EQ(w.place, GZ_XHR_AT_LOCAL); CHECK_EQ(w.value, 0);
     CHECK(!gz_xhr_where(&H.x, &H.view, NM, &w));
-    /* a height above the source's own tip is not deep */
-    H.view.out = H.out; H.out[0].height = CH.tip + 500u;
-    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK(!w.final);   /* Kills hr-deep-wrap. */
+    /* Depth is the count the source tells (rev443g L-1). A source late with a reorganisation: the step left the
+     * chain and came back in a new block, the source still names the old height and its own count is low, while
+     * the tip went on. Not deep by any tip; deep at the count, and only from a source that says it is at the tip. */
+    H.view.out = H.out; H.out[0].height = CH.tip - 500u; H.out[0].conf = 1;
+    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK(!w.final);   /* Kills hr-deep-by-tip. */
+    H.out[0].conf = GZ_XHR_FINAL_DEPTH - 1u;
+    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK(!w.final);
+    H.out[0].conf = GZ_XHR_FINAL_DEPTH;
+    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK(w.final);
+    H.view.synced = 0;
+    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK(!w.final);   /* Kills hr-deep-unsynced. */
+    H.view.synced = 1;
+    /* rev443g M-1: a version of the member's commitment that the host signed and took back, the last the list has
+     * room for. Not known, it is an unknown spend; known, it is the member's place with the host's value on it
+     * while that number is not revoked, and an old state after. */
+    put_conf(NN, K_MEMBC, 0, 2, 2, t);
+    WHERE(0); CHECK_EQ(w.place, GZ_XHR_AT_UNKNOWN);
+    H.ch[0].theirs[GZ_XHR_MAX_THEIRS - 1u] = THEIRS[0][2][2];
+    H.ch[0].n_theirs = GZ_XHR_MAX_THEIRS;
+    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK_EQ(w.place, GZ_XHR_AT_REMOTE);   /* Kills hr-theirs-three. */
+    CHECK_EQ(w.value, due_host(0, 50000, 20000)); CHECK_EQ(w.payments, 1);
+    H.ch[0].theirs[GZ_XHR_MAX_THEIRS - 1u].revoked = 1;
+    CHECK(gz_xhr_where(&H.x, &H.view, 0, &w)); CHECK_EQ(w.place, GZ_XHR_AT_OLD);
+    CHECK_EQ(w.value, due_host(0, 50000, 20000));
 #undef WHERE
 }
 
@@ -761,7 +774,7 @@ static void test_record(void)
 
 /* ---- random worlds ------------------------------------------------------------------------------ */
 
-static struct { uint64_t worlds, blocks, sends, restarts_seen, local, remote, old, payout, closed, unknown, late, wrong, voids; } SUM;
+static struct { uint64_t worlds, blocks, sends, restarts_seen, local, remote, old, payout, closed, unknown, late, wrong, voids, clean, beside; } SUM;
 
 /* What a source says when it lies: any mix of false spends, hidden spends and garbage. */
 static void lie(void)
@@ -798,17 +811,6 @@ static void wrong_dates(int *left)
     SUM.wrong++;
 }
 
-/* Members who act: any transaction of theirs that could confirm, at any time. */
-static void members_act(uint32_t chance)
-{
-    for (uint32_t e = 0; e < NENT; e++) {
-        const ent_t *t = &ENT[e];
-        if (!pct(chance)) continue;
-        if (t->kind == K_NODE) (void)offer(e);
-        else if (t->kind == K_MEMBC && t->v == H.v[t->m] && t->k <= H.k[t->m]) (void)offer(e);
-    }
-}
-
 /* One world. `kept`: everything that goes wrong stays within what the dates allow for (exit.md 4.3): then every satoshi
  * that is the host's must come back. Else anything at all: then the members must be whole, and what the host lost must
  * be the penalty only, and on record. */
@@ -819,6 +821,8 @@ static void world(int kept)
     luck_t l;
     ledger_t g;
     int closed_world = pct(5), dates = kept ? (int)rnd(3) : 1000000;   /* rounds in which T_dl is wrong */
+    int clean = kept;                                      /* inside the allowances, T_dl never wrong, no lie */
+    uint64_t wrong0 = SUM.wrong;
     chain_new(wd - 1200u + (kept ? rnd(900) : rnd(1250)));
     host_new(wd);
     H.estimate = pct(30) ? rnd(3000) : 100;
@@ -857,7 +861,7 @@ static void world(int kept)
                 trouble--;
                 if (what == 0) { off = kept ? 0 : rnd(30); continue; }
                 read_view(what == 1 ? 1u + rnd(6) : 0, what != 2);
-                if (what == 3) lie();
+                if (what == 3) { lie(); clean = 0; }
                 if (what == 3 && pct(30)) H.view.tip += rnd(3000);          /* a source's tip moves no date */
                 if (what == 3 && pct(30)) H.view.tip -= rnd(3000);
                 wrong_dates(&dates);
@@ -885,8 +889,11 @@ static void world(int kept)
         CHECK(gz_xhr_where(&H.x, &H.view, m, &w));
         CHECK(w.final);
         SUM.voids += H.voids[m];
-        /* the records agree with the chain in the end: a loss where the payout took the output, and nowhere else */
-        CHECK_EQ(H.lost[m], w.place == GZ_XHR_AT_PAYOUT || (w.place == GZ_XHR_AT_UNKNOWN && H.lost[m]));
+        /* the records agree with the chain in the end: a loss where the payout took the output, and nowhere else but
+         * beside a spend the host does not know, where one recorded by a wrong height may still stand (counted) */
+        if (w.place == GZ_XHR_AT_UNKNOWN) { SUM.unknown++; SUM.beside += H.lost[m] != 0; }
+        else CHECK_EQ(H.lost[m], w.place == GZ_XHR_AT_PAYOUT);
+        if (clean && SUM.wrong == wrong0) { SUM.clean++; CHECK_EQ(H.losses[m], 0); }   /* and none was ever recorded */
         CHECK(!e || e->kind != K_HOSTC || latest);         /* never a revoked one of the host's */
         if (latest) {
             /* the latest state: the member has its balance, the host the rest less fees, by hand and by the engine */
@@ -932,12 +939,14 @@ static void worlds(uint32_t n)
         if (check_failures != before) { printf("  in world %u\n", i); if (check_failures > 40) break; }
     }
     printf("worlds %llu blocks %llu sends %llu; channels: host commitment %llu, member's latest %llu, old state %llu, "
-           "payout %llu (never started %llu), closed %llu; wrong T_dl %llu, losses withdrawn %llu\n", (unsigned long long)SUM.worlds, (unsigned long long)SUM.blocks,
+           "payout %llu (never started %llu), closed %llu, unknown %llu (a loss beside it %llu); wrong T_dl %llu, losses withdrawn %llu, channels in clean "
+           "worlds %llu\n", (unsigned long long)SUM.worlds, (unsigned long long)SUM.blocks,
            (unsigned long long)SUM.sends, (unsigned long long)SUM.local, (unsigned long long)SUM.remote,
            (unsigned long long)SUM.old, (unsigned long long)SUM.payout, (unsigned long long)SUM.late,
-           (unsigned long long)SUM.closed, (unsigned long long)SUM.wrong, (unsigned long long)SUM.voids);
+           (unsigned long long)SUM.closed, (unsigned long long)SUM.unknown, (unsigned long long)SUM.beside,
+           (unsigned long long)SUM.wrong, (unsigned long long)SUM.voids, (unsigned long long)SUM.clean);
     if (n >= 100) CHECK(SUM.local && SUM.remote && SUM.old && SUM.payout && SUM.closed);   /* each end was reached */
-    if (n >= 100) CHECK(SUM.wrong && SUM.voids);
+    if (n >= 100) CHECK(SUM.wrong && SUM.voids && SUM.clean && SUM.unknown && SUM.beside);
 }
 
 int main(int argc, char **argv)

@@ -20,6 +20,7 @@ set(GZ_NODE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/fundslot.c
   ${CMAKE_CURRENT_SOURCE_DIR}/exitslot.c
   ${CMAKE_CURRENT_SOURCE_DIR}/closeslot.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/recslot.c
   ${CMAKE_CURRENT_SOURCE_DIR}/view.c ${CMAKE_CURRENT_SOURCE_DIR}/api.c ${CMAKE_CURRENT_SOURCE_DIR}/activity.c
   ${CMAKE_CURRENT_SOURCE_DIR}/zbgate.c
   ${CMAKE_CURRENT_SOURCE_DIR}/chanpart.c
@@ -28,7 +29,7 @@ set(GZ_NODE_SOURCES
   PARENT_SCOPE)
 set(GZ_NODE_SOURCES_HERE
   composite.c handoff.c route.c timers.c watches.c nodepart.c test_engine.c test_slot.c lobbyslot.c signslot.c fundslot.c view.c
-  api.c discovery.c exitslot.c closeslot.c activity.c zbgate.c chanpart.c leave.c chanterms.c)
+  api.c discovery.c exitslot.c closeslot.c recslot.c activity.c zbgate.c chanpart.c leave.c chanterms.c)
 
 foreach(variant release test)
   if(variant STREQUAL "release")
@@ -83,6 +84,8 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/exit/exit_engine.c ${CMAKE_SOURCE_DIR}/core/exit/exit_cycle.c
               ${CMAKE_SOURCE_DIR}/core/exit/exit_request.c ${CMAKE_SOURCE_DIR}/core/exit/exit_drain.c
               ${CMAKE_SOURCE_DIR}/core/exit/exit_force.c ${CMAKE_SOURCE_DIR}/core/exit/exit_solo.c
+              ${CMAKE_SOURCE_DIR}/core/exit/exit_hostrec.c
+              ${CMAKE_SOURCE_DIR}/core/exit/exit_tdl.c ${CMAKE_SOURCE_DIR}/core/channel/chan_hostpub.c
               ${CMAKE_SOURCE_DIR}/core/funding/funding.c ${CMAKE_SOURCE_DIR}/core/funding/txsize.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_tx.c ${CMAKE_SOURCE_DIR}/core/channel/chan_script.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_commit.c ${CMAKE_SOURCE_DIR}/core/channel/chan_htlc.c

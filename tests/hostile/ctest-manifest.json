@@ -403,6 +403,18 @@
     "WORKING_DIRECTORY": "${BUILD}/signer"
    }
   },
+  "hostile_hh40_host_recovery_program": {
+   "command": [
+    "${BUILD}/test_node_hostrec",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
   "hostile_host_recovery": {
    "command": [
     "${BUILD}/core/exit/test_exit_hostrec",
