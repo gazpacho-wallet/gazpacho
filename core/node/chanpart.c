@@ -1304,7 +1304,7 @@ static gz_status_t put_snap(gz_node_t *c, uint8_t *b, size_t cap, size_t *at, ui
      * read as the base tag) writes what that layout held where claim_delay now is: padding, here a pattern no
      * state has, so a reader that kept it would be seen (rev354d-a M1) */
     if (size == sizeof(gz_che_persist_t) && (tag == CHE_TAG_BEFORE_CE1 || c->cfg.test_whole_snapshots)) {
-        gz_che_persist_t *o = &P(c)->old_snap;
+        gz_che_persist_t *o = &c->test_old_snap;
         memcpy(o, snap, sizeof *o);
         o->own_state.claim_delay = o->other_state.claim_delay = CHE_TEST_OLD_PADDING;
         o->prev_state.claim_delay = o->held_state.claim_delay = CHE_TEST_OLD_PADDING;

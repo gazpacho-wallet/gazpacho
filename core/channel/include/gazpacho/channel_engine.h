@@ -67,11 +67,23 @@ extern "C" {
 #define GZ_CHE_MAX_UPD 64u                  /* updates in the log at once */
 #define GZ_CHE_MAX_ID 0xFFFFFFFFFFFFull      /* the highest payment id a host may offer (12.1): never wraps */
 #define GZ_CHE_MAX_EACH_WAY 4u              /* payments each way (7.5; the ladder profile, 10.3a) */
-/* The later versions of one member commitment the host took back that it keeps beside the first (7.4;
- * HOST-RECOVERY.md R7, D-449-2): one for each payment refused in it, so the first and three more when every
- * payment of a full batch is refused one at a time, and one in hand for a version overtaken at a reconnection.
- * One more fails the channel: the bound is a rule. */
-#define GZ_CHE_MAX_HELD_MORE GZ_CHE_MAX_EACH_WAY
+/* The later versions of one member commitment n the host took back that it keeps beside the first (7.4;
+ * HOST-RECOVERY.md R7, D-449-2): seven, the most two honest sides can make, so that no honest history fails the
+ * channel here (7.4: a refusal never closes an honest channel; rev449c L-1). The count: a version of n is taken
+ * back at a refusal that arrives, or at a reconnection for an update of the member's that the host acknowledged
+ * after it signed that version (12.1).
+ * - A refusal that arrives marks its payment refused for good. From the first take-back until n is revoked the host
+ *   offers nothing, so the payments that can be refused are those in its log before it: with the others pending
+ *   toward the member, at most GZ_CHE_MAX_EACH_WAY.
+ * - An update of the member's is acknowledged once, and the version signed next holds it. Until the member completes
+ *   n nothing first signed in n is committed, so a payment of the member's acknowledged since the first version keeps
+ *   its place (at most GZ_CHE_MAX_EACH_WAY of them), and the only other updates the member has are its answers to
+ *   the host's payments committed before n, one each. Once it completes n, no version of n is taken back again.
+ * A host payment is refused or answered, never both: 4 + 4 = 8 take-backs, the first and seven more.
+ * test_channel_hostpub plays that history (four payments refused, each of the member's four payments overtaking a
+ * version): eight take-backs, the channel open. One more can only come from a side that breaks a rule, and fails the
+ * channel with every version kept. */
+#define GZ_CHE_MAX_HELD_MORE (2u * GZ_CHE_MAX_EACH_WAY - 1u)
 #define GZ_CHE_PSIG_LEN 98u                 /* partial_signature_with_nonce */
 
 typedef enum {

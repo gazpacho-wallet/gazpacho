@@ -40,7 +40,7 @@
 #define GZ_XHR_MAX_COMMIT 4096u      /* a signed host commitment: at most 30 payments on it */
 /* the member's commitments the host may see: latest, previous, and every version of the one it took back
  * (channel_hostpub.h's GZ_CHHP_MAX_THEIRS; the node asserts they are equal) */
-#define GZ_XHR_MAX_THEIRS 7u
+#define GZ_XHR_MAX_THEIRS 10u
 
 /* ---- the plan: the held solo tree, signed ------------------------------- */
 

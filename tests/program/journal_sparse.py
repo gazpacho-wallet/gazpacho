@@ -78,7 +78,7 @@ check = Checks()
 FUND = 300000
 u64 = lambda v: struct.pack(">Q", v)  # noqa: E731
 
-CHE_SIZE, PAY_SIZE = 18400, 129272          # gazpacho/layout_tags.h GZ_LAYOUT_CHE_SIZE, GZ_LAYOUT_PAY_SIZE
+CHE_SIZE, PAY_SIZE = 18544, 129272          # gazpacho/layout_tags.h GZ_LAYOUT_CHE_SIZE, GZ_LAYOUT_PAY_SIZE
 # The channel struct of the base layout and of CE-1's: both end before the taken-back versions kept since (rev443g
 # M-1). A whole record is the base layout's, at this length; this build reads either as the head of its own struct.
 CHE_OLD_SIZE = 18200
@@ -462,7 +462,7 @@ def run(exe, work, logs, procs):
     # The restores kill js-old-s3-refused (the whole S3s of step 1) and js-pay-tag-of-channel (every later start
     # stops); the payments kill js-encode-last-run-dropped (the writer's self-check stops the node). The whole
     # journals are of the base layout, CE-1's old one: kills cd-old-layout-none and cd-old-whole-refused; they
-    # are 200 bytes shorter than this build's struct: kills cd-whole-size.
+    # are 344 bytes shorter than this build's struct: kills cd-whole-size.
     # A whole record is of the base layout, written before CE-1: each state restored legacy (1), never the
     # padding (the test writer's 0xa5a5 = 42405) nor a D (rev354d-a H1, M1).
     hj = dump("host")

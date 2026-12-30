@@ -587,9 +587,6 @@ typedef struct {
     uint32_t spend_np;
     uint8_t spend_items[101u * GZ_CHW_MAX_ACT];   /* scratch: chan_spend's field 9 (GZ_CHP_SPEND_ITEM each) */
     gz_chpf_entry_t lwe;            /* scratch: a penalty-file entry, for a claim's chain check */
-#ifdef GZ_TEST_KINDS
-    gz_che_persist_t old_snap;      /* scratch (tests): a channel snapshot as the build before CE-1 wrote it */
-#endif
 } chp_t;
 
 /* The isolation check refuses a constant that reads as the vsyscall page:
@@ -1304,6 +1301,12 @@ struct gz_node {
     /* confirmations (7.5): per SAVE returned, the engines whose records it holds */
     uint16_t cq[CQ_MAX];
     size_t cq_head, cq_n;
+#ifdef GZ_TEST_KINDS
+    /* scratch (tests): a channel snapshot as the build before CE-1 wrote it (chanpart.c put_snap). Here, last, and
+     * not in the signing memory: that memory is what every process of a large factory holds and node_sizing bounds,
+     * and no program but a test's writes the old layout */
+    gz_che_persist_t test_old_snap;
+#endif
 };
 
 /* ---- the exit table's host role (exitslot.c, P5) --------------------------- */
