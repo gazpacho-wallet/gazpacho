@@ -6,4 +6,4 @@ solo-lw-txid-is-id	program/lwatch.c	        e->funding_txid[31] ^= (uint8_t)vout
 solo-lw-high-byte	program/lwatch.c	        e->funding_txid[30] ^= (uint8_t)(vout >> 8);	        (void)0;
 solo-lw-width	program/lwatch.c	        if (has < 0 || (has && op.len != 4)) return -1;	        if (has < 0) return -1;
 solo-lw-wide-index	program/lwatch.c	        if (vout > 0xffffu) return -1;	        (void)0;
-solo-pf-key-no-output	program/lwatch.c	    return n == e->n && vout == e->funding_vout && memcmp(txid, e->funding_txid, 32) == 0;	    return n == e->n && memcmp(txid, e->funding_txid, 32) == 0;
+solo-pf-key-no-output	program/lwatch.c	    return n == e->n && vout == e->funding_vout && memcmp(txid, e->funding_txid, 32) == 0;	    return n == e->n && ((void)vout, 1) && memcmp(txid, e->funding_txid, 32) == 0;
