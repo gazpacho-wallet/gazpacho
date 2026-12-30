@@ -4254,14 +4254,33 @@ static void test_g2_host_kills(void)
 
 /* Killed anywhere: `who` (0 the host, 2 a member) is killed after `cut` messages of the attempt, and started; the
  * host's channel engine has every commitment 0 only `late` (after the kill) or at once. Whatever the cut, the attempt
- * is over in one of two ways: every member acked the one result, or it failed at the host and no member ever held it. */
+ * is over in one of two ways: every member acked the one result, or it failed at the host and no member ever held it.
+ * The host's kills are after every message from just before its saved result on, and after every fifth before that; a
+ * member's after every fifth (its own kills: scenarios.h). The tiny set takes wider steps on the same path. */
+static int g2_saved_at(void)   /* the messages delivered when the host's result is saved */
+{
+    harness_t h;
+    int k = 0;
+    d2w_init(&h, 4);
+    g2_reset();
+    h.watch = g2_watch;
+    CHECK(h_begin(&h, 1, 4, 0) == GZ_OK);
+    for (; h.nq && g2_count(&h, 0, GZ_SIGN_REC_ROUND_SIGNED, NULL) == 0; k++) h_deliver(&h, 0, 0);
+    CHECK(g2_count(&h, 0, GZ_SIGN_REC_ROUND_SIGNED, NULL) == 1);
+    h_free(&h);
+    return k;
+}
+
 static void test_g2_host_killed_anywhere(void)
 {
+    const int saved_at = g2_saved_at(), tiny = g_quick == 2;
     int resumed = 0;
     for (int run = 0; run < 4; run++) {
         const uint32_t who = run & 1 ? 2 : 0;
         const int late = run >> 1;
-        for (int cut = 0, more = 1; more && cut < 200; cut += who ? 3 : 1) {   /* a member: every third (its own kills: scenarios.h) */
+        if (tiny && late == (who != 0)) continue;   /* the host late, the member at once */
+        for (int cut = tiny ? saved_at - 2 : 0, more = 1; more && cut < 200;
+             cut += who || cut < saved_at - 5 ? 5 : tiny ? 3 : 1) {
             harness_t h;
             uint8_t id[32];
             const gz_sign_round_t *hr;
@@ -4284,6 +4303,8 @@ static void test_g2_host_killed_anywhere(void)
                 if (who == 0 && saved) {
                     CHECK(hr && hr->state == GZ_SIGN_ROUND_ACTIVE);
                     resumed++;
+                } else if (who == 0) {
+                    CHECK(!hr || hr->state != GZ_SIGN_ROUND_ACTIVE);   /* H13: nowhere else, commitment 0 or not */
                 }
             }
             for (int t = 0; t < 40; t++) {

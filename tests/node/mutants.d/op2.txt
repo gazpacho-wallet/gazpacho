@@ -27,6 +27,7 @@ op2-resume-any-member	core/node/chanpart.c	        if (!have) return 0; 	       
 op2-resume-other-round	core/node/chanpart.c	memcmp(r->id, x->round_id, 32) != 0 ||	
 op2-resume-old-snap	core/node/chanpart.c	            have = op_commit0(k) && k->snap_restores == c->np.restores_loaded;	            have = op_commit0(k);
 op2-resume-restored	core/node/chanpart.c	!c->cfg.host || c->restored || r->def.n_participants < 2	!c->cfg.host || r->def.n_participants < 2
+# equivalent op2-ready-before-reest: recv_ready itself refuses unless the state is REEST_READY (op2-ready-twice), and recv_reestablish unless it is REEST_SENT, with the same error and nothing changed
 op2-ready-before-reest	core/channel/chan_engine.c	(e->p.reest == GZ_CHE_REEST_READY ? GZ_CHE_MSG_READY : GZ_CHE_MSG_REESTABLISH)	GZ_CHE_MSG_REESTABLISH && m->type != GZ_CHE_MSG_READY
 op2-ready-twice	core/channel/chan_engine.c	        if (e->p.reest != GZ_CHE_REEST_READY) return GZ_CHE_E_STATE;	
 op2-ready-any-nonce	core/channel/chan_engine.c	        if (memcmp(m->vnonce, e->p.their_vnonce, 66) != 0) return GZ_CHE_E_STATE;	

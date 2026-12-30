@@ -409,7 +409,7 @@ static void rd_hostile(const ct_world_t *w)
         s0 = NSENT;
         m0 = h_mark(&N[1]);
         w_msg(1, &CT_LINK[1], 1032, w->scope, RD_B, n);
-        CHECK(h_said(&N[1], m0, "chan-not-taken") && op_channel_sends(1, s0) == 0 && !ct_chan(1)->live.alias);   /* kills op2-ready-before-reest */
+        CHECK(h_said(&N[1], m0, "chan-not-taken") && op_channel_sends(1, s0) == 0 && !ct_chan(1)->live.alias);   /* refused twice over: op2-ready-before-reest is equivalent */
     }
     /* c. both re-established, each channel_ready held back here, and bad ones sent in its place */
     rd_down();
@@ -579,7 +579,9 @@ static void rd_nothing(const ct_world_t *w)
     rd_report(1, w, GZ_FUND_R_LIVE, 0x3d);                         /* not under the guard */
     CHECK(!ct_chan(1)->live.have && h_said(&N[1], m0, "why=unguarded"));   /* kills op2-live-unguarded */
     rd_guard(1, w, 0x3e, GZ_FUND_G_LIVE);
-    rd_report(1, w, GZ_FUND_R_LIVE, 0x3e);                         /* another funding of the same lobby; kills op2-live-any-funding */
+    m0 = h_mark(&N[1]);
+    rd_report(1, w, GZ_FUND_R_LIVE, 0x3e);                         /* another funding of the same lobby: not its word */
+    CHECK(!h_said(&N[1], m0, "chan-live-refused"));                /* kills op2-live-any-funding */
     w_tip(1, 1001);
     CHECK(!ct_chan(1)->live.have && op_channel_sends(1, s0) == 0);
     rd_end();
