@@ -297,9 +297,14 @@ lib=$<TARGET_LINKER_FILE:gazpacho_channel>;$<TARGET_LINKER_FILE:gazpacho_signing
   # by side. In one piece, exit_mutants took up to 922 s of its 1,200 s limit
   # in clang plain (77 %) and 731 s in gcc (tools/ctest-weights-*.json), and
   # then timed out at 1,200 s in "clang (plain, shard 1)" (#414's run). With
-  # 736 mutants the largest of six parts holds 142 (19 %); at two compile jobs
-  # each (PROCESSORS 2, so ctest -j 4 runs at most two parts at once) that is
+  # 736 mutants the largest of six parts held 142 (19 %); at two compile jobs
+  # each (PROCESSORS 2, so ctest -j 4 runs at most two parts at once) that was
   # about 2 x 0.19 x 922 = 356 s, 30 % of the limit. The limit is unchanged.
+  # Since 2026-12-30 the list holds 1,215 and the largest part 216 (18 %): by
+  # the same time a mutant about 2 x 0.18 x 922 x 1,215 / 736 = 541 s, 45 % of
+  # the limit, an estimate until a full CI run times the parts (rev449f N-2).
+  # A part that nears the limit is answered with more parts, never a longer
+  # limit.
   # tests/tools/test_exit_mutant_parts.py checks that the parts hold every
   # mutant exactly once.
   set(GZ_EXIT_MUTANT_PARTS 6)

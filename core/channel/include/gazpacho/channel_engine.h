@@ -261,9 +261,10 @@ typedef struct {
 
 /* A later version of the member commitment held_n that the host took back, as the host's recovery must know
  * it (HOST-RECOVERY.md R7, R8): its txid, and the host's own output on it. Not its whole state (D-449-1): every
- * node process holds 17 copies of the saved state, and node_sizing's bound for a 127-member factory leaves 221
- * bytes for each. It is worked out from the state the host signed, when that state rebuilds to the txid it
- * signed, before the version is taken back (take_back). */
+ * node process holds 16 copies of the saved state in its signing memory (a test build's 17th is the node's own,
+ * D-449-7), and node_sizing's bound for a 127-member factory has no room for a whole state in each. It is worked
+ * out from the state the host signed, when that state rebuilds to the txid it signed, before the version is taken
+ * back (take_back). */
 #define GZ_CHE_VER_NO_OUTPUT UINT32_MAX
 typedef struct {
     uint64_t value;                  /* the host's to_remote on it, sat */

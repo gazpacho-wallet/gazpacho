@@ -391,6 +391,13 @@ static int rec_sign_other(void *c, const gz_ch_state_t *st, uint64_t n, const gz
     return 0;
 }
 
+/* The host's payments the member accepted (letter r), in order, and how many of them it has answered (f, F). */
+static struct {
+    uint64_t id;
+    uint8_t pre[32];
+} TAKEN[4];
+static uint32_t n_taken, n_answered;
+
 /* A channel open with a balance at the member, which refuses a payment above its in-flight cap, and every signature
  * of the host's from here on recorded. */
 static void begin_recorded(void)
@@ -398,6 +405,7 @@ static void begin_recorded(void)
     CHECK(sim_init(&S, ctx, 1, 1));
     S.member.e->cfg.max_in_flight = S.member.cfg.max_in_flight = 60000;
     n_signed = 0;
+    n_taken = n_answered = 0;
     real_sign_other = S.host.cfg.signer.sign_other;
     S.host.e->cfg.signer.sign_other = S.host.cfg.signer.sign_other = rec_sign_other;
     CHECK(sim_open(&S));
@@ -461,9 +469,10 @@ static uint32_t judge(uint64_t n)
 
 /* test_channel_refusals' letters: R the host offers a payment the member refuses; M the member pays; c, C the host,
  * the member signs; h, m the host, the member reads one message; x a new connection (what was in flight is lost);
- * e the member's view of the chain is gone: it refuses every payment. After every letter in which the host acts
- * (it offers, signs, reads, connects) it is judged, from its memory and from its last save. 0 when a side failed the
- * channel. */
+ * e the member's view of the chain is gone: it refuses every payment; E it is back. r the host offers a payment the
+ * member accepts; S everything is delivered and signed until nothing moves; f, F the member fails, fulfils the
+ * earliest payment of r it has not answered. After every letter in which the host acts (it offers, signs, reads,
+ * connects) it is judged, from its memory and from its last save. 0 when a side failed the channel. */
 static int play(const char *s, uint64_t n)
 {
     static uint8_t tag = 40;
@@ -481,11 +490,25 @@ static int play(const char *s, uint64_t n)
         case 'm': r = sim_deliver(&S, &S.member); break;
         case 'x': r = sim_reconnect_send(&S); break;
         case 'e': S.member.e->env_set = 0; break;
+        case 'E': S.member.e->env_set = 1; break;
+        case 'r':
+            r = n_taken < sizeof TAKEN / sizeof TAKEN[0] ? sim_call_add(&S, &S.host, 10000, h, 700) : 99;
+            if (r == 0) {
+                TAKEN[n_taken].id = S.host.e->p.next_id - 1u;
+                memcpy(TAKEN[n_taken++].pre, pre, 32);
+            }
+            break;
+        case 'S': r = sim_sync(&S); break;
+        case 'f': r = n_answered < n_taken ? sim_call_fail(&S, &S.member, TAKEN[n_answered].id) : 99; n_answered++; break;
+        case 'F':
+            r = n_answered < n_taken ? sim_call_fulfill(&S, &S.member, TAKEN[n_answered].id, TAKEN[n_answered].pre) : 99;
+            n_answered++;
+            break;
         case ' ': break;
         default: r = 99; break;
         }
         CHECK(r == 0);                                          /* every letter of these histories acts */
-        if (*s == 'R' || *s == 'c' || *s == 'h' || *s == 'x') (void)judge(n);
+        if (*s == 'R' || *s == 'r' || *s == 'S' || *s == 'c' || *s == 'h' || *s == 'x') (void)judge(n);
         if (S.host.e->p.failed || S.member.e->p.failed) return 0;
     }
     return 1;
@@ -584,6 +607,37 @@ static void test_histories(void)
               play("hchchchc", n));
         CHECK(p->n_held_more == GZ_CHE_MAX_HELD_MORE && !p->failed);
         ends_open(n, GZ_CHE_MAX_HELD_MORE + 2u, 35000u);
+        sim_free(&S);
+    }
+    /* rev449e L-1: the count's other branch (channel_engine.h, at GZ_CHE_MAX_HELD_MORE). A version is overtaken by
+     * the member's ANSWER to a host payment committed before n, not only by a payment of its own; and a host payment
+     * is answered or refused, never both. Two payments the member accepted are committed; the host then offers two it
+     * will refuse and signs n. The member fails the first and fulfils the second, each overtaking a version at a
+     * reconnection; its own four payments overtake four more; the two refusals arrive alone: 2 + 4 + 2, eight
+     * take-backs, the bound met and not passed, the channel open, every version known. */
+    {
+        static const char ANSWER[] = "Cmmmhhmxhmc", PAYS[] = "MCmmmhhmxhmc";
+        const gz_che_persist_t *p;
+        uint64_t n;
+        uint32_t k;
+        begin_recorded();
+        p = &S.host.e->p;
+        CHECK(play("rrS", 0) && n_taken == 2 && p->own_state.n_htlcs == 2);
+        n = p->other_n + 1;
+        CHECK(play("eRRc", n) && play("f", n) && play(ANSWER, n));
+        CHECK(p->held_n == n && p->n_held_more == 0);            /* the first take-back: the member's fail overtook n */
+        CHECK(play("EFe", n) && play(ANSWER, n));
+        CHECK(p->held_n == n && p->n_held_more == 1);            /* its fulfil, the second */
+        for (k = 0; k < 4; k++) {
+            CHECK(play(PAYS, n));
+            CHECK(p->held_n == n && p->n_held_more == 2u + k);
+        }
+        CHECK(play("mmm", n) && play("hchc", n));               /* the two refusals, each alone */
+        CHECK(!p->failed && !S.member.e->p.failed && p->held_n == n && p->other_n == n);
+        CHECK(p->n_held_more == GZ_CHE_MAX_HELD_MORE);
+        CHECK(judge(n) == GZ_CHE_MAX_HELD_MORE + 2u);
+        CHECK(rd(GZ_CHE_NONE) == GZ_CHHP_OK && R.n_theirs == GZ_CHE_MAX_HELD_MORE + 3u);
+        ends_open(n, GZ_CHE_MAX_HELD_MORE + 2u, 45000u);
         sim_free(&S);
     }
 }
