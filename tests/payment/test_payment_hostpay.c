@@ -934,7 +934,8 @@ static void hostile(void)
     }
     /* (e) a fulfil a reconnection forgets (no commitment holds it), then a failure of the same payment, then
      * after another reconnection the fulfil again: the last answer the channel took is the one on record, so
-     * a payment that ends failed is never on record as done. Kills hostpay-last-fail, hostpay-last-fulfil */
+     * a payment that ends failed is never on record as done. Kills hostpay-last-fail,
+     * hostpay-last-fail-wiped, hostpay-last-fulfil */
     {
         gz_pay_wire_t *f;
         const gz_pay_outp_t *o;
@@ -1388,7 +1389,8 @@ static void full(void)
     uint64_t t0;
     int f;
     /* (a) 16 invoices paid: a 17th is refused, with the reason, and nothing forgotten; the first is still
-     * "already paid", then and after a restart. Kills hostpay-keep-paid, hostpay-forget-clock */
+     * "already paid", then and after a restart. Kills hostpay-keep-paid, hostpay-forget-clock,
+     * hostpay-full-why */
     CHECK(sp_init(&S, ctx));
     pay_many(v, N16);
     CHECK(sp_bal(&S.payee, 0) == 100u * N16);
@@ -1402,7 +1404,7 @@ static void full(void)
     not_paid(100, &x, GZ_PAY_E_FULL, GZ_PAY_WHY_RECORDS_FULL);
     not_paid(101, &v[0], GZ_PAY_OK, GZ_PAY_WHY_ALREADY_PAID);
     /* (b) one of the two only, the clock or the chain, past what the record waits for: still kept, still
-     * refused. Kills hostpay-forget-height */
+     * refused. Kills hostpay-forget-height, hostpay-forget-height-edge */
     t0 = S.now;
     h_out = h_out_of(1);
     at(h_out + 1u, v[0].expires_at - 1u);
@@ -1417,7 +1419,7 @@ static void full(void)
     CHECK(state_of(1) == 0 && state_of(2) == GZ_PAY_OUT_DONE);
     not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
     /* the clock set back to before the expiry of the forgotten invoice, then a restart: never paid again.
-     * Kills hostpay-forget-mark */
+     * Kills hostpay-forget-mark, hostpay-mark-edge */
     at(S.tip, t0);
     not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
     not_paid(1, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);   /* nor under its old request */
@@ -1442,7 +1444,7 @@ static void full(void)
     CHECK(state_of(100) == GZ_PAY_OUT_FAILED && state_of(1) == 0);
     at(S.tip, t0);
     CHECK(sp_invoice(&S, 100000u, &y, &why) == GZ_PAY_OK);
-    paid_now(103, &y);   /* a failed payment's record goes first */
+    paid_now(103, &y);   /* a failed payment's record goes first. Kills hostpay-failed-first */
     CHECK(state_of(100) == 0 && state_of(2) == GZ_PAY_OUT_DONE);
     host_killed();
     not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
@@ -1483,7 +1485,8 @@ static void full(void)
         for (i = 0; i < N16 - 1u; i++) CHECK(state_of((uint8_t)(i + 1u)) == GZ_PAY_OUT_DONE);
         sp_free(&S);
     }
-    /* (f) pending payments are never forgotten either, whatever the clock and the chain say */
+    /* (f) pending payments are never forgotten either, whatever the clock and the chain say.
+     * Kills hostpay-keep-pending */
     CHECK(sp_init(&S, ctx));
     pay_many(v, N16 - 1u);
     CHECK(sp_invoice(&S, 100000u, &x, &why) == GZ_PAY_OK);
