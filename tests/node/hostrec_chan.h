@@ -104,6 +104,9 @@ static void ct_rec_host(const ct_world_t *w)
     ct_rec_sign(k, script);
     CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present && d.tx == tx && d.len > 0);
     CHECK(!memcmp(d.own_txid, k->e.p.own_txid, 32) && d.own_n == k->e.p.own_n && d.local_delay == 144);
+    /* the commitment the recovery would publish holds the factory's own claim delay (term 44; this body runs at
+     * D = 144 and at D = 180), and the host's delayed output waits W all the same: R4 counts 144 blocks, never D */
+    CHECK(k->e.p.own_state.claim_delay == CT_D && k->e.cfg.base.claim_delay == CT_D && k->e.cfg.base.W == 144);
     CHECK(d.may_publish == gz_pay_may_force(&c->chp->pay, ch) && d.may_publish);
     /* H22: a channel whose latest state a restore left unproven is never published */
     c->chp->pay.p.h22_stale = 1u << ch;
@@ -166,7 +169,7 @@ static void ct_rec_host(const ct_world_t *w)
     k->e.p.other_revoked = GZ_CHE_NONE;
 
     /* An older journal still loads (spec/journal.md 9.5): the channel's newest record as the build before the
-     * versions were kept wrote it (CE-1's layout, 200 bytes shorter). It is read as the head of this build's
+     * versions were kept wrote it (CE-1's layout, 344 bytes shorter). It is read as the head of this build's
      * state, and no later version is kept: that build had nowhere to keep one, so the middle one is not told
      * (as before this build), and the first and the latest are. */
     was = k->e.p;

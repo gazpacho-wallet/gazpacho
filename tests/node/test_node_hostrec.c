@@ -521,6 +521,13 @@ static void test_before_funding(void)
     CHECK(strcmp(arm(), "200 ") == 0);
     CHECK_EQ(records(GZ_REC_INPUTS), 1);                   /* Kills rec-inputs-unsaved. */
     CHECK(strcmp(arm(), "409 already_planned") == 0);      /* Kills rec-planned-twice. */
+    /* A later attempt of the same lobby (docs/notes/d2-open.md 6.4: the same scope, another funding outpoint) is
+     * not planned in place of the first, whichever of them is funded in the end: refused, so not to be funded
+     * (exit.md 6.8), nothing saved, and the plan stays the first attempt's (D-449-8). */
+    IN.funding_txid[5] ^= 1;
+    CHECK(strcmp(arm(), "409 already_planned") == 0);
+    IN.funding_txid[5] ^= 1;
+    CHECK_EQ(records(GZ_REC_INPUTS), 1);
     restart();
     CHECK_EQ(status(3).force_by, FORCE_BY);
     /* a second factory has a place, a third does not */
