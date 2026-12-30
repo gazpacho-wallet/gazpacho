@@ -180,7 +180,7 @@ static uint32_t p_estimate(void *c, uint32_t b) { (void)c; (void)b; return 1000;
 static void test_entry(void)
 {
     static uint8_t buf[60000], two[60000], rec[30000];
-    gz_bytes_t e, plan, held;
+    gz_bytes_t e, plan = { NULL, 0 }, held = { NULL, 0 };
     gz_xe_port_t p;
     uint32_t end = 0;
     size_t n, k;
