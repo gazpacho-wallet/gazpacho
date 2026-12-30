@@ -322,9 +322,16 @@ def run(f):
     left = RECORDS - len(pays or {})
     check(pays is not None and 0 < left < RECORDS and all(s == "done" for s in pays.values()),
           "records full: the host's journal holds %d payments, all done" % len(pays or {}))
+    sent = []
     for i in range(left):
-        host_pay(f, "m1", 10 + i, "records full: filling, %d of %d" % (i + 1, left))
-    inv = f.invoice("m1", 40)
+        inv = f.invoice("m1", 200 + i)
+        r, why = host_send(f, "m1", inv) if inv else (None, "no invoice")
+        if check(r is not None and r[0] == 202, "records full: filling, %d of %d (%s, %s)" % (i + 1, left, r, why)):
+            sent.append(host_state(f, inv, "done"))
+            credit(f, "m1", 200 + i)
+    check(sent == ["done"] * left, "records full: each is done in the host's journal (%s)" % sent)
+    f.check_money("records full: 16 payments on record")
+    inv = f.invoice("m1", 300)
     if inv and first:
         for when in ("", " after the host's restart"):   # Kills hostpay-glue-full
             refused(f, "m1", inv, "records_full", "records full: a 17th payment%s" % when)
