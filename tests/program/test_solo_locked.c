@@ -4,6 +4,7 @@
  * the watcher pays the member; with the release program's (no GZP_TEST_BUILD) it refuses the entry, says that nobody
  * watches, sends nothing, and the file still carries it. usage: test_solo_locked DIR (works in a new folder in it). */
 #define _POSIX_C_SOURCE 200809L
+#include "gazpacho/channel_engine.h"
 #include "../../program/api.h"
 #include "../../program/bunset.h"
 #include "lwatch_probe.h"

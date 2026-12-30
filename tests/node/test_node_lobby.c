@@ -428,6 +428,11 @@ static int lg_allowed(int n, const h_batch_t *bt, const gz_record_t *r, uint8_t 
         case GZ_FUND_ST_FAILED: ks[0] = GZ_ACT_CREATION_ABANDONED; return 1;
         default: return 0;
         }
+    case 0x00050016u:   /* chan_spend with a judged penalty (field 9): the member's answer to an old state, one entry */
+        if (host || gz_rec_find(r->bytes, 9, &v) != 1) return 0;
+        *scope = NULL;
+        ks[0] = GZ_ACT_OLD_STATE_ANSWERED; ks[1] = GZ_ACT_SPEND_ASKED;
+        return 2;
     default: return 0;
     }
 }
