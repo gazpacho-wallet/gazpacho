@@ -135,6 +135,15 @@ static int under_cap(const gz_che_t *e, uint64_t amount)
     return held <= umax && amount <= umax - held;
 }
 
+/* The host's channel configuration names the member's node key (all zero: not known to this host). */
+static int key_known(const uint8_t id[33])
+{
+    uint8_t any = 0;
+    uint32_t i;
+    for (i = 0; i < 33; i++) any |= id[i];
+    return any != 0;
+}
+
 /* HP-6: the dates. The payee's stop date, the host's own date for this
  * member, and the payee's floor L8a at the host's tip (PM-10 steps 4 and 7,
  * as for a payment the host forwards). */
@@ -215,9 +224,13 @@ static uint8_t checks(const gz_pay_t *p, uint32_t ch, const gz_pay_invoice_t *in
     if (p->now >= inv->expires_at) return GZ_PAY_WHY_EXPIRED;
     /* HP-3: only the member of this channel, only its own invoice: the
      * route hint's one hop is this host over this channel's alias, and the
-     * payee is this channel's node key */
+     * payee is this channel's node key where the host knows it (a host
+     * that does not is bound by its own key and the alias; the onion is
+     * built for the invoice's key, so another key's payment cannot be read
+     * by this member, and fails) */
     if (GZ_PAY_RULE(GZ_PAY_RULE_HOST_OWN) &&
-        (memcmp(inv->host_id, c->host_id, 33) != 0 || inv->scid != c->alias || memcmp(inv->payee_id, c->node_id, 33) != 0))
+        (memcmp(inv->host_id, c->host_id, 33) != 0 || inv->scid != c->alias ||
+         (key_known(c->node_id) && memcmp(inv->payee_id, c->node_id, 33) != 0)))
         return GZ_PAY_WHY_NO_CHANNEL;
     /* HP-9: not beside another payment of this hash to this member */
     if (GZ_PAY_RULE(GZ_PAY_RULE_HOST_ONE) && offered_already(p, ch, inv->hash)) return GZ_PAY_WHY_ALREADY_PAID;

@@ -491,6 +491,19 @@ static void other_member(void)
     }
     CHECK(sp_sync(&S) == 0);
     CHECK(sp_bal(&S.payee, 0) == 0 && sp_bal(&S.payer, 0) == 0);
+    /* a host whose configuration does not name the member's node key is bound by its own key and the alias: the
+     * other member's invoice, and this member's for the other channel, are still refused; this member's invoice
+     * with another payee key is offered, cannot be read by the member, and fails: nothing is paid.
+     * Kills hostpay-own-key-known */
+    memset(S.host.pay->cfg.ch[SP_B].node_id, 0, 33);
+    CHECK(sp_host_pay(&S, SP_B, 1, &theirs, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_NO_CHANNEL);
+    untouched(saves, acts);
+    x = mine;
+    memcpy(x.payee_id, theirs.payee_id, 33);
+    CHECK(sp_host_pay(&S, SP_B, 9, &x, &why) == GZ_PAY_OK);
+    CHECK(sp_sync(&S) == 0);
+    CHECK(state_of(9) == GZ_PAY_OUT_FAILED && sp_sent(&S.payee, 0, GZ_CHE_MSG_FULFILL) == 0);
+    CHECK(sp_bal(&S.payee, 0) == 0 && sp_bal(&S.payer, 0) == 0);
     /* each over its own channel: paid */
     CHECK(sp_host_pay(&S, SP_B, 1, &mine, &why) == GZ_PAY_OK);
     CHECK(sp_host_pay(&S, SP_A, 2, &theirs, &why) == GZ_PAY_OK);

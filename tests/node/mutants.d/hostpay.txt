@@ -9,8 +9,9 @@ hostpay-h22	core/payment/pay_hostpay.c	if (p->p.h22_stale) return GZ_PAY_E_STATE
 hostpay-request-once	core/payment/pay_hostpay.c	if (GZ_PAY_RULE(GZ_PAY_RULE_REQUEST) && by_request(p, request_id)) return GZ_PAY_OK;	if (0 && by_request(p, request_id)) return GZ_PAY_OK;
 hostpay-invoice-once	core/payment/pay_hostpay.c	if (x->used && x->state != GZ_PAY_OUT_FAILED && memcmp(x->hash, inv->hash, 32) == 0) {	if (x->used && x->state == GZ_PAY_OUT_PENDING && memcmp(x->hash, inv->hash, 32) == 0) {
 hostpay-saved-first	core/payment/pay_hostpay.c	    pay_save(p, out, o->ch, GZ_PAY_REC_PAYMENT);   /* HP-5: before the add */\n    pay_take(p, o->ch, 0, out);	    pay_take(p, o->ch, 0, out);\n    pay_save(p, out, o->ch, GZ_PAY_REC_PAYMENT);
-hostpay-own-payee	core/payment/pay_hostpay.c	inv->scid != c->alias || memcmp(inv->payee_id, c->node_id, 33) != 0))	inv->scid != c->alias))
-hostpay-own-alias	core/payment/pay_hostpay.c	|| inv->scid != c->alias ||	||
+hostpay-own-payee	core/payment/pay_hostpay.c	inv->scid != c->alias ||\n         (key_known(c->node_id) && memcmp(inv->payee_id, c->node_id, 33) != 0)))	inv->scid != c->alias))
+hostpay-own-key-known	core/payment/pay_hostpay.c	(key_known(c->node_id) && memcmp(inv->payee_id, c->node_id, 33) != 0)))	(memcmp(inv->payee_id, c->node_id, 33) != 0)))
+hostpay-own-alias	core/payment/pay_hostpay.c	|| inv->scid != c->alias ||\n	||\n
 hostpay-own-host	core/payment/pay_hostpay.c	(memcmp(inv->host_id, c->host_id, 33) != 0 || inv->scid	(inv->scid
 hostpay-cap	core/payment/pay_hostpay.c	(!under_cap(e, amt) || !gz_che_offer_fits(e, amt)))	(!gz_che_offer_fits(e, amt)))
 hostpay-cap-engine	core/payment/pay_hostpay.c	(!under_cap(e, amt) || !gz_che_offer_fits(e, amt)))	(!under_cap(e, amt)))

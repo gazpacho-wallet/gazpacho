@@ -16,9 +16,12 @@ the same; each host payment's end is in the host's journal.
      channel and in both journals; the other channels untouched; the host's
      journal holds the payment record (payment_out) as done.
   3. Refused with nothing saved (the host's journal gets no payment record,
-     nothing moves): one satoshi above the cap; the invoice of another
-     member; an expired invoice; a member's own process given the command
-     (only the host's own command starts a host payment).
+     nothing moves): one satoshi above the cap, also for a member that
+     already holds a balance or is at the cap (the members here run a
+     stand-in signer with the cap lifted and issue such invoices: the
+     host's own check holds); the invoice of another member; an expired
+     invoice; a member's own process given the command (only the host's own
+     command starts a host payment).
   4. The same invoice twice pays once (already_paid).
   5. The host killed right after its update_add_htlc has gone
      (--test-kill-after-send add:1): started again, the payment completes,
@@ -126,10 +129,29 @@ def refused(f, member, inv, reason, step, proc=None, status=409):
     f.check_money(step)
 
 
-def no_invoice(f, member, amount, step):
-    """The member itself refuses to issue an invoice it cannot receive (PM-3)."""
-    _, r, why = f._call(f.members[member].proc, C.PAY_INVOICE, (12, u64(amount)), (14, u64(3600)))
-    check(r is not None and r[0] == 409 and why == "above_receivable", "%s: 409 above_receivable (%s, %s)" % (step, r, why))
+def above_cap(f, member, amount, step):
+    """An invoice that would take `member` above the cap. These programs run their members with a stand-in
+    signer whose cap is lifted (--test-pay-live), so the member issues it; the host's own check (HP-4) does not
+    depend on that: refused, nothing saved."""
+    inv = f.invoice(member, amount)
+    if inv:
+        refused(f, member, inv, "above_receivable", step)
+
+
+def wait_linked(f, names, probe, timeout=30):
+    """Until the host and each member named have re-established their channel (payments wait for
+    channel_reestablish, channel.md 12.1): neither end answers host_offline any more. `probe` is a paid invoice:
+    the member is asked whether it could pay it, the host to pay it again (already_paid; nothing is saved)."""
+    end, left = time.time() + timeout, list(names)
+    while left and time.time() < end:
+        n = left[0]
+        _, _, mwhy = f._call(f.members[n].proc, C.PAY_CHECK, (12, probe), (14, u64(10000)))
+        _, hwhy = host_send(f, n, probe)
+        if mwhy != "host_offline" and hwhy != "host_offline":
+            left.pop(0)
+        else:
+            time.sleep(0.3)
+    check(not left, "the channels of %s are re-established on both ends (%s still waiting)" % (", ".join(names), left))
 
 
 def forged(inv, amount_msat=None, expires_at=None):
@@ -184,7 +206,7 @@ def run(f):
         refused(f, "m2", forged(inv2, expires_at=1), "expired", "an expired invoice")
         # Kills hostpay-glue-not-host
         refused(f, "m2", inv2, None, "a member's own process given the host's command", proc=f.members["m2"].proc)
-    no_invoice(f, "m1", H.CAP - 600 + 1, "m1, holding 600, issues no invoice for one satoshi more than it can receive")
+    above_cap(f, "m1", H.CAP - 600 + 1, "m1 holds 600: one satoshi more than the cap leaves")
 
     # 4. the same invoice twice pays once
     if first:   # Kills hostpay-glue-already
@@ -198,11 +220,14 @@ def run(f):
         check(host_state(f, inv2, "done") == "done", "m2's invoice is paid")
         credit(f, "m2", H.CAP)
         f.check_money("the same invoice twice: paid once, m2 at the cap")
-        no_invoice(f, "m2", 1, "m2, at the cap, issues no invoice for one satoshi more")
+        above_cap(f, "m2", 1000, "m2 at the cap: 1,000 sat more")
 
     # 5. the host killed right after its update_add_htlc has gone
     restart_with(f, f.host, ("--test-kill-after-send", "add:1"))
+    wait_linked(f, ["m1", "m2", "m3"], first)
     inv = f.invoice("m3", 700)
+    if not check(inv is not None, "kill after the add: m3's invoice"):
+        return   # the host would stop at its next add
     if inv:
         marks = {n: m.proc.mark() for n, m in f.members.items()}
         f.host.proc.send(cmd(HOSTPAY, (12, bytes.fromhex(f.members["m3"].chan)), (14, inv)))
@@ -218,6 +243,7 @@ def run(f):
         ok = all(h.wait_for(r"node-log chan-resumed channel=%s " % m.chan, timeout=30) is not None
                  for m in f.members.values()) and f.wait_reconnected(marks)
         check(ok, "kill after the add: the host is started again, every member reconnects")
+        wait_linked(f, ["m1", "m2", "m3"], first)
         state = host_state(f, inv, "done")
         check(state == "done", "kill after the add: the payment completes after the host's restart (%s)" % state)
         credit(f, "m3", 700)
@@ -229,6 +255,7 @@ def run(f):
     f.start(m3, ("--test-kill-after-send", "fulfill:1"))
     check(m3.proc.wait_for(r"node-log chan-resumed channel=%s " % m3.chan, timeout=30) is not None,
           "kill after the fulfil: m3 runs with the switch")
+    wait_linked(f, ["m3"], first)
     inv = f.invoice("m3", 800)
     if inv:
         r, why = host_send(f, "m3", inv)
@@ -240,6 +267,7 @@ def run(f):
         f.start(m3)
         check(m3.proc.wait_for(r"node-log chan-resumed channel=%s " % m3.chan, timeout=30) is not None,
               "kill after the fulfil: m3 resumes its channel")
+        wait_linked(f, ["m3"], first)
         state = host_state(f, inv, "done")
         check(state == "done", "kill after the fulfil: the payment completes after m3's restart (%s)" % state)
         credit(f, "m3", 800)
@@ -282,6 +310,7 @@ def run(f):
     f.pay("m3", "m1", 1200)
     f.restart_host(kill=True)
     f.check_money("after the host's crash and restart")
+    wait_linked(f, ["m1", "m2", "m3"], first)
     host_pay(f, "m1", 150, "host payment after the host's crash (m1, 150 sat)")
 
     # 9. clean stops
