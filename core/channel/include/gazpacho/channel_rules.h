@@ -69,8 +69,11 @@ enum {
                                      member balance follows from the last one it signed, within its cap */
     GZ_CH_RULE_REFUSE_OPEN = 38,  /* 7.4, 12.1: a refusal repeated, or lost with the connection, never fails an
                                      honest channel (ids, the count of crossing signatures, the closing round) */
-    GZ_CH_RULE_FLOOR_AHEAD = 39   /* 7.1: no payment or fee change is offered that could break the host's floor on a
-                                     commitment still to come, with the updates in flight and the member's free slots */
+    GZ_CH_RULE_FLOOR_AHEAD = 39,  /* 7.1: no payment or fee change is offered that could break the host's floor on a
+                                     commitment still to come, with the updates in flight and what the member's
+                                     slots can still hold */
+    GZ_CH_RULE_FLOOR_AHEAD_MEMBER = 40   /* 7.1: the member's own part of 39, a second line: honest pairs hold by the
+                                            host's part alone (off: 39 at the host only) */
 };
 
 #endif

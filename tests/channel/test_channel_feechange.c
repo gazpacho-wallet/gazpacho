@@ -9,13 +9,20 @@
  *
  *   shortest   the four shortest histories that failed, in each order of signing
  *   exact      the most the host may set or offer, with the worst the member can still do crossing it: it holds, and
- *              one more would not
+ *              one more would not; with a rate in force above the first one, and with a refused payment in the log
+ *   slots      a member's slot that holds a payment without an output is emptied by the host and holds one with an
+ *              output next, with no check of the host's between: the host's bound counts it as free
+ *   lowered    a rate at or below the highest in force or pending is never refused for the commitments still to come
+ *   window     no height of the host's side over its floor at which neither side may write
  *   histories  random histories of two honest sides (balances at both ends, fee changes, payments in flight, crossing
- *              updates): none fails or stops, and each of the host's offers is taken or refused exactly as the rule,
- *              worked out here by arithmetic from the specification, says
+ *              updates, one message at a time, connections lost, programs stopped at any action and started again from
+ *              their journals): none fails or stops, and each offer is taken or refused as the rule, worked out here by
+ *              arithmetic from the specification, says
  *   hostile    HH-43: a host that uses fee changes to push a member out (docs/design-2026-12/THREAT-MODEL-2.md 5.2)
  *
- * Built again as test_channel_feechange_off39 with the rule off: the same histories then show the loss.
+ * Built again as test_channel_feechange_off39 with the rule off: the same histories then show the loss. And as
+ * test_channel_feechange_off40 with the member's own check off: between honest sides nothing is lost, so the host's
+ * check covers every commitment by itself; only a host that breaks the rule (hostile) then gets the member out.
  * Built on tentative owner decisions (2026-12-07). */
 #include "gazpacho/channel_engine.h"
 #include "gazpacho/channel_rules.h"
@@ -28,6 +35,7 @@
 #include <string.h>
 
 #define RULE_ON GZ_CH_RULE(GZ_CH_RULE_FLOOR_AHEAD)
+#define MEMBER_ON (RULE_ON && GZ_CH_RULE(GZ_CH_RULE_FLOOR_AHEAD_MEMBER))   /* the member checks its own offers too */
 #define HMIN 2220u     /* htlc_min at the penalty rate of 10 sat/vB: twice the fee of a 111-vB penalty (4.6) */
 #define SLOTS 4u       /* payments each way (7.5) */
 
@@ -74,7 +82,8 @@ static void fund(uint64_t amount)
 
 static int due(const sim_node_t *nd)
 {
-    return gz_che_pending(nd->e) && !nd->e->p.waiting_revoke && nd->e->p.have_vnonce && !nd->e->p.failed;
+    return gz_che_pending(nd->e) && !nd->e->p.waiting_revoke && nd->e->p.have_vnonce && !nd->e->p.failed &&
+           !nd->e->p.reest;
 }
 
 /* Two honest programs to the end: every message delivered, and a side signs when the other's commitment lacks an
@@ -134,7 +143,7 @@ static uint64_t member_out(const gz_ch_state_t *st, gz_ch_side_t side)
     return c.member_main;
 }
 
-/* ---- what the host's engine would answer, asked of a copy: nothing is sent or kept ---- */
+/* ---- what an engine would answer, asked of a copy: nothing is sent or kept ---- */
 
 static gz_che_t PROBE;
 static gz_che_out_t PROBE_OUT;
@@ -145,13 +154,16 @@ static int may_fee(uint64_t rate)
     return gz_che_update_fee(&PROBE, rate, &PROBE_OUT) == GZ_CHE_OK;
 }
 
-static int may_add(uint64_t amount)
+static int may_add_at(const sim_node_t *nd, uint64_t amount)
 {
     uint8_t pre[32], hs[32];
     hash_of(pre, hs, 0xffffff);
-    PROBE = *S.host.e;
+    PROBE = *nd->e;
     return gz_che_add(&PROBE, amount, hs, 700, &PROBE_OUT) == GZ_CHE_OK;
 }
+
+static int may_add(uint64_t amount) { return may_add_at(&S.host, amount); }
+static int member_may_add(uint64_t amount) { return may_add_at(&S.member, amount); }
 
 /* The highest rate up to `hi` the host's engine would set now; 0 when none. */
 #define CEILING 1000000u   /* the member's ceiling in the simulator (CN-15) */
@@ -315,6 +327,42 @@ static void exact(void)
         CHECK(sim_call_fee(&S, &S.host, top) == GZ_CHE_OK && run(0) == 0 && healthy());
         sim_free(&S);
     }
+    /* the rate in force is a rate still to come: committed on both sides, in no log any more, it bounds the next offer,
+     * and the most the host may offer then holds against the member's worst */
+    {
+        uint8_t pre[32], hs[32];
+        uint64_t most;
+        start();
+        fund(850000);
+        CHECK(sim_call_fee(&S, &S.host, 20000) == GZ_CHE_OK && run(0) == 0 && healthy());
+        CHECK(S.host.e->p.n_upd == 0 && S.host.e->p.own_state.commit_feerate == 20000);
+        most = most_add();
+        CHECK(most > HMIN && most == model_most(GZ_CHE_ADD));   /* Kills ffa-rate-in-force. */
+        member_worst();
+        hash_of(pre, hs, ++seq);
+        CHECK(sim_call_add(&S, &S.host, most, hs, 700) == GZ_CHE_OK);
+        CHECK(run(0) == 0 && healthy() && S.host.e->p.own_state.n_htlcs == SLOTS + 1);
+        sim_free(&S);
+    }
+    /* a payment the member refused, still in the host's log while the member can publish the commitment it was signed
+     * in (7.4): on no commitment still to come, it takes nothing from the host's room */
+    {
+        uint8_t pre[32], hs[32];
+        gz_che_htlc_t info;
+        uint64_t id, top;
+        start_with(650000);
+        hash_of(pre, hs, ++seq);
+        id = S.host.e->p.next_id;
+        S.member.e->cfg.max_in_flight = 200000;   /* the member's own limit (L4) */
+        CHECK(sim_call_add(&S, &S.host, 300000, hs, 700) == GZ_CHE_OK);
+        CHECK(sim_call_commit(&S, &S.host) == GZ_CHE_OK);
+        CHECK(sim_deliver(&S, &S.member) == GZ_CHE_OK && sim_deliver(&S, &S.host) == GZ_CHE_OK);
+        CHECK(gz_che_htlc(S.host.e, GZ_CH_SIDE_HOST, id, &info) && info.refused && gz_che_offer_waits(S.host.e));
+        top = most_rate(CEILING);
+        CHECK(top < CEILING && top == model_most(GZ_CHE_FEE));   /* Kills ffa-refused-counted. */
+        CHECK(run(0) == 0 && healthy() && S.host.e->p.n_upd == 0);
+        sim_free(&S);
+    }
     /* a rate lowered and not yet acknowledged frees nothing: a commitment may still come at the higher one. Once
      * both sides hold the lower rate for good, the host may offer what the difference pays for */
     {
@@ -345,7 +393,16 @@ static uint64_t model_need(uint64_t rate, uint64_t outputs, uint64_t payments, u
     return p + (rate * vsize + 999) / 1000 + (host_side ? 240 : 330) + 330 * payments + topup;
 }
 
-static int model_removed(const gz_che_persist_t *p, const gz_che_upd_t *add)
+/* What one side's log says (7.1): the highest rate in force or pending, the most the member's side can ever hold (its
+ * balance and every payment offered to it), what the member has offered, and the payments with an output of their own.
+ * A payment the member refused is on no commitment (7.4). */
+typedef struct {
+    uint64_t rate, most, offered;
+    uint32_t host_outputs, member_outputs;
+    uint32_t member_held;   /* of the member's: still holding one of its slots, not gone for good from both sides */
+} log_t;
+
+static int gone_for_good(const gz_che_persist_t *p, const gz_che_upd_t *add)
 {
     uint32_t i;
     for (i = 0; i < p->n_upd; i++) {
@@ -356,48 +413,81 @@ static int model_removed(const gz_che_persist_t *p, const gz_che_upd_t *add)
     return 0;
 }
 
-/* Whether the host's floor holds on every commitment still to come from this side's log (7.1). */
-static int model_ahead(const gz_che_t *e)
+static log_t read_log(const gz_che_persist_t *p)
 {
-    const gz_che_persist_t *p = &e->p;
-    uint64_t most = p->member_base, rate = p->feerate, with_output = 0, pending = 0, free_slots, mains, topup;
+    log_t l;
     uint32_t i;
-    int side;
+    memset(&l, 0, sizeof l);
+    l.rate = p->feerate;
+    l.most = p->member_base;
     for (i = 0; i < p->n_upd; i++) {
         const gz_che_upd_t *u = &p->upd[i];
+        uint32_t output = u->amount >= HMIN;
         if (u->refused) continue;
-        if (u->kind == GZ_CHE_FEE && u->amount > rate) rate = u->amount;
+        if (u->kind == GZ_CHE_FEE && u->amount > l.rate) l.rate = u->amount;
         if (u->kind != GZ_CHE_ADD) continue;
-        if (u->from == GZ_CH_SIDE_HOST) most += u->amount;
-        else if (!model_removed(p, u)) pending++;
-        if (u->amount >= HMIN) with_output++;
+        if (u->from == GZ_CH_SIDE_HOST) {
+            l.most += u->amount;
+            l.host_outputs += output;
+        } else {
+            l.offered += u->amount;
+            l.member_outputs += output;
+            if (!gone_for_good(p, u)) l.member_held += output;
+        }
     }
-    if (most > CHW_FUNDING) return 0;
-    if (p->role == GZ_CH_SIDE_HOST) {
-        free_slots = pending < SLOTS ? SLOTS - pending : 0;
-        if (free_slots > most / HMIN) free_slots = most / HMIN;
-        with_output += free_slots;
-    }
-    mains = most ? 2 : 1;
-    topup = most ? 329 : 0;
-    for (side = 0; side <= 1; side++)
-        if (CHW_FUNDING - most < model_need(rate, mains + with_output, with_output, topup, side)) return 0;
-    return 1;
+    return l;
 }
 
-/* The rule's answer for the host with one more update in a copy of its log: a fee change, or a payment. */
-static int model_with(uint8_t kind, uint64_t amount)
+/* The host's side pays for a commitment of either side with these outputs, the member's side holding `most`. */
+static int model_pays(uint64_t rate, uint64_t most, uint64_t payments, int raised)
+{
+    uint64_t outputs = (most ? 2 : 1) + payments, topup = raised ? 329 : 0;
+    return most <= CHW_FUNDING && CHW_FUNDING - most >= model_need(rate, outputs, payments, topup, 0) &&
+           CHW_FUNDING - most >= model_need(rate, outputs, payments, topup, 1);
+}
+
+/* 7.1: whether the host's floor holds on every commitment still to come from this side's log. What a slot of the
+ * member's can come to hold does not depend on what it holds now, unless that is a payment with an output already
+ * counted: the host itself empties a slot, and nothing is checked when it does. */
+static int model_ahead(const gz_che_t *e)
+{
+    const log_t l = read_log(&e->p);
+    if (e->p.role == GZ_CH_SIDE_HOST) {
+        uint64_t open = SLOTS - l.member_held, money = l.most / HMIN;
+        return model_pays(l.rate, l.most, l.host_outputs + l.member_outputs + (open < money ? open : money), l.most > 0);
+    }
+    /* the member knows what it has sent: raised only when that can take its own balance below 330 sat */
+    return model_pays(l.rate, l.most, l.host_outputs + l.member_outputs,
+                      l.most > 0 && e->p.member_base < l.offered + 330);
+}
+
+/* A second look, at both logs together and at no slot that is empty: the payments, the rates and the balances that the
+ * two sides have written so far can meet on one commitment, and the host pays for that one. The host's log says what
+ * the host wrote, the member's what the member did. Asked after every step: whatever was written was safe. */
+static int joint_holds(void)
+{
+    const log_t h = read_log(&S.host.e->p), m = read_log(&S.member.e->p);
+    uint64_t mine = m.member_held, money = h.most / HMIN;
+    return model_pays(h.rate, h.most, h.host_outputs + (mine < money ? mine : money),
+                      h.most > 0 && S.member.e->p.member_base < m.offered + 330);
+}
+
+/* The rule's answer for `nd` with one more update of its own in a copy of its log: a fee change, or a payment. A rate
+ * that is not above every rate in force or pending adds nothing to the worst commitment and is not asked about it. */
+static int model_with_at(const sim_node_t *nd, uint8_t kind, uint64_t amount)
 {
     gz_che_upd_t *u;
-    PROBE = *S.host.e;
+    PROBE = *nd->e;
     if (PROBE.p.n_upd == GZ_CHE_MAX_UPD) return 0;
+    if (kind == GZ_CHE_FEE && amount <= read_log(&PROBE.p).rate) return 1;
     u = &PROBE.p.upd[PROBE.p.n_upd++];
     memset(u, 0, sizeof *u);
     u->kind = kind;
-    u->from = GZ_CH_SIDE_HOST;
+    u->from = (uint8_t)PROBE.p.role;
     u->amount = amount;
     return model_ahead(&PROBE);
 }
+static int model_with(uint8_t kind, uint64_t amount) { return model_with_at(&S.host, kind, amount); }
 
 /* The most the rule allows the host now: the highest rate up to the member's ceiling, the largest payment. */
 static uint64_t model_most(uint8_t kind)
@@ -443,215 +533,7 @@ static void model_sizes(void)
     sim_free(&S);
 }
 
-/* ---- histories: two honest sides ---- */
-
-static uint64_t rng;
-static unsigned rnd(unsigned n)
-{
-    rng = rng * 6364136223846793005ull + 1442695040888963407ull;
-    return (unsigned)((rng >> 33) % n);
-}
-
-typedef struct {
-    uint64_t id, amount;
-    uint8_t pre[32], hash[32];
-    int from_host, done;
-} pm_t;
-static pm_t pm[512];
-static int npm;
-
-static struct {
-    long steps, fee_set, fee_refused, fee_crossing, add_set, add_refused, add_at_most, member_set, member_refused,
-        lost_failed, lost_stuck, model_differs;
-} T;
-
-/* One of `from_host`'s payments not yet taken or failed, from a random start; NULL when none. */
-static pm_t *pick_pm(int from_host)
-{
-    int i, at = npm ? (int)rnd((unsigned)npm) : 0;
-    for (i = 0; i < npm; i++) {
-        pm_t *q = &pm[(at + i) % npm];
-        if (q->from_host == from_host && !q->done) return q;
-    }
-    return NULL;
-}
-
-static pm_t *new_pm(int from_host, uint64_t amount)
-{
-    pm_t *q = &pm[npm];
-    memset(q, 0, sizeof *q);
-    hash_of(q->pre, q->hash, ++seq);
-    q->from_host = from_host;
-    q->amount = amount;
-    q->id = from_host ? S.host.e->p.next_id : S.member.e->p.next_id;
-    return q;
-}
-
-/* The member's payments it has sent that the host's commitments do not hold yet. */
-static int member_in_flight(void)
-{
-    const gz_che_persist_t *p = &S.member.e->p;
-    uint32_t i;
-    for (i = 0; i < p->n_upd; i++)
-        if (p->upd[i].kind == GZ_CHE_ADD && p->upd[i].from == GZ_CH_SIDE_MEMBER && !p->upd[i].o_ack) return 1;
-    return 0;
-}
-
-static uint32_t pending_of(const gz_che_t *e, gz_ch_side_t from) { return gz_che_pending_way(e, from); }
-
-/* One history; 1 when the channel failed or stopped. */
-static int history(uint64_t seed, int steps)
-{
-    int step, lost = 0, r, end;
-    rng = seed * 2654435761u + 977;
-    npm = 0;
-    start();
-    for (step = 0; step < steps && !lost; step++) {
-        int op = (int)rnd(20);
-        pm_t *q;
-        if (npm >= 500 || S.member.n_saves > SIM_MAX_SAVES - 40 || S.host.n_saves > SIM_MAX_SAVES - 40) break;
-        T.steps++;
-        r = end = 0;
-        switch (op) {
-        case 0: case 1: case 2: {   /* the host offers: often the most it may */
-            uint64_t top = model_most(GZ_CHE_ADD), amount;
-            int fits, model;
-            switch (rnd(6)) {
-            case 0: case 1: amount = top; break;
-            case 2: amount = top + 1 + rnd(400); break;
-            case 3: amount = top > 700 ? top - rnd(700) : 1 + rnd(700); break;
-            case 4: amount = 1 + rnd(HMIN * 2); break;
-            default: amount = 1 + rnd(300000); break;
-            }
-            if (amount == 0) amount = 1;
-            q = new_pm(1, amount);
-            /* the other reasons the host's engine has to refuse an offer */
-            fits = gz_che_offer_fits(S.host.e, amount) && pending_of(S.host.e, GZ_CH_SIDE_HOST) < SLOTS &&
-                   !gz_che_offer_waits(S.host.e) && S.host.e->p.n_upd < GZ_CHE_MAX_UPD;
-            r = sim_call_add(&S, &S.host, amount, q->hash, 700);
-            if (r == GZ_CHE_OK) {
-                npm++;
-                T.add_set++;
-                if (amount == top) T.add_at_most++;
-                model = model_ahead(S.host.e);          /* with the offer in the log */
-                if (RULE_ON && !model) T.model_differs++;
-            } else {
-                T.add_refused++;
-                /* refused for the floor alone: the rule, with the offer in a copy's log, says so too */
-                if (r == GZ_CHE_E_REFUSED && fits && RULE_ON && model_with(GZ_CHE_ADD, amount)) T.model_differs++;
-            }
-            r = 0;
-            break;
-        }
-        case 3: case 4: {   /* the member pays out: often nearly all it holds */
-            uint64_t bal = S.member.e->p.own_state.member_balance, amount;
-            switch (rnd(5)) {
-            case 0: amount = bal > 1 ? bal - 1 : 1; break;
-            case 1: amount = bal > 400 ? bal - rnd(400) : 1; break;
-            case 2: amount = HMIN + rnd(3); break;
-            case 3: amount = 1 + rnd(HMIN); break;
-            default: amount = 1 + rnd(200000); break;
-            }
-            q = new_pm(0, amount);
-            r = sim_call_add(&S, &S.member, amount, q->hash, 700);
-            if (r == GZ_CHE_OK) {
-                npm++;
-                T.member_set++;
-                if (RULE_ON && !model_ahead(S.member.e)) T.model_differs++;
-            } else {
-                T.member_refused++;
-            }
-            r = 0;
-            break;
-        }
-        case 5: case 6: case 7:   /* the member takes one of the host's */
-            if ((q = pick_pm(1)) != NULL && sim_call_fulfill(&S, &S.member, q->id, q->pre) == GZ_CHE_OK) q->done = 1;
-            break;
-        case 8:   /* the member fails one of the host's back */
-            if ((q = pick_pm(1)) != NULL && sim_call_fail(&S, &S.member, q->id) == GZ_CHE_OK) q->done = 1;
-            break;
-        case 9: case 10:   /* the host takes one of the member's */
-            if ((q = pick_pm(0)) != NULL && sim_call_fulfill(&S, &S.host, q->id, q->pre) == GZ_CHE_OK) q->done = 1;
-            break;
-        case 11:   /* the host fails one of the member's: it comes back */
-            if ((q = pick_pm(0)) != NULL && sim_call_fail(&S, &S.host, q->id) == GZ_CHE_OK) q->done = 1;
-            break;
-        case 12: case 13: case 14: {   /* a fee change: often the highest the host may set */
-            uint64_t top = model_most(GZ_CHE_FEE), rate;
-            int model;
-            switch (rnd(5)) {
-            case 0: case 1: rate = top > 99 ? top : 100; break;
-            case 2: rate = top + 1 + rnd(300); break;
-            case 3: rate = 100 + rnd(400); break;
-            default: rate = 100 + rnd(30000); break;
-            }
-            if (rate > CEILING) rate = CEILING;
-            if (S.host.e->p.n_upd == GZ_CHE_MAX_UPD) break;
-            model = model_with(GZ_CHE_FEE, rate);   /* the rule's answer, with the change in a copy's log */
-            r = sim_call_fee(&S, &S.host, rate);
-            if (r == GZ_CHE_OK) {
-                T.fee_set++;
-                if (member_in_flight()) T.fee_crossing++;
-            } else {
-                T.fee_refused++;
-            }
-            /* taken exactly when the rule allows it */
-            if (RULE_ON && (r == GZ_CHE_OK) != model) T.model_differs++;
-            r = 0;
-            break;
-        }
-        case 15: case 16:   /* one message only, either way: updates cross */
-            r = sim_deliver(&S, rnd(2) ? &S.host : &S.member);
-            break;
-        case 17: {   /* one side signs, when a signature is due */
-            sim_node_t *nd = rnd(2) ? &S.host : &S.member;
-            r = due(nd) ? sim_call_commit(&S, nd) : 0;
-            break;
-        }
-        default:
-            end = run((int)rnd(3));
-            break;
-        }
-        if (r > 0 || end != 0 || S.host.e->p.failed || S.member.e->p.failed) lost = 1;
-    }
-    if (!lost && (run((int)rnd(3)) != 0 || !healthy())) lost = 1;
-    if (lost) {
-        if (S.host.e->p.failed || S.member.e->p.failed) T.lost_failed++;
-        else T.lost_stuck++;
-    } else {
-        CHECK(can_close(&S.host) && can_close(&S.member));
-    }
-    sim_free(&S);
-    return lost;
-}
-
-static void histories(int runs, int base)
-{
-    int k, lost = 0;
-    memset(&T, 0, sizeof T);
-    for (k = 0; k < runs; k++)
-        if (history((uint64_t)(base + k) + 1, 110)) {
-            if (RULE_ON || lost < 3) printf("  histories: seed %d: the channel failed or stopped\n", base + k + 1);
-            lost++;
-        }
-    printf("histories: %d runs, %ld steps; update_fee set %ld (with a payment of the member's in flight %ld), refused "
-           "%ld; the host's payments offered %ld (the most it may %ld), refused %ld; the member's offered %ld, refused "
-           "%ld; channels failed %ld, stopped %ld; answers that differ from the rule %ld\n",
-           runs, T.steps, T.fee_set, T.fee_crossing, T.fee_refused, T.add_set, T.add_at_most, T.add_refused,
-           T.member_set, T.member_refused, T.lost_failed, T.lost_stuck, T.model_differs);
-    /* the histories do what they are for: fee changes set and refused, with payments of the member's in flight, the
-     * host at the most it may offer */
-    CHECK(T.fee_set > runs && T.fee_refused > runs / 4 && T.fee_crossing > runs / 4);
-    CHECK(T.add_set > runs && T.add_at_most > runs / 2 && T.member_set > runs);
-    if (RULE_ON) {
-        CHECK(lost == 0);   /* Kills ffa-off, ffa-fee-unchecked, ffa-add-unchecked, ffa-no-slots. */
-        CHECK(T.model_differs == 0);   /* Kills ffa-slots-all, ffa-slot-more, ffa-one-slot-less, ffa-empty-member. */
-    } else {
-        CHECK(T.lost_failed > 0 && T.lost_stuck > 0);   /* the loss: honest channels fail, and stop */
-    }
-}
-
-/* ---- hostile: HH-43, a host that uses fee changes to push a member out ----
+/* ---- a host that breaks the rule, and a state the rule did not make ----
  *
  * The host's engine here sets a rate without asking the rule: the update goes into its log and to the member as
  * update_fee does it. */
@@ -687,6 +569,478 @@ static uint64_t brink(void)
     return lo;
 }
 
+/* ---- slots: a member's slot that holds a payment without an output (review rev456a, M-1) ----
+ *
+ * The host empties such a slot itself, by its fulfil or fail, and checks nothing when it does; the member may then fill
+ * it with a payment that has an output, which the host pays 330 sat and 43 vB for. So the slot counts as free. */
+static uint8_t SM_PRE[SLOTS][32];
+static uint64_t SM_ID;
+
+/* The member holding `held`, less four payments of 1,000 sat of its own, committed on both sides. */
+static void four_small(uint64_t held)
+{
+    uint8_t hs[32];
+    uint32_t i;
+    start_with(held);
+    SM_ID = S.member.e->p.next_id;
+    for (i = 0; i < SLOTS; i++) {
+        hash_of(SM_PRE[i], hs, ++seq);
+        CHECK(sim_call_add(&S, &S.member, 1000, hs, 700) == GZ_CHE_OK);
+    }
+    CHECK(run(0) == 0 && healthy() && S.host.e->p.own_state.n_htlcs == SLOTS);
+}
+
+static void host_takes_four(void)
+{
+    uint32_t i;
+    for (i = 0; i < SLOTS; i++) CHECK(sim_call_fulfill(&S, &S.host, SM_ID + i, SM_PRE[i]) == GZ_CHE_OK);
+}
+
+static void slots(void)
+{
+    int fee, order;
+    /* (a) the host takes the four, and while that is being committed sets the highest rate its rule allows, or offers
+     * the largest payment. The member reads it all: its slots are free, the host's update is in no commitment yet. It
+     * fills the slots with payments with an output. Nothing the host checked came between; both sides are honest, and
+     * the channel holds, by the host's check alone (the build off40 has no other). */
+    for (fee = 0; fee <= 1; fee++)
+        for (order = 0; order <= 2; order++) {
+            uint8_t pre[32], hs[32];
+            uint64_t top;
+            uint32_t i;
+            four_small(850000);
+            host_takes_four();
+            CHECK(sim_call_commit(&S, &S.host) == GZ_CHE_OK);
+            CHECK(gz_che_pending_way(S.host.e, GZ_CH_SIDE_MEMBER) == SLOTS);
+            top = fee ? most_rate(CEILING) : most_add();
+            CHECK(top == model_most(fee ? GZ_CHE_FEE : GZ_CHE_ADD));   /* Kills ffa-small-slot-used. */
+            hash_of(pre, hs, ++seq);
+            CHECK((fee ? sim_call_fee(&S, &S.host, top) : sim_call_add(&S, &S.host, top, hs, 700)) == GZ_CHE_OK);
+            /* one message at a time, to the host's revoke_and_ack: the slots are free, and the host's signature over its
+             * update is still on its way */
+            for (i = 0; i < 32 && gz_che_pending_way(S.member.e, GZ_CH_SIDE_MEMBER) != 0; i++)
+                CHECK(sim_deliver(&S, S.host.in.head != S.host.in.tail ? &S.host : &S.member) == GZ_CHE_OK);
+            CHECK(gz_che_pending_way(S.member.e, GZ_CH_SIDE_MEMBER) == 0 && S.member.e->p.own_state.commit_feerate == 100);
+            for (i = 0; i < SLOTS; i++) {
+                hash_of(pre, hs, ++seq);
+                CHECK(sim_call_add(&S, &S.member, HMIN, hs, 700) == GZ_CHE_OK);
+            }
+            CHECK(joint_holds());
+            CHECK(run(order) == 0 && healthy());
+            CHECK(S.host.e->p.own_state.n_htlcs == SLOTS + (fee ? 0u : 1u));
+            CHECK(S.host.e->p.own_state.commit_feerate == (fee ? top : 100u));
+            CHECK(can_close(&S.host) && can_close(&S.member));
+            sim_free(&S);
+        }
+    /* (b) the four committed, the host sets the highest rate it may, and takes them. At rest, with nothing in either
+     * log, the host's check holds for what it has already: it may write, and so may the member, with an output. */
+    {
+        uint8_t pre[32], hs[32];
+        uint64_t top;
+        uint32_t i;
+        four_small(850000);
+        top = most_rate(CEILING);
+        CHECK(top > 100 && top < CEILING && sim_call_fee(&S, &S.host, top) == GZ_CHE_OK && run(0) == 0 && healthy());
+        host_takes_four();
+        CHECK(run(0) == 0 && healthy() && S.host.e->p.n_upd == 0 && S.member.e->p.n_upd == 0);
+        CHECK(model_ahead(S.host.e));
+        CHECK(may_fee(top) && may_fee(top - 1) && may_fee(100) && member_may_add(HMIN));
+        for (i = 0; i < SLOTS; i++) {
+            hash_of(pre, hs, ++seq);
+            CHECK(sim_call_add(&S, &S.member, HMIN, hs, 700) == GZ_CHE_OK);
+        }
+        CHECK(run(0) == 0 && healthy() && S.host.e->p.own_state.n_htlcs == SLOTS);
+        CHECK(sim_call_fee(&S, &S.host, 100) == GZ_CHE_OK && run(0) == 0 && healthy());
+        CHECK(may_add(HMIN));
+        sim_free(&S);
+    }
+    /* a payment with an output does hold its slot: counted once, not twice */
+    {
+        uint8_t pre[32], hs[32];
+        uint64_t top;
+        start_with(850000);
+        hash_of(pre, hs, ++seq);
+        CHECK(sim_call_add(&S, &S.member, HMIN, hs, 700) == GZ_CHE_OK && run(0) == 0 && healthy());
+        top = most_rate(CEILING);
+        CHECK(top == model_most(GZ_CHE_FEE));   /* Kills ffa-output-slot-free. */
+        sim_free(&S);
+    }
+}
+
+/* ---- lowered: a rate at or below the highest in force or pending adds nothing to the worst commitment ----
+ *
+ * A host whose side stands at the brink (a channel older than the rule, or a changed program) fails the check whatever
+ * it asks. Lowering the rate is its way out, and is never refused for the commitments still to come. */
+static void lowered(void)
+{
+    uint8_t pre[32], hs[32];
+    uint64_t top;
+    start();
+    fund(850000);
+    top = brink();
+    CHECK(rogue_fee(top) && run(0) == 0 && healthy());
+    CHECK(!model_ahead(S.host.e));
+    CHECK(!may_fee(top + 1) && may_fee(top) && may_fee(top - 1) && may_fee(100));   /* Kills ffa-lower-refused, ffa-same-refused. */
+    CHECK(!may_fee(99));   /* R stays the least (CN-15) */
+    CHECK(sim_call_fee(&S, &S.host, 100) == GZ_CHE_OK && run(0) == 0 && healthy());
+    CHECK(S.member.e->p.own_state.commit_feerate == 100 && model_ahead(S.host.e) && may_add(HMIN));
+    hash_of(pre, hs, ++seq);
+    CHECK(sim_call_add(&S, &S.member, 5000, hs, 700) == GZ_CHE_OK && run(0) == 0 && healthy());
+    sim_free(&S);
+    /* pending, not yet in force */
+    start();
+    fund(850000);
+    top = brink();
+    CHECK(rogue_fee(top) && may_fee(top - 1) && !may_fee(top + 1));
+    CHECK(sim_call_fee(&S, &S.host, 20000) == GZ_CHE_OK && run(0) == 0 && healthy());
+    CHECK(S.member.e->p.own_state.commit_feerate == 20000);
+    sim_free(&S);
+}
+
+/* ---- window: somebody may always write ----
+ *
+ * The host's side 0 to 400 sat over the least its floor allows, at R, so no rate can be lowered: no payment of the
+ * host's fits. The member's balance is far above 330 sat and no payment of its own takes it below, so nothing is
+ * charged for raising it: it may pay, and what it pays is the host's room. */
+static void window(void)
+{
+    uint8_t pre[32], hs[32];
+    uint64_t most, over;
+    start();
+    most = most_held(100);
+    sim_free(&S);
+    for (over = 0; over <= 400; over += 20) {
+        start_with(most - over);
+        CHECK(!may_add(1) && !may_fee(101));
+        CHECK(member_may_add(1) && member_may_add(HMIN - 1));   /* Kills ffa-member-raised. */
+        if (over % 200 == 0) {
+            uint64_t id = S.member.e->p.next_id;
+            hash_of(pre, hs, ++seq);
+            CHECK(sim_call_add(&S, &S.member, HMIN - 1, hs, 700) == GZ_CHE_OK && run((int)(over / 200)) == 0 && healthy());
+            CHECK(sim_call_fulfill(&S, &S.host, id, pre) == GZ_CHE_OK && run(0) == 0 && healthy());
+            CHECK(may_add(1) && may_fee(101));   /* the host's turn again */
+        }
+        sim_free(&S);
+    }
+    /* the raise is charged when the member's own payment can bring it about: a host at the brink (a rate the member has
+     * read, in no commitment yet), a member that holds 1,000 sat. It may go down to 330 sat, and not to 329: the host's
+     * side has no sat to raise it with */
+    for (over = 0; over <= 1; over++) {
+        const uint64_t amount = 670 + over;
+        int r, end;
+        start_with(1000);
+        S.member.e->cfg.fee_ceiling = S.member.cfg.fee_ceiling = GZ_CH_FEERATE_MAX;
+        CHECK(rogue_fee(brink()) && sim_deliver(&S, &S.member) == GZ_CHE_OK);
+        hash_of(pre, hs, ++seq);
+        r = sim_call_add(&S, &S.member, amount, hs, 700);
+        end = run(0);
+        if (!over || MEMBER_ON) {
+            CHECK(r == (over ? GZ_CHE_E_REFUSED : GZ_CHE_OK));   /* Kills ffa-member-never-raised, ffa-member-raise-late, ffa-member-raise-early. */
+            CHECK(end == 0 && healthy());
+        } else {
+            CHECK(r == GZ_CHE_OK && end != 0);   /* the loss, with the member's own check off */
+        }
+        sim_free(&S);
+    }
+}
+
+/* ---- histories: two honest sides ---- */
+
+static uint64_t rng;
+static unsigned rnd(unsigned n)
+{
+    rng = rng * 6364136223846793005ull + 1442695040888963407ull;
+    return (unsigned)((rng >> 33) % n);
+}
+
+static struct {
+    uint8_t pre[32], hash[32];
+} pm[8192];
+static int npm;
+
+static struct {
+    long steps, fee_set, fee_refused, fee_crossing, add_set, add_refused, add_at_most, member_set, member_refused,
+        lost_failed, lost_stuck, model_differs, joint_broken, member_refusals, reconnections, restarts, crashes, quiet,
+        frozen, small_filled;
+} T;
+
+/* The secret and the id of one payment offered to `nd` that it holds for good and has neither taken nor failed, from a
+ * random start; 0 when there is none. Read from its log: a reconnection forgets updates, on both sides. */
+static int pick_pm(const sim_node_t *nd, uint64_t *id, uint8_t pre[32])
+{
+    const gz_che_persist_t *p = &nd->e->p;
+    const gz_ch_side_t from = p->role == GZ_CH_SIDE_HOST ? GZ_CH_SIDE_MEMBER : GZ_CH_SIDE_HOST;
+    uint32_t i, at = p->n_upd ? rnd(p->n_upd) : 0;
+    int k;
+    for (i = 0; i < p->n_upd; i++) {
+        const gz_che_upd_t *u = &p->upd[(at + i) % p->n_upd];
+        gz_che_htlc_t info;
+        if (u->kind != GZ_CHE_ADD || u->from != from || !gz_che_htlc(nd->e, from, u->id, &info) || !info.irrevocable ||
+            info.removal || info.refused)
+            continue;
+        for (k = npm - 1; k >= 0; k--)
+            if (!memcmp(pm[k].hash, u->hash, 32)) {
+                *id = u->id;
+                memcpy(pre, pm[k].pre, 32);
+                return 1;
+            }
+    }
+    return 0;
+}
+
+static const uint8_t *new_pm(void)
+{
+    hash_of(pm[npm].pre, pm[npm].hash, ++seq);
+    return pm[npm++].hash;
+}
+
+/* The member's payments it has sent that the host's commitments do not hold yet. */
+static int member_in_flight(void)
+{
+    const gz_che_persist_t *p = &S.member.e->p;
+    uint32_t i;
+    for (i = 0; i < p->n_upd; i++)
+        if (p->upd[i].kind == GZ_CHE_ADD && p->upd[i].from == GZ_CH_SIDE_MEMBER && !p->upd[i].o_ack) return 1;
+    return 0;
+}
+
+static uint32_t pending_of(const gz_che_t *e, gz_ch_side_t from) { return gz_che_pending_way(e, from); }
+
+/* The journal's older batches dropped: a restart reads the last one only. */
+static void compact(sim_node_t *nd)
+{
+    if (nd->n_saves < SIM_MAX_SAVES - 100) return;
+    nd->saves[0] = nd->saves[nd->n_saves - 1];
+    nd->n_saves = 1;
+}
+
+/* The member offers `amount`; its engine's answer against the rule's. */
+static void member_offers(uint64_t amount)
+{
+    const gz_che_persist_t *p = &S.member.e->p;
+    const log_t l = read_log(p);
+    /* no other reason of the member's engine to refuse: an output of its own (so outside L6's budget), the money at
+     * hand whatever becomes of its other payments, a slot */
+    const int open = amount >= HMIN && p->member_base >= l.offered + amount && pending_of(S.member.e, GZ_CH_SIDE_MEMBER) < SLOTS &&
+                     p->n_upd < GZ_CHE_MAX_UPD && !p->reest;
+    const int model = model_with_at(&S.member, GZ_CHE_ADD, amount);
+    if (sim_call_add(&S, &S.member, amount, new_pm(), 700) == GZ_CHE_OK) {
+        T.member_set++;
+        if (MEMBER_ON && !model) T.model_differs++;
+    } else {
+        T.member_refused++;
+        if (MEMBER_ON && open && model) T.model_differs++;
+    }
+}
+
+/* Nothing in either log: the host's own check holds as things stand (no state an honest host reaches is one that
+ * refuses it everything), it may set the rate in force again, and somebody may write. */
+static void at_rest(void)
+{
+    const gz_che_persist_t *h = &S.host.e->p, *m = &S.member.e->p;
+    if (h->n_upd || m->n_upd || h->reest || m->reest) return;
+    T.quiet++;
+    if (!RULE_ON) return;
+    if (!model_ahead(S.host.e) || !may_fee(h->feerate)) T.frozen++;
+    if (!may_add(1) && !(h->feerate > 100 && may_fee(100)) && !(m->member_base > 0 && member_may_add(1))) T.frozen++;
+}
+
+/* One history; 1 when the channel failed or stopped. */
+static int history(uint64_t seed, int steps)
+{
+    int step, lost = 0, r, end;
+    rng = seed * 2654435761u + 977;
+    npm = 0;
+    switch (seed % 4) {   /* the member's balance at the opening; at the most, all that the host's check leaves it */
+    case 0: start(); break;
+    case 1: start_with(850000); break;
+    case 2: start_with(rnd(997900)); break;
+    default: start_with(997900); break;
+    }
+    CHECK(model_ahead(S.host.e));
+    if (seed % 3 == 0) S.member.e->cfg.max_in_flight = S.member.cfg.max_in_flight = 200000;   /* it refuses some (L4, 7.4) */
+    for (step = 0; step < steps && !lost; step++) {
+        int op = (int)rnd(30);
+        uint64_t id;
+        uint8_t pre[32];
+        if (npm + (int)SLOTS >= (int)(sizeof pm / sizeof pm[0])) break;
+        compact(&S.host);
+        compact(&S.member);
+        T.steps++;
+        r = end = 0;
+        switch (op) {
+        case 0: case 1: case 2: {   /* the host offers: often the most it may */
+            uint64_t top = model_most(GZ_CHE_ADD), amount;
+            int fits, model;
+            switch (rnd(6)) {
+            case 0: case 1: amount = top; break;
+            case 2: amount = top + 1 + rnd(400); break;
+            case 3: amount = top > 700 ? top - rnd(700) : 1 + rnd(700); break;
+            case 4: amount = 1 + rnd(HMIN * 2); break;
+            default: amount = 1 + rnd(300000); break;
+            }
+            if (amount == 0) amount = 1;
+            /* the other reasons the host's engine has to refuse an offer */
+            fits = gz_che_offer_fits(S.host.e, amount) && pending_of(S.host.e, GZ_CH_SIDE_HOST) < SLOTS &&
+                   !gz_che_offer_waits(S.host.e) && S.host.e->p.n_upd < GZ_CHE_MAX_UPD;
+            model = model_with(GZ_CHE_ADD, amount);
+            r = sim_call_add(&S, &S.host, amount, new_pm(), 700);
+            if (r == GZ_CHE_OK) {
+                T.add_set++;
+                if (amount == top) T.add_at_most++;
+                if (RULE_ON && !model) T.model_differs++;
+            } else {
+                T.add_refused++;
+                /* refused for the floor alone: the rule says so too */
+                if (r == GZ_CHE_E_REFUSED && fits && RULE_ON && model) T.model_differs++;
+            }
+            r = 0;
+            break;
+        }
+        case 3: case 4: {   /* the member pays out: often nearly all it holds */
+            uint64_t bal = S.member.e->p.own_state.member_balance, amount;
+            switch (rnd(5)) {
+            case 0: amount = bal > 1 ? bal - 1 : 1; break;
+            case 1: amount = bal > 400 ? bal - rnd(400) : 1; break;
+            case 2: amount = HMIN + rnd(3); break;
+            case 3: amount = 1 + rnd(HMIN); break;
+            default: amount = 1 + rnd(200000); break;
+            }
+            member_offers(amount);
+            break;
+        }
+        case 5: {   /* the member fills every slot it has: with outputs, or without */
+            const int with_output = rnd(2);
+            uint32_t i;
+            for (i = 0; i < SLOTS; i++) member_offers(with_output ? HMIN : 1 + rnd(HMIN - 1));
+            if (!with_output) T.small_filled++;
+            break;
+        }
+        case 6: case 7: case 8:   /* the member takes one of the host's */
+            if (pick_pm(&S.member, &id, pre)) (void)sim_call_fulfill(&S, &S.member, id, pre);
+            break;
+        case 9:   /* the member fails one of the host's back */
+            if (pick_pm(&S.member, &id, pre)) (void)sim_call_fail(&S, &S.member, id);
+            break;
+        case 10: case 11: {   /* the host takes one of the member's, or all */
+            uint32_t n = rnd(2) ? SLOTS : 1;
+            while (n-- && pick_pm(&S.host, &id, pre)) (void)sim_call_fulfill(&S, &S.host, id, pre);
+            break;
+        }
+        case 12:   /* the host fails one of the member's: it comes back */
+            if (pick_pm(&S.host, &id, pre)) (void)sim_call_fail(&S, &S.host, id);
+            break;
+        case 13: case 14: case 15: {   /* a fee change: often the highest the host may set */
+            uint64_t top = model_most(GZ_CHE_FEE), rate;
+            int model;
+            switch (rnd(5)) {
+            case 0: case 1: rate = top; break;
+            case 2: rate = top + 1 + rnd(300); break;
+            case 3: rate = 100 + rnd(400); break;
+            default: rate = 100 + rnd(30000); break;
+            }
+            if (rate > CEILING) rate = CEILING;
+            if (S.host.e->p.n_upd == GZ_CHE_MAX_UPD || S.host.e->p.reest) break;
+            model = model_with(GZ_CHE_FEE, rate);   /* the rule's answer, with the change in a copy's log */
+            r = sim_call_fee(&S, &S.host, rate);
+            if (r == GZ_CHE_OK) {
+                T.fee_set++;
+                if (member_in_flight()) T.fee_crossing++;
+            } else {
+                T.fee_refused++;
+            }
+            /* taken exactly when the rule allows it */
+            if (RULE_ON && (r == GZ_CHE_OK) != model) T.model_differs++;
+            r = 0;
+            break;
+        }
+        case 16: case 17: case 18: case 19: case 20: case 21: {   /* one message at a time, either way: updates cross */
+            unsigned n = 1 + rnd(4);
+            while (n-- && r <= 0) r = sim_deliver(&S, rnd(2) ? &S.host : &S.member);
+            break;
+        }
+        case 22: case 23: case 24: {   /* one side signs, when a signature is due */
+            sim_node_t *nd = rnd(2) ? &S.host : &S.member;
+            r = due(nd) ? sim_call_commit(&S, nd) : 0;
+            break;
+        }
+        case 25:   /* the connection is lost, with every message in flight */
+            if (rnd(2)) break;
+            r = sim_reconnect_send(&S);
+            T.reconnections++;
+            break;
+        case 26: {   /* one side stops at some action of a call, and starts again from its journal */
+            sim_node_t *nd = rnd(2) ? &S.host : &S.member;
+            if (rnd(2)) break;
+            nd->crash_at = nd->acts + (long)rnd(3);
+            r = due(nd) && rnd(2) ? sim_call_commit(&S, nd) : sim_deliver(&S, nd);
+            if (r > 0) break;
+            T.crashes += nd->crashed;
+            nd->crash_at = -1;
+            CHECK(sim_restart(&S, nd));
+            r = sim_reconnect_send(&S);
+            T.restarts++;
+            break;
+        }
+        default:
+            end = run((int)rnd(3));
+            if (end == 0) at_rest();
+            break;
+        }
+        if (r > 0 || end != 0 || S.host.e->p.failed || S.member.e->p.failed) lost = 1;
+        else if (RULE_ON && !joint_holds()) T.joint_broken++;
+    }
+    if (!lost && (run((int)rnd(3)) != 0 || !healthy())) lost = 1;
+    if (lost) {
+        if (S.host.e->p.failed || S.member.e->p.failed) T.lost_failed++;
+        else T.lost_stuck++;
+    } else {
+        at_rest();
+        CHECK(can_close(&S.host) && can_close(&S.member));
+    }
+    {
+        uint32_t i;
+        for (i = 0; i < S.member.n_sent; i++) T.member_refusals += S.member.sent[i].type == GZ_CHE_MSG_REFUSED;
+    }
+    sim_free(&S);
+    return lost;
+}
+
+static void histories(int runs, int base, int steps)
+{
+    int k, lost = 0;
+    memset(&T, 0, sizeof T);
+    for (k = 0; k < runs; k++)
+        if (history((uint64_t)(base + k) + 1, steps)) {
+            if (RULE_ON || lost < 3) printf("  histories: seed %d: the channel failed or stopped\n", base + k + 1);
+            lost++;
+        }
+    printf("histories: %d runs, %ld steps; update_fee set %ld (with a payment of the member's in flight %ld), refused "
+           "%ld; the host's payments offered %ld (the most it may %ld), refused %ld, by the member %ld; the member's "
+           "offered %ld, refused %ld, every slot with small ones %ld; reconnections %ld, restarts %ld (%ld inside a "
+           "call); at rest %ld; channels failed %ld, stopped %ld; answers that differ from the rule %ld; written and "
+           "not safe %ld; at rest and frozen %ld\n",
+           runs, T.steps, T.fee_set, T.fee_crossing, T.fee_refused, T.add_set, T.add_at_most, T.add_refused,
+           T.member_refusals, T.member_set, T.member_refused, T.small_filled, T.reconnections, T.restarts, T.crashes,
+           T.quiet, T.lost_failed, T.lost_stuck, T.model_differs, T.joint_broken, T.frozen);
+    if (RULE_ON) {
+        /* the histories do what they are for: fee changes set and refused, with payments of the member's in flight,
+         * the host at the most it may offer, connections lost, programs stopped inside a call */
+        CHECK(T.fee_set > runs && T.fee_refused > runs / 4 && T.fee_crossing > runs / 4);
+        CHECK(T.add_set > runs && T.add_at_most > runs / 2 && T.member_set > runs);
+        CHECK(T.reconnections > runs && T.restarts > runs && T.crashes > runs / 4 && T.quiet > runs);
+        CHECK(T.member_refusals > 0 && T.small_filled > runs / 4);
+        CHECK(lost == 0);   /* Kills ffa-off, ffa-fee-unchecked, ffa-add-unchecked, ffa-no-slots. */
+        CHECK(T.model_differs == 0);   /* Kills ffa-slot-more, ffa-one-slot-less, ffa-rate-in-force. */
+        CHECK(T.joint_broken == 0);
+        CHECK(T.frozen == 0);
+    } else {
+        CHECK(T.lost_failed > 0 && T.lost_stuck > 0);   /* the loss: honest channels fail, and stop */
+    }
+}
+
+/* ---- hostile: HH-43, a host that uses fee changes to push a member out (rogue_fee, brink above) ---- */
+
 static void hostile(void)
 {
     uint8_t pre[32], hs[32];
@@ -708,13 +1062,15 @@ static void hostile(void)
         hash_of(pre, hs, ++seq);
         r = sim_call_add(&S, &S.member, 5000, hs, 700);
         end = run(order);
-        if (RULE_ON) {
+        if (MEMBER_ON) {
             CHECK(r == GZ_CHE_E_REFUSED);   /* Kills ffa-host-only, ffa-add-unchecked. */
             CHECK(end == 0 && healthy() && S.member.e->p.n_upd == 0);
             CHECK(S.member.e->p.own_state.commit_feerate == top);
             CHECK(member_out(&S.member.e->p.own_state, GZ_CH_SIDE_MEMBER) == held);
             CHECK(member_out(&S.host.e->p.own_state, GZ_CH_SIDE_HOST) == held);
             CHECK(can_close(&S.member));
+            /* a payment without an output asks nothing of the host's side: the squeeze does not stop it */
+            CHECK(sim_call_add(&S, &S.member, HMIN - 1, hs, 700) == GZ_CHE_OK && run(order) == 0 && healthy());
         } else {
             /* the loss: the payment is offered, and the member is out of its channel, by its own engine's doing */
             CHECK(r == GZ_CHE_OK && end != 0 && !healthy());
@@ -742,6 +1098,43 @@ static void hostile(void)
             /* every host commitment the member signed keeps the floor */
             CHECK(gz_ch_check_floor(ctx, &S.member.e->p.other_state) == GZ_CH_OK);
         }
+        sim_free(&S);
+    }
+
+    /* HH-43b with payments in flight: the bound of what the member can lose with the channel. It has released four
+     * payments of the host's without an output, and the host read the secrets; no commitment pays the member for them
+     * yet, and the channel fails before one does. What it is short of is those payments, and never more than L6's one
+     * budget (UNPROTECTED_MAX, 7.3), as with any host that stops answering here; of its balance, nothing. */
+    for (order = 0; order <= 2; order++) {
+        uint8_t four[SLOTS][32];
+        uint64_t first, owed, pays;
+        uint32_t i;
+        start();
+        fund(held);
+        first = S.host.e->p.next_id;
+        for (i = 0; i < SLOTS; i++) {
+            hash_of(four[i], hs, ++seq);
+            CHECK(sim_call_add(&S, &S.host, HMIN - 1, hs, 700) == GZ_CHE_OK);
+        }
+        CHECK(run(0) == 0 && healthy() && S.member.e->p.own_state.n_htlcs == SLOTS);
+        top = brink();
+        for (i = 0; i < SLOTS; i++) CHECK(sim_call_fulfill(&S, &S.member, first + i, four[i]) == GZ_CHE_OK);
+        CHECK(sim_settle(&S) == 0);   /* the host has the secrets */
+        hash_of(pre, hs, ++seq);
+        r = sim_call_add(&S, &S.member, 5000, hs, 700);
+        CHECK(r == GZ_CHE_OK && rogue_fee(top));
+        r = run(order);
+        CHECK(r == GZ_CHE_E_FAILED || r == GZ_CHE_E_REFUSED);
+        owed = held + SLOTS * (HMIN - 1);
+        {
+            const gz_che_persist_t *p = sim_last(&S.member);
+            CHECK(p && can_close(&S.member));
+            pays = p ? member_out(&p->own_state, GZ_CH_SIDE_MEMBER) : 0;
+            for (i = 0; p && i < p->own_state.n_htlcs; i++)   /* its own payment, still its own there */
+                if (!p->own_state.htlcs[i].offered_by_host) pays += p->own_state.htlcs[i].amount;
+        }
+        CHECK(pays >= held && owed - pays <= gz_che_unprotected_max(S.member.e));
+        if (order == 0) CHECK(owed - pays == 4 * (HMIN - 1));   /* 8,876 sat, of at most 10,000 */
         sim_free(&S);
     }
 
@@ -779,26 +1172,37 @@ static void hostile(void)
     sim_free(&S);
 }
 
+/* Everything but the random histories. */
+static void fixed(void)
+{
+    RUN_COUNTED(shortest);
+    RUN_COUNTED(model_sizes);
+    if (RULE_ON) {
+        RUN_COUNTED(exact);
+        RUN_COUNTED(slots);
+        RUN_COUNTED(lowered);
+        RUN_COUNTED(window);
+    }
+    RUN_COUNTED(hostile);
+}
+
+/* No argument: the fixed parts. histories [RUNS [FIRST [STEPS]]]: that many random histories from that seed on.
+ * hostile, shortest, slots: that part alone. */
 int main(int argc, char **argv)
 {
+    const char *part = argc > 1 ? argv[1] : "";
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
-    if (argc > 1 && !strcmp(argv[1], "hostile")) {
+    if (!strcmp(part, "hostile")) {
         RUN_COUNTED(hostile);
-    } else if (argc > 1 && !strcmp(argv[1], "histories")) {
-        histories(argc > 2 ? atoi(argv[2]) : 400, argc > 3 ? atoi(argv[3]) : 0);
-    } else if (argc > 1 && !strcmp(argv[1], "shortest")) {
+    } else if (!strcmp(part, "histories")) {
+        histories(argc > 2 ? atoi(argv[2]) : 40, argc > 3 ? atoi(argv[3]) : 0, argc > 4 ? atoi(argv[4]) : 300);
+    } else if (!strcmp(part, "shortest")) {
         RUN_COUNTED(shortest);
-    } else if (argc > 1 && !strcmp(argv[1], "fixed")) {   /* everything but the random histories */
-        RUN_COUNTED(shortest);
-        RUN_COUNTED(model_sizes);
-        if (RULE_ON) RUN_COUNTED(exact);
-        RUN_COUNTED(hostile);
+    } else if (!strcmp(part, "slots")) {
+        RUN_COUNTED(slots);
     } else {
-        RUN_COUNTED(shortest);
-        RUN_COUNTED(model_sizes);
-        if (RULE_ON) RUN_COUNTED(exact);
-        histories(40, 0);
-        RUN_COUNTED(hostile);
+        CHECK(!*part);   /* no other part: a wrong name runs nothing by mistake */
+        fixed();
     }
     secp256k1_context_destroy(ctx);
     return check_done();

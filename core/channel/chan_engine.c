@@ -894,6 +894,7 @@ static int floor_ahead(gz_che_t *e)
     uint32_t i, used;
     int ok;
     if (!GZ_CH_RULE(GZ_CH_RULE_FLOOR_AHEAD)) return 1;
+    if (me(e) == GZ_CH_SIDE_MEMBER && !GZ_CH_RULE(GZ_CH_RULE_FLOOR_AHEAD_MEMBER)) return 1;
     *st = e->cfg.base;
     st->n_htlcs = 0;
     memset(st->htlcs, 0, sizeof st->htlcs);
