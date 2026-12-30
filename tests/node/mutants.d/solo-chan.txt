@@ -31,7 +31,7 @@ solo-switch-open	core/node/chanterms.c	        if (!GZ_CT_SOLO) return GZ_CT_WRO
 solo-commit-output-zero	core/node/chanpart.c	    st->funding_vout = k->chan_vout;	    st->funding_vout = 0;
 solo-commit-seq-pair	core/node/chanpart.c	st->leaf_form = k->ct.factory && k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO ? GZ_CH_LEAF_FORM_SOLO : GZ_CH_LEAF_FORM_PAIR;	st->leaf_form = GZ_CH_LEAF_FORM_PAIR;
 solo-bind-kickoff	core/node/chanpart.c	b.kickoff = k->kickoff_len ? k->kickoff : NULL;	b.kickoff = k->kickoff;
-solo-alias-not-wired	core/node/chanpart.c	cc->alias = gz_ct_alias(&k->ct, k->channel_id);	cc->alias = gz_get_u64(k->channel_id);
+solo-alias-not-wired	core/node/chanpart.c	cc->alias = chan_alias(k);	cc->alias = gz_get_u64(k->channel_id);
 solo-name-id-prefix	core/node/chanpart.c	    gz_put_u64(n, gz_ct_alias(&k->ct, k->channel_id));	    memcpy(n, k->channel_id, 8);
 solo-kickoff-saved	core/node/chanpart.c	    if (k->kickoff_len) {   /* none in a solo tree (CN-1a) */\n        PUT(26, k->kickoff, k->kickoff_len);\n    }	    PUT(26, k->kickoff, k->kickoff_len);
 solo-load-place	core/node/chanpart.c	    chp_place(k);\n    gz_chw_init(k->file, k->chan_txid, k->chan_vout);                                       /* RULE-NODE:CT_LOAD_OUTPUT */\n	

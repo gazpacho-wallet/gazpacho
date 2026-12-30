@@ -40,6 +40,10 @@
 
 SAFE lane; not itself reviewed. In code: the host's hold and reservations after the last partial signature, O1 to O4 as real messages (`core/node/chanpart.c`), K the key of the seat's payout script (`payout_key` of `node.h`; D-b9b3-13), OF-1, OF-2, OF-4, OF-5, OF-7 and OF-8, and the step timeout (`gz_sign_opening_step`). A failed opening is `signing.opening` (rule 733, reason 131). Left to part two: R4's save of the result and K-H3 (OF-6), D-b92-10, `channel_ready` at Live, T2 to T5 and T-S, and MT-54's removal. Table 6.2 holds with one difference: at K-H3 the attempt still fails. No design-2 factory is funded yet: `spec/exit.md` 6.8 refuses the host's exit plan until the host's design-2 recovery is built (D-b9b3-9), so T1 stops after the complete, acked opening. Rows D-b9b3-1 to D-b9b3-20 in section 15.
 
+## Changes, 2026-12-30: `channel_ready` at Live, and the host's resume (SL2-B9 B9b's rest, part two)
+
+SAFE lane; not itself reviewed. In code: R4's save of the tier result before the first O1, and the host's resume at K-H3 and nowhere else (OF-6; `host_resumes` in `core/signing/signing.c`, `gz_chp_commit0_saved` in `core/node/chanpart.c`); R9 on both sides, with the record `channel_live` (`journal.md` 9.2), the payment address the host draws (`payment.md` 1), `channel_ready` after every `channel_reestablish` at commitment 0 (`messages.md` 14.3), and the channel of an earlier attempt that is funded after all bound at once (D-b9b3-15's (b)). Table 6.2 holds whole. Still left: D-b92-10, T2 to T5 and T-S between separate programs, and MT-54's removal. No design-2 factory is funded yet (D-b9b3-9), so between separate programs no factory goes Live either. Rows D-openpart2-1 to D-openpart2-6 in section 15.
+
 ## Contents
 
 0. Summary
@@ -603,6 +607,7 @@ T8 to T16 of `sl2b9plan` §6 stand as B9d's graduation set, unchanged.
 - **MT-56 to MT-58.**
 - **Journal type `0x00050022`, `channel_terms`** (B9c; checked the same way on 2026-12-28).
 - **Outer term 44, `claim_delay`**, the fit code `0xf2` and HH-38 (checked the same way on 2026-12-29).
+- **Journal type `0x00050026`, `channel_live`** (B9b's part two; checked the same way on 2026-12-30; `0x00050024` is an open branch's).
 
 ## 15. Decisions
 
@@ -656,6 +661,15 @@ T8 to T16 of `sl2b9plan` §6 stand as B9d's graduation set, unchanged.
 - `[UNCLEAR] D-451-5 The reason of an exit set aside — 6.5, EA-2 — options: (a) the new plan waits for E; (b) begin again with the reason — (b) for the person's leave and a gate failure. A stop between the changed plan's save and its new start loses the person's reason (a gate failure is found again at the start) — revisit with the leave's journal`
 - `[UNCLEAR] D-451-6 The unproved state in the table test — tests/node/chan_exit_choice.h — options: (a) four states for one to four attempts (three times the cases with four); (b) four states up to three attempts, three states with four — (b): the rule counts proved and unproved burials, and three attempts hold every count that decides — revisit if the test's time allows`
 - `[UNCLEAR] D-b9b3-20 Several attempts and the solo tree's end-date walk — the walk's state of each payout is made once, for the first payouts the engine is given (`x->solo->ready`), and a solo payouts_held is not read by the node's load by attempt — options: (a) clear it in gz_xe_use_payouts and let xs_att_load read a solo set now; (b) with the part that gives the node's engines the walk (solo-4 part 2d), where it can be tested — (b): no program or node turns the walk on yet, so neither is reached — revisit in part 2d, before it lands`
+
+**`channel_ready` at Live and the host's resume (2026-12-30; B9b's part two).** D-b9b3-2 and D-b9b3-15 are closed by it, D-solochan-1 (`SOLO-TREE.md` 8) too; D-b9b3-1 stands (the reservations keep a batch of their own, now after the saved result).
+
+- `[OPTIONS] D-openpart2-1 How channel_ready is said for a channel whose opening is long over — channel.md 8.2, CN-7, CN-9: the opening's nonces live in memory only, and a burial takes hours — options: (a) channel_ready alone at Live, with a fresh nonce: a second way to replace a nonce, beside channel_reestablish; (b) channel_reestablish first, at every connection and at Live, and channel_ready after it while both sides are at commitment 0 — (b): one path for the first time, a new connection and a start, and a lost message is said again as in BOLT 2. Each side re-establishes once a connection; a second one would only be answered by a second one, without end — revisit never`
+- `[CRITICAL] D-openpart2-2 The payment address is the host's random word, not derived — payment.md 1, messages.md 14.3 record 8 — options: (a) keep the derived address (D-solochan-1), which both sides compute; (b) the spec's: drawn by the host, saved, sent in channel_ready — (b): the derived one is worked out from the channel's outpoint, so every invoice would let its reader find the member's factory output on the chain; and only (b) is unique by a check. The member refuses 0, a changed one, and one that another of its channels has — revisit never`
+- `[CRITICAL] D-openpart2-3 What Live means to a channel — the round's own state, as part one had it, is Live only at a member and is let go with the round — options: (a) keep it; (b) a record of the channel, written at both sides from the side's own chain view, for that very funding, and only with both commitments 0 saved and the funding under the live-funding guard — (b). A start repairs the record from the guard — revisit never`
+- `[OPTIONS] D-openpart2-4 The funding reorganised away — options: (a) stop the channel at once at any commitment; (b) before channel_ready went both ways: nothing sent or taken until it is buried again; after it: the exchange goes on, and the payments stop as for every factory (exit.md C-9) — (b): past channel_ready a revocation held back protects nobody — revisit with funded design-2 factories`
+- `[CRITICAL] D-openpart2-5 When the host may take its attempt up again — OF-6, H13 — options: (a) on the saved result alone; (b) only with every member's commitment 0, both sides signed, in this journal's own part: none loaded before the last restore — (b): after a restore from a backup a member may hold a newer state — revisit never`
+- `[UNCLEAR] D-openpart2-6 A Live funding the guard has no room for — funding.c's guard holds a fixed number — options: (a) channel_ready all the same; (b) none: the channel stays at commitment 0, watched, and is never used (chan-live-refused why=unguarded) — (b): a reorganisation of it would not be seen — revisit when the guard's size is`
 
 **The claim delay as a signed term (2026-12-29; `terms.md` 9; built on main and #435).**
 

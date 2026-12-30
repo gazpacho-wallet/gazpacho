@@ -1,0 +1,36 @@
+# channel_ready at Live and the host's resume at K-H3 (docs/notes/d2-open.md 3.2 R9, 6.1; HH-33). Format:
+# tests/node/mutants.txt. Killed by test_node_lobby (test_chan_ready, tests/node/chan_ready.h).
+op2-alias-derived	core/node/chanpart.c	    return k->in_round ? k->live.alias : gz_ct_alias(&k->ct, k->channel_id);	    return gz_ct_alias(&k->ct, k->channel_id);
+op2-alias-zero	core/node/chanpart.c	    if (alias == 0) return 0; 	    if (alias == 0) return 1; 
+op2-alias-shared	core/node/chanpart.c	&p->ch[i] != k && chan_alias(&p->ch[i]) == alias) return 0;	&p->ch[i] != k && chan_alias(&p->ch[i]) == alias) {}
+op2-alias-changes	core/node/chanpart.c	(!k->in_round || k->live.alias ? alias != chan_alias(k) 	(!k->in_round ? alias != chan_alias(k) 
+op2-member-alias	core/node/chanpart.c	        else if (gz_rec_find(r, 8, &v) != 0) return 0; 	        else (void)v; 
+op2-live-even	core/node/chanpart.c	static const uint8_t LIVE_KNOWN[] = {2, 4, 6};	static const uint8_t LIVE_KNOWN[] = {2, 4, 6, 8};
+op2-live-rec-funding	core/node/chanpart.c	    if (!fix(rec->bytes, 4, 36, &v) || memcmp(v.data, k->fund_op.txid, 32) != 0 ||	    if (!fix(rec->bytes, 4, 36, &v) ||
+op2-live-rec-twice	core/node/chanpart.c	    if (k->live.have && (k->live.alias || !alias)) return GZ_ERR_CORRUPT;	    if (k->live.have && k->live.alias) return GZ_ERR_CORRUPT;
+op2-live-twice	core/node/chanpart.c	k->have_fund_op && !k->live.have && op_commit0(k);	k->have_fund_op && op_commit0(k);
+op2-live-unguarded	core/node/chanpart.c	        if (gz_fd_funding_word(c, k->scope, &k->fund_op) != GZ_FD_W_LIVE) { 	        if (0) { 
+op2-live-any-funding	core/node/chanpart.c	        if (!op_becomes_live(k) || memcmp(k->scope, g->scope, 32) != 0 ||\n            memcmp(k->fund_op.txid, g->funding->txid, 32) != 0 || k->fund_op.vout != g->funding->vout)	        if (!op_becomes_live(k) || memcmp(k->scope, g->scope, 32) != 0)
+op2-live-no-pay	core/node/chanpart.c	        if (p->pay_on && !p->pay_held && !paid_slot(p, k)) { 	        if (0) { 
+op2-late-not-bound	core/node/chanpart.c	        if (!k->active) st = op_bind_live(c, k, out); 	        (void)op_bind_live; 
+op2-late-keeps-opening	core/node/chanpart.c	        if (p->ch[i].used && p->ch[i].opening && memcmp(p->ch[i].scope, k->scope, 32) == 0)	        if (0)
+op2-not-live-taken	core/node/chanpart.c	    if (!k->live.have) return 1; 	    if (!k->live.have) return 0; 
+op2-reorged-ready	core/node/chanpart.c	    return word != GZ_FD_W_NONE && word != GZ_FD_W_LIVE;	    return (void)word, 0;
+op2-reburied-silent	core/node/chanpart.c	        if (op_waits(c, k)) k->live.due = 1; 	        if (op_waits(c, k)) {} 
+op2-reest-twice	core/node/chanpart.c	        if (!(live && k->reest_sent)) 	        if (1) 
+op2-ready-not-kept	core/node/chanpart.c	(kind == 1048 || (kind == 1032 && k->reest_sent))	(kind == 1048)
+op2-pay-while-waiting	core/node/chanpart.c	(!k->in_round || k->reest_sent); 	1; 
+op2-start-no-repair	core/node/chanpart.c	        if (word == GZ_FD_W_LIVE || word == GZ_FD_W_UNSURE) st = op_set_live(c, k, out);	        if (word == GZ_FD_W_LIVE) st = op_set_live(c, k, out);
+op2-start-any-guard	core/node/chanpart.c	        if (word == GZ_FD_W_LIVE || word == GZ_FD_W_UNSURE) st = op_set_live(c, k, out);	        if (word != GZ_FD_W_NONE) st = op_set_live(c, k, out);
+op2-resume-no-commit0	core/node/chanpart.c	            have = op_commit0(k) && k->snap_restores	            have = k->snap_restores
+op2-resume-any-member	core/node/chanpart.c	        if (!have) return 0; 	        if (have) return 1; 
+op2-resume-other-round	core/node/chanpart.c	memcmp(r->id, x->round_id, 32) != 0 ||	
+op2-resume-old-snap	core/node/chanpart.c	            have = op_commit0(k) && k->snap_restores == c->np.restores_loaded;	            have = op_commit0(k);
+op2-resume-restored	core/node/chanpart.c	!c->cfg.host || c->restored || r->def.n_participants < 2	!c->cfg.host || r->def.n_participants < 2
+op2-ready-before-reest	core/channel/chan_engine.c	(e->p.reest == GZ_CHE_REEST_READY ? GZ_CHE_MSG_READY : GZ_CHE_MSG_REESTABLISH)	GZ_CHE_MSG_REESTABLISH && m->type != GZ_CHE_MSG_READY
+op2-ready-twice	core/channel/chan_engine.c	        if (e->p.reest != GZ_CHE_REEST_READY) return GZ_CHE_E_STATE;	
+op2-ready-any-nonce	core/channel/chan_engine.c	        if (memcmp(m->vnonce, e->p.their_vnonce, 66) != 0) return GZ_CHE_E_STATE;	
+op2-ready-any-point	core/channel/chan_engine.c	 || memcmp(m->point, pt, 33) != 0) return GZ_CHE_E_STATE;	) return GZ_CHE_E_STATE;
+op2-pay-before-ready	core/channel/chan_engine.c	    e->p.reest = ready ? GZ_CHE_REEST_READY : 0; 	    e->p.reest = 0; 
+op2-backup-reest	core/node/chanpart.c	    if (k->in_round && k->from_backup) return	    if (0) return
+op2-backup-forgotten	core/node/chanpart.c	    if (!k->have_snap) k->snap_restores = c->np.restores_loaded; 	    k->snap_restores = c->np.restores_loaded; 

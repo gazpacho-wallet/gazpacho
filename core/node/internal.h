@@ -346,6 +346,14 @@ typedef struct {
         uint64_t id, amount;
         uint8_t secret[32], vnonce[66];
     } reest_msg;
+    /* Opened in its round: ours went out on this connection, and the other side's channel_ready, come while this one
+     * waited for its funding again */
+    int reest_sent;
+    struct {
+        int have;
+        uint64_t alias;
+        uint8_t point[33], vnonce[66];
+    } ready_msg;
     uint8_t role;                   /* gz_ch_side_t */
     uint8_t channel_id[32];         /* the leaf transaction's txid (CN-1) */
     uint8_t scope[32];
@@ -462,6 +470,16 @@ typedef struct {
     uint8_t opening;                /* O1 sent or taken, and not both commitments 0 stored */
     uint8_t unsaved;                /* host: O1 sent and channel_open not saved: its member's keys are not known */
     uint32_t k_index;               /* member: K's index in the receive chain, its seat's payout index (field 34) */
+    /* d2-open.md 3.2 R9: its own funding was Live here (channel_live, saved), with its payment address, alias(ch) of
+     * payment.md 1: the host's random word, which the member has from the first channel_ready it takes (0: not yet).
+     * due, this run's: it is to be re-established, which says channel_ready, once its funding stands (op_live_go) */
+    struct {
+        uint8_t have, due;
+        uint64_t alias;
+    } live;
+    uint8_t live_now;               /* within op_live_go only: re-established in this step */
+    uint32_t snap_restores;         /* the restored records loaded before its first snapshot (np.restores_loaded) */
+    int from_backup;                /* at this start: it existed before a restore, so its state may be an old one */
 } chp_chan_t;
 
 /* ---- the payment part (chanpart.c; SL2-E2b): the payment engine over the
@@ -506,7 +524,9 @@ typedef struct {
 #define CHP_REEST_STEP_ACTIONS (GZ_NODE_MAX_CHANNELS * (GZ_CHE_MAX_ACT + 8u))
 #define CHP_REEST_STEP_BYTES (GZ_NODE_MAX_CHANNELS * (CHP_REC_MAX + CHP_PAY_REC_MAX + \
                                                       GZ_CHE_MAX_ACT * 1024u + GZ_CHE_MAX_EACH_WAY * GZ_PAY_ONION_LEN + 4096u))
-#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS + \
+/* op_live_go: beside each channel's re-establishment, its hold and bind and its address, as lines and one save */
+#define CHP_LIVE_STEP_ACTIONS (8u * GZ_NODE_MAX_CHANNELS)
+#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + CHP_LIVE_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS + \
                                CHP_LV_STEP_ACTIONS + CHP_REEST_STEP_ACTIONS)
 #define CHP_PART_STEP_BYTES (CHP_MAX_STEP_BYTES + CHP_PAY_STEP_BYTES + GZ_NODE_MAX_CHANNELS * 3072u + \
                              CHP_LV_STEP_BYTES + CHP_REEST_STEP_BYTES)
@@ -665,6 +685,9 @@ typedef struct {
     const uint8_t *round_id;        /* NULL: not known */
 } op_gone_t;
 gz_status_t gz_op_gone(gz_node_t *c, void *arg, gz_action_list_t *out);
+/* This funding is Live, at either side (op_gone_t; its round is not needed): each channel opened over it is saved Live
+ * (channel_live, journal.md 9.2), and says channel_ready next. */
+gz_status_t gz_op_live(gz_node_t *c, void *arg, gz_action_list_t *out);
 int gz_chp_kind(uint16_t kind);
 
 /* B9-2 (docs/notes/d2-open.md 3.2; DESIGN-2-BUILD.md 4.1 G1): a design-2 round's payouts and the held set's
@@ -1708,6 +1731,9 @@ int gz_chp_close_held(gz_node_t *c, const uint8_t scope[32], uint64_t *sat);
  * participant position of its reservation), both commitments 0 complete; each member j whose is not is added
  * to *missing (missing may be NULL). 1 yes, 0 no; no channel part: no. */
 int gz_chp_commit0(gz_node_t *c, const gz_sign_round_t *r, gz_pset_t *missing);
+/* The host's start, before any channel is set up (d2-open.md OF-6, K-H3): 1 if this journal, and no backup, holds
+ * commitment 0 of every member's channel of round r, signed on both sides. */
+int gz_chp_commit0_saved(const gz_node_t *c, const gz_sign_round_t *r);
 /* The watch_dropped notice (re-reviews of #137, round 6, ruling 50): `count` lobbies dropped; the newest `n`, each its
  * local id (NULL or empty: none) and host key (NULL: none), the first named as the item's lobby; since `since`. */
 gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,
@@ -1816,6 +1842,10 @@ gz_status_t gz_fd_host_drop(gz_node_t *c, const uint8_t scope[32], gz_action_lis
 int gz_fd_proposal(gz_node_t *c, const gz_sign_round_t *r, const gz_tree_proposal_t **p);
 gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out);
 void gz_fd_acked_arm(gz_node_t *c);
+/* The guard's word on one funding output: none held, buried now, buried when last heard of and not asked again since
+ * the start, or stopped (reorganised, void, unguarded). */
+enum { GZ_FD_W_NONE = 0, GZ_FD_W_LIVE = 1, GZ_FD_W_UNSURE = 2, GZ_FD_W_STOPPED = 3 };
+int gz_fd_funding_word(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op);
 int gz_fd_payments_unsure(const gz_node_t *c, const uint8_t scope[32]);   /* a Live guard not yet answered this start */
 int gz_fd_funding_void(const gz_node_t *c, const uint8_t scope[32]);      /* the factory's funding is VOID */
 int gz_xs_void_pending(const gz_node_t *c, const uint8_t scope[32]);      /* an exit engine of the scope not ended */

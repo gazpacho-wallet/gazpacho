@@ -1351,6 +1351,8 @@ Commitment 0 has no payment, so no HTLC signature. The member journals S5 (`chan
 
 Sent when `channel.md` 8.2 allows. Payments start after both sides have sent it.
 
+**When, and how often** (2026-12-30, SL2-B9 B9b; tentative, D-openpart2-1). For a channel opened in its creation round, `channel_ready` answers the other side's `channel_reestablish` (1048) at every re-establishment where both sides are at commitment 0: first once the factory is Live, and again on a later connection until commitment 1. Each side sends its 1048 once a connection, as soon as its own factory is Live. A 1048 that comes before that is kept, the latest only, and taken after the own one; everything else that comes before is dropped. Record 4 is the point, and record 6 the nonce, that the sender's 1048 of the same connection stands for; another point or nonce, or a second 1032 for one 1048, is not taken. Record 8 is the same for the life of the channel: a member keeps the first one it takes, and does not take a 1032 with another, with 0, or with one another channel of its has. Record 8 from a member is malformed.
+
 ### 14.4 Updates
 
 | Kind | Type | Field | Size | Required |

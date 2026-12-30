@@ -935,11 +935,14 @@ static void op_pay_one_live(void)
     CHECK(r != NULL);
     if (!r) return;
     r->state = GZ_SIGN_ROUND_LIVE;
+    live->live.have = 1;                                           /* as its own funding's report saves it (gz_op_live) */
+    live->live.alias = 0x51;
     live_c = live->c;
     file = live->file + (k - live);                                /* the slots' files, side by side (take_slot) */
     *y = *x;
     *k = *live;
     k->file = file;
+    memset(&k->live, 0, sizeof k->live);
     y->scope[0] ^= 1;
     k->scope[0] ^= 1;
     k->leaf[k->leaf_len - 4] ^= 1;                                 /* another leaf, by its lock time */
