@@ -128,3 +128,15 @@ gz_zb_t gz_c_zb_credit(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_
     if (profile) *profile = p;
     return gz_tree_zb_decide(p, owed_held, owed_new);
 }
+
+/* P4: the answer with its reason: not built yet (a solo round answers as before, nothing credited). */
+gz_zb_t gz_c_zb_credit_why(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, uint64_t owed_held,
+                           uint64_t owed_new, gz_tree_profile_t *profile, gz_zb_reason_t *why)
+{
+    if (why) {
+        why->why = GZ_ZBW_NOT_HELD;
+        why->what = GZ_ZB_ITEM_NONE;
+        why->item = -1;
+    }
+    return gz_c_zb_credit(c, scope, funding, owed_held, owed_new, profile);
+}

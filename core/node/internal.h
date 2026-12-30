@@ -681,6 +681,7 @@ typedef struct {
     gz_rmsg_propose_t prop;
     gz_xe_held_t xh;                /* the held hook's set (gz_xe_held_make) */
     uint8_t xh_rec[sizeof(gz_xe_held_t)];   /* payouts_held's bytes (gz_xe_held_encode), saved with the ack */
+    uint8_t signed_tx[GZ_PAYOUT_TX_MAX + 68];   /* P4: one held item with its final signature (zbgate.c) */
 } sg_d2_t;
 
 typedef struct {
@@ -1793,7 +1794,14 @@ int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t
  * design-2 round r read for the zero-balance gate: its proposal read again, the rules' inputs from its lobby's
  * terms, the held set c->sg_d2->held over every item (the tree's, then the payouts', G1) with the member's
  * own payout script, and the tree's size by the rules into *n_nodes. 1, or 0 when any of it cannot be had
- * (no lobby, no terms, no script, a proposal not design 2): the gate then answers UNKNOWN. */
+ * (no lobby, no terms, no script, a proposal not design 2): the gate then answers UNKNOWN.
+ * P4 (safety-rule.md 3a): which tree comes from the saved proposal's records alone (gz_tree_saved_form): a
+ * leaf-pair tree answers GZ_SG_HELD_PAIR as before; a proposal with record 54 answers GZ_SG_HELD_SOLO only when
+ * its records are the solo tree's (gz_tree_solo_records) and the lobby's terms give its parameters
+ * (gz_tree_params_solo), and the held set's inputs then name the solo tree. No round of a solo tree can be
+ * held yet (the member's check refuses record 54, RULE:SOLO_NOT_YET), so this is reached by tests only. */
+#define GZ_SG_HELD_PAIR 1
+#define GZ_SG_HELD_SOLO 2
 int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes);
 gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_sg_drain(gz_node_t *c, gz_action_list_t *out);
@@ -1862,6 +1870,12 @@ void np_payout_high_raise(gz_node_t *c, uint32_t high);
  * not held gives UNKNOWN, refused. */
 gz_zb_t gz_c_zb_credit(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, uint64_t owed_held,
                        uint64_t owed_new, gz_tree_profile_t *profile);
+/* The same answer, and why nothing may be credited (*why, when not NULL; GZ_ZBW_OK when a credit may be made).
+ * P4 (safety-rule.md 3a): a solo tree's factory is credited only when the member holds, fully signed and
+ * verified again on this call, every tree transaction of its path, the distribution, every tree payout of its
+ * path and its channel payout, for the attempt whose round is Live; *profile is SOLO when all but Live hold. */
+gz_zb_t gz_c_zb_credit_why(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, uint64_t owed_held,
+                           uint64_t owed_new, gz_tree_profile_t *profile, gz_zb_reason_t *why);
 
 /* ---- the cooperative close (closeslot.c; spec/close.md) ------------------------ */
 

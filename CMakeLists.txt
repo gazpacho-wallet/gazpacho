@@ -232,6 +232,11 @@ set_tests_properties(hostile_channel_terms PROPERTIES LABELS hostile)
 # HH-33 (SL2-B9 B9b): the first channel's opening inside its creation round, both roles attacked, alone
 add_test(NAME hostile_channel_opening COMMAND test_node_lobby opening)
 set_tests_properties(hostile_channel_opening PROPERTIES LABELS hostile)
+# HH-42 (P4; safety-rule.md 3a): the zero-balance gate on a held solo round: an item of the path withheld or damaged,
+# a signature of another attempt, member, lobby or amount, alone (node_lobby runs it with everything else; the deeper
+# trees are tree_zero_balance_gate's)
+add_test(NAME hostile_solo_gate COMMAND test_node_lobby solo-gate)
+set_tests_properties(hostile_solo_gate PROPERTIES LABELS hostile)
 # Whose exit starts at the end date, of several completed attempts of one lobby (docs/notes/d2-open.md 6.5): every line of
 # the rule's table and 400 random runs of a member over a late, silent, wrong or reorganised chain view.
 add_test(NAME node_exit_choice COMMAND test_node_lobby exit-choice)

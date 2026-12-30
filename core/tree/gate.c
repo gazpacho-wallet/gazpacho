@@ -300,3 +300,40 @@ int gz_tree_held_d2_payouts(void *ctx, const gz_tree_t *t)
         if (!held_equal(h, i, t->node[i].tx, t->node[i].tx_len)) return 0;
     return gz_tree_held_d2_check(h);
 }
+
+/* ---- P4: the zero-balance gate on a solo tree's held set (safety-rule.md 3a): not built yet ---- */
+
+int gz_tree_held_solo_check(const gz_tree_held_d2_t *h, gz_zb_reason_t *why)
+{
+    (void)h;
+    if (why) {
+        why->why = GZ_ZBW_REBUILD;
+        why->what = GZ_ZB_ITEM_NONE;
+        why->item = -1;
+    }
+    return 0;
+}
+
+int gz_tree_held_solo_payouts(void *ctx, const gz_tree_t *t)
+{
+    (void)ctx;
+    (void)t;
+    return 0;
+}
+
+int gz_tree_solo_path_signed(const gz_tree_solo_signed_t *g, gz_zb_reason_t *why)
+{
+    (void)g;
+    if (why) {
+        why->why = GZ_ZBW_PATH;
+        why->what = GZ_ZB_ITEM_NONE;
+        why->item = -1;
+    }
+    return 0;
+}
+
+gz_zb_t gz_tree_zb_decide_solo(gz_tree_profile_t profile, int solo_signed_live, uint64_t owed_held, uint64_t owed_new)
+{
+    (void)solo_signed_live;
+    return gz_tree_zb_decide(profile, owed_held, owed_new);
+}
