@@ -54,7 +54,7 @@ js-whole-writes-secret	core/node/chanpart.c	    if (st == GZ_OK && o && (flags &
 # js-scan-off: no read-only pass: the start's own GZ_ERR_VERSION still stops it, after the penalty file, its record and the bundle are written: program_b10_restart step 5 (the watch files and the key store unchanged)
 js-scan-off	program/executor.c	    if (gz_node_version_scan(ex->node, &rd) == GZ_ERR_VERSION) {	    if (0) {
 # js-no-watcher: no locked watcher on a mismatch: program_b10_restart step 5 (lwatch-deadlines, status unlock_by)
-js-no-watcher	program/executor.c	        (void)gzp_lwatch_start_journal(ex->lw, ex->pf, ex->chain, ex->opt->test_commands);\n        if (ex->api) {\n            ex->api->lw_runs = ex->lw->status_runs;	        if (ex->api) {\n            ex->api->lw_runs = ex->lw->status_runs;
+js-no-watcher	program/executor.c	        (void)gzp_lwatch_start_journal(ex->lw, ex->pf, ex->chain, ex->opt->test_commands);\n        if (ex->api) gzp_lwatch_to_api(ex->lw, ex->api);	        if (ex->api) gzp_lwatch_to_api(ex->lw, ex->api);
 # --- the locked watcher in release builds on a version mismatch (follow-up of #315: reviews A and B, re-check 1,
 # D-rev315a-3, L-R2, L7, L8, L-R1): a member with no key store watches its journal's penalties; the unlock refused
 # tests: ^program_version_watch$

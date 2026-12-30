@@ -225,6 +225,8 @@ typedef struct {
     uint64_t pkg_fee;          /* the conflicting package's whole fee, as this server reports it (above GZ_XSO_MAX_MONEY: no report) */
     uint32_t pkg_vsize;        /* and its vsize (0: no report) */
     uint8_t host_commitment;   /* the competitor is the host's commitment on the channel output */
+    uint8_t own_step;          /* the engine's to set, never a server's: the competitor is a tree step this wallet sent, in a
+                                * package no dearer than one it sent it in (exit.md 6.3; D-solo4c-5) */
 } gz_xso_server_t;
 
 typedef struct {

@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c rsigner.c api_recover.c api_close.c testping.c
-                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c factories.c wport.c sweep.c faults.c idlelock.c csrc.c api_chain.c spendver.c
+                pfile.c bunset.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c factories.c wport.c sweep.c faults.c idlelock.c csrc.c api_chain.c spendver.c
                 chan_port.c   # the production channel port (SL2-B9 B9-4), release and test builds
                 disc.c        # discovery's glue (disc.h), both roles
                 disc_coins.c  # discovery's coin desk (disc_coins.h): its chain view, memory only
@@ -93,6 +93,20 @@ foreach(variant ${GZP_VARIANTS})
     target_link_libraries(${lib} PUBLIC gazpacho_chain_curl gazpacho_chain_source)
     target_compile_definitions(${lib} PUBLIC GZP_HAVE_CURL=1)
   endif()
+endforeach()
+
+# The bundle and the locked watcher for a solo tree's factory (solo-4 part 2b): bunset.c and lwatch.c over the exit
+# tests' pretend chain. The test build's program pays the member; the release program's refuses the entry and carries it.
+foreach(b test release)
+  set(_lib gazpacho_program)
+  if(b STREQUAL "test")
+    set(_lib gazpacho_program_test)
+  endif()
+  add_executable(test_solo_locked_${b} ${CMAKE_SOURCE_DIR}/tests/program/test_solo_locked.c
+                 ${CMAKE_SOURCE_DIR}/tests/program/lwatch_probe.c)   # lwatch.c: included by the probe
+  target_link_libraries(test_solo_locked_${b} PRIVATE ${_lib})
+  target_compile_options(test_solo_locked_${b} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME program_solo_locked_${b} COMMAND test_solo_locked_${b} ${CMAKE_CURRENT_BINARY_DIR})
 endforeach()
 
 # Discovery in the program and its coin desk (program/disc.c, disc_coins.c; review of #404): disc.c over

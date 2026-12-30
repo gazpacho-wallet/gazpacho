@@ -61,6 +61,16 @@
  *       bundle and KB. Loads its entry into a member engine whose port signs
  *       nothing (gz_xb_load), prints the facts it holds (from the bundle
  *       alone), then serves the commands of `run`.
+ *
+ * With GZ_TEST_SOLO=1 in the environment (solo-4 part 2c; solo_leave_regtest.py)
+ * the tree is the solo tree (terms.md 4.2b) and the engine walks it
+ * (gz_xe_solo_on, the Normal fee help); a test driver's switch: no program
+ * loads a solo factory. Then also:
+ *         leaving        prints "leaving S C L W T": gz_xe_solo_leaving's steps, confirmed,
+ *                        leaving, waits and last_start
+ *       and the wallet's three fee servers are asked of the caller: "observe TXID V PAYOUT",
+ *       answered with one line, "servers EST KIND TXID FEE VSIZE HC" (KIND 0 no conflict, 1 on the
+ *       spent output, 2 on the payout's anchor; TXID "-" for none).
  * Exit 0 on "quit", 1 on a refusal, 2 on bad arguments. */
 #include "../tree/tree_test.h"
 #include "gazpacho/command.h"
@@ -118,14 +128,20 @@ static void print_txid(const uint8_t txid[32])
  * B0-3; d2_hostgone_regtest.py --rule 1). A test driver's switch, never the
  * node's: the node reads the rule from the saved proposal's record 52. */
 static uint8_t RULE;
+static int SOLO;                                  /* GZ_TEST_SOLO=1 */
+static gz_xe_solo_t WALK;
 
 static int params_for(uint32_t n, uint64_t rate, gz_tree_params_t *p)
 {
     gz_terms_outer_t t;
-    const char *r = getenv("GZ_TEST_SPARE_RULE");
+    const char *r;
     t1_terms(&t);
     t.target = 16;
     t.tree_feerate = (uint32_t)rate;
+    r = getenv("GZ_TEST_SOLO");
+    SOLO = r && strcmp(r, "1") == 0;
+    if (SOLO) return gz_tree_params_solo(&t, n, p) == GZ_TREE_P_OK && p->leaf_form == GZ_TREE_LEAF_FORM_SOLO;
+    r = getenv("GZ_TEST_SPARE_RULE");
     RULE = r && strcmp(r, "1") == 0 ? GZ_TREE_SPARE_RULE_1 : GZ_TREE_SPARE_RULE_0;
     if (RULE == GZ_TREE_SPARE_RULE_1)   /* R1(root): every channel c, every spare S_min(R), bottom-up */
         return gz_tree_params_rule(&t, n, GZ_TREE_PROFILE_D2, RULE, p) == GZ_TREE_P_OK;
@@ -252,6 +268,36 @@ static int child_port(void *ctx, const uint8_t scope[32], const uint8_t txid[32]
     *tx_len = n / 2;
     *coin = c;
     return 1;
+}
+
+/* The solo walk's fee servers: what the caller's node says, three times over (three honest servers). */
+static int observe(void *ctx, const uint8_t scope[32], const gz_outpoint_t *spent, const uint8_t payout_txid[32],
+                   uint32_t tip, gz_xso_server_t srv[GZ_XSO_MAX_SERVERS])
+{
+    char line[512], id[80];
+    unsigned long long est, kind, fee, vs, hc;
+    gz_xso_server_t v;
+    (void)ctx; (void)tip;
+    if (memcmp(scope, SCOPE, 32) != 0) return 0;
+    printf("observe ");
+    print_txid(spent->txid);
+    printf(" %u ", spent->vout);
+    print_txid(payout_txid);
+    printf("\n");
+    fflush(stdout);
+    if (!fgets(line, sizeof line, stdin)
+        || sscanf(line, "servers %llu %llu %79s %llu %llu %llu", &est, &kind, id, &fee, &vs, &hc) != 6)
+        return 0;
+    memset(&v, 0, sizeof v);
+    v.answered = 1;
+    v.estimate = (uint32_t)est;
+    v.conflict = (uint8_t)kind;
+    if (kind && !txid_in(id, v.txid)) return 0;
+    v.pkg_fee = fee;
+    v.pkg_vsize = (uint32_t)vs;
+    v.host_commitment = (uint8_t)hc;
+    for (int i = 0; i < 3; i++) srv[i] = v;
+    return 3;
 }
 
 static unsigned SAVES;
@@ -396,6 +442,12 @@ static int serve(void)
                 return 1;
             }
             put_actions();
+            continue;
+        } else if (strncmp(line, "leaving", 7) == 0) {
+            gz_xe_solo_leave_t l;
+            if (gz_xe_solo_leaving(&X, &l)) printf("leaving %u %u %u %u %u\n", l.steps, l.confirmed, l.leaving, l.waits, l.last_start);
+            printf("end\n");
+            fflush(stdout);
             continue;
         } else if (sscanf(line, "owed %llu", &u1) == 1) {
             gz_xe_set_owed(&X, u1);
@@ -651,6 +703,7 @@ int main(int argc, char **argv)
     memcpy(in.funding_script + 2, out_key, 32);
     in.spare_rule = RULE;
     in.capacity = p.capacity;
+    if (SOLO) in.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
     if (in.funding_amount != p.funding_amount) { fprintf(stderr, "not the D2 funding\n"); return 1; }
     if (gz_tree_build(&in, &cr, &TREE) != GZ_TREE_B_OK) { fprintf(stderr, "the rules refuse the tree\n"); return 1; }
     for (uint32_t i = 0; i < TREE.n_nodes; i++) {
@@ -685,9 +738,10 @@ int main(int argc, char **argv)
     ti.d2 = 1;
     ti.has_channel = 1;                            /* design 2: a member with a channel is planned */
     ti.balance_sat = 1;
+    ti.solo = SOLO;
     if (gz_xe_plan_member(&ti, OWN, MEMBERS[OWN], &PLAN) != GZ_XE_PLAN_OK) { fprintf(stderr, "no plan\n"); return 1; }
     if (gz_xe_held_make(SCOPE, &TREE, &PAY, (const uint8_t(*)[34])SCRIPTS, OWN, (const uint8_t(*)[64])PSIGS,
-                        SIGS[TREE.leaf_state[OWN]], verify, NULL, &HELD) != GZ_XE_HELD_OK) {
+                        SOLO ? NULL : SIGS[TREE.leaf_state[OWN]], verify, NULL, &HELD) != GZ_XE_HELD_OK) {
         fprintf(stderr, "the held payouts are refused\n");
         return 1;
     }
@@ -700,6 +754,13 @@ int main(int argc, char **argv)
     port.verify = verify;                          /* a child read back is checked (B0-1 fix round 4) */
     gz_action_list_init(&OUT, SLOTS, sizeof SLOTS / sizeof SLOTS[0], BYTES, sizeof BYTES);
     if (gz_xe_init(&X, SCOPE, &port) != GZ_OK) return 1;
+    if (SOLO) {
+        static const gz_xe_solo_port_t servers = { observe, NULL };
+        gz_xso_setting_t normal;
+        memset(&normal, 0, sizeof normal);
+        normal.preset = GZ_XSO_NORMAL;
+        if (gz_xe_solo_on(&X, &WALK, NULL, &normal, &servers) != GZ_OK) return 1;
+    }
     gz_action_list_reset(&OUT);
     {
         int restored = 0;

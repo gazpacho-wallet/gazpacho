@@ -19,6 +19,7 @@
 
 /* ports/api/status.c: 11.2's `watching.state` from the facts, as GET /api/v1/status answers it */
 const char *gz_watching_state(const gz_api_status_facts *f, int locked);
+const char *gz_headline(const gz_api_status_facts *f, const char **tier);
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
@@ -325,6 +326,17 @@ int main(void)
     CHECK(f.factories_watched == 1 && f.has_something_to_watch == 1 && !f.factories_incomplete);
     f = facts(GZ_API_WALLET_LOCKED);
     CHECK(f.factories_watched == 0 && !f.has_something_to_watch);      /* judged from the bundle, not from here */
+    CHECK(f.locked_flags == 0);
+    {   /* a factory with no place in the bundle: the locked status asks for an unlock, though the watcher runs */
+        const char *tier = NULL;
+        A.lw_left_out = 1;
+        f = facts(GZ_API_WALLET_LOCKED);
+        f.watcher_runs = f.has_something_to_watch = 1;
+        /* mutant slk-left-unsaid */
+        CHECK(strcmp(gz_headline(&f, &tier), "unlock_before") == 0 && tier && strcmp(tier, "important") == 0);
+        CHECK(facts(GZ_API_WALLET_UNLOCKED).locked_flags == 0);
+        A.lw_left_out = 0;
+    }
     f = facts(GZ_API_WALLET_FILES_BEHIND);
     CHECK(f.factories_watched == 0 && !f.has_something_to_watch);
     /* the listings: `show` reaches the list */
