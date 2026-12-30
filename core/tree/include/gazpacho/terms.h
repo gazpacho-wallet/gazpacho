@@ -32,6 +32,7 @@ enum {
     GZ_TT_SHAPES = 24, GZ_TT_LIFETIME = 26, GZ_TT_WINDDOWN = 28, GZ_TT_CHANNEL = 30,
     GZ_TT_FEERATE = 32, GZ_TT_SWITCHES = 34,
     GZ_TT_TREE_DESIGN = 40,                     /* tree_design (SL2-B9; docs/notes/d2-open.md 2) */
+    GZ_TT_CLAIM_DELAY = 44,                     /* claim_delay, D (CLAIM-SAFETY 6.6); 42 is another branch's */
     GZ_TT_JOINING_FEE = 64, GZ_TT_FEE_BASE = 66, GZ_TT_FEE_PROP = 68,
     GZ_TC_OUTER_DIGEST = 2, GZ_TC_VERSION = 4     /* in the current record */
 };
@@ -93,7 +94,8 @@ typedef enum {
     GZ_TERMS_E_OUTER_DIGEST,      /* step 6: the current record names another outer digest */
     GZ_TERMS_E_ARGUMENT,          /* a NULL pointer or a buffer too small */
     GZ_TERMS_E_TREE_SIZE,         /* the target's tree has more transactions than the signer signs (gz_terms_check_tree_size; the numbers above are unchanged) */
-    GZ_TERMS_E_TREE_DESIGN        /* type 40 present with a value other than 2 (SL2-B9; last: the numbers above are unchanged) */
+    GZ_TERMS_E_TREE_DESIGN,       /* type 40 present with a value other than 2 (SL2-B9; the numbers above are unchanged) */
+    GZ_TERMS_E_CLAIM_DELAY        /* type 44 present with 0, or without type 40 (last: the numbers above are unchanged) */
 } gz_terms_err_t;
 
 typedef struct {
@@ -132,6 +134,11 @@ typedef struct {
      * absent: INTERIM, whose factories never credit a member. The decoder refuses any other value. Which
      * readers accept the term at all is the lobby's switch S-A (d2-open.md 10), not the decoder's. */
     uint8_t tree_design;
+    /* Type 44 (terms.md 3, 9 "The claim delay"): D in blocks, the only nSequence of the host's HTLC-timeout of a
+     * payment to a member of this lobby's factories (channel.md 5.1, CE-1); 0, absent. Only with tree_design 2.
+     * The decoder takes any value but 0: the network's floor and the ceiling are gz_claim_delay_ok's, so that a
+     * refusal can show both numbers. */
+    uint16_t claim_delay;
     uint8_t n_adj;                /* adjustable ranges, in type order */
     gz_terms_range_t adj[GZ_TERMS_MAX_ADJ];
     /* Odd types of 1..63 this app does not know (section 2 rule 4): skipped,
@@ -285,6 +292,31 @@ int gz_join_rate_ok(const uint8_t *chain, uint64_t rate);
 
 /* Not a record type: the code under which the lobby's comparison names the join rule's minimum R. */
 #define GZ_TT_FIT_JOIN_RATE 0xf1
+
+/* THE CLAIM DELAY'S BOUNDS (terms.md 9 "The claim delay"; CLAIM-SAFETY 6.6, 9.2; D-354-9). A member joins and signs
+ * only a design-2 factory whose signed term 44 is at least its network's floor and at most the ceiling. No setting
+ * of the member changes either.
+ * [CRITICAL] D-cdelay-1: signet's floor is ruling 1's 144, not CLAIM-SAFETY 9.5's 36. D-cdelay-2: the main network
+ * has none on purpose (ruling 2, at M14). */
+#define GZ_CLAIM_DELAY_FLOOR_SIGNET 144u
+#define GZ_CLAIM_DELAY_CAP 1008u           /* a week: what a longer D locks of the payers' money (D-cdelay-3) */
+/* The D of a design-2 factory whose signed terms have no term 44: what every build before the term signed. Never a
+ * default: a fixed fact about those records, whatever a later floor says (D-cdelay-5). */
+#define GZ_CLAIM_DELAY_BEFORE_TERM 144u
+/* The floor of the network whose genesis hash (term 2) is `chain`, in blocks; 0: none is decided for it, and then
+ * nothing is joined there. */
+uint32_t gz_claim_delay_floor(const uint8_t *chain);
+/* The longest D these terms can carry: the cap, and never more than the factory's own life (terms 26 and 28), so that
+ * a claim opened with the channel is over before the host's last start (D-cdelay-3). */
+uint32_t gz_claim_delay_ceiling(const gz_terms_outer_t *o);
+/* 1 if a member may join and sign under these terms as far as D goes: an INTERIM lobby (no channel holds a payment),
+ * or a design-2 one whose term 44 is from the floor to the ceiling. Absent, or no floor for the network: 0. */
+int gz_claim_delay_ok(const gz_terms_outer_t *o);
+/* The bound the offered D breaks, for a refusal's two numbers: the floor when it is under it, else the ceiling. */
+uint32_t gz_claim_delay_bound(const gz_terms_outer_t *o);
+
+/* Not a record type: the code under which the lobby's comparison names the claim delay. */
+#define GZ_TT_FIT_CLAIM_DELAY 0xf2
 
 /* Not a record type: the code under which the lobby's comparison names the
  * worst-case exit cost (max_exit_cost and planning_feerate), after every

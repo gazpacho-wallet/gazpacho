@@ -193,6 +193,17 @@ def lines():
                 vc = R.vsize(ch)
                 L.append("child %s %s %s %d %d" % (name, R.tx_ser(ch, False).hex(), R.txid(ch)[::-1].hex(), vc,
                                                      R.ANCHOR_MEMBER * 1000 // (cm["vsize"] + vc)))
+    # V-CH-5 at the claim delays the signed terms may hold (terms.md 9 "The claim delay"): the host's HTLC-timeout of
+    # h2's payment to the member, with the member's signature
+    for d in (180, 288, 1008):
+        c = channel(400000, [htlc(50000, 1, True), htlc(30000, 2, False)])
+        c["claim_delay"] = d
+        cm = R.build_commitment(c, "host")
+        h = [x for x in R.build_htlc_txs(c, "host", cm) if x["htlc"] == 0][0]
+        assert h["tx"]["ins"][0][2] == d
+        ysig = R.schnorr_sign(h["sighash"], R.derive_priv(sk("member-htlc"), c["pcp_host"]), bytes(32))
+        L.append("htlcdelay h2 %d %s %s %s %s" % (d, R.tx_ser(h["tx"], False).hex(), R.txid(h["tx"])[::-1].hex(),
+                                                  h["sighash"].hex(), ysig.hex()))
     L += key_lines()
     return L
 

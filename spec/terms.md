@@ -6,6 +6,18 @@ Conventions (integers, `point`, `sig`, `TH`) are those of `messages.md` section 
 
 **Re-import of SuperScalar `50f7fa13` (2026-11-16).** Tree transactions are version 3 (TRUC), and each pays the tree fee rate for its own exact signed size instead of one fee for every transaction. Section 4.2's fee and funding rules, its build table and T7 changed with it; T1 to T6 did not.
 
+## Changes, 2026-12-29: the claim delay D is a signed term
+
+SAFE lane; not itself reviewed. Until now D, the blocks the host waits after its own commitment confirms before it may take back a payment to the member (`channel.md` 5.1, CE-1), was a setting of each program that nobody compared.
+
+| Change | Where |
+|---|---|
+| New outer term **44 `claim_delay`**, for design 2 only | 3 |
+| Its floor for each network and its ceiling; when a member checks them; what a saved factory without the term means | 9 "The claim delay" |
+| Vector T9 (T1 with `tree_design` 2 and `claim_delay` 144). It also takes the place of T1-D2, which no design-2 lobby can use any more | 11 |
+
+Decisions D-cdelay-1 to D-cdelay-9 are in `docs/notes/d2-open.md` 15. Number 44 was free on main and on every open branch on 2026-12-29: 42 is taken by the open work on the host's late buffer, 36 is reserved.
+
 ## Changes, 2026-12-23: invitation-only before type 38 is decoded (piece invite1)
 
 SAFE lane; not itself reviewed. The host's checks of an invitation-only lobby are built (`messages.md` 6.3, 6.11), but core/tree's terms decoder does not yet take type 38, so a record carrying it is still refused as an unknown even type.
@@ -244,6 +256,7 @@ Required unless marked. "Slice 1" says which values a Slice 1 app accepts; other
 | 34 | `switches` | `u8` | Bit 0 names, bit 1 chat, bit 2 rule-change requests; other bits 0 | 0 | `LOBBY.md`: three host switches. A set unknown bit is refused, since this is an even record |
 | 38 | `invitation_only` | `u8` | 1 | Optional; refused by Slice 1 apps | Seats only with the host's invitation or approval (`messages.md` 6.3, 6.11; owner decision 10; SL2-A5f, 2026-12-08). Absent: open to anyone. 0 is refused (absent says it) |
 | 40 | `tree_design` | `u8` | 2 | Optional; refused by Slice 1 apps | **What makes a lobby design 2** (SL2-B9 spec pass, 2026-12-12; `docs/notes/d2-open.md` 2). 2: the lobby forms design-2 factories. The member's app takes its signing profile from this term alone (`gz_tree_member_profile`). A `ready` then carries record 64, and a proposal carries records 44, 52 (value 1) and 64 (`messages.md` 6.4, 7.2). Absent: INTERIM, whose factories never credit a member (`safety-rule.md` 12). Any other value is refused. The zero-balance gate still derives what is credited from the held set, never from this term |
+| 44 | `claim_delay` | `u16` | 1 to 65,535 as read; section 9's floor and ceiling to be joined | Only with type 40; refused by Slice 1 apps | **D**, in blocks: how long after its own commitment confirms the host waits before it may take back a payment to the member (`channel.md` 5.1, CE-1). For those blocks the member alone can claim the payment. Fixed for the lobby, so it is part of its identity. 0, and a record without `tree_design` 2, are refused as malformed. Absent: only in factories saved before the term (section 9) |
 | 64 | `joining_fee_sat` | 16 | Range, `min` ≤ `max` ≤ 2,100,000,000,000,000 | | A flat joining fee, taken from the first payment the member receives (decision 2). Not collected in Slice 1 |
 | 66 | `fee_base_msat` | 16 | Range, `max` ≤ 4,294,967,295 | | The per-payment base fee. The ceiling is BOLT 7's `fee_base_msat` width (`u32`) |
 | 68 | `fee_proportional_millionths` | 16 | Range, `max` ≤ 4,294,967,295 | | The per-payment proportional fee, in BOLT 7's unit and width |
@@ -251,7 +264,7 @@ Required unless marked. "Slice 1" says which values a Slice 1 app accepts; other
 | 76 | `payment_max_sat` | 16 | Range, `min` at least 74's `max` when 74 is present, `max` ≤ `channel_sat` | Optional; refused by Slice 1 apps | The largest single payment (4.6) |
 | 78 | `max_in_flight_sat` | 16 | Range, `max` ≤ `channel_sat` | Optional; refused by Slice 1 apps | The most a member's channel carries in pending payments toward the member (4.6) |
 
-Reserved even types, not valid in draft 2: 70 a joining fee as a share of the chain cost with a ceiling (decision 2, proposed for 1.0.0, **(open)**); 72 the fee for extra receiving room (the receiving-room phase of 1.0, decision 3); 36 the share of seats for members who bring nothing. Type 38, invitation-only, is valid from Slice 2 (SL2-A5f, 2026-12-08), and so are 74, 76 and 78. Type 40, `tree_design`, is valid from SL2-B9 (2026-12-12). An app that sees one refuses the lobby, which is the right default for a term it cannot judge.
+Reserved even types, not valid in draft 2: 70 a joining fee as a share of the chain cost with a ceiling (decision 2, proposed for 1.0.0, **(open)**); 72 the fee for extra receiving room (the receiving-room phase of 1.0, decision 3); 36 the share of seats for members who bring nothing. Type 38, invitation-only, is valid from Slice 2 (SL2-A5f, 2026-12-08), and so are 74, 76 and 78. Type 40, `tree_design`, is valid from SL2-B9 (2026-12-12), and type 44, `claim_delay`, from 2026-12-29. An app that sees one refuses the lobby, which is the right default for a term it cannot judge.
 
 [MILESTONE-ONLY] MT-56, INTERIM lobbies formed beside design-2 lobbies. Here: type 40's "absent: INTERIM": a lobby without it still forms, at zero balance, after design-2 lobbies exist. Real 1.0: every lobby design 2; a record without type 40 refused once the INTERIM branch retires. Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
 
@@ -653,6 +666,24 @@ At the freeze, a "fits only now" lobby whose frozen values fit becomes, in effec
 - **Not judged**: a proposal replayed from the member's own journal, and a creation already handed over. A seat whose round has started is not made unready by (1); a proposal of that round the member has not yet taken is still judged by (2). Only a seat taken by a version without the rule can be there.
 - **The host is told**: the preview of a draft under the minimum carries a warning with both rates (`local-api.md` 15.1). It may still open the lobby.
 
+**The claim delay** (2026-12-29; D-354-9; SAFE lane, not itself reviewed). In a design-2 lobby the host signs D (term 44). A member joins, signs and opens a channel only when D is at least the **floor of the network** (term 2) and at most the ceiling. It is not one of the member's own conditions, and no setting loosens it. A lobby without `tree_design` has no such channel and is not concerned.
+
+| Network | Floor | |
+|---|---|---|
+| signet | 144 blocks | **[CRITICAL] D-cdelay-1**. The register's row 1062 (D-claimsafe-11) reads "36 on signet (owner)": that was a question put to the owner, not the owner's answer (D-chat-58). Nothing has decided 36, so the floor stays 144 until the owner says otherwise |
+| the main network, and every other | none decided | **[CRITICAL] D-cdelay-2**: no design-2 factory is joined, signed or opened there, whatever D it names. The main network's floor is the owner's (ruling 2, at M14) |
+
+**The ceiling** is the lower of 1,008 blocks and `lifetime_blocks` + `winddown_blocks` (D-cdelay-3).
+
+- **Why the end date asks for no lower one.** D counts from the block that confirms the host's commitment. Once that commitment confirms, the channel's output is spent, so the payout at the end date E cannot take it: the member has its D blocks even if E passes in between. If the commitment never confirms, the payout pays the member everything, pending payments included. The dates by which the host must act (`exit.md` 4.4) and those by which it recovers its own payments do not contain D. A longer D favours the member; what it costs is the time the payer's and the host's money stays locked, and that is what the ceiling bounds.
+- **Payments.** D is in the host's delta toward the member (`payment.md` PM-7, PM-10). At 1,008 the delta still fits under the 2,016-block limit on a payment's expiry at every depth the program accepts.
+- **When.** (1) With the join rule, before the member's own conditions: at the first reading of the terms, before a `join`, before every `ready` and before the answer to the ready check: the lobby **does not fit**. (2) Before any nonce, when the proposal arrives: reason 9. (3) In the signer, before it opens a signing round, for both roles (`GZ_SG_E_CLAIM`). (4) When the channel opens. As with the join rule, a seat whose round has started is not made unready by (1).
+- **The reason is shown**: the bound that was broken and the value the host signed (`local-api.md` 13.4, 14, 15.1). The host's preview warns it with the same two values.
+- **One factory, one D.** The lobby's identifier is the digest of these terms, and each funding output belongs to one lobby. So no two values of D ever apply to one channel, and a signature made under one is of no use under another. Two sides that read different values do not get a channel: `fwd_delta` contains D and must be exactly the factory's.
+- **A factory saved before the term** has no record 44. Its D is 144, the only value any program signed before it, for ever and whatever a later version chooses (D-cdelay-5). It is never joined, signed or opened anew: if its channel was not yet open, it never opens, and the member is paid by the factory's payout at the end date (D-fix447-3).
+- **Not judged again** by this rule: a channel that is already open, and the signer's hold of its factory. At each start the saved D must be the one of the signed terms, while the node still holds the round; after that the saved D stands, and the signer refuses any other (`channel.md` 5.1). Today's floor is not asked, so a floor raised later never takes a live channel, and the claims in it, away from its owner (D-cdelay-6).
+- **The signer's hold has two bounds of its own**: the lowest floor and the highest ceiling any release ever shipped for the network the terms name (signet: 144 and 1,008). It takes no factory outside them, whatever its program says of the round, and none on a network that never had a floor. They are fixed numbers, apart from the rule above: raising the floor does not move them, and lowering it must lower them too (D-fix447-1).
+
 **The exit-fee rate and the exit cost** (S3, 2026-12-08; register row 193; `docs/design-2026-12/DESIGN-2-BUILD.md` TM-2, TM-4). Three conditions, each the member's own:
 
 | Condition | Unit | Default | Rule |
@@ -722,7 +753,7 @@ outer_sig    = 0bb885ba5dbf0f21fda26a90c68d6736f71619b72583d8691581319efafdfeb5
                db7c87c85def6708994c5b78dc93be56fd9dd9f670147f353d74787d922bf54d
 ```
 
-**T1-D2. Outer rules, the design-2 example (owed; SL2-B9 spec pass, 2026-12-12).** T1 with record 40 `tree_design` = 2 inserted after record 38's place (type order), and its outer digest, current record and signatures. To be computed by `tools/spec-vectors.py` with B9a; T1 itself is unchanged.
+**T1-D2. Outer rules, the design-2 example**: replaced by T9 (2026-12-29), since a design-2 lobby now carries record 44 too.
 
 **T2. Current values, version 1:** joining fee 500, base 1,000, proportional 1,000.
 
@@ -777,6 +808,25 @@ current_sig    = 7a692794d41ad38a845e6533b2499b197a3d63d86f196d274a14d4aa33478bf
 | Payouts in all | 15 (1 distribution, 6 tree, 4 channel, 4 spare), as under rule 0; with the kickoff payout (B0-1, `exit.md` 3.1) 19: 4 kickoff payouts of 101,056 more | |
 
 Rule 0, for comparison (4.2 with the reserve): 804,835 at 3 or 4 members, every spare 100,253 at 4 members, spare payout 100,000.
+
+**T9. Outer rules for design 2** (2026-12-29): T1 with records 40 `tree_design` = 2 and 44 `claim_delay` = 144 before record 64.
+
+```
+outer record, 232 bytes:
+0220f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c4225e97398810800
+0000042102b8dd739a5d2b0709fec5cea4e84eb7811b904ccf871c77a1a78b1e
+34733491560610c31b4b333d598e176bb883203548a5e60801020a0200080c02
+00030e08000000006af501801001001204000075301404000927c016040000ea
+6018090004000300100104031a04000000901c04000000241e08000000000001
+86a02004000000642201002801022c0200904010000000000000000000000000
+000007d04210000000000000000000000000000003e844100000000000000064
+00000000000009c4
+outer_digest = 0a9af9449cbc01316380649e8c2ad61fc1635939c8b28e3e43b82300285f65da
+outer_sig    = c546ea5766725af5e13249acb8adcb758e03b71a598c021126d0293df4fe46af
+               83be954c4535ca616e2dc9de70159bb137c2ec665f0067bc447a7bbad048b135
+```
+
+The same terms with `claim_delay` 145 are another lobby: `outer_digest` = `97a12637f94f528d8667086327a2eeb3d422000a64710a9a6240b2bcceebf62e`. With 0 in its place the record is malformed and refused.
 
 ## 12. Tests
 
@@ -837,6 +887,12 @@ Rule 0, for comparison (4.2 with the reserve): 804,835 at 3 or 4 members, every 
 38. **Fixed at join, unit.** A member joins with the setting on at `planning_feerate` 10,000 (record 10 = 2,337), then raises its rate to 50,000 before the ready check: its record 34 at open is 2,337, not 11,737, and its L2a refuses 97,664. After open it turns the setting off: the channel's `host_reserve` stays 2,337, and a restart reloads 2,337 from the journal. A lobby joined afterwards uses the new values (off: no record 10, 0).
 39. **Scope and old channels, unit.** With the setting on, a lobby whose terms build an INTERIM tree is "does not fit". A channel saved before this rule with record 34 = 0 reloads with `host_reserve` 0 whatever the setting is.
 Mutants for the code that follows (each must make a test above fail): L2a removed (test 35); the bump counted as 0 below the anchor-only rate removed, so C_leaf at 1 sat/vB becomes 222, the channel payout's keyed child (test 33); the reserve sized by C_factory instead of C_leaf (test 33 and test 37: 9,933 instead of 2,337 at 23 members); the host's acceptance range cut to 0 only (test 36 (b)); the host's check of record 10 moved to record 34 at open (test 36 (b): a seat is saved and partial signatures are released); `host_reserve` recomputed from the current `planning_feerate` at open (test 38).
+
+**The claim delay (section 9; 2026-12-29).** HH-38 (`THREAT-MODEL-2.md` 5.2).
+40. **The rule, unit.** Every value from 0 to 65,535 against a second, separately written model, for nine pairs of life and wind-down (one whose sum passes 32 bits); on signet, one bit away from signet's identifier, and on none. T9 read and written byte for byte. `tests/tree/test_tree_terms.c`.
+41. **At the join and the signing, unit.** D absent, 1, 36, 143, 181 and 65,535 on the example terms (life 180): no `join` is sent or saved, the view shows the bound and the value, and the proposal is refused with reason 9 before any nonce. 144 and 180: joined. `tests/lobby/test_lobby.c`, `tests/node/test_node_lobby.c`.
+42. **In the signer, unit.** D travels from the signed terms to the nSequence of the host's HTLC-timeout; every other value is refused with nothing signed; in every block, who can take the payment is as a separate model says. `signer/tests/test_signer_hold.c`, `test_signer_round.c`.
+43. **The chain, regtest.** At D = 144, 180, 288 and 1,008 the host's HTLC-timeout is refused in the block one before D and confirms in the block exactly D after its commitment's output. `tests/regtest/claim_delay_regtest.py`.
 
 ## 13. Open points
 

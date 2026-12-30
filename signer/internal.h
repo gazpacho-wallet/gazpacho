@@ -134,6 +134,7 @@ typedef struct {
      * kickoff[i] is zero: there is none. */
     uint8_t leaf_form;
     uint64_t reserve;                    /* P(R), terms.md 4.4, at the proposal's tree fee rate (A5: the capacity) */
+    uint32_t claim_delay;                /* CE-1's D, from the host-signed terms' term 44 (channel.md CN-14a) */
     uint8_t payout_spk[34];              /* a member's own record-64 script, which this signer derived itself (C2) */
     uint32_t chan_vout[SG_HOLD_MAX_MEMBERS];
     uint64_t chan_amount[SG_HOLD_MAX_MEMBERS];
@@ -172,6 +173,7 @@ typedef struct {
     int have_prev;
     uint8_t prev_txid[32];
     uint64_t capacity;                   /* CH-14: the channel output less the payout reserve P(R), from the hold */
+    uint32_t claim_delay;                /* SG-1's D, from the hold: the only nSequence signed on a host HTLC-timeout */
     uint8_t k_spk[34];                   /* a member's: BIP 86 of the only member_K it signs, from the hold (CH-16) */
     uint32_t life;                       /* its entry in ch_life */
     uint8_t payout[34];                  /* the member's payout_script (CH-OP-1) */
@@ -307,6 +309,8 @@ gz_sg_err_t sg_receive_script(const gz_signer_t *sg, uint32_t index, uint8_t scr
 void sg_sweep_forget(gz_signer_t *sg, const uint8_t scope[32]);
 /* hold.c's (A5): P(R) of the scope's hold; 0 with no hold */
 uint64_t sg_hold_reserve(const gz_signer_t *sg, const uint8_t scope[32]);
+/* CE-1's D of the scope's held factory, from its signed terms (SG-1; D-354-9); 0: no hold. */
+uint32_t sg_hold_claim_delay(const gz_signer_t *sg, const uint8_t scope[32]);
 /* hold.c's (A5, CH-16): 1 and the member's own payout script of the scope's hold; 0 with none */
 int sg_hold_payout(const gz_signer_t *sg, const uint8_t scope[32], uint8_t spk[34]);
 /* chan_balance.c's (A5): GZ_SG_OK when `t` stands where this signer left its channel, or was never bound in this
