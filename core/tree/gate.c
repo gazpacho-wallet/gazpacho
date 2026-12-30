@@ -301,39 +301,194 @@ int gz_tree_held_d2_payouts(void *ctx, const gz_tree_t *t)
     return gz_tree_held_d2_check(h);
 }
 
-/* ---- P4: the zero-balance gate on a solo tree's held set (safety-rule.md 3a): not built yet ---- */
+/* ---- P4: the zero-balance gate on a solo tree's held set (safety-rule.md 3a) ---- */
+
+static int zbw(gz_zb_reason_t *why, gz_zb_why_t w, uint8_t what, int32_t item)
+{
+    if (why) {
+        why->why = w;
+        why->what = what;
+        why->item = item;
+    }
+    return w == GZ_ZBW_OK;
+}
+
+/* What kind of held item a payout is. */
+static uint8_t payout_what(const gz_payout_t *q)
+{
+    return q->kind == GZ_PAYOUT_DISTRIBUTION ? GZ_ZB_ITEM_DISTRIBUTION
+         : q->kind == GZ_PAYOUT_CHANNEL      ? GZ_ZB_ITEM_CHANNEL_PAYOUT
+         : q->kind == GZ_PAYOUT_TREE         ? GZ_ZB_ITEM_TREE_PAYOUT
+                                             : GZ_ZB_ITEM_NONE;
+}
 
 int gz_tree_held_solo_check(const gz_tree_held_d2_t *h, gz_zb_reason_t *why)
 {
-    (void)h;
-    if (why) {
-        why->why = GZ_ZBW_REBUILD;
-        why->what = GZ_ZB_ITEM_NONE;
-        why->item = -1;
+    gz_tx_info_t info;
+    const uint8_t *script;
+    size_t sl, len, i;
+    uint64_t amount;
+    uint8_t txid[32], sighash[32];
+    int32_t at = -1;
+    gz_tree_t *t;
+    gz_payouts_t *ps;
+    zbw(why, GZ_ZBW_REBUILD, GZ_ZB_ITEM_NONE, -1);
+    if (!h || !h->bi || !h->crypto || !h->own_script || !h->held_tx || !h->held_len || !h->t || !h->ps
+        || !h->scripts || !h->buf || h->cap < GZ_PAYOUT_TX_MAX)
+        return 0;
+    /* the records' tree: the solo tree, and nothing else (SOLO-TREE.md 2) */
+    if (h->bi->profile != GZ_TREE_PROFILE_D2 || h->bi->leaf_form != GZ_TREE_LEAF_FORM_SOLO
+        || h->bi->spare_rule != GZ_TREE_SPARE_RULE_0)
+        return zbw(why, GZ_ZBW_RECORDS, GZ_ZB_ITEM_NONE, -1);
+    t = h->t;
+    ps = h->ps;
+    /* the tree, as the rules build it (3a C1), checked on its bytes (C5, C8) */
+    if (gz_tree_build(h->bi, h->crypto, t) != GZ_TREE_B_OK || t->leaf_form != GZ_TREE_LEAF_FORM_SOLO) return 0;
+    if (gz_tree_solo_tree_check(t, h->bi, h->crypto, &at) != GZ_CHK_OK) return 0;
+    if (h->own >= t->n_members) return 0;
+    /* the payouts, at E and the tree's rate (exit.md 3.1a) */
+    if (gz_tree_payouts(t, h->end_height, h->bi->tree_feerate, ps) != GZ_PAYOUT_OK) return 0;
+    if (ps->n < 1 || ps->p[0].kind != GZ_PAYOUT_DISTRIBUTION) return 0;
+    /* exactly as many held as the rules give: none missing, none more */
+    if (h->n_held != (size_t)t->n_nodes + ps->n) return zbw(why, GZ_ZBW_COUNT, GZ_ZB_ITEM_NONE, -1);
+    for (i = 0; i < t->n_nodes; i++)
+        if (!held_equal(h, i, t->node[i].tx, t->node[i].tx_len))
+            return zbw(why, GZ_ZBW_BYTES, GZ_ZB_ITEM_TREE_TX, (int32_t)i);
+    /* the payout scripts, from the held distribution's outputs (one per member, the P2A last) */
+    {
+        const uint8_t *d = h->held_tx[t->n_nodes];
+        size_t dl = h->held_len[t->n_nodes];
+        if (!d || !gz_tx_parse(d, dl, &info) || info.n_out != (size_t)t->n_members + 1)
+            return zbw(why, GZ_ZBW_BYTES, GZ_ZB_ITEM_DISTRIBUTION, (int32_t)t->n_nodes);
+        for (i = 0; i < t->n_members; i++) {
+            if (!gz_tx_output(d, dl, &info, i, &amount, &script, &sl) || sl != 34)
+                return zbw(why, GZ_ZBW_BYTES, GZ_ZB_ITEM_DISTRIBUTION, (int32_t)t->n_nodes);
+            memcpy(h->scripts[i], script, 34);
+        }
     }
-    return 0;
+    if (gz_tree_d2_scripts((const uint8_t(*)[34])h->scripts, t->n_members, t->n_members, h->own, h->own_script, NULL)
+        != GZ_CHK_OK)
+        return zbw(why, GZ_ZBW_OWN_SCRIPT, GZ_ZB_ITEM_DISTRIBUTION, (int32_t)t->n_nodes);
+    for (i = 0; i < ps->n; i++) {
+        if (gz_payout_tx(ps, &ps->p[i], (const uint8_t(*)[34])h->scripts, h->buf, h->cap, &len, txid, sighash)
+            != GZ_PAYOUT_OK)
+            return zbw(why, GZ_ZBW_REBUILD, payout_what(&ps->p[i]), (int32_t)(t->n_nodes + i));
+        if (!held_equal(h, (size_t)t->n_nodes + i, h->buf, len))
+            return zbw(why, GZ_ZBW_BYTES, payout_what(&ps->p[i]), (int32_t)(t->n_nodes + i));
+    }
+    at = -1;
+    if (gz_tree_solo_payout_check(t, ps, (const uint8_t(*)[34])h->scripts, NULL, 0, h->buf, h->cap, &at) != GZ_CHK_OK)
+        return zbw(why, GZ_ZBW_PAYOUT_RULE, at >= 0 && (uint32_t)at < ps->n ? payout_what(&ps->p[at]) : GZ_ZB_ITEM_NONE,
+                   at >= 0 ? (int32_t)t->n_nodes + at : -1);
+    return zbw(why, GZ_ZBW_OK, GZ_ZB_ITEM_NONE, -1);
 }
 
 int gz_tree_held_solo_payouts(void *ctx, const gz_tree_t *t)
 {
-    (void)ctx;
-    (void)t;
-    return 0;
+    const gz_tree_held_d2_t *h = ctx;
+    size_t i;
+    if (!h || !t || !h->held_tx || !h->held_len || t->n_nodes > h->n_held) return 0;
+    for (i = 0; i < t->n_nodes; i++)
+        if (!held_equal(h, i, t->node[i].tx, t->node[i].tx_len)) return 0;
+    return gz_tree_held_solo_check(h, NULL);
+}
+
+/* Held item `i` (`ul` unsigned bytes) with `sig` as its one witness item, in g->work; then the verifier's word
+ * on it as a key-path spend of (amount, script). */
+static int solo_item_signed(const gz_tree_solo_signed_t *g, size_t i, uint64_t amount, const uint8_t script[34])
+{
+    const uint8_t *tx = g->held->held_tx[i];
+    size_t ul = g->held->held_len[i];
+    uint8_t *w = g->work;
+    if (!tx || ul < 10 || ul + 68 > g->work_cap) return 0;
+    memcpy(w, tx, 4);                                   /* version */
+    w[4] = 0;                                           /* marker */
+    w[5] = 1;                                           /* flag */
+    memcpy(w + 6, tx + 4, ul - 8);                      /* inputs and outputs */
+    w[ul - 2] = 1;                                      /* one witness item */
+    w[ul - 1] = 64;                                     /* of 64 bytes */
+    memcpy(w + ul, g->final_sig[i], 64);
+    memcpy(w + ul + 64, tx + ul - 4, 4);                /* lock time */
+    return g->verify(g->verify_ctx, w, ul + 68, amount, script) == 1;
+}
+
+/* One item of the path: held signed, and the signature good. */
+static int solo_item(const gz_tree_solo_signed_t *g, size_t i, uint8_t what, uint64_t amount, const uint8_t script[34],
+                     gz_zb_reason_t *why)
+{
+    if (i >= g->held->n_held || !g->have_final[i]) return zbw(why, GZ_ZBW_UNSIGNED, what, (int32_t)i);
+    if (!solo_item_signed(g, i, amount, script)) return zbw(why, GZ_ZBW_SIGNATURE, what, (int32_t)i);
+    return 1;
 }
 
 int gz_tree_solo_path_signed(const gz_tree_solo_signed_t *g, gz_zb_reason_t *why)
 {
-    (void)g;
-    if (why) {
-        why->why = GZ_ZBW_PATH;
-        why->what = GZ_ZB_ITEM_NONE;
-        why->item = -1;
+    const gz_tree_held_d2_t *h;
+    const gz_tree_t *t;
+    const gz_payouts_t *ps;
+    uint8_t ctxid[32];
+    uint32_t own, cvout = 0, i, on_path = 0, tree_payouts = 0, chan_payouts = 0, dist = 0;
+    uint64_t camount = 0;
+    int last = -1;
+    zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_NONE, -1);
+    if (!g || !g->held || !g->final_sig || !g->have_final || !g->verify || !g->work || !g->held->t || !g->held->ps
+        || !g->held->held_tx || !g->held->held_len)
+        return 0;
+    h = g->held;
+    t = h->t;
+    ps = h->ps;
+    own = h->own;
+    if (t->leaf_form != GZ_TREE_LEAF_FORM_SOLO || own >= t->n_members || t->n_nodes < 1
+        || h->n_held != (size_t)t->n_nodes + ps->n || !gz_tree_solo_channel(t, own, ctxid, &cvout, &camount))
+        return 0;
+    /* the tree transactions the member signs: a chain from the root, each spending the one before, ending at
+     * the transaction that pays its channel */
+    for (i = 0; i < t->n_nodes; i++) {
+        const gz_tree_node_t *n = &t->node[i];
+        if (own < n->first || own - n->first >= n->count) continue;
+        if (n->parent != last) return 0;
+        if (!solo_item(g, i, GZ_ZB_ITEM_TREE_TX, n->spent_amount, n->spent_script, why)) return 0;
+        last = (int)i;
+        on_path++;
     }
-    return 0;
+    if (on_path < 1 || last < 0 || !tr_eq(t->node[last].txid, ctxid, 32)) return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_TREE_TX, last);
+    /* the payouts that pay the member: the distribution, one on the output into every node of the chain below
+     * the root, and its channel's; nothing else */
+    for (i = 0; i < ps->n; i++) {
+        const gz_payout_t *q = &ps->p[i];
+        size_t item = (size_t)t->n_nodes + i;
+        if (own < q->first || own - q->first >= q->count) continue;
+        if (q->kind == GZ_PAYOUT_DISTRIBUTION) {
+            if (i != 0 || q->node != -1) return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_DISTRIBUTION, (int32_t)item);
+            dist++;
+        } else if (q->kind == GZ_PAYOUT_TREE) {
+            uint32_t k;
+            /* the output a node of the chain spends */
+            for (k = 1; k < t->n_nodes; k++) {
+                const gz_tree_node_t *n = &t->node[k];
+                if (own >= n->first && own - n->first < n->count && n->parent == q->node && n->parent_vout == q->vout
+                    && tr_eq(n->spent_txid, q->spent_txid, 32) && n->spent_vout == q->spent_vout)
+                    break;
+            }
+            if (k == t->n_nodes) return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_TREE_PAYOUT, (int32_t)item);
+            tree_payouts++;
+        } else if (q->kind == GZ_PAYOUT_CHANNEL) {
+            if (q->count != 1 || !tr_eq(q->spent_txid, ctxid, 32) || q->spent_vout != cvout || q->spent_amount != camount)
+                return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_CHANNEL_PAYOUT, (int32_t)item);
+            chan_payouts++;
+        } else {
+            return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_NONE, (int32_t)item);          /* a solo tree has no other payout */
+        }
+        if (!solo_item(g, item, payout_what(q), q->spent_amount, q->spent_script, why)) return 0;
+    }
+    if (dist != 1) return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_DISTRIBUTION, -1);
+    if (tree_payouts != on_path - 1) return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_TREE_PAYOUT, -1);
+    if (chan_payouts != 1) return zbw(why, GZ_ZBW_PATH, GZ_ZB_ITEM_CHANNEL_PAYOUT, -1);
+    return zbw(why, GZ_ZBW_OK, GZ_ZB_ITEM_NONE, -1);
 }
 
 gz_zb_t gz_tree_zb_decide_solo(gz_tree_profile_t profile, int solo_signed_live, uint64_t owed_held, uint64_t owed_new)
 {
-    (void)solo_signed_live;
+    if (profile == GZ_PROFILE_SOLO && solo_signed_live == 1) return GZ_ZB_OK;
     return gz_tree_zb_decide(profile, owed_held, owed_new);
 }

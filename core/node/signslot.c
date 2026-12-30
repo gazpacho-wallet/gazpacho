@@ -837,12 +837,48 @@ int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t
     return sg_tree(c, o, p, t);
 }
 
+/* P4 (safety-rule.md 3a; terms.md 4.2b): the rules' inputs of the solo tree a saved proposal names, as the
+ * signer's hold builds them (signer/hold.c rebuild_solo): the records the solo tree's and nothing else, the
+ * shape, D and c from the lobby's terms, the funding R_S(root), spare rule 0, leaf form SOLO. 1, or 0. */
+static int sg_build_in_solo(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_params_t *prm,
+                            gz_tree_build_in_t *bi)
+{
+    uint32_t n;
+    uint8_t form = GZ_TREE_FORM_NONE;
+    uint32_t version = 0;
+    if (!sg_crypto(c) || p->n_participants < 2 || p->n_participants > GZ_NODE_MAX_PARTICIPANTS) return 0;
+    n = (uint32_t)p->n_participants - 1;
+    if (!gz_tree_saved_form(p, GZ_TREE_PROFILE_D2, &form, &version) || form != GZ_TREE_FORM_SOLO) return 0;   /* RULE-NODE:ZB_SOLO_FROM_54 */
+    if (gz_tree_solo_records(p) != GZ_CHK_OK) return 0;                                 /* RULE-NODE:ZB_SOLO_RECORDS */
+    if (gz_tree_params_solo(o, n, prm) != GZ_TREE_P_OK) return 0;
+    for (uint32_t i = 0; i < n; i++) memcpy(c->sg_keys[i], p->participants[i + 1].factory_key, 33);
+    memset(bi, 0, sizeof *bi);
+    bi->profile = GZ_TREE_PROFILE_D2;
+    bi->levels = prm->levels;                 /* points into the caller's prm, which must outlive bi */
+    bi->n_levels = prm->n_levels;
+    bi->fixed_levels = p->fixed_levels;
+    bi->n_members = n;
+    bi->host_key = p->participants[0].factory_key;
+    bi->member_keys = (const uint8_t(*)[33])c->sg_keys;
+    bi->end_height = 0;                       /* as under D2: E enters only the payouts */
+    bi->tree_feerate = p->tree_feerate;
+    bi->lstock_csv = p->lstock_delay;
+    memcpy(bi->funding_txid, p->funding_txid, 32);
+    bi->funding_vout = p->funding_vout;
+    bi->funding_amount = p->funding_amount;
+    memcpy(bi->funding_script, p->funding_script, 34);
+    bi->spare_rule = GZ_TREE_SPARE_RULE_0;
+    bi->capacity = prm->capacity;
+    bi->leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    return 1;
+}
+
 int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes)
 {
     sg_d2_t *d = c->sg_d2;
     const gz_tree_proposal_t *p;
     const slot_t *s;
-    int i;
+    int i, solo;
     if (!d || !r || !r->def.design2 || r->me < 1 || r->me >= r->def.n_participants || r->def.n_items > GZ_NODE_MAX_TREE) return 0;
     if ((i = sg_slot(c, r->def.outer_digest)) < 0) return 0;
     s = &c->slots[i];
@@ -852,7 +888,10 @@ int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes)
         gz_rmsg_propose_decode(d->msg.records, d->msg.records_len, &d->prop) != GZ_RMSG_OK)
         return 0;
     p = &d->prop.p;
-    if (!p->has_distribution || !sg_build_in(c, &s->lobby.m.terms, p, &d->prm, &d->bi)) return 0;
+    /* P4: a proposal with record 54 or 56 is the solo tree's or no tree at all; every other is read as before */
+    solo = p->has_leaf_form || p->has_slot_kinds;
+    if (solo && (!p->has_distribution || !sg_build_in_solo(c, &s->lobby.m.terms, p, &d->prm, &d->bi))) return 0;
+    if (!solo && (!p->has_distribution || !sg_build_in(c, &s->lobby.m.terms, p, &d->prm, &d->bi))) return 0;
     /* the keys the rules' inputs name, out of the shared scratch */
     for (uint32_t k = 0; k < d->bi.n_members; k++) memcpy(d->keys[k], c->sg_keys[k], 33);
     d->bi.member_keys = (const uint8_t(*)[33])d->keys;
@@ -876,7 +915,7 @@ int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes)
     d->held.scripts = d->scripts;
     d->held.buf = d->buf;
     d->held.cap = sizeof d->buf;
-    return 1;
+    return solo ? GZ_SG_HELD_SOLO : GZ_SG_HELD_PAIR;
 }
 
 /* The items to sign, one per tree transaction (tree_import.h): index i, tier 0, key path; the merkle

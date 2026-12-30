@@ -27,7 +27,17 @@
  * only while the member holds, fully signed, the kickoff payout of its own
  * leaf (#215; exit.md 3.1). It is asked of every design-2 factory, whatever
  * its spare rule (record 52; rule 1 since B0-3, rule 0 for a factory saved
- * before it): the stricter reading credits no factory without the payout. */
+ * before it): the stricter reading credits no factory without the payout.
+ *
+ * The solo tree (P4; safety-rule.md 3a, "The zero-balance gate (12) for a solo-tree factory"): THE GATE IS NOT
+ * LIFTED FOR IT, it is taught it. A held round whose saved proposal carries record 54 is read as the solo tree
+ * (gz_sg_d2_held answers GZ_SG_HELD_SOLO; its verifier is gz_tree_held_solo_payouts). It may be credited only
+ * when the byte profile is SOLO, as the records say (revssb M5), the member's whole path is held fully signed
+ * and every signature verifies again on this call (gz_tree_solo_path_signed: its tree transactions, the
+ * distribution, every tree payout of the path, its channel payout), and the round is Live (C11): the attempt
+ * whose funding is buried, never one only acked. There is no kickoff-payout condition. Every refusal names its
+ * reason (gz_c_zb_credit_why). No solo round can be held today: proposing, joining, loading and binding one
+ * are all still refused (SOLO-TREE.md 6), so only tests reach these lines. */
 #include "internal.h"
 #include <string.h>
 
@@ -95,9 +105,40 @@ static int zb_kickoff_held(const gz_node_t *c, const gz_sign_round_t *r, size_t 
     return 0;
 }
 
+/* P4: the node's own check of one held item with its final signature (gz_tree_solo_path_signed's verifier). */
+static int zb_verify(void *ctx, const uint8_t *tx, size_t len, uint64_t amount, const uint8_t script[34])
+{
+    return gz_sign_tx_verify((const secp256k1_context *)ctx, tx, len, amount, script);
+}
+
+/* P4 (safety-rule.md 3a): after the held solo set passed (c->sg_d2's rebuild, t2 and ps2), the member's whole
+ * path is held with its final signatures, each verified against the output it spends. 1 if so. */
+static int zb_solo_signed(gz_node_t *c, const gz_sign_round_t *r, gz_zb_reason_t *why)
+{
+    sg_d2_t *d = c->sg_d2;
+    gz_tree_solo_signed_t g;
+    memset(&g, 0, sizeof g);
+    g.held = &d->held;
+    g.final_sig = (const uint8_t(*)[64])r->final_sig;
+    g.have_final = r->have_final;
+    g.verify = zb_verify;
+    g.verify_ctx = (void *)(uintptr_t)c->cfg.secp;
+    g.work = d->signed_tx;
+    g.work_cap = sizeof d->signed_tx;
+    return c->cfg.secp && gz_tree_solo_path_signed(&g, why);
+}
+
 gz_zb_t gz_c_zb_credit(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, uint64_t owed_held,
                        uint64_t owed_new, gz_tree_profile_t *profile)
 {
+    return gz_c_zb_credit_why(c, scope, funding, owed_held, owed_new, profile, NULL);
+}
+
+gz_zb_t gz_c_zb_credit_why(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, uint64_t owed_held,
+                           uint64_t owed_new, gz_tree_profile_t *profile, gz_zb_reason_t *why)
+{
+    gz_zb_reason_t w = {GZ_ZBW_NOT_HELD, GZ_ZB_ITEM_NONE, -1};
+    int solo_live = 0;
     gz_tree_profile_t p = GZ_PROFILE_UNKNOWN;
     const gz_sign_round_t *r;
     gz_tree_profile_in_t in;
@@ -120,23 +161,33 @@ gz_zb_t gz_c_zb_credit(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_
         if (d2) {   /* the payouts after the tree's items, to the held set's verifier */
             in.n_payouts = r->def.n_items - n_nodes;
             in.design2_payouts = gz_tree_held_d2_payouts;
+            if (d2 == GZ_SG_HELD_SOLO) in.design2_payouts = gz_tree_held_solo_payouts;   /* RULE-NODE:ZB_SOLO_VERIFIER */
             in.design2_ctx = &c->sg_d2->held;
         }
         p = gz_tree_profile(&in);
+        w.why = p == GZ_PROFILE_DESIGN2 ? GZ_ZBW_OK : GZ_ZBW_NOT_DESIGN2;
         if (p == GZ_PROFILE_DESIGN2 && (!d2 || !zb_kickoff_held(c, r, n_nodes))) p = GZ_PROFILE_UNKNOWN;   /* RULE-NODE:ZB_B03_KICKOFF */
+        if (w.why == GZ_ZBW_OK && p != GZ_PROFILE_DESIGN2) w.why = GZ_ZBW_KICKOFF;
+        if (d2 == GZ_SG_HELD_SOLO) {
+            /* P4 (safety-rule.md 3a): the records name the solo tree, so the bytes must (revssb M5); then the
+             * whole path signed and verified; then Live */
+            if (p != GZ_PROFILE_SOLO) {                                                 /* RULE-NODE:ZB_SOLO_FORM_AGREES */
+                p = GZ_PROFILE_UNKNOWN;
+                if (gz_tree_held_solo_check(&c->sg_d2->held, &w)) w.why = GZ_ZBW_PROFILE;   /* the reason, named */
+            } else if (!zb_solo_signed(c, r, &w)) {                                     /* RULE-NODE:ZB_SOLO_PATH_SIGNED */
+                p = GZ_PROFILE_UNKNOWN;
+            } else if (r->state != GZ_SIGN_ROUND_LIVE) {                                /* RULE-NODE:ZB_SOLO_LIVE */
+                w.why = GZ_ZBW_NOT_LIVE;
+            } else {
+                solo_live = 1;
+            }
+        } else if (p == GZ_PROFILE_SOLO) {                                              /* RULE-NODE:ZB_SOLO_ONLY_BY_54 */
+            p = GZ_PROFILE_UNKNOWN;          /* solo bytes under records that name another tree: no tree at all */
+            w.why = GZ_ZBW_PROFILE;
+        }
     }
     if (profile) *profile = p;
+    if (why) *why = w;
+    if (p == GZ_PROFILE_SOLO) return gz_tree_zb_decide_solo(p, solo_live, owed_held, owed_new);
     return gz_tree_zb_decide(p, owed_held, owed_new);
-}
-
-/* P4: the answer with its reason: not built yet (a solo round answers as before, nothing credited). */
-gz_zb_t gz_c_zb_credit_why(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, uint64_t owed_held,
-                           uint64_t owed_new, gz_tree_profile_t *profile, gz_zb_reason_t *why)
-{
-    if (why) {
-        why->why = GZ_ZBW_NOT_HELD;
-        why->what = GZ_ZB_ITEM_NONE;
-        why->item = -1;
-    }
-    return gz_c_zb_credit(c, scope, funding, owed_held, owed_new, profile);
 }

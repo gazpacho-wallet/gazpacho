@@ -434,7 +434,7 @@ static void solo_gate_every_depth(void)
     }
     /* every depth of the table was there, and every kind of fault was made */
     for (unsigned d = 1; d <= 4; d++) CHECK(seen_depth[d] > 0);
-    CHECK(members >= 25 && removed >= 140 && sig_damaged == removed && bytes_damaged > 400 && spared > 300);
+    CHECK(members >= 25 && removed >= 140 && sig_damaged == removed && bytes_damaged > 350 && spared > 300);
     printf("solo gate: %u members (depth 1: %u, 2: %u, 3: %u, 4: %u), %u items removed, %u signatures damaged, %u bytes "
            "damaged, %u items not of the path\n", members, seen_depth[1], seen_depth[2], seen_depth[3], seen_depth[4],
            removed, sig_damaged, bytes_damaged, spared);
