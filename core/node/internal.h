@@ -450,6 +450,12 @@ typedef struct {
     /* B9c (chanterms.h; d2-open.md 8): the channel's terms and dates from its factory, saved beside channel_open in
      * channel_terms; n == 0: none (a factory's channel saved before the record), and the channel is not set up */
     gz_ct_t ct;
+    /* channel.md CN-1a: the output the channel is, worked out from its id and its terms (chp_place) whenever
+     * either is set, never saved by itself: the leaf's output 0, or in a solo tree the member's own output of its
+     * last tree transaction, which its neighbour's channel shares. Everything that watches, spends or names the
+     * channel output reads these, never the id with output 0 (D-solo4b-26) */
+    uint8_t chan_txid[32];
+    uint32_t chan_vout;
     /* B9b (d2-open.md 3.2 R5, 6): opened by its creation round. in_round is saved (channel_open field 34); the rest
      * is this run's, since no opening outlives a restart (OF-5) */
     uint8_t in_round;

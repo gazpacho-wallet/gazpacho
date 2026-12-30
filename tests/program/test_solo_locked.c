@@ -609,6 +609,72 @@ static void test_retired(int pair)
     gzp_pfile_close(&PF);
 }
 
+/* channel.md CN-1a (D-solo4b-26): the penalty file's entry of a member's S3 names the channel's OUTPUT. A leaf
+ * pair's record has no field 28 and is output 0 of the transaction its id names, as before; a solo channel's carries
+ * its index, and the transaction is the id with that index taken out again. Two channels of one solo transaction,
+ * with the same revoked number, are two entries. */
+static size_t s3_record(uint8_t *b, size_t cap, const uint8_t id[32], uint64_t n, const uint8_t *out, size_t out_len)
+{
+    static gz_ch_penalty_signed_t pen;
+    uint8_t u32[4], u64[8];
+    size_t at = 0;
+    memset(&pen, 0, sizeof pen);
+    memset(pen.prev_txid, 0xc7, 32);
+    gz_put_u32(u32, GZ_CHE_REC_S3);
+    gz_put_u64(u64, n);
+    CHECK(gz_rec_put(b, cap, &at, 2, id, 32) == GZ_OK && gz_rec_put(b, cap, &at, 4, u32, 4) == GZ_OK &&
+          gz_rec_put(b, cap, &at, 8, u64, 8) == GZ_OK &&
+          gz_rec_put(b, cap, &at, 10, (const uint8_t *)&pen, sizeof pen) == GZ_OK);
+    if (out) CHECK(gz_rec_put(b, cap, &at, 28, out, out_len) == GZ_OK);
+    return at;
+}
+
+static void test_solo_output(void)
+{
+    static uint8_t b[sizeof(gz_ch_penalty_signed_t) + 256];
+    static gz_chpf_entry_t e, e0, e1;
+    gz_record_t r = { .type = 0x0005000cu };
+    uint8_t txid[32], id0[32], id1[32], out[4];
+    for (int i = 0; i < 32; i++) txid[i] = (uint8_t)(0x40 + i);
+    memcpy(id0, txid, 32);            /* output 0's id is the txid; output 1's differs in the last byte alone */
+    memcpy(id1, txid, 32);
+    id1[31] ^= 1;
+    r.bytes.data = b;
+    /* a leaf pair's record: output 0 of the id's transaction, as it always was */
+    r.bytes.len = s3_record(b, sizeof b, id0, 7, NULL, 0);
+    CHECK(gzp_lwatch_entry_of(&r, &e) == 1 && e.n == 7 && e.funding_vout == 0 && !memcmp(e.funding_txid, txid, 32));
+    /* the two channels of one solo transaction, both at n = 7 */
+    gz_put_u32(out, 0);
+    r.bytes.len = s3_record(b, sizeof b, id0, 7, out, 4);
+    CHECK(gzp_lwatch_entry_of(&r, &e0) == 1 && e0.funding_vout == 0 && !memcmp(e0.funding_txid, txid, 32));
+    gz_put_u32(out, 1);
+    r.bytes.len = s3_record(b, sizeof b, id1, 7, out, 4);
+    CHECK(gzp_lwatch_entry_of(&r, &e1) == 1);
+    CHECK(e1.funding_vout == 1);                                   /* Kills solo-lw-output-zero. */
+    CHECK(!memcmp(e1.funding_txid, txid, 32));                     /* Kills solo-lw-txid-is-id. */
+    /* the index in the id's last two bytes, big-endian */
+    {
+        uint8_t id[32];
+        memcpy(id, txid, 32);
+        id[30] ^= 0x01;
+        id[31] ^= 0x02;
+        gz_put_u32(out, 0x0102);
+        r.bytes.len = s3_record(b, sizeof b, id, 7, out, 4);
+        CHECK(gzp_lwatch_entry_of(&r, &e) == 1 && e.funding_vout == 0x0102 && !memcmp(e.funding_txid, txid, 32));   /* Kills solo-lw-high-byte. */
+    }
+    /* unreadable: an index of another width, or one no id can name */
+    gz_put_u32(out, 1);
+    r.bytes.len = s3_record(b, sizeof b, id1, 7, out, 3);
+    CHECK(gzp_lwatch_entry_of(&r, &e) == -1);                      /* Kills solo-lw-width. */
+    gz_put_u32(out, 0x10000);
+    r.bytes.len = s3_record(b, sizeof b, id1, 7, out, 4);
+    CHECK(gzp_lwatch_entry_of(&r, &e) == -1);                      /* Kills solo-lw-wide-index. */
+    /* the file's key: the neighbour's entry of the same number is not this channel's */
+    CHECK(gzp_lwatch_entry_same(txid, 1, 7, &e1) == 1 && gzp_lwatch_entry_same(txid, 0, 7, &e0) == 1);
+    CHECK(gzp_lwatch_entry_same(txid, 0, 7, &e1) == 0);            /* Kills solo-pf-key-no-output. */
+    CHECK(gzp_lwatch_entry_same(txid, 1, 8, &e1) == 0 && gzp_lwatch_entry_same(id1, 1, 7, &e1) == 0);
+}
+
 int main(int argc, char **argv)
 {
     static const char *const left[] = { "data/watch.gzw", "data/watch.gzw.bad", "data/watch.gzw.newer",
@@ -619,6 +685,7 @@ int main(int argc, char **argv)
     snprintf(KEYS, sizeof KEYS, "%s/keys", dir);
     if (gz_sc_init() != GZ_SC_OK) return 2;
     if (mkdir(DATA, 0700) != 0 || mkdir(KEYS, 0700) != 0) { perror(dir); return 2; }
+    test_solo_output();
     test_paid();
     test_attempts();
     test_file();

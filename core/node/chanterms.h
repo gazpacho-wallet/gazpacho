@@ -23,8 +23,12 @@ typedef struct {
     uint64_t capacity;              /* chan_amt: channel_sat + P(R), the held leaf's output 0 */
     uint16_t W, W_host, claim_delay;
     uint8_t A, B, M, M_host;
+    /* channel.md CN-1a: GZ_TREE_LEAF_FORM_SOLO when the channel is an output of the member's last tree transaction
+     * (record 54 = 1 of the signed proposal), and then that output's index there; a leaf pair's are both 0 */
+    uint8_t leaf_form, vout;
     /* worked out from the above alone (gz_ct_finish) */
-    uint32_t n;                     /* d + 3 */
+    uint32_t n;                     /* the steps of the member's path and the commitment: d + 3; in a solo tree
+                                     * d + 1 (exit.md 4.4a) */
     uint64_t payout_reserve;        /* P(R) */
     uint32_t min_expiry_delta, accept_delta;   /* L8b and L8a at the member's own depth */
     uint32_t fwd_delta;             /* H18's largest: the deepest leaf's */
@@ -44,7 +48,8 @@ void gz_ct_constants(gz_ct_t *t);
 int gz_ct_finish(gz_ct_t *t);
 /* The terms of member `m` (from 0) of the tree `t`, rebuilt from proposal `p` whose parameters are `prm`; t's
  * constants are out's own (gz_ct_constants, or a saved channel's). NULL, or why the tree gives none. *leaf: the
- * member's leaf transaction, *kick the transaction it spends (node indexes). */
+ * member's leaf transaction, *kick the transaction it spends (node indexes). In a solo tree *leaf is the member's
+ * last tree transaction, whose output out->vout is the channel, and *kick is -1: there is no kickoff (CN-1a). */
 const char *gz_ct_of_tree(const gz_tree_t *t, const gz_tree_proposal_t *p, const gz_tree_params_t *prm, uint32_t m,
                           gz_ct_t *out, int *leaf, int *kick);
 /* The first height at which this side takes nothing new: the host's host_stop_credit; the member's the earlier of
@@ -54,5 +59,23 @@ void gz_ct_encode(const gz_ct_t *t, uint8_t b[GZ_CT_RECORD]);
 int gz_ct_decode(const uint8_t *b, size_t len, gz_ct_t *t);   /* 1, finished; 0 */
 /* 1 if both say the same of the factory (every saved term but the constants, which are the channel's own). */
 int gz_ct_same_factory(const gz_ct_t *a, const gz_ct_t *b);
+
+/* ---- which output the channel is, and its names (channel.md CN-1a, CN-6) ---- */
+
+/* BOLT 2's channel_id of the outpoint (txid in internal order, vout): the txid with its last two bytes XORed with
+ * the index, big-endian. Index 0 gives the txid itself, so a leaf pair's id is unchanged. 1, or 0 with id zeroed
+ * for an index above 0xffff (no id names it). */
+int gz_ct_channel_id(const uint8_t txid[32], uint32_t vout, uint8_t id[32]);
+/* The outpoint a channel of terms `t` and id `id` spends: the id with the terms' index taken out again. A channel
+ * with no factory terms, or a leaf pair's, is output 0 of the transaction its id names. */
+void gz_ct_outpoint(const gz_ct_t *t, const uint8_t id[32], uint8_t txid[32], uint32_t *vout);
+/* The channel's payment address, alias(ch) of payment.md 1. A leaf pair's is the first 8 bytes of its id, as it
+ * always was. Two channels of one solo transaction share those bytes (their ids differ in the last two only), so a
+ * solo channel's is the first 8 bytes of SHA-256("gazpacho/solo-alias" || txid || vout as u32): both sides work
+ * it out from the outpoint they hold, and the neighbour's differs. */
+uint64_t gz_ct_alias(const gz_ct_t *t, const uint8_t id[32]);
+/* Member m's (from 0) place in tree `t`: its channel's outpoint and amount, and the node whose bytes create it
+ * (the leaf transaction, or the solo tree's last tree transaction of m). 1, or 0. */
+int gz_ct_place(const gz_tree_t *t, uint32_t m, int *node, uint8_t txid[32], uint32_t *vout, uint64_t *amount);
 
 #endif

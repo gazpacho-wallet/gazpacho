@@ -252,13 +252,24 @@ static gz_status_t log_text(gz_action_list_t *out, const text_t *t)
 }
 
 /* A line naming the channel: "<what> channel=<id, first 8 bytes>". */
+/* The 8 bytes a channel is named by in lines, views and alerts: the first 8 of its id, as always, for a leaf
+ * pair's; a solo tree's two channels of one transaction share those, so theirs are the payment address's
+ * (gz_ct_alias), which names the output. The rest of n is zero. */
+static void chp_name(const chp_chan_t *k, uint8_t n[32])
+{
+    memset(n, 0, 32);
+    gz_put_u64(n, gz_ct_alias(&k->ct, k->channel_id));                                      /* RULE-NODE:CT_NAME */
+}
+
 static void t_head(text_t *t, const char *what, const chp_chan_t *k)
 {
+    uint8_t n[32];
+    chp_name(k, n);
     t->n = 0;
     t->s[0] = 0;
     t_str(t, what);
     t_str(t, " channel=");
-    t_hex(t, k->channel_id, 8);
+    t_hex(t, n, 8);
 }
 
 static gz_status_t log_line(gz_action_list_t *out, const char *what, const chp_chan_t *k, const char *rest)
@@ -392,6 +403,21 @@ static void chp_env(gz_node_t *c, chp_chan_t *k)
  * leaf transaction byte for byte. None (a stand-in leaf, no round held, two
  * rounds) leaves *op zero: the gate finds no round, answers UNKNOWN and
  * refuses every credit. TODO(SL2-B9): the opening saves the factory's own. */
+/* channel.md CN-1a: which output channel k is, from its id and its terms; called wherever either is set. */
+static void chp_place(chp_chan_t *k)
+{
+    gz_ct_outpoint(&k->ct, k->channel_id, k->chan_txid, &k->chan_vout);
+}
+
+/* The channel whose output is (txid, vout), or NULL: two channels of a solo tree share a transaction. */
+static chp_chan_t *find_op(chp_t *p, const uint8_t txid[32], uint32_t vout)
+{
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
+        if (p->ch[i].used && p->ch[i].chan_vout == vout && memcmp(p->ch[i].chan_txid, txid, 32) == 0)   /* RULE-NODE:CT_FIND_OUTPUT */
+            return &p->ch[i];
+    return NULL;
+}
+
 static void chp_factory(const gz_node_t *c, const chp_chan_t *k, gz_outpoint_t *op)
 {
     const gz_sign_round_t *found = NULL;
@@ -557,7 +583,7 @@ static const char *ct_at_start(gz_node_t *c, chp_chan_t *k)
         if (!gz_ct_same_factory(&now, &k->ct)) return "terms";                              /* RULE-NODE:CT_START_SAME */
         if (memcmp(lf.funding.txid, k->fund_op.txid, 32) != 0 || lf.funding.vout != k->fund_op.vout) return "funding";
         if (lf.leaf_len != k->leaf_len || memcmp(lf.leaf, k->leaf, k->leaf_len) != 0 || lf.kick_len != k->kickoff_len ||
-            memcmp(lf.kick, k->kickoff, k->kickoff_len) != 0)
+            (lf.kick_len && memcmp(lf.kick, k->kickoff, k->kickoff_len) != 0))
             return "leaf";
     }
     if (k->have_snap && ((k->snap.own_n != GZ_CHE_NONE && !ct_state_same(&k->ct, &k->snap.own_state, k->snap_pre_ce1)) ||
@@ -575,8 +601,10 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
     gz_ch_state_t *st = &cfg->base;
     memset(cfg, 0, sizeof *cfg);
     cfg->role = (gz_ch_side_t)k->role;
-    memcpy(st->funding_txid, k->channel_id, 32);
-    st->funding_vout = 0;
+    memcpy(st->funding_txid, k->chan_txid, 32);
+    st->funding_vout = k->chan_vout;                                                      /* RULE-NODE:CT_COMMIT_OUTPUT */
+    /* CN-1b: the member commitment's nSequence is the factory's form's, from the saved terms (record 54) */
+    st->leaf_form = k->ct.factory && k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO ? GZ_CH_LEAF_FORM_SOLO : GZ_CH_LEAF_FORM_PAIR;   /* RULE-NODE:CT_COMMIT_SEQ */
     st->funding_amount = k->funding_amount;
     st->payout_reserve = k->ct.payout_reserve;
     st->W = k->ct.W;
@@ -976,7 +1004,7 @@ static int activate(gz_node_t *c, chp_chan_t *k, gz_ch_basepoints_t *own_bp)
     b.key_index = k->key_index;
     b.c = k->c;
     memcpy(b.other_factory, k->other_factory, 33);
-    b.kickoff = k->kickoff;
+    b.kickoff = k->kickoff_len ? k->kickoff : NULL;   /* a solo tree's channel has none (CN-1a) */
     b.kickoff_len = k->kickoff_len;
     b.leaf = k->leaf;
     b.leaf_len = k->leaf_len;
@@ -1009,7 +1037,8 @@ static int activate(gz_node_t *c, chp_chan_t *k, gz_ch_basepoints_t *own_bp)
     }
     memset(&sg, 0, sizeof sg);
     if (port->bind(port->ctx, &b, &sg, txid, &amount) != 0) return 0;
-    if (memcmp(txid, k->channel_id, 32) != 0 || (k->funding_amount && amount != k->funding_amount)) {
+    /* the signer bound the transaction this node names; which output of it, the signer takes from its own hold */
+    if (memcmp(txid, k->chan_txid, 32) != 0 || (k->funding_amount && amount != k->funding_amount)) {   /* RULE-NODE:CT_BIND_TXID */
         port->unbind(port->ctx, &sg);
         return 0;
     }
@@ -1061,7 +1090,9 @@ static gz_status_t save_open(gz_node_t *c, const chp_chan_t *k, const gz_ch_base
     PUT(20, (const uint8_t *)own, sizeof *own);
     PUT(22, k->member_K, 33);
     PUT(24, k->payout, 34);
-    PUT(26, k->kickoff, k->kickoff_len);
+    if (k->kickoff_len) {   /* none in a solo tree (CN-1a) */
+        PUT(26, k->kickoff, k->kickoff_len);
+    }
     PUT(28, k->leaf, k->leaf_len);
     if (k->have_fund_op) {   /* B9-5 (e): the funding outpoint, of a channel opened at its reservation */
         uint8_t op[36];
@@ -1131,9 +1162,19 @@ static gz_status_t load_open(gz_node_t *c, const gz_record_t *rec)
     memcpy(k->member_K, v.data, 33);
     if (!fix(rec->bytes, 24, 34, &v)) return GZ_ERR_CORRUPT;
     memcpy(k->payout, v.data, 34);
-    if (gz_rec_find(rec->bytes, 26, &v) != 1 || v.len == 0 || v.len > sizeof k->kickoff) return GZ_ERR_CORRUPT;
-    memcpy(k->kickoff, v.data, v.len);
-    k->kickoff_len = v.len;
+    /* field 26, the kickoff: absent for a solo tree's channel, which has none (CN-1a); its terms, which follow in
+     * the same batch, must then say so (load_terms), and a leaf pair's channel without one stays corrupt there */
+    switch (gz_rec_find(rec->bytes, 26, &v)) {
+    case 0:
+        k->kickoff_len = 0;
+        break;
+    case 1:
+        if (v.len == 0 || v.len > sizeof k->kickoff) return GZ_ERR_CORRUPT;
+        memcpy(k->kickoff, v.data, v.len);
+        k->kickoff_len = v.len;
+        break;
+    default: return GZ_ERR_CORRUPT;
+    }
     if (gz_rec_find(rec->bytes, 28, &v) != 1 || v.len == 0 || v.len > sizeof k->leaf) return GZ_ERR_CORRUPT;
     memcpy(k->leaf, v.data, v.len);
     k->leaf_len = v.len;
@@ -1147,6 +1188,8 @@ static gz_status_t load_open(gz_node_t *c, const gz_record_t *rec)
         k->fund_op.vout = gz_get_u32(v.data + 32);
         k->have_fund_op = 1;
     }
+    /* no kickoff: only a factory's channel, whose terms then say it is a solo tree's (load_terms) */
+    if (k->kickoff_len == 0 && !k->have_fund_op) return GZ_ERR_CORRUPT;                     /* RULE-NODE:OPEN_KICKOFF */
     switch (gz_rec_find(rec->bytes, 34, &v)) {   /* B9b: opened by its creation round */
     case 0: break;
     case 1:
@@ -1159,7 +1202,8 @@ static gz_status_t load_open(gz_node_t *c, const gz_record_t *rec)
     }
     k->used = 1;
     k->revoked_high = GZ_CHE_NONE;
-    gz_chw_init(k->file, k->channel_id, 0);
+    chp_place(k);   /* output 0 of its id's transaction until its terms say otherwise (load_terms) */
+    gz_chw_init(k->file, k->chan_txid, k->chan_vout);
     return GZ_OK;
 }
 
@@ -1179,6 +1223,10 @@ static gz_status_t load_terms(gz_node_t *c, const gz_record_t *rec)
     x = idx_by_id(P(c), k->channel_id);
     if (!x || !fix(rec->bytes, 4, GZ_CT_RECORD, &v) || !gz_ct_decode(v.data, v.len, &k->ct)) return GZ_ERR_CORRUPT;
     if (x->role == 2u && x->d != k->ct.d) return GZ_ERR_CORRUPT;                            /* RULE-NODE:CT_LOAD */
+    if ((k->kickoff_len == 0) != (k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO)) return GZ_ERR_CORRUPT;   /* RULE-NODE:CT_LOAD_KICKOFF */
+    /* CN-1a: the output its terms name, before anything of the channel is watched or its penalties are read */
+    chp_place(k);
+    gz_chw_init(k->file, k->chan_txid, k->chan_vout);                                       /* RULE-NODE:CT_LOAD_OUTPUT */
     return GZ_OK;
 }
 
@@ -1220,10 +1268,14 @@ enum {   /* a channel record's fields (0x00050006 .. 0x00050014) */
     CHF_S4 = 14,
     CHF_SPARSE = 16,     /* gz_che_persist_t, sparse (gazpacho/sparse.h) */
     CHF_SECRET = 22,     /* S3: the counterparty's per-commitment secret for n (W2-0, CH-19's entry) */
-    CHF_CLOSING = 26     /* the member's closing entries, request_saved and request_delivered (exit.md 6.1;
+    CHF_CLOSING = 26,    /* the member's closing entries, request_saved and request_delivered (exit.md 6.1;
                           * exit_request.h's gz_xq_encode), in every record of the channel from the request's
                           * save on (S3-4, docs/SLICE-3-PLAN.md 7.2 rule 1). 24 is left free: the tests of
                           * "an even field no build knows" use it (journal_sparse.py, version_watch.py) */
+    CHF_OUTPUT = 28      /* S3 with penalties, a solo tree's channel only (channel.md CN-1a): the channel's output
+                          * index on its last tree transaction, u32, so that the penalty file and the locked
+                          * watcher, which read the S3 alone, watch that output and not output 0 (D-solo4b-26).
+                          * Even: a reader that does not know it refuses the record */
 };
 enum {   /* a payment record's fields (0x00060002 .. 0x0006001c, 0x00060010) */
     PRF_FLAGS = 2,
@@ -1382,7 +1434,7 @@ static uint32_t s3_label(gz_bytes_t bytes)
 }
 
 static const uint8_t CHF_KNOWN[] = {CHF_ID, CHF_FLAGS, CHF_WHOLE, CHF_S3_N, CHF_PEN, CHF_HIGH, CHF_S4, CHF_SPARSE,
-                                    CHF_SECRET, CHF_CLOSING};
+                                    CHF_SECRET, CHF_CLOSING, CHF_OUTPUT};
 static const uint8_t PRF_KNOWN[] = {PRF_FLAGS, PRF_WHOLE, PRF_SPARSE};
 
 int gz_node_chan_fields_known(const gz_record_t *rec, uint64_t *unknown)
@@ -1989,6 +2041,12 @@ static gz_status_t save_batch(gz_node_t *c, const chp_chan_t *k, uint32_t flags,
         if (n == 0 || !snap->stopped || k->role != GZ_CH_SIDE_MEMBER) st = gz_c_bug(c, ENG_CHAN);   /* RULE-NODE:LV_SAVED_IS_STOPPED */
         if (st == GZ_OK) st = gz_rec_put(b, CHP_REC_MAX, &at, CHF_CLOSING, q, n);
     }
+    /* CN-1a: beside a solo channel's penalties, the output they answer for */
+    if (st == GZ_OK && o && (flags & GZ_CHE_REC_S3) && o->n_pen && k->ct.factory &&
+        k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO) {
+        gz_put_u32(u32, k->chan_vout);
+        st = gz_rec_put(b, CHP_REC_MAX, &at, CHF_OUTPUT, u32, 4);                           /* RULE-NODE:CT_S3_OUTPUT */
+    }
     return st == GZ_OK ? save_rec(out, rec_type(flags), b, at) : st;
 }
 
@@ -2103,8 +2161,20 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
         if (gz_rec_find(rec->bytes, CHF_PEN, &v) == 1) {
             gz_ch_penalty_signed_t *pen = P(c)->pen;
             size_t cnt = v.len / sizeof pen[0];
+            gz_bytes_t op = {NULL, 0};
+            const int solo = k->ct.factory && k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO;
             if (k->role != GZ_CH_SIDE_MEMBER || v.len % sizeof pen[0] || cnt == 0 || cnt > GZ_CH_MAX_PENALTY)
                 return GZ_ERR_CORRUPT;
+            /* CN-1a: a solo channel's penalties name its output, the one its terms give; a leaf pair's name none */
+            switch (gz_rec_find(rec->bytes, CHF_OUTPUT, &op)) {
+            case 0:
+                if (solo) return GZ_ERR_CORRUPT;                                            /* RULE-NODE:CT_S3_OUTPUT_NEEDED */
+                break;
+            case 1:
+                if (!solo || op.len != 4 || gz_get_u32(op.data) != k->chan_vout) return GZ_ERR_CORRUPT;   /* RULE-NODE:CT_S3_OUTPUT_SAME */
+                break;
+            default: return GZ_ERR_CORRUPT;
+            }
             memcpy(pen, v.data, v.len);
             gz_chw_err_t r = gz_chw_add_family(k->file, s3_label(rec->bytes), n, pen, (uint32_t)cnt);
             if (r == GZ_CHW_E_FULL) {   /* kept watching what it holds; takes no more; said at the start (L-1) */
@@ -2953,7 +3023,9 @@ static void pay_chan(gz_node_t *c, chp_chan_t *k, gz_pay_chan_t *cc)
     uint8_t own[33];
     memset(cc, 0, sizeof *cc);
     cc->e = &k->e;
-    cc->alias = gz_get_u64(k->channel_id);
+    /* alias(ch): one no other channel of the host has; a solo tree's two channels of one transaction share the
+     * first bytes of their ids (chanterms.h) */
+    cc->alias = gz_ct_alias(&k->ct, k->channel_id);                                         /* RULE-NODE:CT_ALIAS */
     /* B9c: the factory's (chanterms.h). A channel with no terms is not set up; its slot says only no */
     cc->n = k->ct.n ? k->ct.n : PAY_N;
     cc->A = k->ct.n ? k->ct.A : PAY_A;
@@ -3355,7 +3427,8 @@ static int lv_armed(const gz_node_t *c, const chp_chan_t *k)
      * answered, and one put off (WATCH_PENDING) or failed is not either (rev421a H-1, rev421b H-1) */
     if (!lv_answered(c, k)) return 0;                                                   /* RULE-NODE:LV_ARMED_ANSWERED */
     for (uint32_t i = 0; i < CHP_CH_WATCHES; i++)
-        if (k->watch_used[i] && gz_get_u32(k->watched[i] + 32) == 0 && memcmp(k->watched[i], k->channel_id, 32) == 0)
+        if (k->watch_used[i] && gz_get_u32(k->watched[i] + 32) == k->chan_vout &&
+            memcmp(k->watched[i], k->chan_txid, 32) == 0)                                   /* RULE-NODE:CT_ARMED_OUTPUT */
             return 1;
     return 0;                                                                           /* RULE-NODE:LV_ARMED_WATCH */
 }
@@ -3552,7 +3625,7 @@ static void lv_funding_spent(gz_node_t *c, chp_chan_t *k, uint8_t what, const gz
     else if (what == GZ_CHW_CLOSE_OWN) by = GZ_LV_SP_OWN;
     else if (x && x->have_held)
         for (size_t j = 0; j < x->held.n && j < GZ_XE_MAX_HELD; j++)
-            if (x->held.p[j].spent.vout == 0 && memcmp(x->held.p[j].spent.txid, k->channel_id, 32) == 0 &&
+            if (x->held.p[j].spent.vout == k->chan_vout && memcmp(x->held.p[j].spent.txid, k->chan_txid, 32) == 0 &&
                 memcmp(x->held.p[j].txid, ce->txid, 32) == 0)
                 by = GZ_LV_SP_PAYOUT;                                                   /* RULE-NODE:LV_CLASS_PAYOUT */
     memcpy(was, k->lv.sp_txid, 32);
@@ -3617,7 +3690,7 @@ static gz_status_t lv_unspent(gz_node_t *c, const gz_chain_event_t *ce, gz_actio
         chp_chan_t *k = &p->ch[i];
         gz_lv_facts_t f;
         if (!k->used || k->role != GZ_CH_SIDE_MEMBER) continue;
-        if (ce->outpoint.vout == 0 && memcmp(ce->outpoint.txid, k->channel_id, 32) == 0) {
+        if (ce->outpoint.vout == k->chan_vout && memcmp(ce->outpoint.txid, k->chan_txid, 32) == 0) {   /* RULE-NODE:CT_UNSPENT_OUTPUT */
             /* only the spender held: a late report on an earlier one does not clear a newer one (rev421b L-2) */
             if (k->lv.sp == GZ_LV_SP_NONE || memcmp(ce->txid, k->lv.sp_txid, 32) != 0) continue;   /* RULE-NODE:LV_UNSPENT_NAMES_SPENDER */
             lv_facts(c, k, &f);
@@ -3642,11 +3715,13 @@ static gz_status_t lv_watch_word(gz_node_t *c, const gz_chain_event_t *ce, gz_ac
 {
     chp_t *p = P(c);
     gz_status_t st = GZ_OK;
-    if (ce->is_tx || ce->outpoint.vout != 0) return GZ_OK;
+    if (ce->is_tx) return GZ_OK;
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
         chp_chan_t *k = &p->ch[i];
         gz_lv_facts_t f;
-        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || memcmp(ce->outpoint.txid, k->channel_id, 32) != 0) continue;
+        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || ce->outpoint.vout != k->chan_vout ||
+            memcmp(ce->outpoint.txid, k->chan_txid, 32) != 0)                               /* RULE-NODE:CT_WORD_OUTPUT */
+            continue;
         if (ce->kind != GZ_CHAIN_WATCH_SYNCED) {
             k->lv_sync = 0;                                                             /* RULE-NODE:LV_PUT_OFF_NOT_ARMED */
             continue;
@@ -3705,7 +3780,11 @@ static gz_status_t view_channel(gz_node_t *c, chp_chan_t *k, int force, gz_actio
     chp_t *p = P(c);
     vf_t w = {{0}, 0, 0};
     int i = slot_of(p, k);
-    if (!k->view_id[0]) hex8(k->view_id, "ch_", k->channel_id);
+    if (!k->view_id[0]) {
+        uint8_t n[32];
+        chp_name(k, n);
+        hex8(k->view_id, "ch_", n);
+    }
     vput8(&w, GZ_VCH_ROLE, k->role == GZ_CH_SIDE_HOST ? 1 : 0);
     vput8(&w, GZ_VCH_ACTIVE, (uint8_t)(k->active ? 1 : 0));
     if (balance_shown(k) && paid_slot(p, k)) {
@@ -4378,7 +4457,7 @@ static gz_status_t op_clear(gz_node_t *c, chp_chan_t *k, gz_action_list_t *out)
 {
     const gz_chan_port_t *port = c->cfg.chan;
     gz_status_t st = GZ_OK;
-    if (k->role == GZ_CH_SIDE_MEMBER) st = unwatch(k, out, k->channel_id, 0);
+    if (k->role == GZ_CH_SIDE_MEMBER) st = unwatch(k, out, k->chan_txid, k->chan_vout);
     if (k->e.cfg.signer.ctx) port->unbind(port->ctx, &k->e.cfg.signer);                     /* RULE-NODE:OP_UNBOUND */
     wipe(k, sizeof *k);
     return st;
@@ -4510,7 +4589,7 @@ static const char *op_channel(gz_node_t *c, chp_chan_t *k, const chp_idx_t *x, c
     if (lf.leaf_len > sizeof k->leaf || lf.kick_len > sizeof k->kickoff) return "leaf";
     memcpy(k->leaf, lf.leaf, lf.leaf_len);
     k->leaf_len = lf.leaf_len;
-    memcpy(k->kickoff, lf.kick, lf.kick_len);
+    if (lf.kick_len) memcpy(k->kickoff, lf.kick, lf.kick_len);   /* none in a solo tree (CN-1a) */
     k->kickoff_len = lf.kick_len;
     k->fund_op = lf.funding;
     k->have_fund_op = 1;
@@ -4519,7 +4598,8 @@ static const char *op_channel(gz_node_t *c, chp_chan_t *k, const chp_idx_t *x, c
     if (!c->cfg.host && memcmp(s->lobby.m.payout_script, lf.payout, 34) != 0) return "payout";   /* RULE-NODE:OP_OWN_PAYOUT */
     if (ct_late(c, k)) return "late";
     if (k->role == GZ_CH_SIDE_MEMBER && k->ct.rate > chp_fee_ceiling(c, k->scope)) return "rate";
-    gz_chw_init(k->file, k->channel_id, 0);
+    chp_place(k);
+    gz_chw_init(k->file, k->chan_txid, k->chan_vout);                                       /* RULE-NODE:CT_OPEN_OUTPUT */
     return NULL;
 }
 
@@ -4610,7 +4690,7 @@ static gz_status_t op_member_open(gz_node_t *c, const gz_event_t *ev, chp_idx_t 
     k->opening = 1;
     if ((st = op_save_open(c, k, x, out)) != GZ_OK) return st;                               /* RULE-NODE:OP_SAVED_BEFORE_O2 */
     if ((st = ct_line(out, "chan-terms", k, NULL)) != GZ_OK) return st;
-    if ((st = watch_outpoint(k, out, k->channel_id, 0, CHP_BURY)) != GZ_OK) return st;
+    if ((st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) return st;
     if ((st = log_line(out, "chan-opening", k, "role=member")) != GZ_OK) return st;
     if ((st = engine_result(c, k, gz_che_recv(&k->e, m, &p->out), "recv", out)) != GZ_OK) return st;
     return op_after(c, k, out);
@@ -5060,7 +5140,7 @@ static gz_status_t on_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
 
 static int is_funding(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout)
 {
-    return vout == 0 && memcmp(txid, k->channel_id, 32) == 0;
+    return vout == k->chan_vout && memcmp(txid, k->chan_txid, 32) == 0;                    /* RULE-NODE:CT_IS_OUTPUT */
 }
 
 /* A watch of channel k's: each channel keeps to its share of the part's
@@ -5505,8 +5585,10 @@ static gz_status_t cmd_locked_claims(gz_node_t *c, gz_bytes_t cmd, gz_action_lis
             st = log_text(out, &t);
             continue;
         }
-        k = find_id(p, cl.funding_txid);
-        if (!k || k->role != GZ_CH_SIDE_MEMBER || cl.funding_vout != 0 || !(pen = claim_penalty(k, &cl))) {
+        /* the claim names the channel by its output, as the penalty file does: in a solo tree the neighbour's
+         * channel is another output of the same transaction */
+        k = find_op(p, cl.funding_txid, cl.funding_vout);
+        if (!k || k->role != GZ_CH_SIDE_MEMBER || !(pen = claim_penalty(k, &cl))) {         /* RULE-NODE:CT_CLAIM_OUTPUT */
             t.n = 0;
             t.s[0] = 0;
             t_str(&t, k ? "chan-lwclaim-refused why=unknown_penalty penalty=" : "chan-lwclaim-refused why=unknown_channel penalty=");
@@ -5553,8 +5635,8 @@ static gz_status_t lwc_seen(gz_node_t *c, chp_chan_t *k, const gz_chain_event_t 
             if (k->file->e[j].n == k->lwc[i].c.n) en = &k->file->e[j];
         if (!en) continue;
         memset(e, 0, sizeof *e);
-        memcpy(e->funding_txid, k->channel_id, 32);
-        e->funding_vout = 0;
+        memcpy(e->funding_txid, k->chan_txid, 32);
+        e->funding_vout = k->chan_vout;
         e->n = en->n;
         for (uint32_t j = en->first; j < (uint32_t)en->first + en->count && j < k->file->n_pen && e->n_pen < GZ_CH_MAX_PENALTY; j++)
             pen_signed(k->file, j, &e->pen[e->n_pen++]);
@@ -5835,7 +5917,7 @@ static gz_status_t resume_breaches(gz_node_t *c, chp_chan_t *k, gz_action_list_t
     for (uint32_t i = 0; i < k->n_breach && st == GZ_OK; i++) {
         text_t t;
         uint32_t queued = 0, full = 0;
-        gz_chw_on_spend(k->file, NULL, 0, k->channel_id, 0, k->breach[i], w);
+        gz_chw_on_spend(k->file, NULL, 0, k->chan_txid, k->chan_vout, k->breach[i], w);
         for (uint32_t j = 0; j < w->n_act && st == GZ_OK; j++) {   /* none unless the file holds the breach */
             const gz_chw_act_t *a = &w->act[j];
             if (a->kind == GZ_CHW_ACT_BROADCAST) {
@@ -6037,7 +6119,7 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
             }
             memcpy(k->leaf, lf.leaf, lf.leaf_len);
             k->leaf_len = lf.leaf_len;
-            memcpy(k->kickoff, lf.kick, lf.kick_len);
+            if (lf.kick_len) memcpy(k->kickoff, lf.kick, lf.kick_len);   /* none in a solo tree (CN-1a) */
             k->kickoff_len = lf.kick_len;
         }
     } else {
@@ -6046,11 +6128,14 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     k->used = 1;
     k->revoked_high = GZ_CHE_NONE;
     k->funding_amount = 0;
-    /* the channel id is the leaf's txid (CN-1); the signer derives it again at the bind */
+    /* the channel id is the leaf's txid (CN-1), or in a solo tree that of the member's output of its last tree
+     * transaction (CN-1a, CN-6); the signer derives the transaction again at the bind */
     {
-        uint8_t h[32];
+        uint8_t h[32], txid[32];
         gz_ch_sha256(k->leaf, k->leaf_len, h);
-        gz_ch_sha256(h, 32, k->channel_id);
+        gz_ch_sha256(h, 32, txid);
+        (void)gz_ct_channel_id(txid, k->ct.factory ? k->ct.vout : 0u, k->channel_id);
+        chp_place(k);
     }
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
         if (&p->ch[i] != k && p->ch[i].used && memcmp(p->ch[i].channel_id, k->channel_id, 32) == 0) {
@@ -6099,7 +6184,7 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
         k->link.remote = k->peer;
         k->have_link = 1;
     }
-    gz_chw_init(k->file, k->channel_id, 0);
+    gz_chw_init(k->file, k->chan_txid, k->chan_vout);
     if (k->role == GZ_CH_SIDE_MEMBER && chp_fee_ceiling(c, k->scope) == 0) {
         memset(k, 0, sizeof *k);   /* C463: no update_fee ceiling in the conditions, no channel (fail closed) */
         return result(out, cmd, 409, "no_fee_cap");
@@ -6127,7 +6212,7 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     if (k->have_fund_op && (st = idx_line(out, "chan-index-used", k->scope, k->key_epoch, k->c, NULL)) != GZ_OK) return st;
     if (k->ct.factory && (st = ct_line(out, "chan-terms", k, NULL)) != GZ_OK) return st;
     if (p->pay_on && !pay_setup(c, k) && (st = log_line(out, "pay-not-set-up", k, NULL)) != GZ_OK) return st;
-    if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0, CHP_BURY)) != GZ_OK) return st;
+    if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) return st;
     t_head(&t, "chan-opened", k);
     t_str(&t, k->role == GZ_CH_SIDE_HOST ? " role=host" : " role=member");
     t_str(&t, " funding=");
@@ -6578,7 +6663,7 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
         chp_chan_t *k = &p->ch[i];
         text_t t;
         if (!k->used) continue;
-        if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0, CHP_BURY)) != GZ_OK) break;
+        if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) break;
         if ((st = resume_breaches(c, k, out)) != GZ_OK) break;   /* a member's, from its latest chan_spend */
         lv_follow_breach(k);   /* a journal with field 11 and no revoked spender in field 10 */
         for (uint32_t j = 0; j < k->n_lwc && st == GZ_OK; j++) {   /* rule 4: the claims not yet checked */
@@ -6736,7 +6821,9 @@ static gz_status_t gate_failed_check(gz_node_t *c, gz_action_list_t *out)
         if (!k->gf_queued) k->gf_queued = gz_xs_gate_failed(c, k->scope);           /* RULE-NODE:CN18_LEAVE */
         if (k->gf_raised) continue;
         k->gf_raised = 1;
-        st = gz_view_attention_gate_failed(c, k->scope, k->channel_id, out);                         /* RULE-NODE:CN18_ALERT */
+        uint8_t name[32];
+        chp_name(k, name);
+        st = gz_view_attention_gate_failed(c, k->scope, name, out);                                  /* RULE-NODE:CN18_ALERT */
         if (st == GZ_OK) st = log_line(out, "chan-gate-failed", k, k->gf_queued ? "what=frozen leave=held_path"
                                                                                 : "what=frozen leave=waits_room");
     }

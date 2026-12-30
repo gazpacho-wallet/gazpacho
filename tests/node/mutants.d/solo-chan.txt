@@ -1,0 +1,48 @@
+# The solo tree's channel in the node (spec/channel.md CN-1a, CN-1b, CN-6; spec/exit.md 4.4a; D-solo4b-26): its
+# terms and n = d + 1, its id, its output and its payment address (core/node/chanterms.c), and every place of the
+# channel part that watched, spent or named output 0 of the id (core/node/chanpart.c). Format: tests/node/mutants.txt.
+# Killed by test_node_solo (ctest node_solo_channel; tests/node/chan_solo.h), which links the test library with the
+# solo rebuild switched on; solo-switch-open by test_node_lobby (test_chan_solo's locked half).
+solo-n-leaf-pair	core/node/chanterms.c	t->n = t->d + (t->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? 1u : 3u);	t->n = t->d + 3u;
+solo-steps-leaf-pair	core/node/chanterms.c	fewer = t->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? 2u * t->A : 0u;	fewer = 0u;
+solo-version-always	core/node/chanterms.c	b[0] = t->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? CT_VERSION_SOLO : CT_VERSION;	b[0] = CT_VERSION_SOLO;
+solo-vout-not-saved	core/node/chanterms.c	if (t->leaf_form == GZ_TREE_LEAF_FORM_SOLO) b[30] = t->vout;	(void)0;
+solo-saved-as-pair	core/node/chanterms.c	        t->leaf_form = GZ_TREE_LEAF_FORM_SOLO;                                            /* RULE-NODE:CT_SOLO_SAVED */	        (void)0;
+solo-same-vout	core/node/chanterms.c	a->leaf_form == b->leaf_form && a->vout == b->vout;	a->leaf_form == b->leaf_form;
+solo-same-form	core/node/chanterms.c	a->leaf_form == b->leaf_form && a->vout == b->vout;	a->vout == b->vout;
+solo-pair-index-read	core/node/chanterms.c	} else if (b[0] != CT_VERSION || b[30] != 0) {	} else if (b[0] != CT_VERSION) {
+solo-vout-unbounded	core/node/chanterms.c	t->vout != 0 : t->vout >= GZ_TREE_MAX_OUTPUTS - 1u) return 0;	t->vout != 0 : 0) return 0;
+solo-form-any	core/node/chanterms.c	    if (t->leaf_form != GZ_TREE_LEAF_FORM_PAIR && t->leaf_form != GZ_TREE_LEAF_FORM_SOLO) return 0;	    (void)0;
+solo-pair-vout	core/node/chanterms.c	if (t->leaf_form == GZ_TREE_LEAF_FORM_PAIR ? t->vout != 0 : 	if (t->leaf_form == GZ_TREE_LEAF_FORM_PAIR ? 0 : 
+solo-id-no-index	core/node/chanterms.c	    id[31] ^= (uint8_t)vout;	    (void)0;
+solo-id-low-byte-only	core/node/chanterms.c	    id[30] ^= (uint8_t)(vout >> 8);	    (void)0;
+solo-id-wide-index	core/node/chanterms.c	    if (vout > 0xffffu) {\n        memset(id, 0, 32);\n        return 0;\n    }\n	
+solo-outpoint-zero	core/node/chanterms.c	*vout = t->factory && t->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? t->vout : 0u;	*vout = 0u;
+solo-alias-pair-hashed	core/node/chanterms.c	    if (!t->factory || t->leaf_form != GZ_TREE_LEAF_FORM_SOLO) return gz_get_u64(id);	    (void)0;
+solo-alias-id-prefix	core/node/chanterms.c	    if (!t->factory || t->leaf_form != GZ_TREE_LEAF_FORM_SOLO) return gz_get_u64(id);	    if (1) return gz_get_u64(id);
+solo-alias-no-index	core/node/chanterms.c	gz_put_u32(b + sizeof TAG - 1 + 32, vout);	gz_put_u32(b + sizeof TAG - 1 + 32, 0);
+solo-form-unsigned	core/node/chanterms.c	    if (solo != (p->has_leaf_form && p->leaf_form == GZ_TREE_LEAF_FORM_SOLO) ||\n        solo != (prm->leaf_form == GZ_TREE_LEAF_FORM_SOLO))	    if (solo != (prm->leaf_form == GZ_TREE_LEAF_FORM_SOLO))
+solo-form-params	core/node/chanterms.c	    if (solo != (p->has_leaf_form && p->leaf_form == GZ_TREE_LEAF_FORM_SOLO) ||\n        solo != (prm->leaf_form == GZ_TREE_LEAF_FORM_SOLO))	    if (solo != (p->has_leaf_form && p->leaf_form == GZ_TREE_LEAF_FORM_SOLO))
+solo-path-leaf-pair	core/node/chanterms.c	if (steps != out->d + (solo ? 0u : 2u)) return "depth";	if (!solo && steps != out->d + 2u) return "depth";
+solo-vout-zero	core/node/chanterms.c	        if (!gz_tree_solo_channel(t, m, txid, vout, amount)) return 0;                    /* RULE-NODE:CT_SOLO_PLACE */	        gz_tx_txid(t->node[t->leaf_state[m]].tx, t->node[t->leaf_state[m]].tx_len, txid);\n        *amount = t->node[t->leaf_state[m]].out_amount[0];
+solo-own-output	core/node/chanterms.c	if (!gz_ct_channel_id(txid, out->vout, id) || memcmp(id, x->channel_id, 32) != 0) return GZ_CT_WRONG;	if (!gz_ct_channel_id(txid, out->vout, id)) return GZ_CT_WRONG;
+solo-id-txid-only	core/node/chanterms.c	if (!gz_ct_channel_id(txid, out->vout, id) || memcmp	if (!gz_ct_channel_id(txid, 0, id) || memcmp
+solo-switch-open	core/node/chanterms.c	        if (!GZ_CT_SOLO) return GZ_CT_WRONG;	        (void)0;
+solo-commit-output-zero	core/node/chanpart.c	    st->funding_vout = k->chan_vout;	    st->funding_vout = 0;
+solo-commit-seq-pair	core/node/chanpart.c	st->leaf_form = k->ct.factory && k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO ? GZ_CH_LEAF_FORM_SOLO : GZ_CH_LEAF_FORM_PAIR;	st->leaf_form = GZ_CH_LEAF_FORM_PAIR;
+solo-bind-kickoff	core/node/chanpart.c	b.kickoff = k->kickoff_len ? k->kickoff : NULL;	b.kickoff = k->kickoff;
+solo-alias-not-wired	core/node/chanpart.c	cc->alias = gz_ct_alias(&k->ct, k->channel_id);	cc->alias = gz_get_u64(k->channel_id);
+solo-name-id-prefix	core/node/chanpart.c	    gz_put_u64(n, gz_ct_alias(&k->ct, k->channel_id));	    memcpy(n, k->channel_id, 8);
+solo-kickoff-saved	core/node/chanpart.c	    if (k->kickoff_len) {   /* none in a solo tree (CN-1a) */\n        PUT(26, k->kickoff, k->kickoff_len);\n    }	    PUT(26, k->kickoff, k->kickoff_len);
+solo-load-place	core/node/chanpart.c	    chp_place(k);\n    gz_chw_init(k->file, k->chan_txid, k->chan_vout);                                       /* RULE-NODE:CT_LOAD_OUTPUT */\n	
+solo-load-file-zero	core/node/chanpart.c	    gz_chw_init(k->file, k->chan_txid, k->chan_vout);                                       /* RULE-NODE:CT_LOAD_OUTPUT */	    (void)0;
+solo-load-output-zero	core/node/chanpart.c	    /* CN-1a: the output its terms name, before anything of the channel is watched or its penalties are read */\n    chp_place(k);	    /* CN-1a: the output its terms name, before anything of the channel is watched or its penalties are read */
+solo-load-kickoff-form	core/node/chanpart.c	    if ((k->kickoff_len == 0) != (k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO)) return GZ_ERR_CORRUPT;	    (void)0;
+solo-s3-output-unsaved	core/node/chanpart.c	        st = gz_rec_put(b, CHP_REC_MAX, &at, CHF_OUTPUT, u32, 4);	        (void)u32;
+solo-s3-output-unchecked	core/node/chanpart.c	if (!solo || op.len != 4 || gz_get_u32(op.data) != k->chan_vout) return GZ_ERR_CORRUPT;	if (!solo || op.len != 4) return GZ_ERR_CORRUPT;
+solo-s3-output-needed	core/node/chanpart.c	                if (solo) return GZ_ERR_CORRUPT;                                            /* RULE-NODE:CT_S3_OUTPUT_NEEDED */	                (void)solo;
+solo-open-file-zero	core/node/chanpart.c	    gz_chw_init(k->file, k->chan_txid, k->chan_vout);\n    if (k->role == GZ_CH_SIDE_MEMBER && chp_fee_ceiling(c, k->scope) == 0) {	    gz_chw_init(k->file, k->channel_id, 0);\n    if (k->role == GZ_CH_SIDE_MEMBER && chp_fee_ceiling(c, k->scope) == 0) {
+solo-watch-output-zero	core/node/chanpart.c	    if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) return st;	    if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0, CHP_BURY)) != GZ_OK) return st;
+solo-start-watch-zero	core/node/chanpart.c	        if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) break;	        if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0, CHP_BURY)) != GZ_OK) break;
+solo-is-output-zero	core/node/chanpart.c	    return vout == k->chan_vout && memcmp(txid, k->chan_txid, 32) == 0;	    return vout == 0 && memcmp(txid, k->channel_id, 32) == 0;
+solo-bind-other-tx	core/node/chanpart.c	    if (memcmp(txid, k->chan_txid, 32) != 0 || (k->funding_amount && amount != k->funding_amount)) {	    if (k->funding_amount && amount != k->funding_amount) {
