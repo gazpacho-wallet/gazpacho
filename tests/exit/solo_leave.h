@@ -541,6 +541,28 @@ static void hh_leave_sources(void)
         /* mutant xsl-late-next: never told whether the funding is spent, so nothing is sent */
         CHECK_EQ(NPU, 0);
     }
+    /* the step sent and not confirmed, the source silent to the end, heard before it fell silent or (a start into the
+     * silence) never: the step goes again at every block up to the last one it and the commitment after it still end
+     * below E from, and at none after that one */
+    for (int again = 0; again < 2; again++) {
+        members(last_start(2) - 3);
+        RATE = 100;
+        hear_m();
+        leave_as(0, GZ_XE_WHY_USER);
+        CHECK_EQ(sent_now(0, 0), 1);
+        MARKET = 50000;
+        LATE = 1;
+        if (again) { CI = 0; restart(); hear_m(); }
+        while (TIP < last_start(2)) { nx(); CHECK_EQ(sent_now(0, 0), 1); CHECK_EQ(steps_sent(0, 1), 1); }
+        CHECK_EQ(TIP + 3u * L_A, E0 - 1u);
+        while (TIP < E0 - 1) {
+            nx();
+            /* mutant xsl-late-too-late (again: no watch answered, so only what this wallet sent is known) */
+            CHECK_EQ(steps_sent(0, 1), 0);
+        }
+        CHECK(!on_chain(PLAN.node[0].txid)); CHECK_EQ(how_ended(0), 0);
+        LATE = 0;
+    }
     /* the journal says the first step confirmed and the source is silent after a start: the second goes, not the first */
     members(last_start(2) - 8);
     RATE = 100;
