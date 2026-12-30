@@ -65,6 +65,8 @@ uint16_t gz_ct_claim_delay(const gz_terms_outer_t *o, uint16_t saved);
 uint32_t gz_ct_stop(const gz_ct_t *t, int member);
 void gz_ct_encode(const gz_ct_t *t, uint8_t b[GZ_CT_RECORD]);
 int gz_ct_decode(const uint8_t *b, size_t len, gz_ct_t *t);   /* 1, finished; 0 */
+/* 1 when the saved terms are of a version above this build's: a later program's (version_mismatch), not damage. */
+int gz_ct_newer(const uint8_t *b, size_t len);
 /* 1 if both say the same of the factory (every saved term, D among them, but the constants, which are the channel's
  * own). */
 int gz_ct_same_factory(const gz_ct_t *a, const gz_ct_t *b);

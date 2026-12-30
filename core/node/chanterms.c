@@ -201,6 +201,11 @@ void gz_ct_encode(const gz_ct_t *t, uint8_t b[GZ_CT_RECORD])
     b[29] = t->M_host;
 }
 
+int gz_ct_newer(const uint8_t *b, size_t len)
+{
+    return len > 0 && b[0] > CT_VERSION_SOLO;
+}
+
 int gz_ct_decode(const uint8_t *b, size_t len, gz_ct_t *t)
 {
     memset(t, 0, sizeof *t);

@@ -653,15 +653,22 @@ static void test_solo_output(void)
     CHECK(gzp_lwatch_entry_of(&r, &e1) == 1);
     CHECK(e1.funding_vout == 1);                                   /* Kills solo-lw-output-zero. */
     CHECK(!memcmp(e1.funding_txid, txid, 32));                     /* Kills solo-lw-txid-is-id. */
-    /* the index in the id's last two bytes, big-endian */
+    /* the last index a tree transaction's channel can have (the node's own bound, channel_terms), then the anchor's,
+     * and one that only the id's last two bytes together would hold */
     {
         uint8_t id[32];
+        const uint32_t last = GZ_TREE_MAX_OUTPUTS - 2u;
         memcpy(id, txid, 32);
-        id[30] ^= 0x01;
-        id[31] ^= 0x02;
+        id[31] ^= (uint8_t)last;
+        gz_put_u32(out, last);
+        r.bytes.len = s3_record(b, sizeof b, id, 7, out, 4);
+        CHECK(gzp_lwatch_entry_of(&r, &e) == 1 && e.funding_vout == last && !memcmp(e.funding_txid, txid, 32));   /* Kills solo-lw-index-short. */
+        gz_put_u32(out, last + 1u);
+        r.bytes.len = s3_record(b, sizeof b, id, 7, out, 4);
+        CHECK(gzp_lwatch_entry_of(&r, &e) == -1);                  /* Kills solo-lw-wide-index. */
         gz_put_u32(out, 0x0102);
         r.bytes.len = s3_record(b, sizeof b, id, 7, out, 4);
-        CHECK(gzp_lwatch_entry_of(&r, &e) == 1 && e.funding_vout == 0x0102 && !memcmp(e.funding_txid, txid, 32));   /* Kills solo-lw-high-byte. */
+        CHECK(gzp_lwatch_entry_of(&r, &e) == -1);
     }
     /* unreadable: an index of another width, or one no id can name */
     gz_put_u32(out, 1);

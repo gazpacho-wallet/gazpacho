@@ -13225,7 +13225,7 @@ int main(int argc, char **argv)
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
-    if (argc > 1 && !strcmp(argv[1], "solo")) {   /* the ctests node_solo_channel and node_solo_locked */
+    if (argc > 1 && !strcmp(argv[1], "solo")) {   /* the ctests hostile_solo_channel and node_solo_locked */
         RUN_COUNTED(test_chan_solo);
         CHECK(LG_ERRORS == 0);
         return check_done();

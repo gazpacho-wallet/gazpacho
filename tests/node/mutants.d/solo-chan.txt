@@ -1,7 +1,7 @@
 # The solo tree's channel in the node (spec/channel.md CN-1a, CN-1b, CN-6; spec/exit.md 4.4a; D-solo4b-26): its
 # terms and n = d + 1, its id, its output and its payment address (core/node/chanterms.c), and every place of the
 # channel part that watched, spent or named output 0 of the id (core/node/chanpart.c). Format: tests/node/mutants.txt.
-# Killed by test_node_solo (ctest node_solo_channel; tests/node/chan_solo.h), which links the test library with the
+# Killed by test_node_solo (ctest hostile_solo_channel; tests/node/chan_solo.h), which links the test library with the
 # solo rebuild switched on; solo-switch-open by test_node_lobby (test_chan_solo's locked half).
 solo-n-leaf-pair	core/node/chanterms.c	t->n = t->d + (t->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? 1u : 3u);	t->n = t->d + 3u;
 solo-steps-leaf-pair	core/node/chanterms.c	fewer = t->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? 2u * t->A : 0u;	fewer = 0u;
@@ -46,3 +46,32 @@ solo-watch-output-zero	core/node/chanpart.c	    if (k->role == GZ_CH_SIDE_MEMBER
 solo-start-watch-zero	core/node/chanpart.c	        if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) break;	        if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0, CHP_BURY)) != GZ_OK) break;
 solo-is-output-zero	core/node/chanpart.c	    return vout == k->chan_vout && memcmp(txid, k->chan_txid, 32) == 0;	    return vout == 0 && memcmp(txid, k->channel_id, 32) == 0;
 solo-bind-other-tx	core/node/chanpart.c	    if (memcmp(txid, k->chan_txid, 32) != 0 || (k->funding_amount && amount != k->funding_amount)) {	    if (k->funding_amount && amount != k->funding_amount) {
+# At output index 1 or higher: the watch words, the armed watch, the reorganisation, the held payout, the locked
+# watcher's claims, the restart after a breach, an attempt's end, the journal's refusals, and the opening in the round.
+solo-word-output-zero	core/node/chanpart.c	ce->outpoint.vout != k->chan_vout ||	ce->outpoint.vout != 0 ||
+solo-word-any-output	core/node/chanpart.c	ce->outpoint.vout != k->chan_vout ||	
+solo-armed-output-zero	core/node/chanpart.c	== k->chan_vout &&\n            memcmp(k->watched[i], k->chan_txid, 32) == 0)	== 0 &&\n            memcmp(k->watched[i], k->chan_txid, 32) == 0)
+solo-unspent-output-zero	core/node/chanpart.c	if (ce->outpoint.vout == k->chan_vout && memcmp(ce->outpoint.txid, k->chan_txid	if (ce->outpoint.vout == 0 && memcmp(ce->outpoint.txid, k->chan_txid
+solo-unspent-any-output	core/node/chanpart.c	if (ce->outpoint.vout == k->chan_vout && memcmp(ce->outpoint.txid, k->chan_txid	if (memcmp(ce->outpoint.txid, k->chan_txid
+solo-payout-output-zero	core/node/chanpart.c	spent.vout == k->chan_vout && memcmp	spent.vout == 0 && memcmp
+solo-payout-any-output	core/node/chanpart.c	x->held.p[j].spent.vout == k->chan_vout && memcmp	memcmp
+solo-claim-output-zero	core/node/chanpart.c	p->ch[i].used && p->ch[i].chan_vout == vout && memcmp	p->ch[i].used && vout == 0 && memcmp
+solo-claim-any-output	core/node/chanpart.c	p->ch[i].used && p->ch[i].chan_vout == vout && memcmp	p->ch[i].used && memcmp
+solo-claim-checked-zero	core/node/chanpart.c	        e->funding_vout = k->chan_vout;	        e->funding_vout = 0;
+solo-resume-output-zero	core/node/chanpart.c	gz_chw_on_spend(k->file, NULL, 0, k->chan_txid, k->chan_vout, k->breach[i], w)	gz_chw_on_spend(k->file, NULL, 0, k->channel_id, 0, k->breach[i], w)
+solo-s3-pair-output	core/node/chanpart.c	if (!solo || op.len != 4 ||	if (op.len != 4 ||
+solo-output-alone	core/node/chanpart.c	        return GZ_ERR_CORRUPT;                                                              /* RULE-NODE:CT_OUTPUT_ALONE */	        (void)0;
+solo-over-output-zero	core/node/exitslot.c	gz_chp_leaf_over(c, a->held.p[j].spent.txid, a->held.p[j].spent.vout)	gz_chp_leaf_over(c, a->held.p[j].spent.txid, 0)
+solo-over-txid-alone	core/node/chanpart.c	c->chp_on && gz_ct_channel_id(txid, vout, id) ? idx_by_id(c->chp, id)	c->chp_on && gz_ct_channel_id(txid, vout, id) ? idx_by_id(c->chp, txid)
+solo-load-no-terms	core/node/chanpart.c	        if (k->used && k->have_fund_op && k->kickoff_len == 0 && !k->ct.factory) return GZ_ERR_CORRUPT;	        (void)k;
+solo-open-no-factory	core/node/chanpart.c	    if (k->kickoff_len == 0 && !k->have_fund_op) return GZ_ERR_CORRUPT;	    (void)0;
+solo-terms-newer	core/node/chanpart.c	gz_ct_newer(v.data, v.len)	0
+solo-cmd-first	core/node/chanpart.c	            if (k) return NULL;	            if (k) return k;
+solo-said-output-zero	core/node/chanpart.c	    t_txid(&t, k->chan_txid);\n    t_str(&t, ":");\n    t_u64(&t, k->chan_vout);	    t_txid(&t, k->channel_id);\n    t_str(&t, ":");\n    t_u64(&t, 0);
+solo-records-skipped	core/node/chanterms.c	gz_tree_solo_records(p) != GZ_CHK_OK || 	
+solo-leaf-id-zero	core/node/chanterms.c	&& gz_ct_channel_id(txid, vout, id);	&& gz_ct_channel_id(txid, 0, id);
+solo-round-file-zero	core/node/chanpart.c	    gz_chw_init(k->file, k->chan_txid, k->chan_vout);                                       /* RULE-NODE:CT_OPEN_OUTPUT */	    gz_chw_init(k->file, k->channel_id, 0);
+solo-round-watch-zero	core/node/chanpart.c	    if ((st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) return st;\n    if ((st = log_line(out, "chan-opening"	    if ((st = watch_outpoint(k, out, k->channel_id, 0, CHP_BURY)) != GZ_OK) return st;\n    if ((st = log_line(out, "chan-opening"
+solo-round-unwatch-zero	core/node/chanpart.c	unwatch(k, out, k->chan_txid, k->chan_vout)	unwatch(k, out, k->channel_id, 0)
+# equivalent solo-tree-check-skipped: the bytes checked are the build's own, made from the same inputs just before, so step 4 on them cannot fail while the builder is right; it guards a builder fault, as the signer's solo3-tree-check-skipped (signer/tests/mutants.txt), and tests/tree/test_tree_solo.c tests the check itself on changed bytes
+solo-tree-check-skipped	core/node/chanterms.c	 && gz_tree_solo_tree_check(t, &bi, cr, &at) == GZ_CHK_OK;	 && at < 0;

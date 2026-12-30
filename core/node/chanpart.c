@@ -398,11 +398,6 @@ static void chp_env(gz_node_t *c, chp_chan_t *k)
 
 /* ---- the zero-balance gate (safety-rule.md 12; channel.md 14, CN-17) ------- */
 
-/* The factory of channel k, for the gate: the funding outpoint of the
- * member's round in k's scope (Complete or Live) whose held tree holds k's
- * leaf transaction byte for byte. None (a stand-in leaf, no round held, two
- * rounds) leaves *op zero: the gate finds no round, answers UNKNOWN and
- * refuses every credit. TODO(SL2-B9): the opening saves the factory's own. */
 /* channel.md CN-1a: which output channel k is, from its id and its terms; called wherever either is set. */
 static void chp_place(chp_chan_t *k)
 {
@@ -418,6 +413,11 @@ static chp_chan_t *find_op(chp_t *p, const uint8_t txid[32], uint32_t vout)
     return NULL;
 }
 
+/* The factory of channel k, for the gate: the funding outpoint of the
+ * member's round in k's scope (Complete or Live) whose held tree holds k's
+ * leaf transaction byte for byte. None (a stand-in leaf, no round held, two
+ * rounds) leaves *op zero: the gate finds no round, answers UNKNOWN and
+ * refuses every credit. TODO(SL2-B9): the opening saves the factory's own. */
 static void chp_factory(const gz_node_t *c, const chp_chan_t *k, gz_outpoint_t *op)
 {
     const gz_sign_round_t *found = NULL;
@@ -664,9 +664,10 @@ static chp_idx_t *idx_by_id(chp_t *p, const uint8_t id[32])
     return NULL;
 }
 
-int gz_chp_leaf_over(const gz_node_t *c, const uint8_t channel_id[32])
+int gz_chp_leaf_over(const gz_node_t *c, const uint8_t txid[32], uint32_t vout)
 {
-    const chp_idx_t *x = c->chp_on ? idx_by_id(c->chp, channel_id) : NULL;
+    uint8_t id[32];
+    const chp_idx_t *x = c->chp_on && gz_ct_channel_id(txid, vout, id) ? idx_by_id(c->chp, id) : NULL;   /* RULE-NODE:CT_OVER_OUTPUT */
     return x && x->state == 3u;
 }
 
@@ -1120,14 +1121,22 @@ static gz_status_t save_open(gz_node_t *c, const chp_chan_t *k, const gz_ch_base
     return st;
 }
 
-/* channel_open's and channel_terms' even fields: another is a later version's (journal.md 9.2) */
+/* channel_open's and channel_terms' even fields: another is a later version's (journal.md 9.2), and so are terms of a
+ * version above this build's */
 static const uint8_t OPEN_KNOWN[] = {2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 34};
 static const uint8_t TERMS_KNOWN[] = {2, 4};
 static int even_known(gz_bytes_t b, const uint8_t *known, size_t nk, uint64_t *unknown);
 static int open_known(const gz_record_t *rec, uint64_t *unknown)
 {
     int terms = rec->type == CHP_REC_TERMS;
-    return even_known(rec->bytes, terms ? TERMS_KNOWN : OPEN_KNOWN, terms ? sizeof TERMS_KNOWN : sizeof OPEN_KNOWN, unknown);
+    gz_bytes_t v;
+    if (!even_known(rec->bytes, terms ? TERMS_KNOWN : OPEN_KNOWN, terms ? sizeof TERMS_KNOWN : sizeof OPEN_KNOWN, unknown))
+        return 0;
+    if (terms && gz_rec_find(rec->bytes, 4, &v) == 1 && gz_ct_newer(v.data, v.len)) {       /* RULE-NODE:CT_NEWER */
+        *unknown = 4;
+        return 0;
+    }
+    return 1;
 }
 
 static gz_status_t load_open(gz_node_t *c, const gz_record_t *rec)
@@ -2077,6 +2086,13 @@ static gz_status_t load_j1(gz_node_t *c, const gz_record_t *rec)
 gz_status_t gz_chp_batch_end(gz_node_t *c)
 {
     if (!c || !c->chp_on) return GZ_OK;
+    /* channel_open and channel_terms are one batch (journal.md 9.2). A factory's channel saved with no kickoff is a
+     * solo tree's, whose output only its terms name: without them it would be watched on a transaction that does
+     * not exist */
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        const chp_chan_t *k = &P(c)->ch[i];
+        if (k->used && k->have_fund_op && k->kickoff_len == 0 && !k->ct.factory) return GZ_ERR_CORRUPT;   /* RULE-NODE:CT_LOAD_NO_TERMS */
+    }
     return P(c)->j1_pend ? GZ_ERR_CORRUPT : GZ_OK;   /* RULE-J1:SAME_BATCH */
 }
 
@@ -2127,6 +2143,10 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
     /* W2-0: field 22 belongs to S3 alone (review A of #315, L2) */
     if ((has_secret = gz_rec_find(rec->bytes, CHF_SECRET, &sec)) < 0) return GZ_ERR_CORRUPT;
     if (has_secret && !(flags & GZ_CHE_REC_S3)) return GZ_ERR_CORRUPT;
+    /* CN-1a: field 28 names the output its record's penalties answer for; with none it belongs to nothing */
+    if (gz_rec_find(rec->bytes, CHF_OUTPUT, &v) != 0 &&
+        (!(flags & GZ_CHE_REC_S3) || gz_rec_find(rec->bytes, CHF_PEN, &v) != 1))
+        return GZ_ERR_CORRUPT;                                                              /* RULE-NODE:CT_OUTPUT_ALONE */
     k->have_snap = 1;
     /* S3-4 (7.2 rules 1 and 4): the closing entries. T_req and T_sent never move, and once a record holds
      * them every later record of the channel does */
@@ -6217,8 +6237,10 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     t_head(&t, "chan-opened", k);
     t_str(&t, k->role == GZ_CH_SIDE_HOST ? " role=host" : " role=member");
     t_str(&t, " funding=");
-    t_txid(&t, k->channel_id);
-    t_str(&t, ":0 amount=");
+    t_txid(&t, k->chan_txid);
+    t_str(&t, ":");
+    t_u64(&t, k->chan_vout);                                                                /* RULE-NODE:CT_SAID_OUTPUT */
+    t_str(&t, " amount=");
     t_u64(&t, k->funding_amount);
     if ((st = log_text(out, &t)) != GZ_OK) return st;
     /* the stand-in path's bytes, for a regtest test that puts it on a chain */
@@ -6238,10 +6260,14 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
 static chp_chan_t *find_cmd(chp_t *p, gz_bytes_t cmd)
 {
     gz_bytes_t v;
+    chp_chan_t *k = NULL;
     if (gz_rec_find(cmd, 12, &v) != 1 || v.len == 0 || v.len > 32) return NULL;
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
-        if (p->ch[i].used && memcmp(p->ch[i].channel_id, v.data, v.len) == 0) return &p->ch[i];
-    return NULL;
+        if (p->ch[i].used && memcmp(p->ch[i].channel_id, v.data, v.len) == 0) {
+            if (k) return NULL;   /* two channels of one solo transaction share 30 bytes: never the first by chance */   /* RULE-NODE:CT_CMD_ONE */
+            k = &p->ch[i];
+        }
+    return k;
 }
 
 /* CHP_CMD_FEE {12 channel id (or its first bytes), 14 rate}: the host's update_fee, then its commitment. */
