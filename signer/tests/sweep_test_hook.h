@@ -70,6 +70,10 @@ gzs_err_t gzst_sweep_signer_own_done(gzst_sweep_signer_t *sg, uint32_t handle, u
  * receive mark is at least index + 1. */
 gzs_err_t gzst_sweep_signer_payout_pin(gzst_sweep_signer_t *sg, uint32_t index);
 
+/* Stands for a wallet restored from its words: the signer is frozen (a
+ * restore's signer), and signs no sweep. */
+gzs_err_t gzst_sweep_signer_freeze(gzst_sweep_signer_t *sg);
+
 /* The signer's own receive mark. */
 uint32_t gzst_sweep_signer_mark(const gzst_sweep_signer_t *sg);
 

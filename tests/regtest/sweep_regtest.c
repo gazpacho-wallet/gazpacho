@@ -39,11 +39,16 @@
  *         "built K txid T fee F amount A rate R"      (a re-fee: "bumped K ...")
  *         "saved K"
  *         "send K txid T tx HEX amount A fee F"       (signed again: the txid saved must match)
- *         "returned K txid T amount A height H" | "dead K"
+ *         "returned K txid T amount A height H" | "dead K" | "unreturned K" (a returned sweep that
+ *             lost its confirmation: saved again and sent again)
+ *         "refused build|bump|send K why R index I"   (the signer refused: R is GZ_XSW_R_*; the engine
+ *             is told, nothing is built, and the view below says so. The file STATE.signer_mark, if
+ *             present, holds a payout index the driver's signer pins first, as a round would; the file
+ *             STATE.frozen makes the driver's signer a restored one)
  *         "lookup K"
  *         "alert I class C serious S txid T height H"
  *       then for each item
- *         "view I state S back_at N value V returned R txid T height H rate R alert A"
+ *         "view I state S back_at N value V returned R txid T height H rate R alert A why W"
  *   sweep_regtest early TXID VOUT AMOUNT E BAL X MASK FEE [INDEX]
  *       The sweep of the items in MASK at FEE paying receive index INDEX
  *       (default 0), whatever the engine says: for the node to refuse one
@@ -302,6 +307,9 @@ static void print_items(void)
     printf("\n");
 }
 
+static uint8_t REFUSED_WHY;   /* make_sweep: GZ_XSW_R_* when the signer refused, 0 otherwise */
+static int FROZEN;            /* the driver's signer is a restored (frozen) one: STATE.frozen exists */
+
 /* build the sweep of `mask` at `fee` to receive index `index`, signed through the test-only hook (the request:
  * the channel's handle, its commitment number, the sweep and the index; the signer bounds the index by its own
  * receive mark, which is 0 in this process: every run of this driver is a new signer, as after a restart) */
@@ -316,9 +324,18 @@ static int make_sweep(uint32_t mask, uint64_t fee, uint32_t index, uint8_t *buf,
         fprintf(stderr, "sweep not built\n");
         return 0;
     }
-    if (gzst_sweep_sign_test_only(&SG, HANDLE, 0, &tx, index, &why) != GZS_OK) {
-        fprintf(stderr, "the purpose refused the sweep (why %d)\n", why);
-        return 0;
+    REFUSED_WHY = 0;
+    {
+        gzs_err_t e = gzst_sweep_sign_test_only(&SG, HANDLE, 0, &tx, index, &why);
+        if (e != GZS_OK) {
+            /* the signer's refusal is an answer, not a failure: the engine is told and tells the member */
+            REFUSED_WHY = why == GZS_WHY_INDEX ? GZ_XSW_R_ADDRESS
+                          : (why == GZS_WHY_FEE || why == GZS_WHY_FEE_ABS || why == GZS_WHY_FEE_INPUT ||
+                             why == GZS_WHY_FEE_SHARE) ? GZ_XSW_R_FEE
+                          : FROZEN ? GZ_XSW_R_RESTORED : GZ_XSW_R_OTHER;
+            fprintf(stderr, "the purpose refused the sweep (why %d)\n", why);
+            return 0;
+        }
     }
     return gzt_tx_serialize(&tx, GZT_SER_WITNESS, buf, cap, len) == GZT_OK && gzt_tx_txid(&tx, txid) == GZT_OK;
 }
@@ -412,8 +429,8 @@ static int store(const char *path, const gz_xsw_t *s, int with_cand)
 static const char *state_name(uint8_t st)
 {
     static const char *n[] = {"?", "waiting", "maturing", "due", "sent", "returned", "uneconomic", "asked", "no_estimate",
-                              "not_enabled", "elsewhere", "taken", "gone", "retry"};
-    return st <= GZ_XSW_V_RETRY ? n[st] : "?";
+                              "not_enabled", "elsewhere", "taken", "gone", "retry", "refused"};
+    return st <= GZ_XSW_V_REFUSED ? n[st] : "?";
 }
 
 static int run(int argc, char **argv)
@@ -430,6 +447,27 @@ static int run(int argc, char **argv)
         if (gz_xsw_add_item(&s, &IT[i].core) != GZ_XSW_OK) return 1;
     if (!load(path, &s)) { fprintf(stderr, "corrupt record\n"); return 1; }
     mark = mark_load(path);
+    {
+        /* the driver's signer: a payout index it pinned itself, as a round would (STATE.signer_mark), and a
+         * restored one (STATE.frozen). Absent: it pinned nothing (its own mark is 0) and is not restored. */
+        char sp[1024];
+        FILE *f;
+        unsigned long pin = 0;
+        if (snprintf(sp, sizeof sp, "%s.signer_mark", path) >= (int)sizeof sp) return 2;
+        f = fopen(sp, "r");
+        if (f) {
+            int got = fscanf(f, "%lu", &pin);
+            fclose(f);
+            if (got != 1 || gzst_sweep_signer_payout_pin(&SG, (uint32_t)pin) != GZS_OK) return 2;
+        }
+        if (snprintf(sp, sizeof sp, "%s.frozen", path) >= (int)sizeof sp) return 2;
+        f = fopen(sp, "r");
+        if (f) {
+            fclose(f);
+            if (gzst_sweep_signer_freeze(&SG) != GZS_OK) return 2;
+            FROZEN = 1;
+        }
+    }
     gz_xsw_params_signet(&p);
     p.enabled = (uint8_t)(strcmp(argv[11], "1") == 0);
     memset(&v, 0, sizeof v);
@@ -478,9 +516,13 @@ static int run(int argc, char **argv)
         } else if (a.kind == GZ_XSW_A_BUILD || a.kind == GZ_XSW_A_BUMP) {
             uint8_t txid[32];
             size_t len = 0;
-            if (!make_sweep(a.mask, a.fee, s.dest_index, buf, sizeof buf, &len, txid) ||
-                gz_xsw_built(&s, &a, txid, s.dest_index) != GZ_XSW_OK)
-                return 1;
+            if (!make_sweep(a.mask, a.fee, s.dest_index, buf, sizeof buf, &len, txid)) {
+                if (!REFUSED_WHY || gz_xsw_refused(&s, &a, REFUSED_WHY) != GZ_XSW_OK) return 1;
+                printf("refused %s %u why %u index %u\n", a.kind == GZ_XSW_A_BUMP ? "bump" : "build", a.sweep,
+                       REFUSED_WHY, s.dest_index);
+                continue;
+            }
+            if (gz_xsw_built(&s, &a, txid, s.dest_index) != GZ_XSW_OK) return 1;
             printf("%s %u txid ", a.kind == GZ_XSW_A_BUMP ? "bumped" : "built", a.sweep);
             print_txid(txid);
             printf(" fee %llu amount %llu rate %llu\n", (unsigned long long)a.fee, (unsigned long long)a.amount,
@@ -496,7 +538,12 @@ static int run(int argc, char **argv)
             uint8_t txid[32];
             size_t len = 0;
             if (!gz_xsw_may_send(&s, &v, a.sweep)) { fprintf(stderr, "a send before its time\n"); return 1; }
-            if (!make_sweep(w->mask, w->fee, s.dest_index, buf, sizeof buf, &len, txid) || memcmp(txid, w->txid, 32) != 0) {
+            if (!make_sweep(w->mask, w->fee, s.dest_index, buf, sizeof buf, &len, txid)) {
+                if (!REFUSED_WHY || gz_xsw_refused(&s, &a, REFUSED_WHY) != GZ_XSW_OK) return 1;
+                printf("refused send %u why %u index %u\n", a.sweep, REFUSED_WHY, s.dest_index);
+                continue;
+            }
+            if (memcmp(txid, w->txid, 32) != 0) {
                 fprintf(stderr, "the sweep signed again is not the one saved\n");
                 return 1;
             }
@@ -513,6 +560,8 @@ static int run(int argc, char **argv)
                 printf("returned %u txid ", a.sweep);
                 print_txid(s.sweep[a.sweep].txid);
                 printf(" amount %llu height %u\n", (unsigned long long)s.sweep[a.sweep].amount, s.sweep[a.sweep].height);
+            } else if (a.state == GZ_XSW_S_SAVED) {
+                printf("unreturned %u\n", a.sweep);   /* it lost its confirmation: saved again, sent again */
             } else {
                 printf("dead %u\n", a.sweep);
             }
@@ -525,7 +574,7 @@ static int run(int argc, char **argv)
         printf("view %u state %s back_at %u value %llu returned %llu txid ", i, state_name(vi.state), vi.back_at,
                (unsigned long long)vi.value, (unsigned long long)vi.returned);
         print_txid(vi.txid);
-        printf(" height %u rate %llu alert %u\n", vi.height, (unsigned long long)vi.rate, vi.alert);
+        printf(" height %u rate %llu alert %u why %u\n", vi.height, (unsigned long long)vi.rate, vi.alert, vi.why);
     }
     return 0;
 }

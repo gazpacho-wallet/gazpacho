@@ -174,7 +174,15 @@ typedef struct {
  * gz_xsw_params_signet) and its bound 1,000 sat/vB; the absolute fee limit's
  * default is the absolute fee cap's (GZ_FC_DEFAULT_SAT, 10,000 sat) and its
  * bound ten times that. The absolute limit is the one that holds whatever
- * the sweep's size. */
+ * the sweep's size. Neither setting is the worst case: the limits compiled
+ * into the check itself (exit_sweep.h, THE FEE LIMITS COMPILED IN: 7,000
+ * sat an input, a quarter of the swept value, 63,000 sat for all the sweeps
+ * of one channel) hold whatever these are set to. */
+/* The destination index of purpose 0x0612 is below GZ_SG_MSWEEP_INDEX_MAX
+ * whatever sweep_index_cap was set to at the start: the setting can lower
+ * the limit, never raise it (review of #410: a signer started with the cap
+ * at 2^31 paid receive index 0x7ffffff0). */
+#define GZ_SG_MSWEEP_INDEX_MAX 1000u
 #define GZ_SG_MSWEEP_CEILING_DEFAULT 50000u
 #define GZ_SG_MSWEEP_CEILING_HARD_MAX 1000000u
 #define GZ_SG_MSWEEP_FEE_DEFAULT 10000u

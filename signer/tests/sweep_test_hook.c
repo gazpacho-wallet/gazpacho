@@ -148,6 +148,13 @@ gzs_err_t gzst_sweep_signer_payout_pin(gzst_sweep_signer_t *sg, uint32_t index)
     return GZS_OK;
 }
 
+gzs_err_t gzst_sweep_signer_freeze(gzst_sweep_signer_t *sg)
+{
+    if (!sg || !sg_live(sg->sg)) return GZS_E_ARG;
+    sg->sg->cfg.frozen = 1;
+    return GZS_OK;
+}
+
 uint32_t gzst_sweep_signer_mark(const gzst_sweep_signer_t *sg)
 {
     return sg ? gzst_sg_recv_mark(sg->sg) : 0;

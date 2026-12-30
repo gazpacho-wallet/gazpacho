@@ -20,7 +20,8 @@
  *   - WHAT: every due output not in a live sweep and not spent goes in one
  *     sweep, one output. A batch whose fee would pass the absolute fee cap
  *     is SPLIT (fix round 1, M3): the largest outputs first, each added
- *     while the sweep's fee stays within the cap; the rest go in the next
+ *     while the sweep's fee stays within the cap (the wallet's, and never
+ *     above GZ_XSW_FEE_SWEEP_MAX, the signer's own default limit); the rest go in the next
  *     sweep at the same tip. Only an output whose own one-input fee passes
  *     the cap waits (ASKED); it never holds back the others.
  *   - WHERE (fix round 1, M2; register row 89, exit.md 3.4 "One allocator"
@@ -50,8 +51,9 @@
  *     The new rate is the estimate itself, never more; its fee is at least
  *     the old fee plus the incremental relay fee on the vsize (BIP 125
  *     rules 3 and 4), at most a quarter of the swept value
- *     (GZ_XSW_REFEE_VALUE_PART: bounded by what the coin is worth) and
- *     within the absolute cap; at most GZ_XSW_MAX_VERSIONS versions. Each
+ *     (GZ_XSW_REFEE_VALUE_PART: bounded by what the coin is worth), within
+ *     the absolute cap and the limits compiled in (GZ_XSW_FEE_SWEEP_MAX a
+ *     sweep, GZ_XSW_FEE_INPUT_MAX an output); at most GZ_XSW_MAX_VERSIONS versions. Each
  *     version is saved before its first broadcast; any of them may confirm
  *     and is recognised.
  *   - ONE CHAIN SOURCE (D-sweeps2-5; local-api.md 20.3, "no source's word
@@ -73,9 +75,9 @@
  *     rebuilt into a new sweep. The spender is classified: one of this
  *     channel's own sweeps (returned), another copy of this wallet
  *     (spender_ours: every output pays this wallet's own receive chain;
- *     "already returned in transaction T"), or anyone else (a counterparty's
- *     claim or a penalty: TAKEN, an ALERT naming the output and the
- *     transaction). A parent that can never confirm (gone) is alerted too.
+ *     "already returned in transaction T"), or anyone else (a penalty: only
+ *     the revocation key spends a delayed output besides the member's own:
+ *     TAKEN, an ALERT naming the output and the transaction). A parent that can never confirm (gone) is alerted too.
  *     Each alert is given once, kept in the record across restarts.
  *   - NO GIVE-UP: a dead sweep frees its slot for reuse and counts only
  *     toward a backoff: after the n-th dead sweep in a row the next is built
@@ -83,8 +85,10 @@
  *     last death (1, 2, 4, ..., 128, then 144 for ever); a returned sweep
  *     resets n. While any output is unswept and unspent the engine goes on,
  *     after any restart (n and the last death are in the record).
- *   - DUST AND UNECONOMIC OUTPUTS (D-sweeps-4): an output is swept only if
- *     value >= its fee alone (a one-input sweep at the rate) + 330. Any
+ *   - DUST AND UNECONOMIC OUTPUTS (D-sweeps-4; D-sweeps3-1): an output is
+ *     swept only if value >= its fee alone (a one-input sweep at the rate) +
+ *     330, and that fee is at most GZ_XSW_FEE_INPUT_MAX sat and at most a
+ *     quarter of the value (the limits compiled in, a first version too). Any
  *     other is listed, never dropped: state UNECONOMIC with its value and
  *     the rate, tried again at every tip, so it is swept once fees fall.
  *   - SAVE POINTS: a built sweep (or version) is saved (the member_sweep
@@ -93,10 +97,40 @@
  *     A restart at any point resumes from the record: a sweep built and not
  *     saved is built again; a saved one is signed again (same txid: the
  *     txid does not commit to the witness) and sent once due.
+ *   - RETURNED IS LOOKED AT AGAIN (fix round 3; reviews of #410; D-sweeps3-3):
+ *     a sweep recorded RETURNED is checked at every agreed tip until its
+ *     block is GZ_XSW_DEEP (144) deep. If its current version is then not
+ *     confirmed on the view (its block was reorganised away, or the report
+ *     that buried it was false), it is saved as SAVED again
+ *     (GZ_XSW_A_SAVE_DONE with state SAVED) and is sent again from that tip;
+ *     whatever happens to it next follows the rules of a saved sweep. The
+ *     caller's view must therefore keep giving sweep_conf (or the spender of
+ *     its inputs) for a returned sweep until it is that deep.
+ *   - A DEAD SWEEP THAT CONFIRMS AFTER ALL (fix round 3): a sweep recorded
+ *     dead on a spend that was later withdrawn (or reorganised away) may
+ *     still confirm. Once one of its versions is buried as the spender of
+ *     its inputs, and no live sweep holds one of them, it is recorded
+ *     RETURNED; the screen shows its coins as returned.
+ *   - A REFUSED SIGNATURE (fix round 3; reviews of #410: rev b M4;
+ *     D-sweeps3-2): the signer may refuse a BUILD or a BUMP that this core
+ *     asked for honestly: today it refuses a destination index 20 or more
+ *     ahead of its own receive mark (a wallet that gave out that many
+ *     addresses; after a signer restart; signer/chan_sweep.c), and a
+ *     restored (frozen) signer signs no sweep. The caller then calls
+ *     gz_xsw_refused with the reason. Nothing is built or re-feed for
+ *     GZ_XSW_REFUSED_RETRY blocks (saved sweeps are still sent, returns and
+ *     deaths still recorded); every output waiting for a sweep shows
+ *     REFUSED, an alert, with the reason and the block it is asked again;
+ *     then the signer is asked once more. A saved sweep the signer will not
+ *     sign again for a broadcast (GZ_XSW_A_SEND) is reported the same way
+ *     and shows REFUSED until it is next offered, at the next tip. This run only: after a restart
+ *     the signer is asked again at once. The coins stay the member's alone.
  *   - RELEASE BUILDS (D-sweeps-1): with no signer purpose for sweeps
- *     (params.enabled 0) nothing is built; every due output shows
- *     NOT_ENABLED: "sweeping is not enabled in this release; your coins are
- *     waiting and safe: only your key can spend them".
+ *     (params.enabled 0) nothing is built; every output not yet in a sweep
+ *     shows NOT_ENABLED, before its date as well as after (no "at block N"
+ *     in a build that cannot sweep): "sweeping is not enabled in this
+ *     release; your coins are waiting and safe: only your key can spend
+ *     them".
  *
  * [MILESTONE-ONLY] MT-84 (proposed): this core is run by the regtest driver
  * (tests/regtest/sweep_regtest.c) and the unit tests only; the member
@@ -123,6 +157,23 @@
 #define GZ_XSW_REFEE_STEP_PART 4u   /* a new version only when the estimate is a quarter (or the increment) above */
 #define GZ_XSW_REFEE_VALUE_PART 4u  /* a re-feed sweep's fee is at most a quarter of the value it sweeps */
 #define GZ_XSW_BACKOFF_MAX 144u  /* the longest wait after dead sweeps in a row, blocks; never a stop */
+#define GZ_XSW_DEEP 144u         /* a returned sweep is looked at again until its block is this deep (D-sweeps3-3) */
+#define GZ_XSW_REFUSED_RETRY 144u   /* blocks before a refused signature is asked for again (D-sweeps3-2) */
+/* THE FEE LIMITS COMPILED IN (fix round 3; D-sweeps3-1, [CRITICAL]). The same figures bind the engine here and
+ * the signer's check (wallet/sweep gzs_check, purpose 0x0612), so neither builds what the other refuses, and
+ * no setting, restart or number of requests moves them:
+ *   - a sweep pays at most GZ_XSW_FEE_INPUT_MAX sat for each output it spends (7,000: a to_local swept alone,
+ *     138 vB, at the 50 sat/vB ceiling pays 6,900);
+ *   - and at most one part in GZ_XSW_FEE_VALUE_PART of the value it sweeps (a quarter), a first version too;
+ *   - one sweep pays at most GZ_XSW_FEE_SWEEP_MAX sat (the absolute fee cap's default; the signer's default).
+ * A channel has at most GZ_XSW_CHANNEL_OUTPUTS such outputs (its to_local and the second stages of 4 + 4
+ * payments), and each is spent once, so ALL the sweeps of one channel together pay at most
+ * GZ_XSW_FEE_CHANNEL_MAX = 63,000 sat, and never more than a quarter of what they sweep: the true worst case. */
+#define GZ_XSW_FEE_INPUT_MAX 7000u
+#define GZ_XSW_FEE_VALUE_PART 4u
+#define GZ_XSW_FEE_SWEEP_MAX 10000u
+#define GZ_XSW_CHANNEL_OUTPUTS 9u
+#define GZ_XSW_FEE_CHANNEL_MAX (GZ_XSW_CHANNEL_OUTPUTS * GZ_XSW_FEE_INPUT_MAX)
 /* The weight of a sweep without its inputs: version, input count (< 253),
  * output count, one 34-byte output (8 + 1 + 34), locktime, all times 4,
  * plus the segwit marker and flag. */
@@ -192,6 +243,9 @@ typedef struct {
     uint32_t strike_tip;   /* the tip the last one was found dead at */
     uint32_t alerted;      /* bit i: item i's lost-output event was given (kept across restarts) */
     /* this run only, never saved */
+    uint8_t refused;       /* GZ_XSW_R_*: the signer refused the last BUILD or BUMP asked for; 0: it did not */
+    uint32_t refused_tip;  /* the tip it refused at: asked again GZ_XSW_REFUSED_RETRY blocks later */
+    uint32_t refused_send; /* bit k: the signer refused to sign saved sweep k again for its last broadcast */
     uint8_t cand_built;    /* a candidate built (gz_xsw_built) and not yet saved */
     uint8_t cand_bump;     /* 1: the candidate is a new version of sweep cand_slot */
     uint8_t cand_slot;
@@ -275,8 +329,8 @@ typedef enum {
                             * channel's destination; then gz_xsw_built */
     GZ_XSW_A_SAVE,         /* save the record with the candidate (before any broadcast); then gz_xsw_saved */
     GZ_XSW_A_SEND,         /* broadcast saved sweep `sweep`'s current version (each tip until it confirms) */
-    GZ_XSW_A_SAVE_DONE,    /* save sweep `sweep` as `state` (RETURNED at `height` by version `ver`, or DEAD);
-                            * then gz_xsw_saved */
+    GZ_XSW_A_SAVE_DONE,    /* save sweep `sweep` as `state` (RETURNED at `height` by version `ver`; DEAD; or SAVED
+                            * again: a returned sweep that is no longer confirmed); then gz_xsw_saved */
     GZ_XSW_A_TAKE_DEST,    /* take the channel's receive index from the wallet's receive mark (the mark raised
                             * past it and kept first); then gz_xsw_dest_taken */
     GZ_XSW_A_SAVE_DEST,    /* save the record with the destination, in a batch of its own; then gz_xsw_saved */
@@ -293,7 +347,7 @@ typedef enum {
 /* Why an output left the sweeps (GZ_XSW_A_ALERT, the view). */
 enum {
     GZ_XSW_C_OURS_ELSEWHERE = 1,  /* spent by another copy of this wallet: "already returned in transaction T" */
-    GZ_XSW_C_TAKEN = 2,           /* spent by someone else: a counterparty's claim or a penalty */
+    GZ_XSW_C_TAKEN = 2,           /* spent by someone else: a penalty (the revocation key) */
     GZ_XSW_C_GONE = 3             /* its parent can never confirm (its input taken by another transaction) */
 };
 
@@ -325,6 +379,28 @@ gz_xsw_err_t gz_xsw_next(gz_xsw_t *s, const gz_xsw_params_t *p, const gz_xsw_vie
  * candidate. `dest_index` must be the channel's saved destination.
  * GZ_XSW_STATE if `a` is neither, or the index differs. */
 gz_xsw_err_t gz_xsw_built(gz_xsw_t *s, const gz_xsw_action_t *a, const uint8_t txid[32], uint32_t dest_index);
+
+/* Why the signer refused (gz_xsw_refused; the screen's reason R). */
+enum {
+    GZ_XSW_R_ADDRESS = 1,     /* the destination index is one the signer does not allow (ahead of its own mark) */
+    GZ_XSW_R_RESTORED = 2,    /* a restored (frozen) signer: it signs no sweep (purpose 0x0617 is not built) */
+    GZ_XSW_R_FEE = 3,         /* the fee is above the signer's own limit */
+    GZ_XSW_R_NOT_ALLOWED = 4, /* the signer does not sign sweeps at all (the purpose is off) */
+    GZ_XSW_R_OTHER = 5
+};
+
+/* After GZ_XSW_A_BUILD or GZ_XSW_A_BUMP that the signer refused to sign:
+ * `why` is GZ_XSW_R_* (any other value counts as OTHER). Nothing was built;
+ * A REFUSED SIGNATURE above. A later gz_xsw_built (a signature after all)
+ * clears it. Also after a GZ_XSW_A_SEND whose sweep the signer would not
+ * sign again (the record holds no signed bytes; after a signer restart its
+ * mark is lower): the sweep stays saved and is offered at every tip, and
+ * until it is next offered its outputs show REFUSED, not "returning".
+ * GZ_XSW_STATE if `a` is none of the three, a candidate waits to be saved,
+ * or the SEND's sweep is not a saved one. */
+gz_xsw_err_t gz_xsw_refused(gz_xsw_t *s, const gz_xsw_action_t *a, uint8_t why);
+/* The sentence for a reason (English; the interface translates). Never NULL. */
+const char *gz_xsw_refused_text(uint8_t why);
 
 /* After GZ_XSW_A_TAKE_DEST: the index the receive mark gave. */
 gz_xsw_err_t gz_xsw_dest_taken(gz_xsw_t *s, const gz_xsw_action_t *a, uint32_t index);
@@ -362,14 +438,16 @@ typedef enum {
     GZ_XSW_V_NO_ESTIMATE,  /* due, no fee estimate: it waits (no deadline) */
     GZ_XSW_V_NOT_ENABLED,  /* release: "sweeping is not enabled in this release; your coins are waiting and safe" */
     GZ_XSW_V_ELSEWHERE,    /* "already returned to your wallet in transaction T" (another copy of this wallet) */
-    GZ_XSW_V_TAKEN,        /* ALERT: "spent by transaction T, not by this wallet: a counterparty's claim or a penalty" */
+    GZ_XSW_V_TAKEN,        /* ALERT: "spent by transaction T, not by this wallet: a penalty" */
     GZ_XSW_V_GONE,         /* ALERT: its parent can never confirm */
-    GZ_XSW_V_RETRY         /* due; the last sweep died: "trying again at block N" (N = back_at) */
+    GZ_XSW_V_RETRY,        /* due; the last sweep died: "trying again at block N" (N = back_at) */
+    GZ_XSW_V_REFUSED       /* ALERT: due; the signer refused to sign (why: GZ_XSW_R_*); asked again at block back_at */
 } gz_xsw_vstate_t;
 
 typedef struct {
     uint8_t state;         /* gz_xsw_vstate_t */
-    uint8_t alert;         /* 1: TAKEN or GONE, shown as an alert */
+    uint8_t alert;         /* 1: TAKEN, GONE or REFUSED, shown as an alert */
+    uint8_t why;           /* REFUSED: GZ_XSW_R_* (gz_xsw_refused_text) */
     uint32_t back_at;      /* MATURING (and later): the block from which it can come back; RETRY: the retry block */
     uint64_t value;        /* the output's own value */
     uint64_t returned;     /* SENT, RETURNED: the sweep's output (all of its items, less its fee) */

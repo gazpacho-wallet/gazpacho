@@ -206,6 +206,8 @@ typedef struct {
  * program's journal at a restart. Here: these records are in memory, so a
  * restart forgets the pin and the commitment swept. Real 1.0: piece A4
  * seals them in signer.gzs with the channel's own records. */
+/* A record is never freed in a life: once SG_MSWEEP_MAX channels were swept, no further channel's sweep is
+ * signed (GZ_SG_E_SLOT) until the signer starts again. */
 #define SG_MSWEEP_MAX SG_LIFE_MAX
 typedef struct {
     int used;

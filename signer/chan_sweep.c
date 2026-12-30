@@ -34,8 +34,9 @@
  *      output of at least 330 sat.
  *   4. OWN DESTINATION, BOUNDED BY THE SIGNER'S OWN RECORD. The output pays
  *      the BIP 86 script of m/86'/coin'/0'/0/index, derived here from the
- *      seed. The index is below the signer's own index cap
- *      (cfg.sweep_index_cap), below the signer's OWN receive mark + 20, and
+ *      seed. The index is below GZ_SG_MSWEEP_INDEX_MAX (1,000, compiled
+ *      in), below the signer's own index cap (cfg.sweep_index_cap, which can
+ *      only lower that), below the signer's OWN receive mark + 20, and
  *      equal to the channel's pin once one sweep of it was signed. The mark
  *      is one past the highest receive index this signer pinned itself: the
  *      payout index of each slot's first round (round.c, P-4) and the pin of
@@ -43,7 +44,13 @@
  *   5. THE FEE, BY THE SIGNER'S OWN LIMITS. Above 0, at most
  *      ceil(cfg.msweep_ceiling x vsize / 1000) and at most
  *      cfg.msweep_fee_max sat, the absolute limit; both are settings fixed
- *      when the signer starts, each under a bound compiled in.
+ *      when the signer starts, each under a bound compiled in. And, compiled
+ *      into the check itself (gzs_check; exit_sweep.h, THE FEE LIMITS
+ *      COMPILED IN), whatever the settings: at most 7,000 sat for each input
+ *      and at most a quarter of the value swept. Each output is spent once
+ *      and a channel has at most 9, so all the sweeps of one channel
+ *      together pay at most 63,000 sat (GZ_XSW_FEE_CHANNEL_MAX), however
+ *      many are asked and across any restart: this limit needs no record.
  *   6. THE RECORD. After the last signature verifies, the signer's own
  *      record of the channel's sweeps (sg_msweep_t, by funding outpoint,
  *      kept until the signer ends, through an unbind, a slot drop and a
@@ -51,6 +58,18 @@
  *      sweeps signed and the highest fee signed. With no room for a new
  *      record nothing is signed.
  * A refusal signs nothing and changes nothing.
+ *
+ * WHAT IT REFUSES TODAY THAT IS HONEST (reviews of #410; D-sweeps3-2). The
+ * mark counts only what this signer pinned, and the wallet also gives out
+ * ordinary receive addresses the signer never sees; in today's program the
+ * rounds' payout pins are in another signer than the channels'. So a wallet
+ * that has given out 20 addresses or more is REFUSED its sweep here
+ * (GZ_SG_E_SWEEP_DEST), at every try and after every restart; so is a
+ * restored (frozen) signer (GZ_SG_E_EPOCH). The window is not widened to let
+ * them through: the cure is the signer's own index supply (A2) and its
+ * sealed mark and pins (A4), and for a restore purpose 0x0617. Until then
+ * the refusal is the answer, the coins stay the member's alone, and the
+ * engine tells the member (exit_sweep.h, A REFUSED SIGNATURE).
  *
  * [MILESTONE-ONLY] MT-85, The signer takes a channel's last states from the
  * program's journal at a restart. Here: the pin, the commitment swept and
@@ -134,6 +153,8 @@ static gz_sg_err_t refused(gzs_why_t w)
     case GZS_WHY_SEQUENCE: return GZ_SG_E_SWEEP_SEQ;
     case GZS_WHY_DEST: return GZ_SG_E_SWEEP_DEST;
     case GZS_WHY_FEE:
+    case GZS_WHY_FEE_INPUT:
+    case GZS_WHY_FEE_SHARE:
     case GZS_WHY_FEE_ABS: return GZ_SG_E_FEE;
     default: return GZ_SG_E_ARG;
     }
@@ -176,7 +197,8 @@ gz_sg_err_t gzst_sg_ch_sweep(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, con
         return GZ_SG_E_NUMBER;
     }
     /* 4. the destination index: the signer's cap, its own mark, the channel's pin */
-    if (wallet_index >= sg->cfg.sweep_index_cap ||                              /* RULE-SG:MSWEEP_INDEX_CAP */
+    if (wallet_index >= GZ_SG_MSWEEP_INDEX_MAX ||                               /* RULE-SG:MSWEEP_INDEX_MAX */
+        wallet_index >= sg->cfg.sweep_index_cap ||                              /* RULE-SG:MSWEEP_INDEX_CAP */
         (uint64_t)wallet_index >= (uint64_t)gzst_sg_recv_mark(sg) + GZ_SG_SWEEP_GAP || /* RULE-SG:MSWEEP_INDEX_OWN_MARK */
         (rec && rec->pin != wallet_index)) {                                    /* RULE-SG:MSWEEP_PIN */
         if (why) *why = GZS_WHY_INDEX;

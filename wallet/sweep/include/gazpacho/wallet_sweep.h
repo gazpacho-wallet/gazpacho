@@ -76,7 +76,10 @@ typedef enum {
     GZS_WHY_FEE,        /* no fee, or a fee above the signer's max_feerate times the signed size */
     GZS_WHY_FEE_ABS,    /* a fee above the signer's own absolute fee ceiling */
     GZS_WHY_CHANNEL,    /* the hook: no record of a completed own commitment for this channel and number */
-    GZS_WHY_INDEX       /* the hook: a destination index past the signer's cap, the gap window, or its pin */
+    GZS_WHY_INDEX,      /* the hook: a destination index past the signer's cap, the gap window, or its pin */
+    GZS_WHY_FEE_INPUT,  /* a fee above GZ_XSW_FEE_INPUT_MAX sat for each input (compiled in) */
+    GZS_WHY_FEE_SHARE,  /* a fee above one part in GZ_XSW_FEE_VALUE_PART of the swept value (compiled in) */
+    GZS_WHY_OUTPUTS     /* the recorded state has more swept outputs than a channel holds (GZ_XSW_CHANNEL_OUTPUTS) */
 } gzs_why_t;
 
 /* The signer's own policy for 0x0612 (from its settings, never from a request). */
@@ -125,7 +128,12 @@ gzs_err_t gzs_sighash(const gzt_tx *tx, const gzt_spent_output *spent, uint32_t 
 gzs_err_t gzs_attach(gzt_tx *tx, uint32_t in, const uint8_t sig[64]);
 
 /* The proposed purpose 0x0612 (D-sweeps-1): GZS_OK only for a sweep it
- * allows, else GZS_E_REFUSED with `why`. `st` is the state the SIGNER
+ * allows, else GZS_E_REFUSED with `why`. Besides the policy's two limits it
+ * holds every sweep to the limits compiled in (exit_sweep.h, THE FEE LIMITS
+ * COMPILED IN): at most GZ_XSW_FEE_INPUT_MAX sat an input, at most a quarter
+ * of the swept value, and a state of at most GZ_XSW_CHANNEL_OUTPUTS swept
+ * outputs; so all the sweeps of one commitment together pay at most
+ * GZ_XSW_FEE_CHANNEL_MAX sat, whatever the policy and however many are asked. `st` is the state the SIGNER
  * recorded for its own completed commitment (never a request's), `dest` the
  * one script it derived itself, `pol` its own policy. On GZS_OK,
  * `matched[j]` is the item input j spends (cap GZ_XSW_MAX_ITEMS). */

@@ -203,6 +203,7 @@ gzs_err_t gzs_check(const secp256k1_context *ctx, const gz_ch_state_t *st, const
     if (own.n_untrimmed && gz_ch_build_htlc_txs(ctx, st, &own, htlc, GZ_CH_MAX_HTLC, &n_htlc) != GZ_CH_OK)
         return GZS_E_ARG;
     if (gzs_items(ctx, st, &own, htlc, n_htlc, items, GZ_XSW_MAX_ITEMS, &n_items) != GZS_OK) return GZS_E_ARG;
+    if (n_items > GZ_XSW_CHANNEL_OUTPUTS) return refuse(why, GZS_WHY_OUTPUTS);                             /* RULE:SWP_CHANNEL_OUTPUTS */
     for (j = 0; j < tx->n_in; j++) {
         const gzt_txin *in = &tx->in[j];
         uint32_t hit = n_items;
@@ -226,6 +227,9 @@ gzs_err_t gzs_check(const secp256k1_context *ctx, const gz_ch_state_t *st, const
     most = (pol->max_feerate * vsize + 999u) / 1000u;
     if (fee > most) return refuse(why, GZS_WHY_FEE);                                                      /* RULE:SWP_FEE_BOUNDED */
     if (fee > pol->max_fee) return refuse(why, GZS_WHY_FEE_ABS);                                          /* RULE:SWP_FEE_ABSOLUTE */
+    /* compiled in, whatever the policy: so much an input, and a share of the value (exit_sweep.h) */
+    if (fee > (uint64_t)tx->n_in * GZ_XSW_FEE_INPUT_MAX) return refuse(why, GZS_WHY_FEE_INPUT);          /* RULE:SWP_FEE_PER_INPUT */
+    if (fee > sum / GZ_XSW_FEE_VALUE_PART) return refuse(why, GZS_WHY_FEE_SHARE);                         /* RULE:SWP_FEE_SHARE */
     return GZS_OK;
 }
 

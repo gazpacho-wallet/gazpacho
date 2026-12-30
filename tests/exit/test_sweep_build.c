@@ -287,6 +287,15 @@ static void test_wider(void)
     tx = base;
     memcpy(tx.out[0].script, host_spk, 34);
     refused("host destination", &tx, GZS_WHY_DEST);
+    /* the member's own script with one byte after it (OP_DROP: a bare script anyone can spend), and one byte
+     * short: the length is part of the script (review of #410, M1). Kills swp-dest-length. */
+    tx = base;
+    tx.out[0].script[34] = 0x75;
+    tx.out[0].script_len = 35;
+    refused("own script and one byte", &tx, GZS_WHY_DEST);
+    tx = base;
+    tx.out[0].script_len = 33;
+    refused("own script one byte short", &tx, GZS_WHY_DEST);
     /* two outputs; none in; version 3; a locktime; a scriptSig */
     tx = base;
     tx.n_out = 2;
@@ -381,10 +390,27 @@ static void test_narrowed(void)
     tx = base;
     tx.out[0].value = BAL - MAXFEE - 1u;
     refused("fee one above the absolute ceiling", &tx, GZS_WHY_FEE_ABS);
-    tx = base;
-    tx.out[0].value = BAL - MAXFEE;
+    /* 10,000 itself passes on the three outputs together (one output alone is held to 7,000 sat by the limit
+     * compiled in, and to a quarter of its value: fix round 3) */
+    CHECK(build(7u, MAXFEE + 1u, &tx, spent, sh));
+    refused("three outputs, one above the absolute ceiling", &tx, GZS_WHY_FEE_ABS);
+    CHECK(build(7u, MAXFEE, &tx, spent, sh));
     why = GZS_WHY_SHAPE;
     CHECK(sign_req(&tx, MARK, &why) == GZS_OK && why == GZS_WHY_NONE);
+    /* THE LIMITS COMPILED IN, with the signer's settings at their widest: 7,000 sat an input and a quarter of
+     * the value swept. to_local (60,000) alone: 7,000 passes, 7,001 does not; the 20,000-sat second stage
+     * alone: 5,000 passes, 5,001 does not. Kills swp-fee-per-input, swp-fee-share. */
+    CHECK(signer(1000000u, 100000u));
+    tx = base;
+    tx.out[0].value = BAL - 7001u;
+    refused("above 7,000 sat an input", &tx, GZS_WHY_FEE_INPUT);
+    tx = base;
+    tx.out[0].value = BAL - 7000u;
+    CHECK(sign_req(&tx, MARK, &why) == GZS_OK);
+    CHECK(build(1u << SUC, SWF_A / 4u + 1u, &tx, spent, sh));
+    refused("above a quarter of the value", &tx, GZS_WHY_FEE_SHARE);
+    CHECK(build(1u << SUC, SWF_A / 4u, &tx, spent, sh));
+    CHECK(sign_req(&tx, MARK, &why) == GZS_OK);
     /* AN INDEX FAR AWAY: the destination the signer derives at index MARK + 20 (and the script matches the
      * request's): past the gap window of the SIGNER'S OWN mark (it pinned payout index MARK - 1 itself; the
      * request reports none). MARK + 19 is the last allowed. Kills sg-msweep-index-own-mark. */
@@ -400,7 +426,7 @@ static void test_narrowed(void)
               GZS_E_REFUSED && why == GZS_WHY_INDEX && unsigned_sig(&tx));
     CHECK(gzst_sweep_signer_payout_pin(&SG, GZST_SWEEP_INDEX_CAP - 1u) == GZS_OK);
     CHECK(gzst_sweep_sign_test_only(&SG, HANDLE, NUM, &tx, GZST_SWEEP_INDEX_CAP, &why) ==
-              GZS_E_REFUSED && why == GZS_WHY_INDEX && unsigned_sig(&tx));   /* Kills sg-msweep-index-cap. */
+              GZS_E_REFUSED && why == GZS_WHY_INDEX && unsigned_sig(&tx));   /* the cap and the compiled limit: both 1,000 */
     CHECK(signer(CEIL, MAXFEE));
     CHECK(swf_dest(MARK + GZST_SWEEP_GAP - 1u, far_spk));
     CHECK(gzs_build(IT, NI, 1u << TL, far_spk, 14, &tx, spent, sh) == GZS_OK);

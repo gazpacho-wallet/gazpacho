@@ -8,6 +8,20 @@
 #define MAX_MONEY 2100000000000000ull
 #define MAX_WEIGHT 4000u
 
+_Static_assert(GZ_XSW_FEE_INPUT_MAX <= GZ_XSW_FEE_SWEEP_MAX, "one output's own sweep fits the limit of one sweep");
+_Static_assert(GZ_XSW_FEE_SWEEP_MAX == GZ_FC_DEFAULT_SAT, "the sweep's compiled limit is the fee cap's default");
+_Static_assert(GZ_XSW_CHANNEL_OUTPUTS <= GZ_XSW_MAX_ITEMS, "a channel's outputs fit the items");
+
+static uint32_t popcount(uint32_t m)
+{
+    uint32_t n = 0;
+    while (m) {
+        n += m & 1u;
+        m >>= 1;
+    }
+    return n;
+}
+
 void gz_xsw_params_signet(gz_xsw_params_t *p)
 {
     if (!p) return;
@@ -132,10 +146,14 @@ uint32_t gz_xsw_backoff(uint8_t strikes)
     return (1u << (strikes - 1u)) < GZ_XSW_BACKOFF_MAX ? (1u << (strikes - 1u)) : GZ_XSW_BACKOFF_MAX;
 }
 
-/* swept only if it pays at least its own one-input fee plus the dust limit (D-sweeps-4) */
+/* swept only if it pays at least its own one-input fee plus the dust limit (D-sweeps-4), and that fee is within
+ * the limits compiled in: so much an output, and a quarter of what the output holds (D-sweeps3-1). A batch of
+ * such outputs is within them too: its fee is at most the sum of their own. */
 static int economic(const gz_xsw_t *s, uint32_t i, uint64_t rate)
 {
     uint64_t fee = gz_xsw_fee(s, 1u << i, rate);
+    if (fee > GZ_XSW_FEE_INPUT_MAX) return 0;                                   /* RULE:XSW_FEE_PER_OUTPUT */
+    if (fee > s->item[i].value / GZ_XSW_FEE_VALUE_PART) return 0;               /* RULE:XSW_FEE_SHARE_FIRST */
     return fee != 0 && s->item[i].value >= fee + GZ_XSW_DUST;                   /* RULE:XSW_ECONOMIC */
 }
 
@@ -207,6 +225,7 @@ static uint32_t next_batch(const gz_xsw_t *s, const gz_xsw_params_t *p, const gz
         for (j = 0; j < s->n_items; j++)
             if ((cand & (1u << j)) && (best == 32 || s->item[j].value > s->item[best].value)) best = j;
         cand &= ~(1u << best);
+        if (gz_xsw_fee(s, mask | (1u << best), rate) > GZ_XSW_FEE_SWEEP_MAX) continue;   /* RULE:XSW_SPLIT_AT_COMPILED */
         if (gz_fc_judge(gz_xsw_fee(s, mask | (1u << best), rate), p->cap, 0, 0) == GZ_FC_WITHIN)   /* RULE:XSW_SPLIT_AT_CAP */
             mask |= 1u << best;
     }
@@ -300,9 +319,46 @@ static int bump_of(const gz_xsw_t *s, const gz_xsw_params_t *p, const gz_xsw_vie
     if (f + GZ_XSW_DUST > sum) return 0;
     if (f > sum / GZ_XSW_REFEE_VALUE_PART) return 0;                            /* RULE:XSW_REFEE_VALUE */
     if (gz_fc_judge(f, p->cap, 0, 0) != GZ_FC_WITHIN) return 0;                /* RULE:XSW_REFEE_CAP */
+    if (f > GZ_XSW_FEE_SWEEP_MAX) return 0;                                     /* RULE:XSW_REFEE_COMPILED */
+    if (f > (uint64_t)popcount(w->mask) * GZ_XSW_FEE_INPUT_MAX) return 0;       /* RULE:XSW_REFEE_PER_OUTPUT */
     *rate = r;
     *fee = f;
     return 1;
+}
+
+/* sweep k's current version is confirmed on this view: by its own height, or as the spender of one of its inputs */
+static int still_confirmed(const gz_xsw_t *s, const gz_xsw_view_t *v, uint32_t k)
+{
+    const gz_xsw_sweep_t *w = &s->sweep[k];
+    uint32_t i;
+    if (v->sweep_conf[k] != 0 && v->sweep_conf[k] <= v->tip) return 1;
+    for (i = 0; i < s->n_items; i++) {
+        if (!(w->mask & (1u << i)) || v->spent_h[i] == 0 || v->spent_h[i] > v->tip) continue;
+        if (memcmp(v->spender[i], w->txid, 32) == 0) return 1;                  /* RULE:XSW_RETURNED_BY_SPEND */
+    }
+    return 0;
+}
+
+/* a returned sweep is looked at again until its block is GZ_XSW_DEEP deep (or the tip went back below it) */
+static int shallow(const gz_xsw_view_t *v, uint32_t height)
+{
+    return height > v->tip || v->tip - height + 1u < GZ_XSW_DEEP;
+}
+
+/* the items of every sweep but k that is not dead, and of a new candidate */
+static uint32_t live_mask_but(const gz_xsw_t *s, uint32_t but)
+{
+    uint32_t m = 0, k;
+    for (k = 0; k < s->n_sweeps; k++)
+        if (k != but && s->sweep[k].state != GZ_XSW_S_DEAD) m |= s->sweep[k].mask;
+    if (s->cand_built && !s->cand_bump) m |= s->cand.mask;
+    return m;
+}
+
+/* signing was refused and the next try is not yet due (A REFUSED SIGNATURE in exit_sweep.h) */
+static int refused_now(const gz_xsw_t *s, const gz_xsw_view_t *v)
+{
+    return s->refused != 0 && (uint64_t)v->tip < (uint64_t)s->refused_tip + GZ_XSW_REFUSED_RETRY;
 }
 
 /* The next saved sweep to offer for broadcast at this tip (1: `a` is the SEND). On the agreed view a confirmed
@@ -320,9 +376,11 @@ static int send_next(gz_xsw_t *s, const gz_xsw_view_t *v, gz_xsw_action_t *a)
         if (s->sent_any[k] && s->sent_tip[k] == v->tip) continue;              /* RULE:XSW_ONCE_PER_TIP */
         s->sent_any[k] = 1;
         s->sent_tip[k] = v->tip;
+        s->refused_send &= ~(1u << k);                                          /* asked anew at each offer */
         a->kind = GZ_XSW_A_SEND;
         a->sweep = (uint8_t)k;
         a->amount = w->amount;
+        a->height = v->tip;
         return 1;
     }
     return 0;
@@ -367,6 +425,36 @@ gz_xsw_err_t gz_xsw_next(gz_xsw_t *s, const gz_xsw_params_t *p, const gz_xsw_vie
             return GZ_XSW_OK;
         }
     }
+    /* A RETURNED SWEEP THAT IS NO LONGER CONFIRMED (reviews of #410: rev a M4, rev b L1): its block was
+     * reorganised away, or the report that buried it was false. It is a saved sweep again and is sent again. */
+    for (k = 0; k < s->n_sweeps; k++) {
+        const gz_xsw_sweep_t *w = &s->sweep[k];
+        if (w->state != GZ_XSW_S_RETURNED || !shallow(v, w->height)) continue;  /* RULE:XSW_RETURNED_DEEP_IS_FINAL */
+        if (still_confirmed(s, v, k)) continue;                                 /* RULE:XSW_RETURNED_RECHECKED */
+        a->kind = GZ_XSW_A_SAVE_DONE;
+        a->sweep = (uint8_t)k;
+        a->state = GZ_XSW_S_SAVED;
+        a->height = v->tip;
+        return GZ_XSW_OK;
+    }
+    /* A DEAD SWEEP THAT CONFIRMED AFTER ALL (rev a L4, rev b L2: it was recorded dead on a spend that was later
+     * withdrawn, or a reorganisation deeper than B): one of its versions is buried as the spender of its
+     * inputs, and no live sweep holds one of them any more. The coins are home: it is recorded returned. */
+    for (k = 0; k < s->n_sweeps; k++) {
+        const gz_xsw_sweep_t *w = &s->sweep[k];
+        uint32_t h = 0;
+        int ver;
+        if (w->state != GZ_XSW_S_DEAD || w->mask == 0) continue;
+        ver = buried_version(s, p, v, k, &h);
+        if (ver < 0 || (live_mask_but(s, k) & w->mask) != 0) continue;         /* RULE:XSW_DEAD_CONFIRMED_RETURNS */
+        a->kind = GZ_XSW_A_SAVE_DONE;
+        a->sweep = (uint8_t)k;
+        a->state = GZ_XSW_S_RETURNED;
+        a->height = h;
+        a->ver = (uint8_t)ver;
+        a->amount = ver == 0 ? w->amount : sum_values(s, w->mask) - w->old[ver - 1].fee;
+        return GZ_XSW_OK;
+    }
     for (k = 0; k < s->n_sweeps; k++) {
         const gz_xsw_sweep_t *w = &s->sweep[k];
         if (w->state != GZ_XSW_S_SAVED || !v->sweep_conflict[k]) continue;
@@ -398,6 +486,7 @@ gz_xsw_err_t gz_xsw_next(gz_xsw_t *s, const gz_xsw_params_t *p, const gz_xsw_vie
     }
     if (send_next(s, v, a)) return GZ_XSW_OK;
     if (!p->enabled) return GZ_XSW_OK;                                         /* RULE:XSW_RELEASE_BUILDS_NOTHING */
+    if (refused_now(s, v)) return GZ_XSW_OK;                                    /* RULE:XSW_REFUSED_WAITS */
     for (k = 0; k < s->n_sweeps; k++) {
         const gz_xsw_sweep_t *w = &s->sweep[k];
         if (w->state != GZ_XSW_S_SAVED || v->sweep_conf[k] || any_spent(s, v, w->mask) || !gz_xsw_may_send(s, v, k))
@@ -464,6 +553,23 @@ gz_xsw_err_t gz_xsw_built(gz_xsw_t *s, const gz_xsw_action_t *a, const uint8_t t
     s->cand_bump = a->kind == GZ_XSW_A_BUMP;
     s->cand_slot = a->sweep;
     s->cand_built = 1;
+    s->refused = 0;                                                             /* RULE:XSW_SIGNED_CLEARS_REFUSAL */
+    s->refused_tip = 0;
+    return GZ_XSW_OK;
+}
+
+gz_xsw_err_t gz_xsw_refused(gz_xsw_t *s, const gz_xsw_action_t *a, uint8_t why)
+{
+    if (!s || !a) return GZ_XSW_ARGUMENT;
+    if (a->kind == GZ_XSW_A_SEND) {
+        if (a->sweep >= s->n_sweeps || s->sweep[a->sweep].state != GZ_XSW_S_SAVED) return GZ_XSW_STATE;
+    } else if ((a->kind != GZ_XSW_A_BUILD && a->kind != GZ_XSW_A_BUMP) || s->cand_built) {
+        return GZ_XSW_STATE;
+    }
+    if (why < GZ_XSW_R_ADDRESS || why > GZ_XSW_R_OTHER) why = GZ_XSW_R_OTHER;
+    if (a->kind == GZ_XSW_A_SEND) s->refused_send |= 1u << a->sweep;           /* RULE:XSW_REFUSED_SEND_SHOWN */
+    s->refused = why;
+    s->refused_tip = a->height;
     return GZ_XSW_OK;
 }
 
@@ -531,8 +637,19 @@ gz_xsw_err_t gz_xsw_saved(gz_xsw_t *s, const gz_xsw_action_t *a)
         gz_xsw_sweep_t *w;
         if (a->sweep >= s->n_sweeps) return GZ_XSW_STATE;
         w = &s->sweep[a->sweep];
-        if (w->state != GZ_XSW_S_SAVED || (a->state != GZ_XSW_S_RETURNED && a->state != GZ_XSW_S_DEAD))
+        if (a->state == GZ_XSW_S_SAVED) {
+            /* a returned sweep that lost its confirmation: saved again, sent again at this tip */
+            if (w->state != GZ_XSW_S_RETURNED) return GZ_XSW_STATE;
+            w->state = GZ_XSW_S_SAVED;
+            w->height = 0;
+            s->sent_any[a->sweep] = 0;
+            s->look_any[a->sweep] = 0;
+            return GZ_XSW_OK;
+        }
+        if (a->state != GZ_XSW_S_RETURNED && a->state != GZ_XSW_S_DEAD) return GZ_XSW_STATE;
+        if (w->state != GZ_XSW_S_SAVED && !(w->state == GZ_XSW_S_DEAD && a->state == GZ_XSW_S_RETURNED))
             return GZ_XSW_STATE;
+        if (w->state == GZ_XSW_S_DEAD && (live_mask_but(s, a->sweep) & w->mask) != 0) return GZ_XSW_STATE;
         if (a->state == GZ_XSW_S_RETURNED) {
             if (a->ver > w->n_old) return GZ_XSW_STATE;
             if (a->ver) {
@@ -583,16 +700,6 @@ static uint32_t get32(const uint8_t *i)
 static uint64_t get64(const uint8_t *i)
 {
     return (uint64_t)get32(i) << 32 | get32(i + 4);
-}
-
-static uint32_t popcount(uint32_t m)
-{
-    uint32_t n = 0;
-    while (m) {
-        n += m & 1u;
-        m >>= 1;
-    }
-    return n;
 }
 
 #define HEAD_LEN 16u
@@ -788,6 +895,13 @@ gz_xsw_err_t gz_xsw_view_item(const gz_xsw_t *s, const gz_xsw_params_t *p, const
         const gz_xsw_sweep_t *w = &s->sweep[k];
         if (!(w->mask & (1u << i)) || w->state == GZ_XSW_S_DEAD) continue;
         o->state = w->state == GZ_XSW_S_RETURNED ? GZ_XSW_V_RETURNED : GZ_XSW_V_SENT;
+        if (w->state == GZ_XSW_S_SAVED && ((s->refused_send >> k) & 1u)) {
+            /* saved, and the signer would not sign it again for this broadcast: never "returning" */
+            o->state = GZ_XSW_V_REFUSED;
+            o->alert = 1;
+            o->why = s->refused;
+            o->back_at = v->tip == UINT32_MAX ? UINT32_MAX : v->tip + 1u;
+        }
         o->returned = w->amount;
         memcpy(o->txid, w->txid, 32);
         o->height = w->height;
@@ -797,12 +911,13 @@ gz_xsw_err_t gz_xsw_view_item(const gz_xsw_t *s, const gz_xsw_params_t *p, const
         o->state = GZ_XSW_V_WAITING;
         return GZ_XSW_OK;
     }
-    if (!due(s, p, v, i)) {
-        o->state = GZ_XSW_V_MATURING;
+    if (!p->enabled) {
+        /* before the date too: a build that cannot sweep never promises "at block N" (rev b L5) */
+        o->state = GZ_XSW_V_NOT_ENABLED;                                        /* RULE:XSW_NO_DATE_WHEN_OFF */
         return GZ_XSW_OK;
     }
-    if (!p->enabled) {
-        o->state = GZ_XSW_V_NOT_ENABLED;
+    if (!due(s, p, v, i)) {
+        o->state = GZ_XSW_V_MATURING;
         return GZ_XSW_OK;
     }
     rate = gz_xsw_rate(p, v->estimate);
@@ -817,6 +932,14 @@ gz_xsw_err_t gz_xsw_view_item(const gz_xsw_t *s, const gz_xsw_params_t *p, const
     }
     if (gz_fc_judge(gz_xsw_fee(s, 1u << i, rate), p->cap, 0, 0) != GZ_FC_WITHIN) {
         o->state = GZ_XSW_V_ASKED;                                              /* its own sweep is over the cap */
+        return GZ_XSW_OK;
+    }
+    if (refused_now(s, v)) {
+        uint64_t at = (uint64_t)s->refused_tip + GZ_XSW_REFUSED_RETRY;
+        o->state = GZ_XSW_V_REFUSED;                                            /* RULE:XSW_REFUSED_SHOWN */
+        o->alert = 1;
+        o->why = s->refused;
+        o->back_at = at > UINT32_MAX ? UINT32_MAX : (uint32_t)at;
         return GZ_XSW_OK;
     }
     if (s->strikes && (uint64_t)v->tip < (uint64_t)s->strike_tip + gz_xsw_backoff(s->strikes)) {
@@ -835,6 +958,21 @@ const char *gz_xsw_one_source_text(void)
            "made are still being sent";
 }
 
+const char *gz_xsw_refused_text(uint8_t why)
+{
+    switch (why) {
+    case GZ_XSW_R_ADDRESS:
+        return "the signer does not accept the wallet address these coins would return to: this wallet has given "
+               "out more addresses than the signer knows of; a later release cures it";
+    case GZ_XSW_R_RESTORED:
+        return "this wallet was restored from its words, and a restored signer signs no sweep yet; a later release "
+               "cures it";
+    case GZ_XSW_R_FEE: return "the fee is above the signer's own limit";
+    case GZ_XSW_R_NOT_ALLOWED: return "the signer does not sign sweeps in this release";
+    default: return "the signer refused the sweep";
+    }
+}
+
 const char *gz_xsw_vstate_text(uint8_t state)
 {
     switch (state) {
@@ -844,7 +982,7 @@ const char *gz_xsw_vstate_text(uint8_t state)
     case GZ_XSW_V_SENT: return "returning X sat in transaction T";
     case GZ_XSW_V_RETURNED: return "returned: X sat in transaction T";
     case GZ_XSW_V_UNECONOMIC:
-        return "N sat: sweeping it costs more than it holds at today's rate; kept, and tried again as fees fall";
+        return "N sat: sweeping it costs too much of what it holds at today's rate; kept, and tried again as fees fall";
     case GZ_XSW_V_ASKED: return "returning these coins costs more than your fee limit: confirm to go on";
     case GZ_XSW_V_NO_ESTIMATE: return "your coins come back once a fee estimate is available; they are safe";
     case GZ_XSW_V_NOT_ENABLED:
@@ -852,10 +990,14 @@ const char *gz_xsw_vstate_text(uint8_t state)
     case GZ_XSW_V_ELSEWHERE:
         return "already returned to your wallet in transaction T (another copy of this wallet swept it)";
     case GZ_XSW_V_TAKEN:
-        return "ALERT: output O was spent by transaction T, not by this wallet: a counterparty's claim or a penalty";
+        return "ALERT: output O was spent by transaction T, not by this wallet: a penalty (only the revocation key can "
+               "spend it besides yours)";
     case GZ_XSW_V_GONE:
         return "ALERT: the transaction that would hold output O can no longer confirm: another transaction took its input";
     case GZ_XSW_V_RETRY: return "the last sweep of these coins was spent elsewhere; trying again at block N";
+    case GZ_XSW_V_REFUSED:
+        return "ALERT: your signer refused to sign the return of these coins (reason R); they are safe: only your key "
+               "can spend them; asked again at block N";
     default: return "unknown";
     }
 }

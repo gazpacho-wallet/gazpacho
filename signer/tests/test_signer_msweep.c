@@ -323,7 +323,30 @@ static void destination(void)
     payout_pin(995);
     CHECK(W.member.sg->cfg.sweep_index_cap == GZ_SG_SWEEP_INDEX_CAP_DEFAULT);
     sweep(&I, 1, 1000, 14, &tx);
-    CHECK(refuses(0, &tx, 1000, GZ_SG_E_SWEEP_DEST, GZS_WHY_INDEX));   /* Kills sg-msweep-index-cap */
+    CHECK(refuses(0, &tx, 1000, GZ_SG_E_SWEEP_DEST, GZS_WHY_INDEX));
+    sweep(&I, 1, 999, 14, &tx);
+    CHECK(ask(0, &tx, 999, &out, &why) == GZ_SG_OK);
+    /* a lower setting is the limit: the cap 500, 495 pinned */
+    exited(&st, 0, sig);
+    items_of(&st, &I);
+    W.member.sg->cfg.sweep_index_cap = 500;
+    payout_pin(495);
+    sweep(&I, 1, 500, 14, &tx);
+    CHECK(refuses(0, &tx, 500, GZ_SG_E_SWEEP_DEST, GZS_WHY_INDEX));   /* Kills sg-msweep-index-cap */
+    sweep(&I, 1, 499, 14, &tx);
+    CHECK(ask(0, &tx, 499, &out, &why) == GZ_SG_OK);
+    /* THE LIMIT COMPILED IN (review of #410, M2): a signer started with the cap at its widest (2^31) and a pin
+     * just below 1,000, or far above, still pays no index from 1,000 on. The setting only lowers the limit. */
+    exited(&st, 0, sig);
+    items_of(&st, &I);
+    CHECK(GZ_SG_MSWEEP_INDEX_MAX == 1000u);
+    W.member.sg->cfg.sweep_index_cap = GZ_SG_INDEX_LIMIT;
+    payout_pin(995);
+    sweep(&I, 1, 1000, 14, &tx);
+    CHECK(refuses(0, &tx, 1000, GZ_SG_E_SWEEP_DEST, GZS_WHY_INDEX));   /* Kills sg-msweep-index-max */
+    payout_pin(0x7fffffe0u);
+    sweep(&I, 1, 0x7ffffff0u, 14, &tx);
+    CHECK(refuses(0, &tx, 0x7ffffff0u, GZ_SG_E_SWEEP_DEST, GZS_WHY_INDEX));
     sweep(&I, 1, 999, 14, &tx);
     CHECK(ask(0, &tx, 999, &out, &why) == GZ_SG_OK);
     /* the script is the signer's own derivation: the same index of another chain, or another script, is refused */
@@ -332,7 +355,78 @@ static void destination(void)
     sweep(&I, 1, 4, 14, &tx);
     CHECK(refuses(0, &tx, 5, GZ_SG_E_SWEEP_DEST, GZS_WHY_DEST));   /* a sweep paying index 4, asked as index 5. Kills sg-msweep-code-dest */
     tx.out[0].script[33] ^= 1;
+    CHECK(refuses(0, &tx, 4, GZ_SG_E_SWEEP_DEST, GZS_WHY_DEST));   /* Kills swp-dest-ignored */
+    /* THE SCRIPT'S LENGTH (review of #410, M1): the member's own 34 bytes followed by one more (OP_DROP: a bare
+     * script anyone can spend), and the same script one byte short, are not the member's script. */
+    sweep(&I, 1, 4, 14, &tx);
+    CHECK(sizeof tx.out[0].script > 34u);
+    tx.out[0].script[34] = 0x75;
+    tx.out[0].script_len = 35;
+    CHECK(refuses(0, &tx, 4, GZ_SG_E_SWEEP_DEST, GZS_WHY_DEST));   /* Kills swp-dest-length */
+    sweep(&I, 1, 4, 14, &tx);
+    tx.out[0].script_len = 33;
     CHECK(refuses(0, &tx, 4, GZ_SG_E_SWEEP_DEST, GZS_WHY_DEST));
+    sweep(&I, 1, 4, 14, &tx);
+    CHECK(ask(0, &tx, 4, &out, &why) == GZ_SG_OK);
+}
+
+/* ---- WHAT IS REFUSED TODAY THOUGH HONEST (reviews of #410: rev a M3, rev b M2; D-sweeps3-2). Stated, not
+ * hidden: the signer's mark counts only its own pins, the wallet's counts every address it gave out, and the
+ * window is not widened to let these through. The cure is the signer's own index supply (A2) and its sealed
+ * mark and pins (A4); until then the refusal stands and the engine tells the member (test_exit_sweep
+ * test_refused). ---- */
+static void refused_though_honest(void)
+{
+    gz_ch_state_t st, own, other;
+    items_t I;
+    static gzt_tx tx;
+    gz_sg_ch_sweep_t out;
+    gz_sg_ch_bind_t b;
+    uint8_t sig[64], other_txid[32];
+    uint32_t mark;
+    int why;
+    /* a wallet whose receive mark is 20, 25 or 500 (it gave out that many addresses), a channel signer that
+     * pinned nothing (in today's program the rounds' pins are in another signer): refused at every try */
+    exited(&st, 0, sig);
+    items_of(&st, &I);
+    CHECK(gzst_sg_recv_mark(W.member.sg) == 0);
+    for (mark = 0; mark < 3; mark++) {
+        static const uint32_t at[3] = { 20, 25, 500 };
+        int again;
+        sweep(&I, 1, at[mark], 14, &tx);
+        for (again = 0; again < 3; again++) CHECK(refuses(0, &tx, at[mark], GZ_SG_E_SWEEP_DEST, GZS_WHY_INDEX));
+    }
+    /* mark 19 is the last that is signed */
+    sweep(&I, 1, 19, 14, &tx);
+    CHECK(ask(0, &tx, 19, &out, &why) == GZ_SG_OK);
+    /* AFTER A RESTART: a sweep to index 25 was signed while a payout pin (10) held the mark at 11; the signer
+     * restarts, its mark is 0 again, and the very same saved sweep is refused */
+    exited(&st, 0, sig);
+    items_of(&st, &I);
+    payout_pin(10);
+    sweep(&I, 1, 25, 14, &tx);
+    CHECK(ask(0, &tx, 25, &out, &why) == GZ_SG_OK);
+    memset(&b, 0, sizeof b);
+    own = chan(&W.member)->own_st;
+    other = chan(&W.member)->other_st;
+    memcpy(other_txid, chan(&W.member)->other_txid, 32);
+    b.own_completed = 0;
+    b.other_signed = 0;
+    memcpy(b.other_txid, other_txid, 32);
+    b.own_state = &own;
+    b.own_sig = sig;
+    b.other_state = &other;
+    CHECK(chw_new_life(&W, &W.member));
+    CHECK(chw_bind_from(&W, &W.member, &b) == GZ_SG_OK && gzst_sg_recv_mark(W.member.sg) == 0);
+    CHECK(refuses(0, &tx, 25, GZ_SG_E_SWEEP_DEST, GZS_WHY_INDEX));
+    /* A RESTORED WALLET DURING THE WAIT: its signer is frozen and signs no sweep at all (purpose 0x0617, not
+     * built, is the one for it) */
+    exited(&st, 0, sig);
+    items_of(&st, &I);
+    sweep(&I, 1, 0, 14, &tx);
+    W.member.sg->cfg.frozen = 1;
+    CHECK(refuses(0, &tx, 0, GZ_SG_E_EPOCH, GZS_WHY_NONE));
+    W.member.sg->cfg.frozen = 0;
 }
 
 /* ---- (b) the record and the pin: within a life, through an unbind, and after a restart ---- */
@@ -419,16 +513,26 @@ static void fee_limits(void)
     at_rate = (50000u * vsize_of(&I, 1) + 999u) / 1000u;
     CHECK(at_rate == 6900);
     sweep(&I, 1, 0, at_rate + 1, &tx);
-    CHECK(refuses(0, &tx, 0, GZ_SG_E_FEE, GZS_WHY_FEE));   /* Kills sg-msweep-rate-own, sg-msweep-code-fee */
+    CHECK(refuses(0, &tx, 0, GZ_SG_E_FEE, GZS_WHY_FEE));   /* Kills sg-msweep-rate-own, sg-msweep-code-fee, swp-fee-unbounded */
     sweep(&I, 1, 0, at_rate, &tx);
-    CHECK(ask(0, &tx, 0, &out, &why) == GZ_SG_OK && out.fee == 6900);
-    /* the absolute limit, with the rate ceiling far above it: 10,000 sat goes, 10,001 does not */
+    CHECK(ask(0, &tx, 0, &out, &why) == GZ_SG_OK && out.fee == 6900);   /* Kills swp-check-weight */
+    /* the rate limit rounds up, as the fee does: at 0.1 sat/vB the 138 vB pay 14 (13.8), not 15 */
     exited(&st, 0, sig);
     items_of(&st, &I);
-    W.member.sg->cfg.msweep_ceiling = GZ_SG_MSWEEP_CEILING_HARD_MAX;   /* 1,000 sat/vB: 138,000 sat on this sweep */
-    sweep(&I, 1, 0, 10001, &tx);
-    CHECK(refuses(0, &tx, 0, GZ_SG_E_FEE, GZS_WHY_FEE_ABS));   /* Kills sg-msweep-fee-abs-own */
-    sweep(&I, 1, 0, 10000, &tx);
+    W.member.sg->cfg.msweep_ceiling = 100;
+    sweep(&I, 1, 0, 15, &tx);
+    CHECK(refuses(0, &tx, 0, GZ_SG_E_FEE, GZS_WHY_FEE));
+    sweep(&I, 1, 0, 14, &tx);
+    CHECK(ask(0, &tx, 0, &out, &why) == GZ_SG_OK && out.fee == 14);   /* Kills swp-fee-ceil */
+    /* the absolute limit, with the rate ceiling far above it: 10,000 sat goes, 10,001 does not (three outputs
+     * in the sweep: one output alone is held to 7,000 sat by the limit compiled in, fee_compiled below) */
+    exited(&st, 1, sig);
+    items_of(&st, &I);
+    CHECK(I.n == 3);
+    W.member.sg->cfg.msweep_ceiling = GZ_SG_MSWEEP_CEILING_HARD_MAX;   /* 1,000 sat/vB: 289,000 sat on this sweep */
+    sweep(&I, 7, 0, 10001, &tx);
+    CHECK(refuses(0, &tx, 0, GZ_SG_E_FEE, GZS_WHY_FEE_ABS));   /* Kills sg-msweep-fee-abs-own, swp-fee-absolute */
+    sweep(&I, 7, 0, 10000, &tx);
     CHECK(ask(0, &tx, 0, &out, &why) == GZ_SG_OK && out.fee == 10000);
     /* a lower setting is the limit: 500 sat */
     exited(&st, 0, sig);
@@ -440,7 +544,7 @@ static void fee_limits(void)
     CHECK(ask(0, &tx, 0, &out, &why) == GZ_SG_OK);
     /* no fee at all (the output is the whole input) is not a sweep */
     tx.out[0].value = BAL;
-    CHECK(refuses(0, &tx, 0, GZ_SG_E_FEE, GZS_WHY_FEE));
+    CHECK(refuses(0, &tx, 0, GZ_SG_E_FEE, GZS_WHY_FEE));   /* Kills swp-fee-positive */
     /* the settings are fixed at the start, each under its compiled bound: one above is no signer at all */
     {
         gz_sg_config_t c = W.member.sg->cfg;
@@ -462,6 +566,139 @@ static void fee_limits(void)
               t->cfg.msweep_fee_max == GZ_SG_MSWEEP_FEE_DEFAULT);   /* Kills sg-msweep-fee-default */
         gz_signer_wipe(t);
         free(t);
+    }
+}
+
+/* ---- (c2) THE FEE LIMITS COMPILED IN (fix round 3; D-sweeps3-1): whatever the signer was started with, a
+ * sweep pays at most 7,000 sat an input and at most a quarter of what it sweeps; so every sweep a hacked program
+ * can get signed for one channel, taken together, pays at most 63,000 sat. No record is needed for it: each
+ * output is spent once, and a restart changes nothing. ---- */
+static void fee_compiled(void)
+{
+    gz_ch_state_t st;
+    items_t I;
+    static gzt_tx tx;
+    gz_sg_ch_sweep_t out;
+    uint8_t sig[64];
+    uint32_t mask, i;
+    uint64_t best[8], worst = 0;
+    int why;
+    CHECK(GZ_XSW_FEE_INPUT_MAX == 7000u && GZ_XSW_FEE_VALUE_PART == 4u && GZ_XSW_CHANNEL_OUTPUTS == 9u &&
+          GZ_XSW_FEE_CHANNEL_MAX == 63000u && GZ_XSW_FEE_SWEEP_MAX == GZ_SG_MSWEEP_FEE_DEFAULT);
+    /* the settings at their widest: 1,000 sat/vB and 100,000 sat a sweep */
+    exited(&st, 1, sig);
+    items_of(&st, &I);
+    CHECK(I.n == 3 && I.it[0].core.value == BAL);
+    W.member.sg->cfg.msweep_ceiling = GZ_SG_MSWEEP_CEILING_HARD_MAX;
+    W.member.sg->cfg.msweep_fee_max = GZ_SG_MSWEEP_FEE_HARD_MAX;
+    /* one input: 7,000 sat, not 7,001 */
+    sweep(&I, 1, 0, 7001, &tx);
+    CHECK(refuses(0, &tx, 0, GZ_SG_E_FEE, GZS_WHY_FEE_INPUT));   /* Kills swp-fee-per-input, sg-msweep-code-fee-input */
+    sweep(&I, 1, 0, 7000, &tx);
+    CHECK(ask(0, &tx, 0, &out, &why) == GZ_SG_OK && out.fee == 7000);
+    /* three inputs: 21,000 sat, not 21,001 (the limit counts the inputs of this sweep, not a constant) */
+    sweep(&I, 7, 0, 21001, &tx);
+    CHECK(refuses(0, &tx, 0, GZ_SG_E_FEE, GZS_WHY_FEE_INPUT));
+    sweep(&I, 7, 0, 21000, &tx);
+    CHECK(ask(0, &tx, 0, &out, &why) == GZ_SG_OK && out.fee == 21000);   /* Kills swp-fee-input-count */
+    /* a quarter of the value: the 15,000-sat and the 20,000-sat second stages pay at most 3,750 and 5,000 */
+    for (i = 1; i < 3; i++) {
+        uint64_t v = I.it[i].core.value;
+        CHECK(v == PAY_IN || v == PAY_OUT);
+        sweep(&I, 1u << i, 0, v / 4u + 1u, &tx);
+        CHECK(refuses(0, &tx, 0, GZ_SG_E_FEE, GZS_WHY_FEE_SHARE));   /* Kills swp-fee-share, sg-msweep-code-fee-share */
+        sweep(&I, 1u << i, 0, v / 4u, &tx);
+        CHECK(ask(0, &tx, 0, &out, &why) == GZ_SG_OK && out.fee == v / 4u);
+    }
+    /* THE TOTAL. The highest fee the signer signs for each of the 7 possible sweeps of these three outputs,
+     * found by asking: one sat more is refused, the figure itself is signed. Then every way of sweeping the
+     * three outputs (each output in exactly one sweep): none pays more than 7,000 sat an output in all, nor
+     * more than a quarter of the value, nor more than the channel's limit. */
+    for (mask = 1; mask < 8; mask++) {
+        uint64_t n = (mask & 1u) + ((mask >> 1) & 1u) + ((mask >> 2) & 1u), sum = sum_of(&I, mask);
+        uint64_t top = n * GZ_XSW_FEE_INPUT_MAX < sum / 4u ? n * GZ_XSW_FEE_INPUT_MAX : sum / 4u;
+        sweep(&I, mask, 0, top + 1u, &tx);
+        CHECK(ask(0, &tx, 0, &out, &why) == GZ_SG_E_FEE);
+        sweep(&I, mask, 0, top, &tx);
+        CHECK(ask(0, &tx, 0, &out, &why) == GZ_SG_OK && out.fee == top);
+        best[mask] = top;
+    }
+    {
+        /* the five partitions of three outputs */
+        static const uint32_t part[5][3] = { { 7, 0, 0 }, { 1, 6, 0 }, { 2, 5, 0 }, { 4, 3, 0 }, { 1, 2, 4 } };
+        for (i = 0; i < 5; i++) {
+            uint64_t t = 0;
+            uint32_t k;
+            for (k = 0; k < 3; k++)
+                if (part[i][k]) t += best[part[i][k]];
+            if (t > worst) worst = t;
+        }
+    }
+    CHECK(worst == 21000u);   /* the three in one sweep; each alone would pay 7,000 + 5,000 + 3,750 */
+    CHECK(worst <= 3u * GZ_XSW_FEE_INPUT_MAX && worst <= sum_of(&I, 7) / 4u && worst <= GZ_XSW_FEE_CHANNEL_MAX);
+    /* the same sweep signed 500 times adds nothing: the count is not what bounds the fee */
+    sweep(&I, 1, 0, 7000, &tx);
+    for (i = 0; i < 500; i++)
+        if (ask(0, &tx, 0, &out, &why) != GZ_SG_OK || out.fee != 7000) break;
+    CHECK(i == 500 && record() && record()->fee == 21000);
+    /* after a restart the limits are the same: nothing of them was in the signer's memory */
+    {
+        gz_sg_ch_bind_t b;
+        gz_ch_state_t own = chan(&W.member)->own_st, other = chan(&W.member)->other_st;
+        uint8_t other_txid[32];
+        memcpy(other_txid, chan(&W.member)->other_txid, 32);
+        memset(&b, 0, sizeof b);
+        b.own_completed = 0;
+        b.other_signed = 0;
+        memcpy(b.other_txid, other_txid, 32);
+        b.own_state = &own;
+        b.own_sig = sig;
+        b.other_state = &other;
+        CHECK(chw_new_life(&W, &W.member));
+        CHECK(chw_bind_from(&W, &W.member, &b) == GZ_SG_OK && record() == NULL);
+        W.member.sg->cfg.msweep_ceiling = GZ_SG_MSWEEP_CEILING_HARD_MAX;
+        W.member.sg->cfg.msweep_fee_max = GZ_SG_MSWEEP_FEE_HARD_MAX;
+        sweep(&I, 1, 0, 7001, &tx);
+        CHECK(refuses(0, &tx, 0, GZ_SG_E_FEE, GZS_WHY_FEE_INPUT));
+        sweep(&I, 7, 0, 21001, &tx);
+        CHECK(refuses(0, &tx, 0, GZ_SG_E_FEE, GZS_WHY_FEE_INPUT));
+    }
+    /* A CHANNEL HAS AT MOST 9 SUCH OUTPUTS: a recorded state with 9 payments (10 outputs to sweep) is no
+     * channel's (channel.md 7.5: 4 + 4), and nothing of it is signed; with 8 it is (9 outputs) */
+    {
+        static gz_ch_state_t big;
+        static gzs_item_t matched[GZ_XSW_MAX_ITEMS];
+        gzs_policy_t pol;
+        gzs_why_t w = GZS_WHY_NONE;
+        uint8_t dest[34], pre[32];
+        uint32_t k;
+        exited(&st, 0, sig);
+        items_of(&st, &I);
+        sweep(&I, 1, 0, 14, &tx);
+        CHECK(sg_receive_script(W.member.sg, 0, dest) == GZ_SG_OK);
+        pol.max_feerate = GZ_SG_MSWEEP_CEILING_DEFAULT;
+        pol.max_fee = GZ_SG_MSWEEP_FEE_DEFAULT;
+        big = st;
+        big.n_htlcs = 9;
+        for (k = 0; k < 9; k++) {
+            big.htlcs[k].amount = 20000u + k;
+            big.htlcs[k].cltv_expiry = 1700u + k;
+            big.htlcs[k].offered_by_host = (uint8_t)(k & 1u);
+            memset(pre, (int)(0x50u + k), 32);
+            gz_ch_sha256(pre, 32, big.htlcs[k].payment_hash);
+        }
+        {
+            items_t B;
+            items_of(&big, &B);
+            CHECK(B.n == 10);
+            sweep(&B, 1, 0, 14, &tx);
+            CHECK(gzs_check(ctx, &big, &tx, dest, &pol, matched, &w) == GZS_E_REFUSED && w == GZS_WHY_OUTPUTS);   /* Kills swp-channel-outputs */
+            big.n_htlcs = 8;
+            items_of(&big, &B);
+            CHECK(B.n == 9);
+            sweep(&B, 1, 0, 14, &tx);
+            CHECK(gzs_check(ctx, &big, &tx, dest, &pol, matched, &w) == GZS_OK && w == GZS_WHY_NONE);
+        }
     }
 }
 
@@ -490,22 +727,22 @@ static void own_output(void)
     forged.member_balance = BAL + 1u;
     items_of(&forged, &F);
     sweep(&F, 1, 0, 14, &tx);
-    CHECK(refuses(0, &tx, 0, GZ_SG_E_OUTPOINT, GZS_WHY_INPUT));   /* Kills sg-msweep-code-outpoint */
+    CHECK(refuses(0, &tx, 0, GZ_SG_E_OUTPOINT, GZS_WHY_INPUT));   /* Kills sg-msweep-code-outpoint, swp-own-output-only */
     /* the host's commitment of the very state: its outputs are not the member's delayed ones */
     {
         static gz_ch_commit_t hc;
         CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &hc) == GZ_CH_OK);
         sweep(&I, 1, 0, 14, &tx);
         memcpy(tx.in[0].prev_txid, hc.txid, 32);
-        CHECK(refuses(0, &tx, 0, GZ_SG_E_OUTPOINT, GZS_WHY_INPUT));
+        CHECK(refuses(0, &tx, 0, GZ_SG_E_OUTPOINT, GZS_WHY_INPUT));   /* Kills swp-match-txid */
         sweep(&I, 1, 0, 14, &tx);
         tx.in[0].prev_vout ^= 1u;   /* another output of its own commitment (the host's, or an anchor) */
-        CHECK(refuses(0, &tx, 0, GZ_SG_E_OUTPOINT, GZS_WHY_INPUT));
+        CHECK(refuses(0, &tx, 0, GZ_SG_E_OUTPOINT, GZS_WHY_INPUT));   /* Kills swp-match-vout */
     }
     /* the delay is the signer's: one block less, one more, the disable flag, no delay at all */
     sweep(&I, 1, 0, 14, &tx);
     tx.in[0].sequence = DELAY - 1u;
-    CHECK(refuses(0, &tx, 0, GZ_SG_E_SWEEP_SEQ, GZS_WHY_SEQUENCE));   /* Kills sg-msweep-code-seq */
+    CHECK(refuses(0, &tx, 0, GZ_SG_E_SWEEP_SEQ, GZS_WHY_SEQUENCE));   /* Kills sg-msweep-code-seq, swp-sequence-ignored */
     tx.in[0].sequence = DELAY + 1u;
     CHECK(refuses(0, &tx, 0, GZ_SG_E_SWEEP_SEQ, GZS_WHY_SEQUENCE));
     tx.in[0].sequence = DELAY | 0x80000000u;
@@ -515,20 +752,27 @@ static void own_output(void)
     /* the shape */
     sweep(&I, 1, 0, 14, &tx);
     tx.locktime = 1;
-    CHECK(refuses(0, &tx, 0, GZ_SG_E_SWEEP_LOCK, GZS_WHY_LOCKTIME));   /* Kills sg-msweep-code-lock */
+    CHECK(refuses(0, &tx, 0, GZ_SG_E_SWEEP_LOCK, GZS_WHY_LOCKTIME));   /* Kills sg-msweep-code-lock, swp-locktime */
     sweep(&I, 1, 0, 14, &tx);
     tx.version = 3;
-    CHECK(refuses(0, &tx, 0, GZ_SG_E_ARG, GZS_WHY_VERSION));
+    CHECK(refuses(0, &tx, 0, GZ_SG_E_ARG, GZS_WHY_VERSION));   /* Kills swp-version */
+    sweep(&I, 1, 0, 14, &tx);
+    tx.in[0].script_sig_len = 1;
+    tx.in[0].script_sig[0] = 0x51;
+    CHECK(refuses(0, &tx, 0, GZ_SG_E_ARG, GZS_WHY_SCRIPTSIG));   /* Kills swp-scriptsig */
+    sweep(&I, 1, 0, 14, &tx);
+    tx.out[0].value = 329;   /* an output below the dust limit */
+    CHECK(refuses(0, &tx, 0, GZ_SG_E_ARG, GZS_WHY_DUST));   /* Kills swp-dust */
     sweep(&I, 1, 0, 14, &tx);
     tx.n_out = 2;
     tx.out[1] = tx.out[0];
     tx.out[1].value = 1000;
     tx.out[0].value -= 1000;
-    CHECK(refuses(0, &tx, 0, GZ_SG_E_ARG, GZS_WHY_SHAPE));
+    CHECK(refuses(0, &tx, 0, GZ_SG_E_ARG, GZS_WHY_SHAPE));   /* Kills swp-shape-outputs */
     sweep(&I, 1, 0, 14, &tx);
     tx.n_in = 2;
     tx.in[1] = tx.in[0];
-    CHECK(refuses(0, &tx, 0, GZ_SG_E_OUTPOINT, GZS_WHY_TWICE));
+    CHECK(refuses(0, &tx, 0, GZ_SG_E_OUTPOINT, GZS_WHY_TWICE));   /* Kills swp-twice */
     /* bytes that are no transaction; no bytes */
     {
         uint8_t junk[40];
@@ -641,7 +885,9 @@ int main(int argc, char **argv)
     if (!hostile) RUN_COUNTED(honest);
     RUN_COUNTED(destination);
     RUN_COUNTED(record_and_pin);
+    RUN_COUNTED(refused_though_honest);
     RUN_COUNTED(fee_limits);
+    RUN_COUNTED(fee_compiled);
     RUN_COUNTED(own_output);
     RUN_COUNTED(second_stage);
     chw_free(&W);

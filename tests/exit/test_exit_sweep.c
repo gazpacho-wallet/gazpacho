@@ -382,6 +382,372 @@ static void test_release(void)
     CHECK(strcmp(gz_xsw_vstate_text(vi.state),
                  "sweeping is not enabled in this release; your coins are waiting and safe: only your key can spend "
                  "them") == 0);
+    /* BEFORE THE DATE TOO (rev b L5): a build that cannot sweep never says "your coins come back to your wallet
+     * at block N"; an enabled one does. Kills xsw-no-date-when-off. */
+    view_at(&v, C + 10);
+    v.conf[0] = C;
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_NOT_ENABLED);
+    p.enabled = 1;
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_MATURING && vi.back_at == C + W);
+    /* and before the commitment confirms it only waits (no date is promised there) */
+    p.enabled = 0;
+    view_at(&v, C - 1);
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_WAITING);
+}
+
+/* ---- fix round 3 (reviews rev410a, rev410b of #410) ---- */
+
+static void spent(gz_xsw_view_t *v, uint32_t i, uint32_t h, const uint8_t who[32], uint8_t ours);
+
+/* A REFUSED SIGNATURE (rev b M4, M2; rev a M3): the signer refuses a sweep this core asked for honestly (a wallet
+ * address ahead of the signer's own mark; a restored signer). The engine does not ask again at every call for
+ * ever: it tells the member, with the reason, and asks once more a day later. */
+static void test_refused(void)
+{
+    gz_xsw_t s;
+    gz_xsw_params_t p;
+    gz_xsw_view_t v;
+    gz_xsw_action_t a, none;
+    gz_xsw_vitem_t vi;
+    gz_xsw_item_t tl = item(GZ_XSW_TO_LOCAL, 1, 60000, TL_W);
+    uint8_t txid[32];
+    uint32_t t, T = C + W - 1;
+    params(&p);
+    init_dest(&s);
+    CHECK(gz_xsw_add_item(&s, &tl) == GZ_XSW_OK);
+    view_at(&v, T);
+    v.conf[0] = C;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD && a.height == T);
+    /* the signer refuses: the address */
+    CHECK(gz_xsw_refused(&s, &a, GZ_XSW_R_ADDRESS) == GZ_XSW_OK);
+    /* the member is told: an alert, the reason, and the block it is asked again. Kills xsw-refused-shown. */
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_REFUSED && vi.alert == 1 &&
+          vi.why == GZ_XSW_R_ADDRESS && vi.back_at == T + GZ_XSW_REFUSED_RETRY && vi.value == 60000);
+    CHECK(strstr(gz_xsw_vstate_text(GZ_XSW_V_REFUSED), "your signer refused to sign the return of these coins") != NULL &&
+          strstr(gz_xsw_vstate_text(GZ_XSW_V_REFUSED), "they are safe: only your key can spend them") != NULL);
+    CHECK(strstr(gz_xsw_refused_text(GZ_XSW_R_ADDRESS), "more addresses than the signer knows of") != NULL);
+    CHECK(strstr(gz_xsw_refused_text(GZ_XSW_R_RESTORED), "restored from its words") != NULL);
+    CHECK(gz_xsw_refused_text(0) != NULL && gz_xsw_refused_text(99) != NULL);
+    /* nothing is asked again at this tip, nor at any of the next 143. Kills xsw-refused-waits. */
+    for (t = T; t < T + GZ_XSW_REFUSED_RETRY; t++) {
+        view_at(&v, t);
+        v.conf[0] = C;
+        if (gz_xsw_next(&s, &p, &v, &a) != GZ_XSW_OK || a.kind != GZ_XSW_A_NONE) break;
+        if (gz_xsw_view_item(&s, &p, &v, 0, &vi) != GZ_XSW_OK || vi.state != GZ_XSW_V_REFUSED) break;
+    }
+    CHECK(t == T + GZ_XSW_REFUSED_RETRY);
+    /* a day later it is asked once more (Kills xsw-refused-retry-late); refused again (a restored signer this
+     * time): told again, with that reason */
+    view_at(&v, T + GZ_XSW_REFUSED_RETRY);
+    v.conf[0] = C;
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_DUE);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD && a.fee == 14);
+    CHECK(gz_xsw_refused(&s, &a, GZ_XSW_R_RESTORED) == GZ_XSW_OK);
+    CHECK(gz_xsw_next(&s, &p, &v, &none) == GZ_XSW_OK && none.kind == GZ_XSW_A_NONE);
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_REFUSED &&
+          vi.why == GZ_XSW_R_RESTORED && vi.back_at == T + 2u * GZ_XSW_REFUSED_RETRY);
+    /* a reason out of range is OTHER; the call fits only a BUILD, a BUMP or a SEND */
+    CHECK(gz_xsw_refused(&s, &a, 0) == GZ_XSW_OK && s.refused == GZ_XSW_R_OTHER);
+    CHECK(gz_xsw_refused(&s, &a, 99) == GZ_XSW_OK && s.refused == GZ_XSW_R_OTHER);
+    CHECK(gz_xsw_refused(NULL, &a, 1) == GZ_XSW_ARGUMENT && gz_xsw_refused(&s, NULL, 1) == GZ_XSW_ARGUMENT);
+    CHECK(gz_xsw_refused(&s, &none, 1) == GZ_XSW_STATE);
+    /* then the signer signs after all: the refusal is over. Kills xsw-signed-clears. */
+    view_at(&v, T + 2u * GZ_XSW_REFUSED_RETRY);
+    v.conf[0] = C;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD);
+    memset(txid, 0xb7, 32);
+    CHECK(gz_xsw_built(&s, &a, txid, 7) == GZ_XSW_OK && s.refused == 0);
+    CHECK(gz_xsw_refused(&s, &a, 1) == GZ_XSW_STATE);   /* a candidate waits to be saved */
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SAVE && gz_xsw_saved(&s, &a) == GZ_XSW_OK);
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_SENT && vi.alert == 0);
+    /* A SAVED SWEEP THE SIGNER WILL NOT SIGN AGAIN (after a signer restart its mark is lower; the record holds
+     * no signed bytes): never shown as "returning"; offered again at the next tip. Kills xsw-refused-send-shown. */
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SEND && a.height == v.tip);
+    CHECK(gz_xsw_refused(&s, &a, GZ_XSW_R_ADDRESS) == GZ_XSW_OK);
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_REFUSED && vi.alert == 1 &&
+          vi.why == GZ_XSW_R_ADDRESS && vi.returned == 59986);
+    CHECK(gz_xsw_next(&s, &p, &v, &none) == GZ_XSW_OK && none.kind == GZ_XSW_A_NONE);
+    view_at(&v, T + 2u * GZ_XSW_REFUSED_RETRY + 1u);
+    v.conf[0] = C;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SEND);   /* signed this time: no report */
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_SENT);   /* Kills xsw-refused-send-anew. */
+    {
+        gz_xsw_action_t bad = a;
+        bad.sweep = 5;
+        CHECK(gz_xsw_refused(&s, &bad, 1) == GZ_XSW_STATE);   /* no such saved sweep */
+    }
+    /* A RE-FEE REFUSED: the estimate rose, the signer refuses the new version (its fee limit): the saved version
+     * is still sent at every tip, and no new version is asked again for a day. */
+    s.refused = 0;
+    view_at(&v, T + 2u * GZ_XSW_REFUSED_RETRY + GZ_XSW_REFEE_GAP);
+    v.conf[0] = C;
+    v.estimate = 5000;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SEND);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUMP && a.fee == 690);
+    CHECK(gz_xsw_refused(&s, &a, GZ_XSW_R_FEE) == GZ_XSW_OK);
+    CHECK(gz_xsw_next(&s, &p, &v, &none) == GZ_XSW_OK && none.kind == GZ_XSW_A_NONE);
+    view_at(&v, T + 2u * GZ_XSW_REFUSED_RETRY + GZ_XSW_REFEE_GAP + 1u);
+    v.conf[0] = C;
+    v.estimate = 5000;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SEND);   /* the saved version, still sent */
+    CHECK(gz_xsw_next(&s, &p, &v, &none) == GZ_XSW_OK && none.kind == GZ_XSW_A_NONE);
+    view_at(&v, T + 3u * GZ_XSW_REFUSED_RETRY + GZ_XSW_REFEE_GAP);
+    v.conf[0] = C;
+    v.estimate = 5000;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SEND);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUMP && a.fee == 690);
+}
+
+/* "RETURNED" IS LOOKED AT AGAIN (rev a M4, rev b L1): a sweep recorded returned whose block is reorganised away,
+ * or whose burial was a false report, is noticed at the next agreed tip, saved again and sent again. After 144
+ * confirmations it is final. */
+static void test_returned_recheck(void)
+{
+    gz_xsw_t s;
+    gz_xsw_params_t p;
+    gz_xsw_view_t v;
+    gz_xsw_action_t a;
+    gz_xsw_vitem_t vi;
+    gz_xsw_item_t tl = item(GZ_XSW_TO_LOCAL, 1, 60000, TL_W);
+    uint8_t txid[32];
+    uint32_t T = C + W - 1, H = C + W + 1;
+    int b, se, d;
+    params(&p);
+    init_dest(&s);
+    CHECK(gz_xsw_add_item(&s, &tl) == GZ_XSW_OK);
+    view_at(&v, T);
+    v.conf[0] = C;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD);
+    memset(txid, 0xc3, 32);
+    CHECK(gz_xsw_built(&s, &a, txid, 7) == GZ_XSW_OK);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SAVE && gz_xsw_saved(&s, &a) == GZ_XSW_OK);
+    /* buried at H + 2: returned */
+    view_at(&v, H + 2);
+    v.conf[0] = C;
+    v.sweep_conf[0] = H;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && d == 1 && s.sweep[0].state == GZ_XSW_S_RETURNED && s.sweep[0].height == H);
+    /* still confirmed at the next tip: nothing. Kills xsw-returned-conf. */
+    view_at(&v, H + 3);
+    v.conf[0] = C;
+    v.sweep_conf[0] = H;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 0 && d == 0);
+    /* confirmed as the spender of its input (the view gives the spend, not its height): still confirmed.
+     * Kills xsw-returned-by-spend. */
+    view_at(&v, H + 3);
+    v.conf[0] = C;
+    spent(&v, 0, H, txid, 1);
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 0 && d == 0 && s.sweep[0].state == GZ_XSW_S_RETURNED);
+    /* one chain source's word un-returns nothing */
+    view_at(&v, H + 4);
+    v.conf[0] = C;
+    v.agreed = 0;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && d == 0 && s.sweep[0].state == GZ_XSW_S_RETURNED);
+    /* REORGANISED AWAY (or the report was false): the agreed view shows no confirmation and the output unspent.
+     * Saved again, and sent again at this very tip. Kills xsw-returned-rechecked. */
+    view_at(&v, H + 4);
+    v.conf[0] = C;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SAVE_DONE && a.state == GZ_XSW_S_SAVED &&
+          a.sweep == 0);
+    CHECK(gz_xsw_saved(&s, &a) == GZ_XSW_OK && s.sweep[0].state == GZ_XSW_S_SAVED && s.sweep[0].height == 0);   /* Kills xsw-unreturned-height. */
+    CHECK(gz_xsw_saved(&s, &a) == GZ_XSW_STATE);   /* only a returned sweep */
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_SENT);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SEND && a.sweep == 0);
+    {
+        /* the record round trip: it is a saved sweep again */
+        gz_xsw_t r;
+        uint8_t rec[GZ_XSW_REC_MAX];
+        size_t len = 0;
+        gz_xsw_init(&r);
+        CHECK(gz_xsw_add_item(&r, &tl) == GZ_XSW_OK);
+        CHECK(gz_xsw_encode(&s, 0, rec, sizeof rec, &len) == GZ_XSW_OK && gz_xsw_decode(&r, rec, len) == GZ_XSW_OK);
+        CHECK(r.sweep[0].state == GZ_XSW_S_SAVED && r.sweep[0].height == 0);
+    }
+    /* it confirms again at H + 6 and is buried at H + 8: returned, at its new height */
+    view_at(&v, H + 8);
+    v.conf[0] = C;
+    v.sweep_conf[0] = H + 6;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && d == 1 && s.sweep[0].state == GZ_XSW_S_RETURNED &&
+          s.sweep[0].height == H + 6);
+    /* 143 confirmations and gone: still looked at. 144: final, whatever a view says. Kills xsw-returned-deep. */
+    view_at(&v, H + 6 + GZ_XSW_DEEP - 1u);
+    v.conf[0] = C;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && d == 0 && se == 0 && s.sweep[0].state == GZ_XSW_S_RETURNED);
+    view_at(&v, H + 6 + GZ_XSW_DEEP - 2u);
+    v.conf[0] = C;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SAVE_DONE && a.state == GZ_XSW_S_SAVED);
+    /* a tip that went back below the sweep's block: looked at too */
+    view_at(&v, H + 5);
+    v.conf[0] = C;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SAVE_DONE && a.state == GZ_XSW_S_SAVED);
+}
+
+/* A SWEEP RECORDED DEAD THAT CONFIRMS AFTER ALL (rev a L4, rev b L2): it was called dead on a spend report that
+ * was later withdrawn, was rebuilt, and then the first one confirmed. The coins are home: it is recorded
+ * returned and shown returned, not "coming back now" for ever. */
+static void test_dead_confirms(void)
+{
+    gz_xsw_t s, r;
+    gz_xsw_params_t p;
+    gz_xsw_view_t v;
+    gz_xsw_action_t a;
+    gz_xsw_vitem_t vi;
+    gz_xsw_item_t tl = item(GZ_XSW_TO_LOCAL, 1, 60000, TL_W);
+    uint8_t first[32], other[32], rec[GZ_XSW_REC_MAX];
+    size_t len = 0;
+    uint32_t T = C + W - 1;
+    int b, se, d;
+    params(&p);
+    init_dest(&s);
+    CHECK(gz_xsw_add_item(&s, &tl) == GZ_XSW_OK);
+    view_at(&v, T);
+    v.conf[0] = C;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD);
+    memset(first, 0xd1, 32);
+    CHECK(gz_xsw_built(&s, &a, first, 7) == GZ_XSW_OK);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SAVE && gz_xsw_saved(&s, &a) == GZ_XSW_OK);
+    /* a report: the output spent at T + 1 by a stranger, buried at T + 3: dead, and the alert */
+    memset(other, 0xee, 32);
+    view_at(&v, T + 3);
+    v.conf[0] = C;
+    spent(&v, 0, T + 1, other, 0);
+    ALERTS = 0;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && d == 1 && s.sweep[0].state == GZ_XSW_S_DEAD && ALERTS == 1 && s.strikes == 1);
+    /* the report is withdrawn: the output is unspent; the sweep is rebuilt (another transaction) and sent */
+    view_at(&v, T + 4);
+    v.conf[0] = C;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 1 && se == 1 && s.n_sweeps == 2 && s.sweep[1].state == GZ_XSW_S_SAVED);
+    /* THE FIRST ONE CONFIRMS at T + 5, buried at T + 7: the rebuilt one is dead (its input is spent), the first
+     * is returned with its own amount. Kills xsw-dead-confirmed-returns. */
+    view_at(&v, T + 7);
+    v.conf[0] = C;
+    spent(&v, 0, T + 5, first, 1);
+    ALERTS = 0;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 0 && d == 2 && ALERTS == 0);
+    CHECK(s.sweep[1].state == GZ_XSW_S_DEAD && s.sweep[0].state == GZ_XSW_S_RETURNED && s.sweep[0].height == T + 5 &&
+          s.sweep[0].amount == 59986 && s.strikes == 0);
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_RETURNED && vi.returned == 59986 &&
+          vi.height == T + 5 && memcmp(vi.txid, first, 32) == 0 && vi.alert == 0);
+    /* nothing more is built for it, and the record round trip keeps it */
+    view_at(&v, T + 8);
+    v.conf[0] = C;
+    spent(&v, 0, T + 5, first, 1);
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 0 && d == 0);
+    gz_xsw_init(&r);
+    CHECK(gz_xsw_add_item(&r, &tl) == GZ_XSW_OK);
+    CHECK(gz_xsw_encode(&s, 0, rec, sizeof rec, &len) == GZ_XSW_OK && gz_xsw_decode(&r, rec, len) == GZ_XSW_OK);
+    CHECK(r.sweep[0].state == GZ_XSW_S_RETURNED && r.sweep[1].state == GZ_XSW_S_DEAD);
+    /* while a live sweep still holds the output, a dead one is not made returned (the live one dies first) */
+    {
+        gz_xsw_action_t forged;
+        memset(&forged, 0, sizeof forged);
+        forged.kind = GZ_XSW_A_SAVE_DONE;
+        forged.sweep = 1;
+        forged.state = GZ_XSW_S_RETURNED;
+        forged.height = T + 5;
+        CHECK(gz_xsw_saved(&s, &forged) == GZ_XSW_STATE);   /* sweep 0 (returned) holds the same output. Kills xsw-dead-return-overlap. */
+    }
+}
+
+/* THE FEE LIMITS COMPILED IN (D-sweeps3-1): the engine builds nothing the signer's check refuses: at most 7,000
+ * sat an output, at most a quarter of what the output holds, at most 10,000 sat a sweep whatever the person's cap. */
+static void test_compiled_limits(void)
+{
+    gz_xsw_t s;
+    gz_xsw_params_t p;
+    gz_xsw_view_t v;
+    gz_xsw_action_t a;
+    gz_xsw_vitem_t vi;
+    gz_xsw_item_t small = item(GZ_XSW_TO_LOCAL, 1, 27599, TL_W), big = item(GZ_XSW_TO_LOCAL, 1, 600000, TL_W),
+                  s1 = item(GZ_XSW_SECOND_SUCCESS, 2, 200000, SS_W), s2 = item(GZ_XSW_SECOND_TIMEOUT, 3, 150000, SS_W);
+    uint8_t txid[32];
+    uint32_t T = C + W - 1;
+    int b, se, d;
+    CHECK(GZ_XSW_FEE_INPUT_MAX == 7000u && GZ_XSW_FEE_VALUE_PART == 4u && GZ_XSW_FEE_SWEEP_MAX == 10000u &&
+          GZ_XSW_FEE_CHANNEL_MAX == 63000u);
+    /* A QUARTER OF THE VALUE, the first version too (rev a L3): at the ceiling (50 sat/vB) a to_local alone
+     * pays 6,900. An output of 27,599 would pay more than a quarter of itself: listed, not swept; 27,600 is
+     * swept. Kills xsw-fee-share-first. */
+    params(&p);
+    init_dest(&s);
+    CHECK(gz_xsw_add_item(&s, &small) == GZ_XSW_OK);
+    view_at(&v, T);
+    v.conf[0] = C;
+    v.estimate = 50000;
+    CHECK(gz_xsw_fee(&s, 1u, 50000) == 6900);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_NONE);
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_UNECONOMIC && vi.rate == 50000);
+    s.item[0].value = 27600;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD && a.fee == 6900 && a.amount == 20700);
+    /* once fees fall it is swept: at 0.1 sat/vB the 27,599 pay 14 */
+    s.item[0].value = 27599;
+    v.estimate = 100;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD && a.fee == 14);
+    /* 7,000 SAT AN OUTPUT: a caller whose ceiling is above the signer's figures (60 sat/vB: 8,280 sat for this
+     * output) gets nothing built for the signer to refuse; at 50 sat/vB it is built. Kills xsw-fee-per-output. */
+    params(&p);
+    p.ceiling_rate = 60000;
+    init_dest(&s);
+    CHECK(gz_xsw_add_item(&s, &big) == GZ_XSW_OK);
+    view_at(&v, T);
+    v.conf[0] = C;
+    v.estimate = 60000;
+    CHECK(gz_xsw_fee(&s, 1u, 60000) == 8280);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_NONE);
+    CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_UNECONOMIC);
+    v.estimate = 50000;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD && a.fee == 6900);
+    /* ... and a re-fee is held to it too: built at 0.1 sat/vB, the estimate rises to 60 sat/vB: no new version
+     * (8,280 sat); at 50 sat/vB the new version pays 6,900. Kills xsw-refee-per-output. */
+    v.estimate = 100;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD && a.fee == 14);
+    memset(txid, 0xe5, 32);
+    CHECK(gz_xsw_built(&s, &a, txid, 7) == GZ_XSW_OK);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SAVE && gz_xsw_saved(&s, &a) == GZ_XSW_OK);
+    view_at(&v, T + GZ_XSW_REFEE_GAP);
+    v.conf[0] = C;
+    v.estimate = 60000;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 1);
+    view_at(&v, T + GZ_XSW_REFEE_GAP + 1u);
+    v.conf[0] = C;
+    v.estimate = 50000;
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SEND);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUMP && a.fee == 6900);
+    /* 10,000 SAT A SWEEP, WHATEVER THE PERSON'S CAP (rev b M4: one fee limit in both places): with the cap
+     * raised to 50,000 the three outputs at 50 sat/vB (14,450 sat together) are still split, to_local alone
+     * (6,900), then each second stage alone (6,500; the two together would pay 10,250). Kills
+     * xsw-split-at-compiled. */
+    params(&p);
+    p.cap = 50000;
+    init_dest(&s);
+    CHECK(gz_xsw_add_item(&s, &big) == GZ_XSW_OK && gz_xsw_add_item(&s, &s1) == GZ_XSW_OK &&
+          gz_xsw_add_item(&s, &s2) == GZ_XSW_OK);
+    view_at(&v, T);
+    v.conf[0] = v.conf[1] = v.conf[2] = C;
+    v.estimate = 50000;
+    CHECK(gz_xsw_fee(&s, 7u, 50000) == 14450 && gz_xsw_fee(&s, 6u, 50000) == 10250 && gz_xsw_fee(&s, 2u, 50000) == 6500);
+    CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD && a.mask == 1u && a.fee == 6900);
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 3 && s.n_sweeps == 3);
+    CHECK(s.sweep[0].fee + s.sweep[1].fee + s.sweep[2].fee == 6900u + 6500u + 6500u);
+    CHECK(s.sweep[0].fee + s.sweep[1].fee + s.sweep[2].fee <= 3u * GZ_XSW_FEE_INPUT_MAX);
+    /* ... and a re-fee of a batch is held to it: the three built together at 0.1 sat/vB (29 sat); the estimate
+     * rises to 50 sat/vB (14,450 sat): no new version. At 30 sat/vB (8,670 sat) there is one. Kills
+     * xsw-refee-compiled. */
+    params(&p);
+    p.cap = 50000;
+    init_dest(&s);
+    CHECK(gz_xsw_add_item(&s, &big) == GZ_XSW_OK && gz_xsw_add_item(&s, &s1) == GZ_XSW_OK &&
+          gz_xsw_add_item(&s, &s2) == GZ_XSW_OK);
+    view_at(&v, T);
+    v.conf[0] = v.conf[1] = v.conf[2] = C;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 1 && s.n_sweeps == 1 && s.sweep[0].fee == 29);
+    view_at(&v, T + GZ_XSW_REFEE_GAP);
+    v.conf[0] = v.conf[1] = v.conf[2] = C;
+    v.estimate = 50000;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 1);
+    view_at(&v, T + GZ_XSW_REFEE_GAP + 1u);
+    v.conf[0] = v.conf[1] = v.conf[2] = C;
+    v.estimate = 30000;
+    CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 1 && s.sweep[0].fee == 8670 && s.sweep[0].n_old == 1);
 }
 
 static void test_arguments(void)
@@ -488,7 +854,7 @@ static void test_dead(void)
         ALERTS = 0;
         CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 0 && se == 0 && d == 0 && ALERTS == 0);   /* Kills xsw-dead-at-one. */
     }
-    /* buried (B = 3): DEAD; then an ALERT naming the output and the spender: a counterparty's claim or a
+    /* buried (B = 3): DEAD; then an ALERT naming the output and the spender: a penalty (rev b L6: no claim or a
      * penalty, never a quiet "lost". Kills xsw-conflict-ignored, xsw-dead-height, xsw-classify-ours. */
     view_at(&v, C + W + 2);
     v.conf[0] = C;
@@ -502,7 +868,8 @@ static void test_dead(void)
     CHECK(gz_xsw_saved(&s, &a) == GZ_XSW_OK && s.alerted == 1u);
     CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_TAKEN && vi.alert == 1 &&
           memcmp(vi.txid, foreign, 32) == 0 && vi.height == C + W);
-    CHECK(strstr(gz_xsw_vstate_text(GZ_XSW_V_TAKEN), "a counterparty's claim or a penalty") != NULL);
+    CHECK(strstr(gz_xsw_vstate_text(GZ_XSW_V_TAKEN), "not by this wallet: a penalty") != NULL &&
+          strstr(gz_xsw_vstate_text(GZ_XSW_V_TAKEN), "counterparty") == NULL);
     /* given once: not again at a later tip */
     view_at(&v, C + W + 50);
     v.conf[0] = C;
@@ -845,7 +1212,9 @@ static void test_never_gives_up(void)
 /* M3: a batch whose fee would pass the cap is split; never a stall. At the ceiling (50 sat/vB) with the cap
  * at 10,000: to_local alone 6,900; with A 213 vB = 10,650 (over); so to_local, then A (130 vB, 6,500),
  * then B (6,500), three sweeps at the same tip. An item alone over the cap waits, ASKED, and holds back
- * nobody. */
+ * nobody. Since fix round 3 a first version too pays at most a quarter of what it sweeps (D-sweeps3-1), so the
+ * two second stages hold 26,000 sat here: the fixture's 20,000 and 15,000 would pay 6,500 each, more than a
+ * quarter, and are listed UNECONOMIC at this rate (first checks below). */
 static void test_split_at_cap(void)
 {
     gz_xsw_t s;
@@ -861,11 +1230,16 @@ static void test_split_at_cap(void)
     gz_xsw_add_item(&s, &S23);
     v.estimate = 50000;
     CHECK(p.cap == 10000);
+    /* the fixture's own second stages (20,000 and 15,000) at this rate: 6,500 is more than a quarter of each */
+    CHECK(gz_xsw_view_item(&s, &p, &v, 1, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_UNECONOMIC);
+    CHECK(gz_xsw_view_item(&s, &p, &v, 2, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_UNECONOMIC);
+    s.item[1].value = 26000;
+    s.item[2].value = 26000;
     CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_BUILD && a.mask == 1u && a.fee == 6900);   /* Kills xsw-split-none. */
     CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 3 && se == 3);
     CHECK(s.n_sweeps == 3 && s.sweep[0].mask == 1u && s.sweep[1].mask == 2u && s.sweep[2].mask == 4u);
-    CHECK(s.sweep[0].amount == 53100u && s.sweep[1].fee == 6500 && s.sweep[1].amount == 13500u &&
-          s.sweep[2].amount == 8500u);
+    CHECK(s.sweep[0].amount == 53100u && s.sweep[1].fee == 6500 && s.sweep[1].amount == 19500u &&
+          s.sweep[2].amount == 19500u);
     /* the cap at 6,600: to_local alone (6,900) is over it and asked; A and B are swept */
     three(&s, &p, &v, C + W - 1);
     init_dest(&s);
@@ -874,13 +1248,16 @@ static void test_split_at_cap(void)
     gz_xsw_add_item(&s, &S23);
     v.estimate = 50000;
     p.cap = 6600;
+    s.item[1].value = 26000;
+    s.item[2].value = 26000;
     CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 2 && s.sweep[0].mask == 2u && s.sweep[1].mask == 4u);
     CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_ASKED);
 }
 
 /* M4: re-fee by replacement of the member's own sweep. Built at T at 0.1 sat/vB (fee 14); the estimate
  * rises to 5 sat/vB at T + 1: nothing before T + 6; at T + 6 the second version at 5,000 sat/kvB (fee 690,
- * 59,310), same inputs, same destination, saved before it is sent. A day unconfirmed doubles the rate. Then
+ * 59,310), same inputs, same destination, saved before it is sent. A day unconfirmed at a steady estimate
+ * builds nothing (the clock alone never raises a fee). Then
  * the FIRST version confirms: recognised, RETURNED with its own amount, 59,986. */
 static void test_refee(void)
 {
@@ -1017,6 +1394,8 @@ static void test_refee(void)
             bumps += (uint32_t)b;
         }
         CHECK(bumps == 1 && s.sweep[0].rate == 50000 && s.sweep[0].fee == 6900);
+        /* a caller's ceiling and cap far above change nothing: 6,900 sat is the last version the limits compiled
+         * in allow for one output (7,000 sat), however the estimate doubles (fix round 3) */
         p.ceiling_rate = GZ_XSW_RATE_MAX;
         p.cap = 1000000000u;
         for (; n < T + 6 * 80; n += 6) {
@@ -1026,7 +1405,25 @@ static void test_refee(void)
             CHECK(run_tip(&s, &p, &v, &b, &se, &d));
             bumps += (uint32_t)b;
         }
+        CHECK(bumps == 1 && s.sweep[0].rate == 50000 && s.sweep[0].fee == 6900 && s.sweep[0].n_old == 1);
+        /* the versions are bounded: an estimate that keeps rising by the least step that counts (a quarter of
+         * the rate, at least the increment) would give 11 versions below the ceiling; 7 replacements are made */
+        params(&p);
+        bumps = 0;
+        init_dest(&s);
+        gz_xsw_add_item(&s, &big);
+        view_at(&v, T);
+        v.conf[0] = C;
+        CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 1 && s.sweep[0].rate == 100);
+        for (n = T + 6; n < T + 6 * 40; n += 6) {
+            view_at(&v, n);
+            v.conf[0] = C;
+            v.estimate = s.sweep[0].rate + s.sweep[0].rate / 4u + 1000u;
+            CHECK(run_tip(&s, &p, &v, &b, &se, &d));
+            bumps += (uint32_t)b;
+        }
         CHECK(bumps == GZ_XSW_MAX_VERSIONS - 1u && s.sweep[0].n_old == GZ_XSW_MAX_VERSIONS - 1u);   /* Kills xsw-versions-unbounded. */
+        CHECK(s.sweep[0].rate < 50000 && s.sweep[0].fee < GZ_XSW_FEE_INPUT_MAX);
     }
     /* BIP 125 rule 4, where the rounding bites: an increment of 1,001 sat/kvB costs 139 on 138 vB; built at
      * 100 (14), an estimate of 1,101 gives 152, one short of 14 + 139: no version the nodes would refuse; 1,109
@@ -1283,6 +1680,7 @@ int main(int argc, char **argv)
         RUN_COUNTED(test_arguments);
         RUN_COUNTED(test_split_at_cap);
         RUN_COUNTED(test_refee);
+        RUN_COUNTED(test_compiled_limits);
     }
     RUN_COUNTED(test_one_source);
     RUN_COUNTED(test_reorg);
@@ -1294,6 +1692,9 @@ int main(int argc, char **argv)
     RUN_COUNTED(test_restart_middle);
     RUN_COUNTED(test_never_gives_up);
     RUN_COUNTED(test_stall);
+    RUN_COUNTED(test_refused);
+    RUN_COUNTED(test_returned_recheck);
+    RUN_COUNTED(test_dead_confirms);
     RUN_COUNTED(test_corrupt);
     return check_done();
 }

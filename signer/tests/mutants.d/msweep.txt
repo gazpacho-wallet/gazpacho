@@ -14,7 +14,8 @@ sg-msweep-one-exit	signer/chan_sweep.c	(rec && rec->n != n)) {	(0)) {
 sg-msweep-own-key-leaf	signer/chan_sweep.c	matched[j].leaf.len < 33 || memcmp(matched[j].leaf.b + 1, dx, 32) != 0 || 	matched[j].leaf.len < 33 || 
 sg-msweep-delayed-key	signer/chan_sweep.c	e = sg_ch_secret(sg, ch->c, 0, base);	e = sg_ch_secret(sg, ch->c, 1, base);
 # --- (a) the destination index: the signer's cap, its own receive mark, the channel's pin
-sg-msweep-index-cap	signer/chan_sweep.c	    if (wallet_index >= sg->cfg.sweep_index_cap || 	    if (
+sg-msweep-index-max	signer/chan_sweep.c	    if (wallet_index >= GZ_SG_MSWEEP_INDEX_MAX || 	    if (
+sg-msweep-index-cap	signer/chan_sweep.c	        wallet_index >= sg->cfg.sweep_index_cap || 	        
 sg-msweep-index-own-mark	signer/chan_sweep.c	        (uint64_t)wallet_index >= (uint64_t)gzst_sg_recv_mark(sg) + GZ_SG_SWEEP_GAP || 	        
 sg-msweep-gap-edge	signer/chan_sweep.c	(uint64_t)wallet_index >= (uint64_t)gzst_sg_recv_mark(sg) + GZ_SG_SWEEP_GAP	(uint64_t)wallet_index > (uint64_t)gzst_sg_recv_mark(sg) + GZ_SG_SWEEP_GAP
 sg-msweep-pin	signer/chan_sweep.c	(rec && rec->pin != wallet_index)) {	(0)) {
@@ -43,3 +44,29 @@ sg-msweep-code-outpoint	signer/chan_sweep.c	    case GZS_WHY_TWICE: return GZ_SG
 sg-msweep-code-seq	signer/chan_sweep.c	    case GZS_WHY_SEQUENCE: return GZ_SG_E_SWEEP_SEQ;	    case GZS_WHY_SEQUENCE: return GZ_SG_E_ARG;
 sg-msweep-code-dest	signer/chan_sweep.c	    case GZS_WHY_DEST: return GZ_SG_E_SWEEP_DEST;	    case GZS_WHY_DEST: return GZ_SG_E_ARG;
 sg-msweep-code-fee	signer/chan_sweep.c	    case GZS_WHY_FEE_ABS: return GZ_SG_E_FEE;	    case GZS_WHY_FEE_ABS: return GZ_SG_E_ARG;
+sg-msweep-code-fee-input	signer/chan_sweep.c	    case GZS_WHY_FEE_INPUT:\n	
+sg-msweep-code-fee-share	signer/chan_sweep.c	    case GZS_WHY_FEE_SHARE:\n	
+# --- the check itself (wallet/sweep/src/sweep.c gzs_check; reviews of #410: rev a M1, rev b L4): what decides
+# that a sweep may be signed. The signer's runner rebuilds the signer's tests for a mutant of wallet/sweep/
+# (tools/mutate-signer.py SIGNER_TREES); each is named in test_signer_msweep.c beside the check that kills it.
+swp-shape-outputs	wallet/sweep/src/sweep.c	 || tx->n_out != 1) return refuse(why, GZS_WHY_SHAPE);	) return refuse(why, GZS_WHY_SHAPE);
+swp-version	wallet/sweep/src/sweep.c	    if (tx->version != GZS_SWEEP_VERSION) return refuse(why, GZS_WHY_VERSION);	    (void)0;
+swp-locktime	wallet/sweep/src/sweep.c	    if (tx->locktime != 0) return refuse(why, GZS_WHY_LOCKTIME);	    (void)0;
+swp-channel-outputs	wallet/sweep/src/sweep.c	    if (n_items > GZ_XSW_CHANNEL_OUTPUTS) return refuse(why, GZS_WHY_OUTPUTS);	    (void)0;
+swp-scriptsig	wallet/sweep/src/sweep.c	        if (in->script_sig_len != 0) return refuse(why, GZS_WHY_SCRIPTSIG);	        (void)0;
+swp-match-vout	wallet/sweep/src/sweep.c	if (items[i].core.vout == in->prev_vout && memcmp(items[i].core.txid, in->prev_txid, 32) == 0) hit = i;	if (memcmp(items[i].core.txid, in->prev_txid, 32) == 0) hit = i;
+swp-match-txid	wallet/sweep/src/sweep.c	if (items[i].core.vout == in->prev_vout && memcmp(items[i].core.txid, in->prev_txid, 32) == 0) hit = i;	if (items[i].core.vout == in->prev_vout) hit = i;
+swp-own-output-only	wallet/sweep/src/sweep.c	        if (hit == n_items) return refuse(why, GZS_WHY_INPUT);	        if (hit == n_items) hit = 0;
+swp-twice	wallet/sweep/src/sweep.c	        if (used & (1u << hit)) return refuse(why, GZS_WHY_TWICE);	        (void)0;
+swp-sequence-ignored	wallet/sweep/src/sweep.c	        if (in->sequence != items[hit].core.csv) return refuse(why, GZS_WHY_SEQUENCE);	        (void)0;
+swp-check-weight	wallet/sweep/src/sweep.c	        weight += items[hit].core.weight;	        (void)0;
+swp-dest-length	wallet/sweep/src/sweep.c	    if (tx->out[0].script_len != 34 || memcmp(tx->out[0].script, dest, 34) != 0)	    if (memcmp(tx->out[0].script, dest, 34) != 0)
+swp-dest-ignored	wallet/sweep/src/sweep.c	    if (tx->out[0].script_len != 34 || memcmp(tx->out[0].script, dest, 34) != 0)	    if (tx->out[0].script_len != 34)
+swp-dust	wallet/sweep/src/sweep.c	    if (tx->out[0].value < GZ_XSW_DUST) return refuse(why, GZS_WHY_DUST);	    (void)0;
+swp-fee-positive	wallet/sweep/src/sweep.c	    if (tx->out[0].value >= sum) return refuse(why, GZS_WHY_FEE);	    (void)0;
+swp-fee-ceil	wallet/sweep/src/sweep.c	    most = (pol->max_feerate * vsize + 999u) / 1000u;	    most = (pol->max_feerate * vsize) / 1000u;
+swp-fee-unbounded	wallet/sweep/src/sweep.c	    if (fee > most) return refuse(why, GZS_WHY_FEE);	    (void)most;
+swp-fee-absolute	wallet/sweep/src/sweep.c	    if (fee > pol->max_fee) return refuse(why, GZS_WHY_FEE_ABS);	    (void)0;
+swp-fee-per-input	wallet/sweep/src/sweep.c	    if (fee > (uint64_t)tx->n_in * GZ_XSW_FEE_INPUT_MAX) return refuse(why, GZS_WHY_FEE_INPUT);	    (void)0;
+swp-fee-input-count	wallet/sweep/src/sweep.c	    if (fee > (uint64_t)tx->n_in * GZ_XSW_FEE_INPUT_MAX)	    if (fee > (uint64_t)GZ_XSW_FEE_INPUT_MAX)
+swp-fee-share	wallet/sweep/src/sweep.c	    if (fee > sum / GZ_XSW_FEE_VALUE_PART) return refuse(why, GZS_WHY_FEE_SHARE);	    (void)0;

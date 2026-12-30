@@ -521,7 +521,8 @@ gz_sg_err_t gz_sg_ch_invoice(gz_signer_t *sg, const uint8_t scope[32], uint32_t 
  *   - no channel bound under `handle`; no room for its record GZ_SG_E_SLOT
  *   - n is not the own commitment this signer completed last, or
  *     another commitment of the channel was swept before      GZ_SG_E_NUMBER
- *   - the index at or above the signer's index cap, at or above its own
+ *   - the index at or above GZ_SG_MSWEEP_INDEX_MAX (compiled in), at or
+ *     above the signer's index cap, at or above its own
  *     receive mark + GZ_SG_SWEEP_GAP, not the channel's pin, or the
  *     output not the script the signer derives for it         GZ_SG_E_SWEEP_DEST
  *   - an input that is not a delayed output of that commitment the
@@ -530,7 +531,8 @@ gz_sg_err_t gz_sg_ch_invoice(gz_signer_t *sg, const uint8_t scope[32], uint32_t 
  *   - an nSequence that is not the delay the signer computes  GZ_SG_E_SWEEP_SEQ
  *   - a lock time                                             GZ_SG_E_SWEEP_LOCK
  *   - no fee, a fee above the signer's sweep ceiling on the signed
- *     size, or above its absolute fee limit                   GZ_SG_E_FEE
+ *     size, above its absolute fee limit, above 7,000 sat an
+ *     input or a quarter of the swept value (compiled in)     GZ_SG_E_FEE
  *   - bytes that do not parse, another version than 2, a scriptSig,
  *     not exactly one output, an output below 330 sat         GZ_SG_E_ARG
  * and on GZ_SG_OK `out` would hold one BIP 340 signature per input
