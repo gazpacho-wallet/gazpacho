@@ -176,7 +176,7 @@ TEST_FILES = {
     "lock": ["tests/lock/*"],
     "lock-program": ["tests/lock/*", "tests/program/test_factories.c", "tests/program/test_factories_api.c",
                      "tests/program/test_chain_real.c", "tests/program/b10_restart.py", "tests/program/composite.py", "tests/program/idle_lock.py", "tests/program/idle_memory.py",
-                     "tests/program/journal_sparse.py", "tests/program/version_watch.py", "tests/program/test_solo_locked.c",
+                     "tests/program/journal_sparse.py", "tests/program/run_clock.py", "tests/program/version_watch.py", "tests/program/test_solo_locked.c",
                      "tests/program/lwatch_probe.c", "tests/program/lwatch_probe.h", "tests/exit/solo_walk_world.h", "tests/hostile/hh_auto.py",
                      "tests/payment/test_payment_lock.c", "tests/payment/sim_pay.h"],
     "signer": ["signer/tests/*", "tests/tools/test_check_*"],
