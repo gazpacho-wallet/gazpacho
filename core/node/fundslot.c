@@ -896,6 +896,27 @@ int gz_fd_payments_unsure(const gz_node_t *c, const uint8_t scope[32])
     return !gz_fund_guard_answered(c->fund, scope);                                     /* RULE-NODE:GUARD_UNSURE_WAITS */
 }
 
+/* What the live-funding guard says of this one funding output, never of its lobby alone: a lobby's attempts have one
+ * each. GZ_FD_W_NONE also once the guard has let it go, 100 blocks deep (or for room). */
+int gz_fd_funding_word(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op)
+{
+    const gz_fund_t *f = c->fund;
+    if (!c->fund_on || !f) return GZ_FD_W_NONE;
+    for (size_t i = 0; i < GZ_FUND_MAX_STOPPED; i++)
+        if (f->stopped[i].used && memcmp(f->stopped[i].scope, scope, 32) == 0 &&
+            memcmp(f->stopped[i].funding.txid, op->txid, 32) == 0 && f->stopped[i].funding.vout == op->vout)
+            return GZ_FD_W_STOPPED;                                                     /* RULE-NODE:FUNDING_WORD_STOPPED */
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) {
+        const gz_fund_guard_t *g = &f->guard[i];
+        if (!g->used || memcmp(g->scope, scope, 32) != 0 || memcmp(g->funding.txid, op->txid, 32) != 0 ||
+            g->funding.vout != op->vout)                                                /* RULE-NODE:FUNDING_WORD_OWN */
+            continue;
+        if (g->state != GZ_FUND_G_LIVE) return GZ_FD_W_STOPPED;                         /* RULE-NODE:FUNDING_WORD_REORG */
+        return g->conf_known ? GZ_FD_W_LIVE : GZ_FD_W_UNSURE;                           /* RULE-NODE:FUNDING_WORD_ANSWERED */
+    }
+    return GZ_FD_W_NONE;
+}
+
 int gz_fd_funding_void(const gz_node_t *c, const uint8_t scope[32])
 {
     if (!c->fund_on || !c->fund || !scope) return 0;
@@ -1002,6 +1023,12 @@ static gz_status_t fd_report(void *ctx, const gz_fund_report_t *rep, gz_action_l
     if (c->cfg.host && (rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_FUNDED_LATE)) {   /* RULE-NODE:EXIT_PLAN_AT_LIVE */
         fd_live_arg_t la = {rep->scope, &rep->funding};
         if ((st = fd_nested(c, ENG_EXIT, fd_live_call, &la, out)) != GZ_OK) return st;
+    }
+    /* The channels of this very funding: their channel_live, in the live record's batch too (d2-open.md 3.2 R9). They
+     * say channel_ready after this event, in the channel engine's own bracket (gz_op_drain). */
+    if ((rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_FUNDED_LATE) && c->chp_on) {     /* RULE-NODE:OP_LIVE_TOLD */
+        op_gone_t live = {rep->scope, &rep->funding, NULL};
+        if ((st = fd_nested(c, ENG_CHAN, gz_op_live, &live, out)) != GZ_OK) return st;
     }
     st = fd_line(c, out, "fund-report", rep->scope, " kind=", (uint64_t)rep->kind);
     if (st != GZ_OK) return st;

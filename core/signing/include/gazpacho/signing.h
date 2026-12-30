@@ -599,6 +599,11 @@ typedef struct {
      * until it says yes for every member; a member that receives one before its own is stored refuses the
      * attempt (no ack, Abandoned at its unfinished deadline), and checks again before its ack. */
     int (*commit0)(void *ctx, const gz_sign_round_t *r, gz_pset_t *missing);
+    /* commit0_saved, host, asked once for an Active design-2 round whose every final signature the journal holds, at
+     * a start and before any channel is set up (docs/notes/d2-open.md OF-6, K-H3): 1 if that same journal holds
+     * every member's commitment 0 fully signed on both sides, and none of it is from a backup (H13). The round is
+     * then taken up again, and releases once `commit0` says yes. Anything else, and NULL: the round has failed. */
+    int (*commit0_saved)(void *ctx, const gz_sign_round_t *r);
     /* held, member: once every tier is done and may_ack said yes, the records that must be journaled before
      * round_ack (exit.md 3.3 and 6.6): payouts_held, built and checked from r's final signatures
      * (gz_xe_held_make), and bundle_written for the bundle written from it, in recs[0 .. return - 1]; their
@@ -674,6 +679,9 @@ struct gz_sign_round {
     secp256k1_musig_session session[GZ_SIGN_MAX_ITEMS];
     uint8_t final_sig[GZ_SIGN_MAX_ITEMS][64];
     uint8_t have_final[GZ_SIGN_MAX_ITEMS];
+    /* host, design 2: the finals of the tier under way are combined, verified and saved (d2-open.md 3.2 R4), and
+     * none has left. Its tier stays Signed until the release, so nothing that sends a Done tier's result sends it */
+    uint8_t result_saved;
     /* secret nonces: memory only; serial 0 = none */
     secp256k1_musig_secnonce secnonce[GZ_SIGN_MAX_ITEMS];
     uint64_t secnonce_serial[GZ_SIGN_MAX_ITEMS];

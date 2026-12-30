@@ -240,6 +240,9 @@ set_tests_properties(hostile_channel_opening PROPERTIES LABELS hostile)
 # trees are tree_zero_balance_gate's)
 add_test(NAME hostile_solo_gate COMMAND test_node_lobby solo-gate)
 set_tests_properties(hostile_solo_gate PROPERTIES LABELS hostile)
+# HH-33, its second part: channel_ready once the factory is Live, both roles attacked and killed, alone
+add_test(NAME hostile_channel_ready COMMAND test_node_lobby ready)
+set_tests_properties(hostile_channel_ready PROPERTIES LABELS hostile)
 # Whose exit starts at the end date, of several completed attempts of one lobby (docs/notes/d2-open.md 6.5): every line of
 # the rule's table and 400 random runs of a member over a late, silent, wrong or reorganised chain view.
 add_test(NAME node_exit_choice COMMAND test_node_lobby exit-choice)

@@ -1738,6 +1738,11 @@ static int sg_commit0(void *ctx, const gz_sign_round_t *r, gz_pset_t *missing)
     return ok;
 }
 
+static int sg_commit0_saved(void *ctx, const gz_sign_round_t *r)
+{
+    return gz_chp_commit0_saved((const gz_node_t *)ctx, r);
+}
+
 gz_status_t gz_sg_init(gz_node_t *c)
 {
     gz_sign_config_t sc;
@@ -1786,6 +1791,7 @@ gz_status_t gz_sg_init(gz_node_t *c)
     sc.guard = sg_guard;
     sc.outcome = sg_outcome;
     sc.may_sign = gz_cl_may_sign;   /* without close memory it refuses every close (reason 9) */
+    sc.commit0_saved = sg_commit0_saved;   /* OF-6: the host's start at K-H3 */
     sc.commit0 = sg_commit0;        /* G2 (B9-5): the channel part's answer; design-2 rounds only */
     sc.held = sg_held;              /* G2 (B9-2): payouts_held in the ack's batch; design-2 rounds only */
     sc.reserve = sg_reserve;        /* R3 (B9-2): the channel's index in the first partial signatures' batch */

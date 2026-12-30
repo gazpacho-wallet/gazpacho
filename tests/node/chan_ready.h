@@ -1,0 +1,837 @@
+/* channel_ready at Live (docs/notes/d2-open.md 3.2 R9; channel.md 8.2; messages.md 14.3; core/node/chanpart.c).
+ * Included by test_node_lobby.c after chan_opening.h, whose world it runs in: a host and a member, whole nodes, on one
+ * design-2 round, their channel opened inside it, and then its funding buried at each side's own chain view. */
+
+/* This world's host has no wallet, so no funding engine of its own (nor has one started again from its journal): an
+ * empty one, with the node's own hooks, for the guard and its reports. */
+static gz_fund_t RD_FUND[NN];
+static void rd_fund(int n)
+{
+    if (N[n].n->fund) return;
+    memset(&RD_FUND[n], 0, sizeof RD_FUND[n]);
+    RD_FUND[n].cfg.hooks = N[1].n->fund->cfg.hooks;
+    N[n].n->fund = &RD_FUND[n];
+    N[n].n->fund_on = 1;
+}
+static void rd_fund_end(int n)
+{
+    if (N[n].n->fund != &RD_FUND[n]) return;
+    N[n].n->fund = NULL;
+    N[n].n->fund_on = 0;
+}
+
+/* Node n's funding engine: the factory funded by `tag` in state g (GZ_FUND_G_*; 0: no longer under the guard). */
+static void rd_guard(int n, const ct_world_t *w, uint8_t tag, uint8_t g)
+{
+    gz_fund_guard_t *q;
+    rd_fund(n);
+    q = &N[n].n->fund->guard[0];
+    memset(q, 0, sizeof *q);
+    if (!g) return;
+    q->used = 1;
+    q->state = g;
+    q->seq = 1;
+    q->n_in = 1;
+    q->depth = q->conf = 3;
+    q->conf_known = 1;
+    memcpy(q->scope, w->scope, 32);
+    memset(q->funding.txid, tag, 32);
+}
+
+static void rd_report(int n, const ct_world_t *w, uint8_t kind, uint8_t tag)
+{
+    gz_fund_report_t rep;
+    gz_action_list_t al;
+    size_t mark = h_mark(&N[n]);
+    memset(&rep, 0, sizeof rep);
+    rep.kind = kind;
+    memcpy(rep.scope, w->scope, 32);
+    memset(rep.funding.txid, tag, 32);
+    gz_action_list_init(&al, N[n].slots, GZ_NODE_LIST_ACTIONS, N[n].bytes, GZ_NODE_LIST_BYTES);
+    CHECK(N[n].n->fund->cfg.hooks.report(N[n].n, &rep, &al) == GZ_OK);
+    h_execute(&N[n], &al);
+    post(n, mark);
+    confirm(n);
+}
+
+/* Node n's chain view finds the funding `tag` buried: Live, as the funding engine says it in one step on a tip. */
+static void rd_live(int n, const ct_world_t *w, uint8_t tag)
+{
+    rd_guard(n, w, tag, GZ_FUND_G_LIVE);
+    rd_report(n, w, GZ_FUND_R_LIVE, tag);
+    w_tip(n, 1001);
+}
+
+/* The two nodes that play the host and the member (0 and 1, or SCRATCH once started again), and what each sent the
+ * other, carried here by hand: RD_AT is the next message on its way. */
+static int RD_H, RD_M;
+static size_t RD_AT;
+
+static int rd_mine(const wsent_t *m)   /* a channel message between these two */
+{
+    if (m->kind < 1024 || m->kind > 1052) return 0;
+    return m->node == RD_M || (m->node == RD_H && !memcmp(m->to, CT_LINK[0].remote.key, 33));
+}
+
+static void rd_give(const wsent_t *m)
+{
+    if (m->node == RD_H) w_msg(RD_M, &CT_LINK[1], m->kind, m->scope, m->rec, m->len);
+    else w_msg(RD_H, &CT_LINK[0], m->kind, m->scope, m->rec, m->len);
+}
+
+static void rd_pump(void)
+{
+    int n = 0;
+    for (; RD_AT < NSENT && n < 400; n++) {
+        static wsent_t m;
+        m = SENT[RD_AT++];
+        if (rd_mine(&m)) rd_give(&m);
+    }
+    CHECK(n < 400);
+    op_flush();
+}
+
+static void rd_down(void)
+{
+    if (ALIVE[RD_H]) w_peer(RD_H, &CT_LINK[0], 0, 0, 0, 0);
+    if (ALIVE[RD_M]) w_peer(RD_M, &CT_LINK[1], 0, 1, 0, 0);
+    RD_AT = NSENT;                                                 /* what was on its way is lost */
+}
+
+static void rd_up(void)
+{
+    NOW += 60000;
+    w_peer(RD_H, &CT_LINK[0], 1, 0, 0, 0);
+    w_peer(RD_M, &CT_LINK[1], 1, 1, 0, 0);
+}
+
+static size_t rd_last(int n, size_t from, uint16_t kind)   /* the last such message node n sent, + 1; 0 none */
+{
+    size_t at = 0;
+    for (size_t i = from; i < NSENT; i++) if (SENT[i].node == n && SENT[i].kind == kind) at = i + 1;
+    return at;
+}
+
+/* The payment address in the host's channel_ready, from SENT[from]; 0 when it sent none. */
+static uint64_t rd_alias(size_t from)
+{
+    size_t at = rd_last(RD_H, from, 1032);
+    gz_bytes_t v;
+    if (!at || gz_rec_find((gz_bytes_t){SENT[at - 1].rec, SENT[at - 1].len}, 8, &v) != 1 || v.len != 8) return 0;
+    return gz_get_u64(v.data);
+}
+
+static int rd_paid(int n, const chp_chan_t *k)   /* node n's payment engine carries this channel */
+{
+    const chp_t *p = N[n].n->chp;
+    return p->pay_on && p->pay_ready && p->pcfg.ch[k - p->ch].e == &k->e;
+}
+
+/* Both sides are ready: each sent exactly one channel_ready since SENT[s0], took the other's, and both know one
+ * address, the host's. */
+static void rd_ready(size_t s0, int line)
+{
+    const chp_chan_t *h = ct_chan(RD_H), *m = ct_chan(RD_M);
+    const int hs = sent_count(RD_H, s0, 1032), ms = sent_count(RD_M, s0, 1032);
+    const int ok = h && m && h->active && m->active && hs == 1 && ms == 1 && h->e.p.have_vnonce && m->e.p.have_vnonce && !h->e.p.reest &&
+                   !m->e.p.reest && h->live.have && m->live.have && h->live.alias && h->live.alias == m->live.alias &&
+                   rd_alias(s0) == h->live.alias && !h->e.p.failed && !m->e.p.failed && h->e.p.own_n == 0 && m->e.p.own_n == 0;
+    CHECK(ok);
+    if (!ok) printf("  not ready at line %d: channels %d %d, channel_ready sent %d %d, reest %d %d, live %d %d, alias %llx %llx\n", line,
+                    h && h->active, m && m->active, hs, ms, h ? h->e.p.reest : -1, m ? m->e.p.reest : -1, h ? h->live.have : -1,
+                    m ? m->live.have : -1, h ? (unsigned long long)h->live.alias : 0, m ? (unsigned long long)m->live.alias : 0);
+}
+
+static void rd_open(const ct_world_t *w)   /* the round's openings, both commitments 0 stored on both sides */
+{
+    op_world(w);
+    rd_fund(0);
+    op_start();
+    for (int i = 0; i < 8; i++) w_turn();
+    op_flush();
+    RD_H = 0;
+    RD_M = 1;
+    RD_AT = NSENT;
+    CHECK(ct_chan(0) && ct_chan(1) && ct_chan(1)->e.p.own_n == 0 && ct_chan(0)->e.p.own_n == 0);
+}
+
+static void rd_end(void)
+{
+    if (RD_H == SCRATCH || RD_M == SCRATCH) {
+        rd_fund_end(SCRATCH);
+        ct_replay_end();
+    }
+    rd_fund_end(0);
+}
+
+/* Node n killed, with its last batch the `upto`th, and started again from its journal, in SCRATCH. */
+static int rd_kill(int n, size_t upto)
+{
+    chp_chan_t *k;
+    ALIVE[n] = 0;
+    if (n == 0) RD_H = SCRATCH;
+    else RD_M = SCRATCH;
+    CT_NOW[n] = 0;
+    memset(CT_HELD[n], 0, 32);
+    /* the engine's rounds are the test's own, so its journal cannot know one that has ended */
+    for (size_t b = 0; b < upto; b++)
+        if (N[n].batches[b].n == 1 && N[n].batches[b].recs[0].type == GZ_SIGN_REC_ROUND_ENDED) {
+            free((void *)(uintptr_t)N[n].batches[b].recs[0].bytes.data);
+            N[n].batches[b].n = 0;
+        }
+    CHECK(ct_replay(n, upto, &k) == GZ_OK);
+    if (!N[SCRATCH].n || gz_node_error_status(N[SCRATCH].n) != GZ_OK) return 0;
+    rd_fund(SCRATCH);
+    return 1;
+}
+
+/* ---- the outcome ------------------------------------------------------------------------------------------------ */
+
+/* Whichever side sees the burial first, each sends one channel_ready once both have, and both channels run. A new
+ * connection says it once more, with the same address; and so does a start of either side. */
+static int RD_FIRST;
+static void rd_once(const ct_world_t *w)
+{
+    size_t s0, mark;
+    uint64_t alias;
+    rd_open(w);
+    s0 = NSENT;
+    CHECK(!gz_chp_commit0_saved(N[1].n, op_round(1)));             /* a member's node never answers for a host */
+    rd_live(RD_FIRST, w, 0x3d);
+    rd_pump();
+    CHECK(sent_count(0, s0, 1032) == 0 && sent_count(1, s0, 1032) == 0);
+    rd_live(1 - RD_FIRST, w, 0x3d);
+    rd_pump();
+    rd_ready(s0, __LINE__);
+    if (!ct_chan(0) || !ct_chan(1)) return;
+    alias = ct_chan(0)->live.alias;
+    CHECK(alias != gz_ct_alias(&ct_chan(0)->ct, CT_ID));           /* not the one anybody can work out; kills op2-alias-derived */
+    CHECK(rd_paid(0, ct_chan(0)) && rd_paid(1, ct_chan(1)));   /* kills op2-live-no-pay */
+    /* told again, as by a report after a start: nothing more */
+    for (int n = 0; n <= 1; n++) {
+        size_t b0 = N[n].n_batches, s1 = NSENT;
+        rd_report(n, w, GZ_FUND_R_LIVE, 0x3d);
+        w_tip(n, 1002);
+        CHECK(op_channel_sends(n, s1) == 0);                       /* kills op2-live-twice */
+        for (size_t b = b0; b < N[n].n_batches; b++)
+            for (size_t i = 0; i < N[n].batches[b].n; i++) CHECK(N[n].batches[b].recs[i].type != 0x00050026u);
+    }
+    rd_down();
+    s0 = NSENT;
+    rd_up();
+    rd_pump();
+    rd_ready(s0, __LINE__);
+    CHECK(ct_chan(0)->live.alias == alias);
+    /* a start of one side, both of them in turn over the two runs */
+    rd_down();
+    if (!rd_kill(RD_FIRST, N[RD_FIRST].n_batches)) return;
+    CHECK(ct_chan(SCRATCH) && ct_chan(SCRATCH)->live.have && ct_chan(SCRATCH)->live.alias == alias);
+    s0 = NSENT;
+    mark = h_mark(&N[SCRATCH]);
+    w_tip(SCRATCH, 1002);
+    rd_up();
+    rd_pump();
+    rd_ready(s0, __LINE__);
+    CHECK(!h_said(&N[SCRATCH], mark, "chan-failed"));
+    rd_end();
+}
+
+/* ---- killed at every record between the last signature and Live, and after -------------------------------------- */
+
+/* Node RD_WHO is killed with exactly RD_CUT batches written after its commitment 0. RD_GONE 0: what the step that wrote
+ * the last of them sent still left; 1: it was lost with the program. The other side never stops. Whatever the cut,
+ * both are ready after the start, each says so once on that connection, and both name one address. */
+static int RD_WHO, RD_CUT, RD_GONE, RD_MORE;
+static size_t RD_BASE;
+static int rd_cut(const ct_world_t *w, size_t s_step)   /* after a step: 1 once node RD_WHO was killed and all is done */
+{
+    const size_t upto = RD_BASE + (size_t)RD_CUT;
+    const gz_record_t *r;
+    size_t s0;
+    int live = 0;
+    if (N[RD_WHO].n_batches < upto) return 0;
+    if (!RD_GONE && N[RD_WHO].n_batches == upto) {   /* its last sends arrive */
+        for (size_t i = s_step; i < NSENT; i++) {
+            static wsent_t m;
+            m = SENT[i];
+            if (m.node == RD_WHO && rd_mine(&m)) rd_give(&m);
+        }
+    }
+    for (size_t b = 0; b < upto; b++)
+        for (size_t i = 0; i < N[RD_WHO].batches[b].n; i++) {
+            r = &N[RD_WHO].batches[b].recs[i];
+            if (r->type == 0x00050026u) live = 1;
+        }
+    ALIVE[RD_WHO] = 0;
+    rd_down();
+    if (!rd_kill(RD_WHO, upto)) return 1;
+    CHECK(ct_chan(SCRATCH) && ct_chan(SCRATCH)->active && ct_chan(SCRATCH)->live.have == live);
+    CHECK(op_channel_sends(SCRATCH, NSENT) == 0);
+    for (int n = 0; n <= 1; n++) {   /* the burial, seen by whichever had not yet */
+        const int at = n == RD_WHO ? SCRATCH : n;
+        if (!ct_chan(at) || !ct_chan(at)->live.have) rd_live(at, w, 0x3d);
+        else rd_guard(at, w, 0x3d, GZ_FUND_G_LIVE);
+        w_tip(at, 1002);
+    }
+    s0 = NSENT;
+    rd_up();
+    rd_pump();
+    rd_ready(s0, __LINE__);
+    if (check_failures) printf("  killed: node %d after %d batches, sends %s\n", RD_WHO, RD_CUT, RD_GONE ? "lost" : "gone out");
+    return 1;
+}
+
+static void rd_killed(const ct_world_t *w)
+{
+    size_t s;
+    int done = 0;
+    rd_open(w);
+    RD_BASE = (size_t)op_batch_of(RD_WHO, OP_REC_COMMIT0, 0, 0, 0) + 1;
+    done = rd_cut(w, NSENT);
+    for (int n = 0; n <= 1 && !done; n++) {
+        s = NSENT;
+        rd_guard(n, w, 0x3d, GZ_FUND_G_LIVE);
+        rd_report(n, w, GZ_FUND_R_LIVE, 0x3d);
+        if ((done = rd_cut(w, s))) break;
+        s = NSENT;
+        w_tip(n, 1001);
+        done = rd_cut(w, s);
+    }
+    while (!done && RD_AT < NSENT) {   /* one message at a time */
+        static wsent_t m;
+        m = SENT[RD_AT++];
+        if (!rd_mine(&m)) continue;
+        s = NSENT;
+        rd_give(&m);
+        done = rd_cut(w, s);
+    }
+    RD_MORE = done;
+    rd_end();
+}
+
+/* The host's node at K-H3 (gz_chp_commit0_saved, read here for a round of this one member): yes only from the batch
+ * that completes commitment 0, and never for a journal that a restore has touched since. */
+static void rd_saved(const ct_world_t *w)
+{
+    static gz_sign_round_t r;
+    size_t c0;
+    chp_chan_t *k;
+    rd_open(w);
+    r = *op_round(0);
+    r.def.n_participants = 2;                                      /* the member is at seat 1 */
+    c0 = (size_t)op_batch_of(0, OP_REC_COMMIT0, 0, 0, 0);
+    for (size_t b = 1; b <= N[0].n_batches; b++) {
+        CHECK(op_replay(0, b, &k) == GZ_OK);
+        CHECK(gz_chp_commit0_saved(N[SCRATCH].n, &r) == (b > c0)); /* kills op2-resume-no-commit0 */
+        if (b == N[0].n_batches) {
+            gz_node_t *c = N[SCRATCH].n;
+            chp_chan_t *q = ct_chan(SCRATCH);
+            CHECK(q != NULL);
+            if (!q) break;
+            r.def.n_participants = 3;
+            CHECK(!gz_chp_commit0_saved(c, &r));                   /* member 2's is not there; kills op2-resume-any-member */
+            r.def.n_participants = 2;
+            r.id[5] ^= 1;
+            CHECK(!gz_chp_commit0_saved(c, &r));                   /* another attempt's; kills op2-resume-other-round */
+            r.id[5] ^= 1;
+            c->np.restores_loaded++;
+            CHECK(!gz_chp_commit0_saved(c, &r));                   /* from before a restore (H13); kills op2-resume-old-snap */
+            c->np.restores_loaded--;
+            c->restored = 1;
+            CHECK(!gz_chp_commit0_saved(c, &r));                   /* kills op2-resume-restored */
+            c->restored = 0;
+            CHECK(gz_chp_commit0_saved(c, &r));
+        }
+        ct_replay_end();
+        CT_NOW[0] = OP_NOW;
+        memcpy(CT_HELD[0], OP_HELD, 32);
+    }
+    rd_end();
+}
+
+/* ---- hostile ---------------------------------------------------------------------------------------------------- */
+
+static uint8_t RD_B[512];
+static size_t rd_ready_msg(const uint8_t id[32], const uint8_t pt[33], const uint8_t vn[66], const uint64_t *alias)
+{
+    size_t at = 0;
+    uint8_t u[8];
+    CHECK(gz_rec_put(RD_B, sizeof RD_B, &at, 2, id, 32) == GZ_OK && gz_rec_put(RD_B, sizeof RD_B, &at, 4, pt, 33) == GZ_OK &&
+          gz_rec_put(RD_B, sizeof RD_B, &at, 6, vn, 66) == GZ_OK);
+    if (alias) {
+        gz_put_u64(u, *alias);
+        CHECK(gz_rec_put(RD_B, sizeof RD_B, &at, 8, u, 8) == GZ_OK);
+    }
+    return at;
+}
+
+/* Side `to` (0 the host, 1 the member) awaits channel_ready and is sent a bad one: not taken, nothing saved or sent. */
+static void rd_bad(int to, const ct_world_t *w, size_t n, const char *why, int line)
+{
+    const size_t b0 = N[to].n_batches, s0 = NSENT, m0 = h_mark(&N[to]);
+    const chp_chan_t *k = ct_chan(to);
+    const uint64_t alias = k->live.alias;
+    int ok;
+    w_msg(to, &CT_LINK[to], 1032, w->scope, RD_B, n);
+    ok = h_said(&N[to], m0, why) && N[to].n_batches == b0 && op_channel_sends(to, s0) == 0 && ct_chan(to) == k &&
+         k->e.p.reest == GZ_CHE_REEST_READY && !k->e.p.failed && k->live.alias == alias;
+    CHECK(ok);
+    if (!ok) printf("  HH-33 at line %d: %s: said %d, reest %u, failed %d\n", line, why, h_said(&N[to], m0, why), k->e.p.reest, k->e.p.failed);
+}
+
+static void rd_hostile(const ct_world_t *w)
+{
+    static wsent_t good[2];   /* the honest channel_ready of the host (0) and the member (1) */
+    size_t s0, at, m0;
+    rd_open(w);
+    s0 = NSENT;
+    /* a. a member whose own view has not found the funding buried: whatever its host says, nothing moves */
+    rd_live(0, w, 0x3d);
+    {
+        const uint64_t a = 77;
+        const size_t b0 = N[1].n_batches;
+        size_t n = rd_ready_msg(CT_ID, ct_chan(0)->e.p.reest_vnonce, ct_chan(0)->e.p.reest_vnonce, &a);
+        m0 = h_mark(&N[1]);
+        s0 = NSENT;
+        w_msg(1, &CT_LINK[1], 1032, w->scope, RD_B, n);
+        CHECK(h_said(&N[1], m0, "why=not-live") && op_channel_sends(1, s0) == 0 && N[1].n_batches == b0 && !ct_chan(1)->live.alias);   /* kills op2-not-live-taken */
+        rd_pump();
+        CHECK(ct_chan(1)->reest_msg.have && op_channel_sends(1, s0) == 0 && N[1].n_batches == b0);
+        CHECK(ct_pay(0x51) != 200);
+    }
+    /* b. Live at the member, the host's channel_reestablish not yet taken: channel_ready comes after it */
+    ct_chan(1)->reest_msg.have = 0;
+    rd_live(1, w, 0x3d);
+    CHECK(ct_chan(1)->e.p.reest == GZ_CHE_REEST_SENT);
+    {
+        const uint64_t a = 77;
+        const size_t n = rd_ready_msg(CT_ID, CT_LINK[0].remote.key, ct_chan(0)->e.p.reest_vnonce, &a);
+        s0 = NSENT;
+        m0 = h_mark(&N[1]);
+        w_msg(1, &CT_LINK[1], 1032, w->scope, RD_B, n);
+        CHECK(h_said(&N[1], m0, "chan-not-taken") && op_channel_sends(1, s0) == 0 && !ct_chan(1)->live.alias);   /* refused twice over: op2-ready-before-reest is equivalent */
+    }
+    /* c. both re-established, each channel_ready held back here, and bad ones sent in its place */
+    rd_down();
+    s0 = NSENT;
+    rd_up();
+    for (; RD_AT < NSENT; RD_AT++) {
+        static wsent_t m;
+        m = SENT[RD_AT];
+        if (rd_mine(&m) && m.kind == 1032) good[m.node == RD_M] = m;
+        else if (rd_mine(&m)) rd_give(&m);
+    }
+    op_flush();
+    CHECK(good[0].kind == 1032 && good[1].kind == 1032);
+    CHECK(ct_chan(0)->e.p.reest == GZ_CHE_REEST_READY && ct_chan(1)->e.p.reest == GZ_CHE_REEST_READY);
+    if (good[0].kind != 1032 || good[1].kind != 1032) return;
+    CHECK(ct_pay(0x52) != 200);                                    /* no payment before the member's channel_ready; kills op2-pay-before-ready */
+    for (int to = 0; to <= 1; to++) {
+        const wsent_t *g = &good[1 - to];
+        const gz_bytes_t r = {g->rec, g->len};
+        gz_bytes_t pt, vn, al = {NULL, 0};
+        uint8_t x[66];
+        uint64_t a = 0, b;
+        CHECK(gz_rec_find(r, 4, &pt) == 1 && pt.len == 33 && gz_rec_find(r, 6, &vn) == 1 && vn.len == 66);
+        CHECK(gz_rec_find(r, 8, &al) == (to == 1));                /* the host's alone names the address */
+        if (to) a = gz_get_u64(al.data);
+        memcpy(x, vn.data, 66);
+        x[40] ^= 1;
+        rd_bad(to, w, rd_ready_msg(CT_ID, pt.data, x, to ? &a : NULL), "chan-not-taken", __LINE__);   /* another nonce; kills op2-ready-any-nonce */
+        rd_bad(to, w, rd_ready_msg(CT_ID, CT_LINK[0].remote.key, vn.data, to ? &a : NULL), "chan-not-taken", __LINE__);   /* point; kills op2-ready-any-point */
+        memcpy(x, CT_ID, 32);
+        x[9] ^= 1;
+        rd_bad(to, w, rd_ready_msg(x, pt.data, vn.data, to ? &a : NULL), "chan-drop", __LINE__);   /* a channel not held */
+        if (!to) {
+            b = 5;
+            rd_bad(0, w, rd_ready_msg(CT_ID, pt.data, vn.data, &b), "malformed", __LINE__);   /* a member names no address; kills op2-member-alias */
+            continue;
+        }
+        rd_bad(1, w, rd_ready_msg(CT_ID, pt.data, vn.data, NULL), "malformed", __LINE__);     /* none */
+        b = 0;
+        rd_bad(1, w, rd_ready_msg(CT_ID, pt.data, vn.data, &b), "why=alias", __LINE__);       /* kills op2-alias-zero */
+        {   /* the address of another channel this member holds */
+            chp_chan_t *o = NULL;
+            for (int i = 0; i < GZ_NODE_MAX_CHANNELS && !o; i++) if (!N[1].n->chp->ch[i].used) o = &N[1].n->chp->ch[i];
+            CHECK(o != NULL);
+            if (o) {
+                o->used = o->in_round = 1;
+                o->live.alias = 4242;
+                b = 4242;
+                rd_bad(1, w, rd_ready_msg(CT_ID, pt.data, vn.data, &b), "why=alias", __LINE__);   /* kills op2-alias-shared */
+                o->used = o->in_round = 0;
+                o->live.alias = 0;
+            }
+        }
+    }
+    /* d. the honest ones are then taken, and a second copy of each is not */
+    for (int to = 1; to >= 0; to--) {
+        rd_give(&good[1 - to]);
+        CHECK(!ct_chan(to)->e.p.reest);
+        s0 = NSENT;
+        m0 = h_mark(&N[to]);
+        at = N[to].n_batches;
+        w_msg(to, &CT_LINK[to], 1032, w->scope, good[1 - to].rec, good[1 - to].len);
+        CHECK(h_said(&N[to], m0, "chan-not-taken") && N[to].n_batches == at && !ct_chan(to)->e.p.failed && op_channel_sends(to, s0) == 0);   /* kills op2-ready-twice */
+    }
+    /* e. the next connection, with another address: the first one stays */
+    rd_down();
+    s0 = NSENT;
+    rd_up();
+    for (; RD_AT < NSENT; RD_AT++) {
+        static wsent_t m;
+        m = SENT[RD_AT];
+        if (rd_mine(&m) && m.kind == 1032) good[m.node == RD_M] = m;
+        else if (rd_mine(&m)) rd_give(&m);
+    }
+    {
+        const gz_bytes_t r = {good[0].rec, good[0].len};
+        gz_bytes_t pt, vn;
+        uint64_t b = ct_chan(1)->live.alias + 1;
+        CHECK(gz_rec_find(r, 4, &pt) == 1 && gz_rec_find(r, 6, &vn) == 1);
+        rd_bad(1, w, rd_ready_msg(CT_ID, pt.data, vn.data, &b), "why=alias", __LINE__);       /* kills op2-alias-changes */
+    }
+    rd_give(&good[0]);
+    rd_give(&good[1]);
+    rd_pump();
+    rd_ready(s0, __LINE__);
+    CHECK(gz_node_error_status(N[0].n) == GZ_OK && gz_node_error_status(N[1].n) == GZ_OK);
+    rd_end();
+}
+
+/* A reorganisation takes the funding away before channel_ready: neither says nor takes it, until it is buried again;
+ * a void or unguarded one is never ready. At either side. */
+static void rd_reorg(const ct_world_t *w)
+{
+    static const uint8_t gone[] = {GZ_FUND_G_REORGED, GZ_FUND_G_VOID, GZ_FUND_G_UNGUARDED};
+    size_t s0;
+    rd_open(w);
+    for (int n = 0; n <= 1; n++) {
+        rd_down();
+        rd_live(n, w, 0x3d);
+        for (size_t i = 0; i < sizeof gone; i++) {
+            rd_guard(n, w, 0x3d, gone[i]);
+            rd_guard(1 - n, w, 0x3d, GZ_FUND_G_LIVE);
+            if (!ct_chan(1 - n)->live.have) rd_live(1 - n, w, 0x3d);
+            s0 = NSENT;
+            w_tip(n, 1003);
+            rd_up();
+            rd_pump();
+            CHECK(op_channel_sends(n, s0) == 0 && sent_count(1 - n, s0, 1032) == 0);           /* kills op2-reorged-ready */
+            CHECK(ct_pay(0x53) != 200);                            /* kills op2-pay-while-waiting */
+            rd_down();
+        }
+        /* buried again, on a connection that never went: the exchange starts by itself, once */
+        rd_up();
+        rd_pump();
+        s0 = NSENT;
+        rd_guard(n, w, 0x3d, GZ_FUND_G_LIVE);
+        w_tip(n, 1004);
+        rd_pump();
+        CHECK(sent_count(n, s0, 1032) == 1 && !ct_chan(0)->e.p.reest && !ct_chan(1)->e.p.reest);   /* kills op2-reburied-silent */
+        /* gone and back once more after both were ready, on the same connection: nothing is said twice, and the
+         * channel goes on */
+        s0 = NSENT;
+        rd_guard(n, w, 0x3d, GZ_FUND_G_REORGED);
+        w_tip(n, 1005);
+        rd_guard(n, w, 0x3d, GZ_FUND_G_LIVE);
+        w_tip(n, 1006);
+        rd_pump();
+        CHECK(op_channel_sends(0, s0) == 0 && op_channel_sends(1, s0) == 0 && !ct_chan(0)->e.p.reest && !ct_chan(1)->e.p.reest);   /* kills op2-reest-twice */
+        /* gone with the exchange half done: side n's channel_reestablish is out, and the other's channel_ready comes
+         * while it waits. Both are kept, and taken when the funding is back, each side having said each once */
+        rd_down();
+        s0 = NSENT;
+        rd_up();
+        rd_guard(n, w, 0x3d, GZ_FUND_G_REORGED);
+        w_tip(n, 1007);
+        rd_pump();
+        CHECK(sent_count(n, s0, 1032) == 0 && ct_chan(n)->e.p.reest == GZ_CHE_REEST_SENT && ct_chan(n)->ready_msg.have);
+        rd_guard(n, w, 0x3d, GZ_FUND_G_LIVE);
+        w_tip(n, 1008);
+        rd_pump();
+        rd_ready(s0, __LINE__);                                    /* kills op2-ready-not-kept */
+        CHECK(sent_count(0, s0, 1048) == 1 && sent_count(1, s0, 1048) == 1);
+    }
+    rd_end();
+}
+
+/* Live, and the member's own commitment 0 not stored: no channel, nothing sent, nothing owed. And a guard with no room
+ * for the funding: it could not be followed, so no channel runs on it. */
+static void rd_nothing(const ct_world_t *w)
+{
+    size_t s0, m0;
+    op_world(w);
+    rd_fund(0);
+    s0 = NSENT;
+    rd_live(1, w, 0x3d);
+    CHECK(!ct_chan(1) && op_channel_sends(1, s0) == 0);
+    rd_guard(1, w, 0x3d, 0);
+    op_start();
+    for (int i = 0; i < 8; i++) w_turn();
+    op_flush();
+    RD_H = 0;
+    RD_M = 1;
+    CHECK(ct_chan(1) && !ct_chan(1)->live.have);
+    if (!ct_chan(1)) return;
+    s0 = NSENT;
+    m0 = h_mark(&N[1]);
+    rd_report(1, w, GZ_FUND_R_LIVE, 0x3d);                         /* not under the guard */
+    CHECK(!ct_chan(1)->live.have && h_said(&N[1], m0, "why=unguarded"));   /* kills op2-live-unguarded */
+    rd_guard(1, w, 0x3e, GZ_FUND_G_LIVE);
+    m0 = h_mark(&N[1]);
+    rd_report(1, w, GZ_FUND_R_LIVE, 0x3e);                         /* another funding of the same lobby: not its word */
+    CHECK(!h_said(&N[1], m0, "chan-live-refused"));                /* kills op2-live-any-funding */
+    w_tip(1, 1001);
+    CHECK(!ct_chan(1)->live.have && op_channel_sends(1, s0) == 0);
+    rd_end();
+}
+
+/* ---- an earlier attempt, funded after all ------------------------------------------------------------------------ */
+
+/* Three attempts of one lobby: the member's channel of each complete, the last still at the signer. The first one's
+ * funding is buried after all: its channel, and no other's, is bound, re-established and ready. RD_MODE 0: in one run;
+ * 1: a newer opening is partway then; 2: killed right after, and started. */
+static int RD_MODE;
+static chp_chan_t *rd_chan_of(int n, const uint8_t id[32])
+{
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
+        if (N[n].n->chp->ch[i].used && !memcmp(N[n].n->chp->ch[i].channel_id, id, 32)) return &N[n].n->chp->ch[i];
+    return NULL;
+}
+static void rd_late(const ct_world_t *w)
+{
+    static const uint8_t tag[3] = {0x3d, 0x71, 0x72};
+    uint8_t ids[3][32];
+    size_t s0, m0;
+    int at = 1;
+    op_world(w);
+    for (int a = 0; a < 3; a++) {
+        if (a) {
+            op_next(w, tag[a]);
+            CHECK(op_reserve() == 1);
+        }
+        memcpy(ids[a], CT_ID, 32);
+        op_start();
+        if (RD_MODE == 1 && a == 2) {                              /* the last one's opening stops after O1 */
+            uint8_t o1[1024];
+            size_t n1 = op_o1(0, o1);
+            op_flush();
+            w_msg(1, &CT_LINK[1], 1024, w->scope, o1, n1);
+            op_flush();
+            CHECK(ct_chan(1) && ct_chan(1)->opening);
+            break;
+        }
+        for (int i = 0; i < 8; i++) w_turn();
+        CHECK(ct_chan(1) && ct_chan(1)->active);
+        op_withheld();
+    }
+    op_flush();
+    s0 = NSENT;
+    m0 = h_mark(&N[1]);
+    rd_guard(1, w, tag[0], GZ_FUND_G_LIVE);
+    rd_report(1, w, GZ_FUND_R_FUNDED_LATE, tag[0]);
+    w_tip(1, 1001);
+    if (RD_MODE == 2) {
+        rd_down();
+        if (!rd_kill(1, N[1].n_batches)) return;
+        at = SCRATCH;
+        s0 = NSENT;
+        rd_guard(at, w, tag[0], GZ_FUND_G_LIVE);
+        w_tip(at, 1002);
+        w_peer(at, &CT_LINK[1], 1, 1, 0, 0);
+    } else {
+        CHECK(h_said(&N[1], m0, "chan-bound"));
+    }
+    for (int a = 0; a < 3; a++) {
+        const chp_chan_t *k = rd_chan_of(at, ids[a]);
+        if (a == 2 && RD_MODE == 1) { CHECK(!k); continue; }       /* kills op2-late-keeps-opening */
+        CHECK(k && k->active == (a == 0) && k->live.have == (a == 0) && (a == 0 || (k->have_snap && k->snap.own_n == 0)));   /* kills op2-late-not-bound */
+        if (k && a) CHECK(!rd_paid(at, k));
+    }
+    CHECK(CT_NOW[1] == 1 && ct_count(at, s0, 1048) == 1 && ct_count(at, s0, 1032) == 0);
+    for (size_t i = s0; i < NSENT; i++) {
+        gz_bytes_t v;
+        if (SENT[i].node != at || SENT[i].kind != 1048) continue;
+        CHECK(gz_rec_find((gz_bytes_t){SENT[i].rec, SENT[i].len}, 2, &v) == 1 && !memcmp(v.data, ids[0], 32));
+    }
+    /* its host's channel_reestablish for another attempt's channel: kept at most, answered by nothing */
+    s0 = NSENT;
+    if (RD_MODE != 1) {
+        uint8_t b[512];
+        size_t s1 = rd_last(at, 0, 1048), n;
+        CHECK(s1 > 0);
+        if (s1) {
+            n = SENT[s1 - 1].len;
+            memcpy(b, SENT[s1 - 1].rec, n);
+            memcpy(b + 2, ids[1], 32);
+            w_msg(at, &CT_LINK[1], 1048, w->scope, b, n);
+            CHECK(op_channel_sends(at, s0) == 0 && !rd_chan_of(at, ids[1])->active);
+        }
+    }
+    CHECK(gz_node_error_status(N[at].n) == GZ_OK);
+    RD_H = 0;
+    RD_M = at;
+    rd_end();
+}
+
+/* ---- the record ------------------------------------------------------------------------------------------------- */
+
+static size_t rd_rec(uint8_t *b, const uint8_t id[32], uint8_t tag, uint32_t vout, uint64_t alias, int odd)
+{
+    uint8_t op[36], u[8];
+    size_t at = 0;
+    memset(op, tag, 32);
+    gz_put_u32(op + 32, vout);
+    gz_put_u64(u, alias);
+    CHECK(gz_rec_put(b, 256, &at, 2, id, 32) == GZ_OK && gz_rec_put(b, 256, &at, 4, op, 36) == GZ_OK);
+    if (alias != ~0ull) CHECK(gz_rec_put(b, 256, &at, 6, u, 8) == GZ_OK);
+    if (odd) CHECK(gz_rec_put(b, 256, &at, (uint64_t)odd, u, 8) == GZ_OK);
+    return at;
+}
+
+static void rd_record(const ct_world_t *w)
+{
+    uint8_t b[256], id[32];
+    size_t n;
+    rd_open(w);
+#define LOADS(want) CHECK(op_load_with(0x00050026u, b, n) == (want))
+    n = rd_rec(b, CT_ID, 0x3d, 0, 9, 0);  LOADS(GZ_OK);
+    n = rd_rec(b, CT_ID, 0x3d, 0, ~0ull, 0);  LOADS(GZ_OK);        /* a member that has not heard its address yet */
+    n = rd_rec(b, CT_ID, 0x3d, 0, 9, 7);  LOADS(GZ_OK);            /* an odd field it does not know */
+    n = rd_rec(b, CT_ID, 0x3d, 0, 9, 8);  LOADS(GZ_ERR_VERSION);   /* an even one; kills op2-live-even */
+    n = rd_rec(b, CT_ID, 0x3e, 0, 9, 0);  LOADS(GZ_ERR_CORRUPT);   /* another funding; kills op2-live-rec-funding */
+    n = rd_rec(b, CT_ID, 0x3d, 1, 9, 0);  LOADS(GZ_ERR_CORRUPT);
+    n = rd_rec(b, CT_ID, 0x3d, 0, 0, 0);  LOADS(GZ_ERR_CORRUPT);
+    memcpy(id, CT_ID, 32);
+    id[3] ^= 1;
+    n = rd_rec(b, id, 0x3d, 0, 9, 0);  LOADS(GZ_ERR_CORRUPT);      /* no such channel */
+    rd_live(1, w, 0x3d);
+    n = rd_rec(b, CT_ID, 0x3d, 0, ~0ull, 0);  LOADS(GZ_ERR_CORRUPT);   /* twice, and nothing new; kills op2-live-rec-twice */
+    n = rd_rec(b, CT_ID, 0x3d, 0, 9, 0);  LOADS(GZ_OK);
+    rd_live(0, w, 0x3d);
+    rd_pump();
+    CHECK(ct_chan(1)->live.alias);
+    n = rd_rec(b, CT_ID, 0x3d, 0, 9, 0);  LOADS(GZ_ERR_CORRUPT);   /* its address changed */
+#undef LOADS
+    rd_end();
+}
+
+static size_t rd_guard_rec(uint8_t *b, const uint8_t scope[32], uint8_t state)   /* funding_guard, as funding.c saves it */
+{
+    uint8_t op[36], u4[4], u8[8] = {0};
+    size_t at = 0;
+    memset(op, 0x3d, 32);
+    memset(op + 32, 0, 4);
+    CHECK(gz_rec_put(b, 256, &at, 2, scope, 32) == GZ_OK && gz_rec_put(b, 256, &at, 4, op, 36) == GZ_OK &&
+          gz_rec_put(b, 256, &at, 6, &state, 1) == GZ_OK && gz_rec_put(b, 256, &at, 8, op, 36) == GZ_OK);
+    gz_put_u32(u4, 3);
+    CHECK(gz_rec_put(b, 256, &at, 10, u4, 4) == GZ_OK);
+    gz_put_u32(u4, 1000);
+    CHECK(gz_rec_put(b, 256, &at, 12, u4, 4) == GZ_OK);
+    if (state == GZ_FUND_G_VOID) CHECK(gz_rec_put(b, 256, &at, 14, u8, 8) == GZ_OK);
+    return at;
+}
+
+/* The start after a program was killed between the funding's Live and its channels': the journal's own guard says it. */
+static void rd_repair(const ct_world_t *w)
+{
+    rd_open(w);
+    for (int g = 0; g < 3; g++) {
+        static const uint8_t state[] = {GZ_FUND_G_LIVE, GZ_FUND_G_REORGED, GZ_FUND_G_VOID};
+        uint8_t b[2][256];
+        h_batch_t *t = &N[1].batches[N[1].n_batches], keep = *t;
+        gz_record_t rec[2];
+        chp_chan_t *k;
+        *t = N[1].batches[N[1].n_batches - 1];
+        for (int i = 0; i <= 1; i++) {
+            rec[i].type = GZ_FUND_REC_GUARD;
+            rec[i].bytes.data = b[i];
+            rec[i].bytes.len = rd_guard_rec(b[i], w->scope, i ? state[g] : (uint8_t)GZ_FUND_G_LIVE);
+        }
+        t->recs = rec;
+        t->n = g ? 2 : 1;
+        t->id.sequence++;
+        CHECK(op_replay(1, N[1].n_batches + 1, &k) == GZ_OK);
+        CHECK(ct_chan(SCRATCH) && ct_chan(SCRATCH)->live.have == (g == 0));   /* kills op2-start-no-repair, op2-start-any-guard */
+        op_replay_end();
+        *t = keep;
+    }
+    rd_end();
+}
+
+static void rd_append(int n, uint32_t type, const uint8_t *b, size_t len)   /* one more batch in node n's journal */
+{
+    h_batch_t *t = &N[n].batches[N[n].n_batches];
+    uint8_t *d = malloc(len + 1);
+    *t = N[n].batches[N[n].n_batches - 1];
+    memcpy(d, b, len);
+    t->recs = calloc(1, sizeof *t->recs);
+    t->recs[0].type = type;
+    t->recs[0].bytes.data = d;
+    t->recs[0].bytes.len = len;
+    t->n = 1;
+    t->id.sequence++;
+    N[n].n_batches++;
+}
+
+/* CH-21 (channel.md 12.3): node RD_WHO comes back from a backup taken after both were ready. Its state may be an old
+ * one: it says nothing on the channel that would show it, and no payment runs; also at the starts after, and also when
+ * a record of the channel was saved since (RD_MODE 1). */
+static void rd_backup(const ct_world_t *w)
+{
+    static const uint8_t mark[3] = {3, 1, 0};
+    const gz_record_t *c0 = NULL;
+    size_t s0, m0;
+    rd_open(w);
+    rd_live(0, w, 0x3d);
+    rd_live(1, w, 0x3d);
+    rd_pump();
+    rd_down();
+    {
+        const int b = op_batch_of(RD_WHO, OP_REC_COMMIT0, 0, 0, 0);
+        for (size_t i = 0; b >= 0 && i < N[RD_WHO].batches[b].n; i++)
+            if (N[RD_WHO].batches[b].recs[i].type == OP_REC_COMMIT0) c0 = &N[RD_WHO].batches[b].recs[i];
+    }
+    CHECK(c0 != NULL);
+    rd_append(RD_WHO, GZ_RECORD_RESTORED, mark, sizeof mark);
+    if (RD_MODE && c0) rd_append(RD_WHO, OP_REC_COMMIT0, c0->bytes.data, c0->bytes.len);
+    if (!rd_kill(RD_WHO, N[RD_WHO].n_batches)) return;
+    CHECK(ct_chan(SCRATCH) && ct_chan(SCRATCH)->active && ct_chan(SCRATCH)->from_backup);   /* kills op2-backup-forgotten */
+    s0 = NSENT;
+    m0 = h_mark(&N[SCRATCH]);
+    w_tip(SCRATCH, 1002);
+    rd_up();
+    rd_pump();
+    CHECK(op_channel_sends(SCRATCH, s0) == 0 && h_said(&N[SCRATCH], m0, "chan-reest-held"));   /* kills op2-backup-reest */
+    CHECK(ct_pay(0x54) != 200);
+    rd_end();
+}
+
+static void rd_run(void (*body)(const ct_world_t *w), uint32_t seat)
+{
+    CT_BODY = body;
+    zd_gate_at(seat);
+    CT_BODY = NULL;
+}
+
+static void test_chan_ready(void)
+{
+    for (RD_FIRST = 0; RD_FIRST <= 1; RD_FIRST++) rd_run(rd_once, 1);
+    for (RD_WHO = 0; RD_WHO <= 1; RD_WHO++)
+        for (RD_GONE = 0; RD_GONE <= 1; RD_GONE++) {
+            RD_CUT = 0;
+            do rd_run(rd_killed, 2); while (RD_MORE && RD_CUT++ < 40);
+            CHECK(RD_CUT >= 3 && RD_CUT < 40);                     /* the live record, the exchange's batches, and the end */
+        }
+    rd_run(rd_saved, 1);
+    rd_run(rd_hostile, 2);
+    rd_run(rd_reorg, 3);
+    rd_run(rd_nothing, 1);
+    for (RD_MODE = 0; RD_MODE <= 2; RD_MODE++) rd_run(rd_late, 2);
+    rd_run(rd_record, 1);
+    for (RD_WHO = 0; RD_WHO <= 1; RD_WHO++)
+        for (RD_MODE = 0; RD_MODE <= 1; RD_MODE++) rd_run(rd_backup, 1);
+    rd_run(rd_repair, 3);
+    memset(CT_K_SPK, 0, sizeof CT_K_SPK);
+}

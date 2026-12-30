@@ -10353,6 +10353,7 @@ static void test_chan_commit0_hook(void)
 #include "chan_terms.h"   /* B9c: the channel's terms and dates from its factory */
 #include "chan_opening.h" /* B9b: the openings O1 to O4 inside the creation round */
 #include "solo_gate.h"    /* P4: the zero-balance gate on a held solo round (HH-42) */
+#include "chan_ready.h"   /* B9b, part two: channel_ready at Live */
 #include "chan_solo.h"    /* CN-1a: a solo tree's channel on its own output of the last tree transaction */
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
@@ -13234,6 +13235,11 @@ int main(int argc, char **argv)
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
+    if (argc > 1 && !strcmp(argv[1], "ready")) {   /* the ctest hostile_channel_ready (HH-33) */
+        RUN_COUNTED(test_chan_ready);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
     if (argc > 1 && !strcmp(argv[1], "exit-choice")) {   /* the ctest node_exit_choice (HH-33j); argv[2]: the model's runs */
         if (argc > 2) EA_ARG_RUNS = atoi(argv[2]);
         RUN_COUNTED(test_exit_choice);
@@ -13368,6 +13374,7 @@ int main(int argc, char **argv)
     test_chan_commit0_hook();
     RUN_COUNTED(test_chan_terms);
     RUN_COUNTED(test_chan_opening);
+    RUN_COUNTED(test_chan_ready);
     RUN_COUNTED(test_chan_solo);
     test_chan_open_reserved();
     test_unguarded_node();
