@@ -66,6 +66,7 @@ solo-over-output-zero	core/node/exitslot.c	gz_chp_leaf_over(c, a->held.p[j].spen
 solo-over-txid-alone	core/node/chanpart.c	c->chp_on && gz_ct_channel_id(txid, vout, id) ? idx_by_id(c->chp, id)	c->chp_on && gz_ct_channel_id(txid, vout, id) ? idx_by_id(c->chp, txid)
 solo-load-no-terms	core/node/chanpart.c	        if (k->used && k->have_fund_op && k->kickoff_len == 0 && !k->ct.factory) return GZ_ERR_CORRUPT;	        (void)k;
 solo-open-no-factory	core/node/chanpart.c	    if (k->kickoff_len == 0 && !k->have_fund_op) return GZ_ERR_CORRUPT;	    (void)0;
+solo-kickoff-empty	core/node/chanpart.c	    case 1:\n        if (v.len == 0 || v.len > sizeof k->kickoff) return GZ_ERR_CORRUPT;	    case 1:\n        if (v.len > sizeof k->kickoff) return GZ_ERR_CORRUPT;
 solo-terms-newer	core/node/chanpart.c	gz_ct_newer(v.data, v.len)	0
 solo-cmd-first	core/node/chanpart.c	            if (k) return NULL;	            if (k) return k;
 solo-said-output-zero	core/node/chanpart.c	    t_txid(&t, k->chan_txid);\n    t_str(&t, ":");\n    t_u64(&t, k->chan_vout);	    t_txid(&t, k->channel_id);\n    t_str(&t, ":");\n    t_u64(&t, 0);
