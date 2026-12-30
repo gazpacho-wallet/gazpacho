@@ -102,7 +102,7 @@
 
 /* The list one node call may fill, at most (see SIZING). */
 #define GZ_NODE_LIST_ACTIONS 3008  /* with the signing engine's worst step (P4.3), the exit engines' (P5) and the channel part's (its tip rebroadcasts and its payments: SL2-E2b) */
-#define GZ_NODE_LIST_BYTES   (6144u * 1024u)   /* with the signing engine's worst step (P4.3), the exit engines' and the channel part's with its payments, their journaled ladders (J-1) and a member's leaving (S3-4): and the first tip after a start, which re-establishes every channel that waited for it: test builds need 5,642,402, other builds 5,206,018; ctest node_sizing prints the figure and holds 5 % of this free */
+#define GZ_NODE_LIST_BYTES   (6400u * 1024u)   /* with the signing engine's worst step (P4.3), the exit engines' and the channel part's with its payments, their journaled ladders (J-1) and a member's leaving (S3-4): and the first tip after a start, which re-establishes every channel that waited for it, and every member exit changed to another attempt (docs/notes/d2-open.md 6.5): test builds need 6,166,690, other builds 5,730,306; ctest node_sizing prints the figure and holds 5 % of this free */
 
 /* Timers the node may have set at once: the program's table holds this many.
  * core/node keeps the engines' budgets within it by a static assertion. */
@@ -407,7 +407,11 @@ typedef struct {
      * also above the guard's payout_high, which the node saves in the batch of every payout_index record
      * (B9b; journal.md 8.3), so a restore from an older backup never gives an index twice. */
     int (*payout_take)(void *ctx, uint32_t floor, uint32_t *index, uint8_t script[34]);
-    void *payout_ctx;
+    /* Member, B9b (d2-open.md P-2): the BIP 86 internal key at `index` of the same receive chain, even y, no secret:
+     * K, the key the member's output on the host's commitments pays to (channel.md 4.3). 1, or 0. NULL: no first
+     * channel is opened. */
+    int (*payout_key)(void *ctx, uint32_t index, uint8_t key[33]);
+    void *payout_ctx;                  /* payout_take's and payout_key's */
     /* B9b, rev286a M-1 (exit.md 3.4; storage-encryption.md 10.5): told once per start, at the node part's
      * resume (after the load and any restore batch, before any engine resumes), the payout floor: one past
      * every payout index the journal records and the guard's payout_high. The program gives its receive

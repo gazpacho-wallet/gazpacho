@@ -707,6 +707,10 @@ gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg)
     if (gz_ch_seq_member(cfg->base.leaf_form) == 0) return GZ_CHE_E_ARG;
     /* CE-1: D, the host's HTLC-timeout's nSequence for a payment to the member; no other value */
     if (gz_ch_claim_delay(cfg->base.claim_delay) == 0) return GZ_CHE_E_ARG;
+    /* rev447a N-2: a factory's channel names its D, the one of its signed terms (terms.md 9). 0, "the default", is
+     * taken only where the zero-balance gate has not passed: a channel over no factory, which is credited nothing
+     * and so carries no payment to the member. No constant of this build stands in for a factory's D. */
+    if (cfg->gate_passed && cfg->base.claim_delay == 0) return GZ_CHE_E_ARG;
     /* CN-15: the member refuses above its own ceiling; none fails open
      * (rev2nd197 L-3) */
     if (cfg->role == GZ_CH_SIDE_MEMBER && GZ_CH_RULE(GZ_CH_RULE_FEE_BOUNDS) && cfg->fee_ceiling == 0)

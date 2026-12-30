@@ -7298,6 +7298,12 @@ static void test_w3_deadlines(void)
     CHECK(gz_xb_unlock_by(got, 0) == 0);
     /* the factory entry beside it still reads and loads */
     CHECK(gz_xb_contents_get(c, 0, &e) == 1 && e.len == W3EL && gz_xb_contents_get(c, 1, &e) == 0);
+    {   /* a leaf-pair factory's entry is never run as a solo tree's */
+        static gz_xe_solo_t walk;
+        CHECK(gz_xb_contents_get(c, 0, &e) == 1);
+        /* mutant xsb-leaf-pair */
+        CHECK(gz_xb_load_solo(&X, &walk, &locked, e) == GZ_XB_ARGUMENT);
+    }
     CHECK(gz_xb_contents_get(c, 0, &e) == 1 && gz_xb_load(&X, &locked, e) == GZ_XB_OK);
     /* none: absent, and read as none */
     c.data = W3C; c.len = W3CL;

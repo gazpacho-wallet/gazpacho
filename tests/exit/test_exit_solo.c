@@ -2435,6 +2435,69 @@ static void test_reorg_wait(void)
     CHECK(n_ev(&d, GZ_XSO_EV_ASK) == 0 && !st.asked);
 }
 
+/* Every server reports the wallet's own tree step on the output, in this package. */
+static void own_step(gz_xso_obs_t *o, uint64_t fee, uint32_t vsize)
+{
+    for (int i = 0; i < 3; i++) { conflict(o, i, GZ_XSO_CONTEST_COMPETITOR, 0xab, fee, vsize); o->srv[i].own_step = 1; }
+}
+
+/* D-solo4c-5: the wallet's own tree step is no hold while the package pushed at this block replaces it by every agreeing
+ * server's figures, and is one, at once, by a satoshi less. The distribution at 12 sat/vB: a child of 4,342 on 364 vB. */
+static void test_own_step(void)
+{
+    gz_xso_limits_t no = lim_of(GZ_XSO_NORMAL);
+    gz_xso_payout_t rich = DP;
+    static const struct { uint64_t fee; uint32_t vsize; int held; } at[] = {
+        { 4004, 1000, 0 }, { 4005, 1000, 1 },              /* the whole fee and the relay increment; kills xso-own-no-increment */
+        { 3600, 301, 0 }, { 3600, 300, 1 },                /* a higher rate; kills xso-own-rate-equal, xso-own-rate-off */
+        { 9599, 1167, 1 },                                 /* a low-rate pin (review A of #448, M1) */
+    };
+    gz_xso_state_t st;
+    gz_xso_obs_t o;
+    gz_xso_decision_t d;
+    for (size_t i = 0; i < sizeof at / sizeof at[0]; i++) {
+        fresh(&st, &DP);
+        obs_calm(&o, 300000, 12000);
+        own_step(&o, at[i].fee, at[i].vsize);
+        step(&no, &st, &o, &d);
+        /* kills xso-own-never-judged, xso-own-no-bid */
+        CHECK(st.live == at[i].held && n_ev(&d, GZ_XSO_EV_HOLD) == at[i].held && n_alerts(&d) == at[i].held);
+        CHECK(at[i].held ? d.action == GZ_XSO_ACT_SEND : d.action == GZ_XSO_ACT_CHILD && d.fee == 4342);
+        /* kills xso-own-half-undone: of the bid that was not made nothing stands */
+        CHECK(st.h == (at[i].held ? 0u : 4342u) && st.tries == (at[i].held ? 0u : 1u) && st.sent_tip == 300000);
+    }
+    /* by EVERY agreeing server: one dearer figure, or one for which it is no step of this wallet's; kills xso-own-one-server */
+    for (int k = 0; k < 2; k++) {
+        fresh(&st, &DP);
+        obs_calm(&o, 300000, 12000);
+        own_step(&o, 1000, 1000);
+        if (k) o.srv[2].own_step = 0;
+        else o.srv[2].pkg_fee = 4005;
+        step(&no, &st, &o, &d);
+        CHECK(st.live == 1 && d.action == GZ_XSO_ACT_SEND);
+    }
+    /* a locked wallet has the anchor-only child alone, 65 vB: judged by that package; kills xso-own-anchor-as-child */
+    rich.fee = 2000;                                        /* 2,240 over 318 vB */
+    for (int k = 0; k < 2; k++) {
+        fresh(&st, &rich);
+        obs_calm(&o, 300000, 12000);
+        o.can_sign = 0;
+        own_step(&o, 1922u + (unsigned)k, 1000);
+        step(&no, &st, &o, &d);
+        CHECK(st.live == k && d.action == GZ_XSO_ACT_SEND);
+    }
+    /* outbid by the figures and there all the same: a hold by the stuck rule, two blocks on, never hidden for longer;
+     * kills xso-own-never-stuck */
+    fresh(&st, &DP);
+    obs_calm(&o, 300000, 12000);
+    own_step(&o, 1000, 1000);
+    for (uint32_t t = 0; t < 4; t++) {
+        o.tip = 300000 + t;
+        step(&no, &st, &o, &d);
+        CHECK(st.live == (t >= 2) && n_ev(&d, GZ_XSO_EV_HOLD) == (t == 2) && st.h == 4342);
+    }
+}
+
 int main(void)
 {
     gz_xso_params_default(&P);
@@ -2467,5 +2530,6 @@ int main(void)
     test_hold_restart();
     test_two_servers();
     test_reorg_wait();
+    test_own_step();
     return check_done();
 }

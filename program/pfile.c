@@ -85,6 +85,11 @@ static uint8_t *slurp(const char *path, size_t *len, int *err)
         got += (size_t)r;
     }
     close(fd);
+    if (got < (size_t)st.st_size) {     /* a read that stopped short is an error, never a shorter file */
+        free(b);
+        *err = -1;
+        return NULL;
+    }
     *len = got;
     return b;
 }
@@ -390,6 +395,7 @@ int gzp_pfile_open(gzp_pfile_t *pf, const char *data_dir, const char *store_dir,
         char nb[4200];
         struct stat st;
         if (snprintf(nb, sizeof nb, "%s.newer", pf->path) < (int)sizeof nb && stat(nb, &st) == 0) pf->newer_kept = 1;
+        if (snprintf(nb, sizeof nb, "%s.newer", pf->bundle_path) < (int)sizeof nb && stat(nb, &st) == 0) pf->newer_kept = 1;
     }
     if (!create) return 0;
     /* The unlocked node: a file it cannot use is started again (the journal
@@ -473,20 +479,50 @@ int gzp_pfile_append(gzp_pfile_t *pf, const gz_chpf_entry_t *e)
     return 0;
 }
 
-int gzp_pfile_keep_newer(gzp_pfile_t *pf)
+static int keep_newer(gzp_pfile_t *pf, const char *path)
 {
     char nb[4200];
     struct stat st;
     uint8_t *b;
     size_t len;
     int err, r;
-    if (snprintf(nb, sizeof nb, "%s.newer", pf->path) >= (int)sizeof nb) return -1;
+    if (snprintf(nb, sizeof nb, "%s.newer", path) >= (int)sizeof nb) return -1;
     pf->newer_kept = 1;
     if (stat(nb, &st) == 0) return 0;   /* the first evidence kept is never replaced */
-    b = slurp(pf->path, &len, &err);
+    b = slurp(path, &len, &err);
     if (!b) return err ? -1 : 0;
     r = replace_file(nb, b, len);
     free(b);
+    return r;
+}
+
+int gzp_pfile_keep_newer(gzp_pfile_t *pf) { return keep_newer(pf, pf->path); }
+
+/* Every write of the bundle takes out what lost its place, so one copy is not enough: a second restore can leave the
+ * next file as the only one that holds another factory. */
+#define MAX_KEPT 99u
+int gzp_bundle_keep_newer(gzp_pfile_t *pf)
+{
+    char nb[4200];
+    size_t len, olen;
+    int err, r = -1;
+    uint8_t *old, *b = slurp(pf->bundle_path, &len, &err);
+    if (!b) return -1;
+    for (unsigned k = 1; r != 0 && k <= MAX_KEPT; k++) {
+        int w = k == 1 ? snprintf(nb, sizeof nb, "%s.newer", pf->bundle_path)
+                       : snprintf(nb, sizeof nb, "%s.newer.%u", pf->bundle_path, k);
+        if (w < 0 || w >= (int)sizeof nb) break;
+        old = slurp(nb, &olen, &err);
+        if (old) {                      /* never replaced; the same bytes are kept already */
+            if (olen == len && memcmp(old, b, len) == 0) r = 0;
+            free(old);
+        } else if (!err) {
+            r = replace_file(nb, b, len);
+            break;
+        }
+    }
+    free(b);
+    if (r == 0) pf->newer_kept = 1;
     return r;
 }
 

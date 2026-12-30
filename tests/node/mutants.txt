@@ -54,8 +54,8 @@ defer-always	core/node/handoff.c	    if (may_defer && c->busy[target]) {	    if 
 handoff-flag-lost	core/node/handoff.c	    c->bracket_handoff = 1;\n    if (may_defer	    if (may_defer
 handoff-outside-bracket	core/node/handoff.c	if (target < 0 || source < 0 || !c->bracket_on) return	if (target < 0 || source < 0) return
 handoff-no-target	core/node/handoff.c	if (target < 0 || source < 0 || !c->bracket_on) return	if (source < 0 || !c->bracket_on) return
-bracket-nested	core/node/handoff.c	    if (c->bracket_on) return gz_c_bug(c, ENG_NODE);\n    c->bracket_on = 1;\n    c->bracket_handoff = 0;\n    c->bracket_top = eng;\n    c->bracket_from = out->count;\n    c->n_deferred = 0;\n    c->sg_touched = 0;\n    gz_status_t st = call(c, eng, OP_HANDLE, ev, 0, out, NULL);	    c->bracket_on = 1;\n    c->bracket_handoff = 0;\n    c->bracket_top = eng;\n    c->bracket_from = out->count;\n    c->n_deferred = 0;\n    c->sg_touched = 0;\n    gz_status_t st = call(c, eng, OP_HANDLE, ev, 0, out, NULL);
-bracket-from-zero	core/node/handoff.c	    c->bracket_from = out->count;\n    c->n_deferred = 0;\n    c->sg_touched = 0;\n    gz_status_t st = call(c, eng, OP_HANDLE, ev, 0, out, NULL);	    c->bracket_from = 0;\n    c->n_deferred = 0;\n    c->sg_touched = 0;\n    gz_status_t st = call(c, eng, OP_HANDLE, ev, 0, out, NULL);
+bracket-nested	core/node/handoff.c	    if (c->bracket_on) return gz_c_bug(c, ENG_NODE);\n    c->bracket_on = 1;\n    c->bracket_handoff = 0;\n    c->bracket_top = eng;\n    c->bracket_from = out->count;\n    c->n_deferred = 0;\n    c->sg_touched = c->sg_cancel_due = 0;\n    gz_status_t st = call(c, eng, OP_HANDLE, ev, 0, out, NULL);	    c->bracket_on = 1;\n    c->bracket_handoff = 0;\n    c->bracket_top = eng;\n    c->bracket_from = out->count;\n    c->n_deferred = 0;\n    c->sg_touched = c->sg_cancel_due = 0;\n    gz_status_t st = call(c, eng, OP_HANDLE, ev, 0, out, NULL);
+bracket-from-zero	core/node/handoff.c	    c->bracket_from = out->count;\n    c->n_deferred = 0;\n    c->sg_touched = c->sg_cancel_due = 0;\n    gz_status_t st = call(c, eng, OP_HANDLE, ev, 0, out, NULL);	    c->bracket_from = 0;\n    c->n_deferred = 0;\n    c->sg_touched = c->sg_cancel_due = 0;\n    gz_status_t st = call(c, eng, OP_HANDLE, ev, 0, out, NULL);
 # --- handoff.c: after a bracket
 timer-big-allowed	core/node/handoff.c	                if (eng != ENG_NODE) return gz_c_bug(c, eng);	                if (eng == ENG_NODE) return gz_c_bug(c, eng);
 timer-not-packed	core/node/handoff.c	                *id = gz_timer_pack(gz_c_area(c, eng), gen_of(c, eng), (uint32_t)*id);	                *id = gz_timer_pack(gz_c_area(c, eng), 0, (uint32_t)*id);
@@ -489,7 +489,7 @@ budget-in-flight-ignored	core/node/signslot.c	busy++;                           
 budget-place-any	core/node/signslot.c	if (places > busy) {                                                               /* RULE-NODE:BUDGET_PLACE */	if (1) {
 budget-superseded-counted	core/node/signslot.c	if (sg_same(o->def.outer_digest, r->def.outer_digest, 32) && !o->ever_partial) continue;   /* superseded by r */	(void)0;
 budget-full-not-told	core/node/signslot.c	c->slots[i].budget_full = 1;                                                   /* RULE-NODE:BUDGET_FULL_TOLD */	(void)0;
-budget-all-not-shown	core/node/view.c	else if (s->budget_full) which = GZ_WHICH_ALL;	else if (0) which = GZ_WHICH_ALL;
+budget-all-not-shown	core/node/view.c	else if (s->budget_full || gz_op_member_full(c, s->scope)) which = GZ_WHICH_ALL;	else if (0) which = GZ_WHICH_ALL;
 budget-abandoned-not-shown	core/node/view.c	if (c->sign_on && gz_sign_lobby_abandoned(c->sign, s->scope)) which = GZ_WHICH_ABANDONED;	if (0) which = GZ_WHICH_ABANDONED;
 budget-ready-not-blocked	core/node/lobbyslot.c	return !s->host && c->sign_on && gz_sign_lobby_abandoned(c->sign, scope);	return 0;
 # --- reviews A and B of #141, M1: a join of a lobby a closed seat of which is still followed is refused (closed_seat_followed)
@@ -698,7 +698,7 @@ exit-not-resumed	core/node/composite.c	        if (gz_xs_on(c) && !c->resumed[EN
 exit-records-unread	core/node/composite.c	    if (area == GZ_AREA_EXIT || area == GZ_AREA_WATCH) return gz_xs_load(c, rec, at);	
 exit-no-tips	core/node/composite.c	        if (st == GZ_OK && gz_xs_on(c)) st = gz_c_bracket(c, ENG_EXIT, ev, out);		1
 exit-no-memory-ok	core/node/composite.c	            st = np_command_result(out, cmd, 503, "exit_unavailable");	            st = np_command_result(out, cmd, 404, "unknown_command");
-exit-plan-not-saved	core/node/exitslot.c	    gz_status_t st = gz_xe_set_plan(xs_at(c, (size_t)i), &c->xs_plan, out, &refused);	    gz_status_t st = GZ_OK;
+exit-plan-not-saved	core/node/exitslot.c	    st = gz_xe_set_plan(x, plan, out, &refused);	    st = GZ_OK;
 view-not-after-exit	core/node/handoff.c	    if (st == GZ_OK && (eng == ENG_EXIT || eng == ENG_FUNDING)) st = gz_xs_views(c, 0, out);   /* after its saves (rule 8); Live's plan comes in the funding engine's bracket */	
 view-not-at-start	core/node/view.c	        st = gz_xs_views(c, 1, out);   /* the exits' factory objects, then the status */	        st = GZ_OK;
 view-state-stale	core/node/exitslot.c	        s[1] = (uint8_t)st;	        s[1] = GZ_XE_ST_PENDING;

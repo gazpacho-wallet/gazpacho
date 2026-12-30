@@ -77,6 +77,7 @@ ARGS = [
     "api_http_fuzz=3000", "api_json_fuzz=20000",
     "node_fuzz=300", "node_hostile=6 400", "sim_profile_6=25 300 1 6",
     "node_lobby=1500 1", "lobby_hostile=3000 2",
+    "node_exit_choice=exit-choice 60",   # the whole table and 60 runs of the model (400 without)
     "chain_fuzz_parse=20000", "chain_fuzz_watch=1500", "chain_guard=threads",
     "journal_fuzz_sealed=300", "storage_fuzz_sc_counter=2000",
     "signing_blocks=blocks tiny", "signing_decoders=decoders tiny",

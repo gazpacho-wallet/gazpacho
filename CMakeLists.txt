@@ -214,6 +214,9 @@ target_include_directories(test_node_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 # HH-32 (terms.md 9 "The join rule") on whole nodes: refused at the join, and again on the rate asked to sign.
 add_test(NAME hostile_hh32_join_rate COMMAND test_node_lobby join-rate)
 set_tests_properties(hostile_hh32_join_rate PROPERTIES LABELS "hostile")
+# HH-38 (terms.md 9 "The claim delay") on whole nodes: refused at the join, and again before anything is signed.
+add_test(NAME hostile_hh38_claim_delay COMMAND test_node_lobby claim-delay)
+set_tests_properties(hostile_hh38_claim_delay PROPERTIES LABELS "hostile")
 # The host's role of the exit table in the composite (P5 steps 4 to 6): real BIP 340 signatures on the round's tree.
 target_link_libraries(test_node_exit_host PRIVATE secp256k1 gazpacho_tree)
 target_include_directories(test_node_exit_host PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
@@ -260,6 +263,12 @@ set_tests_properties(hostile_leave PROPERTIES LABELS hostile)
 # HH-29 (SL2-B9 B9c): a channel's terms against its factory's, alone (node_lobby runs it with everything else)
 add_test(NAME hostile_channel_terms COMMAND test_node_lobby terms)
 set_tests_properties(hostile_channel_terms PROPERTIES LABELS hostile)
+# HH-33 (SL2-B9 B9b): the first channel's opening inside its creation round, both roles attacked, alone
+add_test(NAME hostile_channel_opening COMMAND test_node_lobby opening)
+set_tests_properties(hostile_channel_opening PROPERTIES LABELS hostile)
+# Whose exit starts at the end date, of several completed attempts of one lobby (docs/notes/d2-open.md 6.5): every line of
+# the rule's table and 400 random runs of a member over a late, silent, wrong or reorganised chain view.
+add_test(NAME node_exit_choice COMMAND test_node_lobby exit-choice)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)
@@ -675,6 +684,9 @@ gz_lobby_test(test_lobby         tests/lobby/test_lobby.c)
 # HH-32 (THREAT-MODEL-2 5.2; terms.md 9 "The join rule"): a host that pre-pays less than the minimum R.
 add_test(NAME hostile_hh32_join_offer COMMAND test_lobby join-rate)
 set_tests_properties(hostile_hh32_join_offer PROPERTIES LABELS "hostile")
+# HH-38 (THREAT-MODEL-2 5.2; terms.md 9 "The claim delay"): a host whose signed D is under the floor or over the ceiling.
+add_test(NAME hostile_hh38_claim_offer COMMAND test_lobby claim-delay)
+set_tests_properties(hostile_hh38_claim_offer PROPERTIES LABELS "hostile")
 gz_lobby_test(test_lobby_sim     tests/lobby/test_lobby_sim.c)
 gz_lobby_test(test_lobby_v2      tests/lobby/test_lobby_v2.c)
 gz_lobby_test(test_lobby_hostile tests/lobby/test_lobby_hostile.c)

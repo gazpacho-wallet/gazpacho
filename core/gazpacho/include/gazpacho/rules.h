@@ -930,6 +930,14 @@ static inline uint16_t gz_x_signing_signer(gz_action_list_t *out, const uint8_t 
     return 1;
 }
 
+/* signing.opening (refused): docs/notes/d2-open.md 6 OF-1, OF-2, OF-5 (the opening of a design-2 round's first channel failed: the host fails the attempt for every member; a member never acks); wire round_abort 131 */
+static inline uint16_t gz_x_signing_opening(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_OPENING, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 131;
+}
+
 /* safety.gate_nonce (passed): the gate before the member's nonces leave (signing-round.md 6 step 2) */
 static inline uint16_t gz_x_safety_gate_nonce(gz_action_list_t *out, const uint8_t *scope, uint32_t item, uint64_t ran)
 {

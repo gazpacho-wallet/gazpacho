@@ -59,6 +59,7 @@ typedef struct {
      * deadlines, 0 when none; and the height of the last diagnostic line said for it */
     uint32_t n_deadlines;
     uint32_t n_payment_deadlines;  /* of them, released payments (kind 1): the headline payment_secret_released */
+    uint32_t n_step_deadlines;     /* of them, steps that need the key (kind 2): a factory with no place in the bundle */
     uint32_t unlock_by;
     uint32_t unlock_said_at;
     int status_runs;               /* what the local API says (local-api.md 4.7): watcher_runs */
@@ -122,6 +123,9 @@ int gzp_lwatch_start_journal(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chai
 size_t gzp_lwatch_pollfds(gzp_lwatch_t *w, struct pollfd *fds, size_t cap, int *timeout);
 void gzp_lwatch_dispatch(gzp_lwatch_t *w, const struct pollfd *fds, size_t n);
 void gzp_lwatch_stop(gzp_lwatch_t *w);
+/* What the local API says of a watcher just started (api.h's lw_ fields): the one place they are taken from it. */
+struct gzp_api;
+void gzp_lwatch_to_api(const gzp_lwatch_t *w, struct gzp_api *api);
 
 /* ---- the unlocked node's side ---- */
 

@@ -205,7 +205,7 @@ gz_status_t gz_c_bracket(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_
     c->bracket_top = eng;
     c->bracket_from = out->count;
     c->n_deferred = 0;
-    c->sg_touched = 0;
+    c->sg_touched = c->sg_cancel_due = 0;
     gz_status_t st = call(c, eng, OP_HANDLE, ev, 0, out, NULL);
     /* After a lobby's step: its gates, its log line, its end (lobbyslot.c);
      * after the signing engine's, the same for each lobby an outcome reached. */
@@ -233,7 +233,7 @@ gz_status_t gz_c_resume(gz_node_t *c, int eng, gz_action_list_t *out, int *more)
     c->bracket_top = eng;
     c->bracket_from = out->count;
     c->n_deferred = 0;
-    c->sg_touched = 0;
+    c->sg_touched = c->sg_cancel_due = 0;
     gz_status_t st = call(c, eng, OP_RESUME, NULL, 0, out, more);
     if (st == GZ_OK && eng >= ENG_SLOT0) st = gz_ls_after(c, eng - ENG_SLOT0, out);
     if (st == GZ_OK && (eng == ENG_SIGN || eng == ENG_FUNDING)) st = gz_sg_after(c, out);
@@ -312,6 +312,25 @@ gz_status_t gz_c_slot_bracket(gz_node_t *c, int eng, gz_status_t (*fn)(gz_node_t
     c->n_deferred = 0;
     gz_status_t st = gz_c_slot_inline(c, eng, fn, out);
     if (st == GZ_OK) st = gz_ls_after(c, eng - ENG_SLOT0, out);
+    if (st != GZ_OK) {
+        c->bracket_on = 0;
+        return st;
+    }
+    return bracket_end(c, out);
+}
+
+gz_status_t gz_c_own_bracket(gz_node_t *c, int eng, gz_status_t (*fn)(gz_node_t *, int, gz_action_list_t *),
+                             gz_action_list_t *out)
+{
+    if (c->bracket_on) return gz_c_bug(c, ENG_NODE);
+    c->bracket_on = 1;
+    c->bracket_handoff = 0;
+    c->bracket_top = eng;
+    c->bracket_from = out->count;
+    c->n_deferred = 0;
+    c->sg_touched = c->sg_cancel_due = 0;
+    gz_status_t st = gz_c_slot_inline(c, eng, fn, out);
+    if (st == GZ_OK && eng == ENG_SIGN) st = gz_sg_after(c, out);
     if (st != GZ_OK) {
         c->bracket_on = 0;
         return st;

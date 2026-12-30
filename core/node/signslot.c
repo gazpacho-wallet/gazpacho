@@ -444,6 +444,13 @@ int gz_sg_may_take(void *ctx, const gz_sign_round_t *r)
     gz_node_t *c = ctx;
     size_t places, busy = 0;
     int i;
+    if (!c->cfg.host && r->def.design2 && gz_op_member_full(c, r->def.outer_digest)) {   /* RULE-NODE:OP_FULL_NOT_TAKEN */
+        if ((i = sg_slot(c, r->def.outer_digest)) >= 0) c->sg_touched |= 1u << i;       /* its view: watch_budget_full */
+        if (c->sg_out && c->sg_line_st == GZ_OK)
+            c->sg_line_st = sg_line(c, c->sg_out, "chan-places-full", r->def.outer_digest, NULL, " places=",
+                                    (uint64_t)GZ_NODE_MAX_CHANNELS, NULL, 0);
+        return 0;
+    }
     if (!c->fund_on || c->cfg.host) return 1;
     places = gz_fund_member_places_if(c->fund, r->def.outer_digest, gz_fd_scope_busy, c);   /* RULE-NODE:BUDGET_PLACES_BUSY */
     for (size_t k = 0; k < GZ_SIGN_MAX_ROUNDS; k++) {
@@ -523,6 +530,7 @@ static size_t sg_held(void *ctx, const gz_sign_round_t *r, gz_record_t *recs, si
                         (void *)(uintptr_t)c->cfg.secp, &d->xh) != GZ_XE_HELD_OK)        /* RULE-NODE:D2_HELD_CHECKED */
         return 0;
     if ((len = gz_xe_held_encode(&d->xh, d->xh_rec, sizeof d->xh_rec)) == 0) return 0;
+    if (!gz_xs_hold_attempt(c, &d->xh)) return 0;                                       /* RULE-NODE:ATTEMPT_HELD */
     recs[0].type = GZ_XE_REC_PAYOUTS_HELD;
     recs[0].bytes.data = d->xh_rec;
     recs[0].bytes.len = len;
@@ -727,6 +735,9 @@ static void sg_join_saves(gz_node_t *c, gz_action_list_t *out, size_t from)
     }
 }
 
+static gz_status_t sg_enter(gz_node_t *c, int what, const void *arg, const uint8_t *scope, const uint8_t *key,
+                            gz_action_list_t *out);
+
 /* After a call of the signing engine: each lobby an outcome reached takes its after-step (its gates, its
  * line, its end), as after any step of its own. */
 gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out)
@@ -741,9 +752,11 @@ gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out)
     /* a drop under the watch budget in this call: its attempts archived, in the drop's batch, before the slots'
      * ends (fundslot.c) */
     if ((st = gz_fd_archive_dropped(c, out)) != GZ_OK) return st;
-    for (int i = 0; i < GZ_NODE_MAX_SLOTS && st == GZ_OK; i++)
-        if (c->sg_touched >> i & 1u) st = gz_ls_after(c, i, out);
-    c->sg_touched = 0;
+    for (int i = 0; i < GZ_NODE_MAX_SLOTS && st == GZ_OK; i++) {
+        if (c->sg_cancel_due >> i & 1u) st = sg_enter(c, 1, NULL, c->slots[i].scope, NULL, out);
+        if (st == GZ_OK && c->sg_touched >> i & 1u) st = gz_ls_after(c, i, out);
+    }
+    c->sg_touched = c->sg_cancel_due = 0;
     return st;
 }
 
@@ -1108,6 +1121,15 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
                                     p->tree_feerate, " minimum=", gz_join_min_rate(h.terms->chain));
         return 9;
     }
+    /* The claim delay the same way (terms.md 9): the proposal has no D of its own, so it is the one in the signed
+     * terms the round is for. Refused before any nonce, so no factory is made whose channel would sign another. */
+    if (!gz_claim_delay_ok(h.terms)) {                                          /* RULE-NODE:CLAIM_DELAY_SIGN */
+        c->sg_refused++;
+        if (c->sg_out && c->sg_line_st == GZ_OK)
+            c->sg_line_st = sg_line(c, c->sg_out, "sign-refused-claim-delay", scope, in->msg->check_id, " offered=",
+                                    h.terms->claim_delay, " bound=", gz_claim_delay_bound(h.terms));
+        return 9;
+    }
     mi.tip = c->tip;
     mi.exposures = in->exposures; mi.n_exposures = in->n_exposures;
     mi.unresolved = in->unresolved; mi.n_unresolved = in->n_unresolved;
@@ -1377,6 +1399,8 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
     n = (size_t)h->n_participants - 1;
     if (d2 && (!c->sg_d2 || h->n_participants < 4))
         return sg_refuse_begin(c, h, "sign-begin-refused-design2", out);
+    /* B9b: a round whose channels could not all be opened would only cost its members their partial signatures */
+    if (d2 && c->chp_on && gz_op_room(c, NULL) < n) return sg_refuse_begin(c, h, "sign-begin-refused-channels", out);   /* RULE-NODE:OP_ROOM */
     /* B0-3: a new design-2 factory is spare rule 1, so its funding is R1(root) (terms.md 4.2a) */
     if (gz_tree_params_rule(o, (uint32_t)n, d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM,
                             d2 ? GZ_TREE_SPARE_RULE_1 : GZ_TREE_SPARE_RULE_0, &prm) != GZ_TREE_P_OK)   /* RULE-NODE:R1_HOST_FUNDING */
@@ -1499,8 +1523,15 @@ built:
 static gz_status_t sg_cancel(void *ctx, const uint8_t scope[32], uint16_t reason, gz_action_list_t *out)
 {
     slot_t *s = ctx;
+    gz_node_t *c = s->node;
     (void)reason;
-    return sg_enter(s->node, 1, NULL, scope, NULL, out);
+    /* The engine's own outcome ended the lobby (the host's plan or H1 refused, D33): its round is cancelled when the
+     * engine has returned, in the same bracket (gz_sg_after) */
+    if (c->busy[ENG_SIGN] && !c->sg_defer) {
+        c->sg_cancel_due |= 1u << (s - c->slots);                                       /* RULE-NODE:CANCEL_AFTER_OUTCOME */
+        return GZ_OK;
+    }
+    return sg_enter(c, 1, NULL, scope, NULL, out);
 }
 
 static gz_status_t sg_left(void *ctx, const uint8_t scope[32], const uint8_t ckey[33], gz_action_list_t *out)
@@ -1664,6 +1695,7 @@ static int sg_commit0(void *ctx, const gz_sign_round_t *r, gz_pset_t *missing)
         c->sg_line_st = sg_line(c, c->sg_out, "release-held commit0", r->def.outer_digest, r->check_id, " missing=", bits,
                                 " attempt=", r->attempt);
     }
+    if (c->cfg.host && ok != 1) gz_op_due(c, r);                                          /* RULE-NODE:OP_AFTER_PARTIALS */
     return ok;
 }
 

@@ -30,7 +30,7 @@ b95-stop-dates-lost	core/node/chanpart.c	dates[1] = gz_get_u32(v.data);
 b95-open-needs-index	core/node/chanpart.c	if (v.len != 36 || !x || x->c != k->c || x->epoch != k->key_epoch || x->state < 2u)	if (v.len != 36 || (x && (x->c != k->c || x->epoch != k->key_epoch || x->state < 2u)))
 b95-open-needs-index-c	core/node/chanpart.c	x->c != k->c ||	
 b95-open-needs-index-state	core/node/chanpart.c	|| x->state < 2u)	)
-b95-commit0-own	core/node/chanpart.c	k->e.p.own_n != GZ_CHE_NONE &&	1 &&
+b95-commit0-own	core/node/chanpart.c	!k->e.p.failed && k->e.p.own_n != GZ_CHE_NONE &&	!k->e.p.failed && 1 &&
 b95-commit0-failed	core/node/chanpart.c	return k && k->active && !k->e.p.failed &&	return k && k->active &&
 b95-commit0-other	core/node/chanpart.c	(!host || k->e.p.other_n != GZ_CHE_NONE)	1
 b95-commit0-pos	core/node/chanpart.c	(host && x->pos != j))	(host && x->pos != j && 0))
@@ -41,7 +41,7 @@ b95-commit0-no-member	core/node/chanpart.c	return ok && r->def.n_participants > 
 b95-s5-record-type	core/node/chanpart.c	    if (flags & GZ_CHE_REC_COMMIT0) return CHP_REC_COMMIT0;\n    if (flags & GZ_CHE_REC_S3)	    if (flags & GZ_CHE_REC_S3)
 b95-open-owner	core/node/chanpart.c	if (x && memcmp(x->channel_id, k->channel_id, 32) != 0) why = "owner";	if (0) why = "owner";
 b95-open-reservation-round	core/node/chanpart.c	x->key_index != k->key_index || memcmp(x->round_id, rid.data, 32) != 0))	x->key_index != k->key_index))
-b95-used-state	core/node/chanpart.c	x->state = 2u;	x->state = 1u;
+b95-used-state	core/node/chanpart.c	x->state = 2u;                                                                          /* RULE-NODE:IDX_USED_AT_OPEN */	x->state = 1u;                                                                          /* RULE-NODE:IDX_USED_AT_OPEN */
 # rev270b L-1 (review B of PR 270): the five guards its own mutants found untested, killed by test_node_lobby
 # (test_chan_index_journal): the channels-first order and the refused flag with a signer of one slot, state 3,
 # and load_index's role and range of c

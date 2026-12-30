@@ -157,7 +157,7 @@ uint16_t gz_rule_of_why(uint8_t why)
 uint16_t gz_sign_reason(uint8_t why, uint16_t built)
 {
     if (why == GZ_SIGN_WHY_BUILD) return built ? built : 1;
-    if (why == GZ_SIGN_WHY_NONE || why > GZ_SIGN_WHY_SIGNER) return 0;
+    if (why == GZ_SIGN_WHY_NONE || why > GZ_SIGN_WHY_OPENING) return 0;
     return gz_rule_wire_reason(gz_rule_of_why(why));
 }
 
@@ -3756,6 +3756,46 @@ gz_status_t gz_sign_commit0_stored(gz_sign_t *e, const uint8_t scope[32], gz_act
     em.out = out; em.st = GZ_OK; em.e = e;
     e->no_key = 0;
     host_combine(e, r, &em);
+    drop_keys(e);
+    if (em.st != GZ_OK) { out->count = count; out->used = used; return fail_engine(e, em.st); }
+    return GZ_OK;
+}
+
+int gz_sign_waits_opening(const gz_sign_t *e, const gz_sign_round_t *r)
+{
+    return e && r && e->cfg.host && r->def.design2 && host_waiting_release(r);
+}
+
+void gz_sign_opening_step(gz_sign_t *e, const uint8_t round_id[32])
+{
+    gz_sign_round_t *r;
+    if (!e || !round_id || !e->cfg.host || e->failed || !(r = find(e, round_id))) return;
+    if (r->def.design2 && host_waiting_release(r)) r->ticks = 0;                          /* RULE:D2_OPENING_STEP */
+}
+
+gz_status_t gz_sign_opening_failed(gz_sign_t *e, const uint8_t round_id[32], uint8_t j, gz_action_list_t *out)
+{
+    size_t count, used, n;
+    emit_t em;
+    gz_sign_round_t *r;
+    if (!e || !round_id || !out) return GZ_ERR_ARGUMENT;
+    if (e->failed) return GZ_ERR_FAILED;
+    if (!(r = find(e, round_id)) || !r->def.design2) return GZ_OK;
+    count = out->count; used = out->used;
+    em.out = out; em.st = GZ_OK; em.e = e;
+    e->no_key = 0;
+    if (e->cfg.host) {
+        if (!host_waiting_release(r)) return GZ_OK;                                       /* RULE:D2_OPENING_FAILS_ALL */
+        host_fail(e, r, j >= 1 && j < r->def.n_participants ? gz_pset_one(j) : none(), GZ_SIGN_WHY_OPENING, &em);
+    } else {
+        if (r->ack_refused || !r->ever_partial ||
+            (r->state != GZ_SIGN_ROUND_ACTIVE && r->state != GZ_SIGN_ROUND_UNFINISHED))
+            return GZ_OK;
+        member_refuse_ack(e, r, GZ_SIGN_WHY_OPENING, &em);                                /* RULE:D2_OPENING_NO_ACK */
+        n = build_abort(e, r, r->id, r->def.outer_digest, gz_sign_reason(GZ_SIGN_WHY_OPENING, 0), -1, 0, r->def.purpose,
+                        e->scratch, sizeof e->scratch);
+        send_host(&em, r, e->scratch, n);
+    }
     drop_keys(e);
     if (em.st != GZ_OK) { out->count = count; out->used = used; return fail_engine(e, em.st); }
     return GZ_OK;

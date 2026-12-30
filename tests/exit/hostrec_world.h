@@ -67,6 +67,10 @@ static size_t HLEN[NM][NV][NK];
 static gz_xhr_theirs_t THEIRS[NM][NV][NK];
 static const uint64_t BAL[NV][NK] = { { 0, 0, 0 }, { 0, 40000, 15000 }, { 330, 99000, 50000 } };
 static const uint64_t PEND[NV][NK] = { { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 20000 } };   /* one payment in flight, the host's offer */
+/* The claim delay D of this factory's signed terms (term 44, terms.md 9): not the 144 of a factory saved before the
+ * term, so a recovery that waited a constant in its place would show (HOST-RECOVERY.md R5). */
+#define TERMS_D 180u
+static uint16_t FACTORY_D;                                 /* read from the terms the tree is built from */
 
 static void fake_sig(const uint8_t *bare, size_t len, uint64_t amount, const uint8_t script[34], uint8_t sig[64])
 {
@@ -100,6 +104,10 @@ static void build_tree(void)
     char label[64];
     t1_terms(&t);
     t.tree_feerate = 100;
+    t.tree_design = 2;
+    t.claim_delay = TERMS_D;
+    if (!gz_claim_delay_ok(&t)) abort();                   /* terms a member would join, sign and open under */
+    FACTORY_D = t.claim_delay;
     gz_tree_secp_crypto(test_ctx(), &cr);
     test_pub("host", HOSTK);
     for (uint32_t i = 0; i < NM; i++) {
@@ -165,8 +173,8 @@ static void chan_state(uint32_t m, uint32_t v, uint32_t k, gz_ch_state_t *st)
         st->htlcs[0].cltv_expiry = E0 - 500;
         st->htlcs[0].offered_by_host = 1;
         memset(st->htlcs[0].payment_hash, 0x31, 32);
-        st->claim_delay = 0;
     }
+    st->claim_delay = FACTORY_D;                           /* every state holds its factory's D, never 0 */
     st->commit_feerate = 100;
     st->penalty_rate = GZ_CH_PROTECT_RATE;
     st->leaf_form = GZ_CH_LEAF_FORM_SOLO;

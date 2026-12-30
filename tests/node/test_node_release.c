@@ -53,6 +53,7 @@ static void r_terms(r_terms_t *t, int d2, uint32_t plus)
     CHECK(lt_current(t2, n2, &o, d1, &c));
     r_host_pub(NULL, o.host_key);
     o.tree_design = d2 ? 2 : 0;
+    o.claim_delay = d2 ? 144 : 0;
     o.deadline += plus;
     t->on = gz_terms_encode_outer(&o, t->outer, sizeof t->outer);
     CHECK(t->on > 0);
@@ -265,6 +266,7 @@ int main(void)
         CHECK(lt_current(t2, n2, &o, d1, &c));
         r_host_pub(NULL, o.host_key);
         o.tree_design = d2 ? 2 : 0;
+        o.claim_delay = d2 ? 144 : 0;
         on = gz_terms_encode_outer(&o, outer, sizeof outer);
         CHECK(on > 0);
         gz_terms_outer_digest(outer, on, c.outer_digest);

@@ -59,6 +59,7 @@ typedef struct gzp_api {
     int lw_watching;                  /* it watches at least one channel */
     uint32_t lw_unlock_by;            /* B10's earliest deadline (IL-8), 0 when none */
     int lw_payment_secret;            /* B10 names a released payment (kind 1): payment_secret_released (4.7, IL-8) */
+    int lw_left_out;                  /* a factory found no place in the bundle: unlock by lw_unlock_by (bunset.h) */
     int lw_take_out;                  /* its bundle does not run as written: something to take out (rev207b M-4) */
     uint64_t views_received[8];       /* view NOTIFYs by kind (kinds 0-6, 7 = any other), said at close in the test build */
     int setup_done;                   /* finish-setup in this run, or a wallet that existed at start */

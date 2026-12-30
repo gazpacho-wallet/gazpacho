@@ -551,6 +551,40 @@ static void test_commitment(void)
 #undef REFUSED
 }
 
+/* ---- the claim delay D ---------------------------------------------------------------- */
+
+/* The host's wait on a payment it offered (HOST-RECOVERY.md R5) is the D of the factory's signed terms (term 44,
+ * terms.md 9), carried by the saved state the commitment is read back from: here 180, not the 144 of a factory saved
+ * before the term. The host's own delayed output (R4) waits W, and no date of the forcing window moves with D. */
+static void test_claim_delay(void)
+{
+    static gz_ch_state_t st;
+    static gz_ch_commit_t c;
+    static gz_ch_htlc_tx_t h[2];
+    uint32_t n = 0, na, sb, fb, sc, timeouts = 0;
+    CHECK_EQ(FACTORY_D, TERMS_D);
+    CHECK(FACTORY_D != GZ_CH_CLAIM_DELAY_DEFAULT);
+    for (uint32_t v = 0; v < NV; v++)
+        for (uint32_t j = 0; j < NK; j++) {
+            chan_state(0, v, j, &st);
+            CHECK_EQ(st.claim_delay, FACTORY_D);           /* with or without a payment: never 0, "the default" */
+            CHECK(gz_ch_build_commitment(test_ctx(), &st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
+            CHECK(memcmp(c.txid, HC[0][v][j].txid, 32) == 0);   /* the commitment the recovery publishes */
+            CHECK_EQ(c.delay, 144);                        /* R4: W, not D */
+            CHECK(gz_ch_build_htlc_txs(test_ctx(), &st, &c, h, 2, &n) == GZ_CH_OK);
+            CHECK_EQ(n, PEND[v][j] ? 1u : 0u);
+            for (uint32_t i = 0; i < n; i++) {
+                CHECK(!h[i].is_success);
+                CHECK_EQ(h[i].tx.in[0].sequence, FACTORY_D);   /* R5: D blocks after the commitment confirms */
+                timeouts++;
+            }
+        }
+    CHECK_EQ(timeouts, 1);
+    /* the forcing window: H6's dates are the plan's constants and the depth alone */
+    CHECK(gz_xf_dates(E0, 2, &KK, &na, &sb, &fb, &sc) == GZ_XF_OK);
+    CHECK_EQ(fb, FORCE_BY);
+}
+
 /* ---- fees ---------------------------------------------------------------------------- */
 
 static void test_fees(void)
@@ -926,6 +960,7 @@ int main(int argc, char **argv)
     test_dates();
     test_wrong_heights();
     test_commitment();
+    test_claim_delay();
     test_fees();
     test_where();
     test_record();

@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c rsigner.c api_recover.c api_close.c testping.c
-                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c factories.c wport.c sweep.c faults.c idlelock.c csrc.c api_chain.c spendver.c
+                pfile.c bunset.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c factories.c wport.c sweep.c faults.c idlelock.c csrc.c api_chain.c spendver.c
                 chan_port.c   # the production channel port (SL2-B9 B9-4), release and test builds
                 disc.c        # discovery's glue (disc.h), both roles
                 disc_coins.c  # discovery's coin desk (disc_coins.h): its chain view, memory only
@@ -93,6 +93,20 @@ foreach(variant ${GZP_VARIANTS})
     target_link_libraries(${lib} PUBLIC gazpacho_chain_curl gazpacho_chain_source)
     target_compile_definitions(${lib} PUBLIC GZP_HAVE_CURL=1)
   endif()
+endforeach()
+
+# The bundle and the locked watcher for a solo tree's factory (solo-4 part 2b): bunset.c and lwatch.c over the exit
+# tests' pretend chain. The test build's program pays the member; the release program's refuses the entry and carries it.
+foreach(b test release)
+  set(_lib gazpacho_program)
+  if(b STREQUAL "test")
+    set(_lib gazpacho_program_test)
+  endif()
+  add_executable(test_solo_locked_${b} ${CMAKE_SOURCE_DIR}/tests/program/test_solo_locked.c
+                 ${CMAKE_SOURCE_DIR}/tests/program/lwatch_probe.c)   # lwatch.c: included by the probe
+  target_link_libraries(test_solo_locked_${b} PRIVATE ${_lib})
+  target_compile_options(test_solo_locked_${b} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME program_solo_locked_${b} COMMAND test_solo_locked_${b} ${CMAKE_CURRENT_BINARY_DIR})
 endforeach()
 
 # Discovery in the program and its coin desk (program/disc.c, disc_coins.c; review of #404): disc.c over
@@ -1056,6 +1070,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME hostile_hh32_join_refusal
     COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_rate.py $<TARGET_FILE:gazpacho-test>)
   set_tests_properties(hostile_hh32_join_refusal PROPERTIES TIMEOUT 300 LABELS "hostile")
+  # HH-38 (spec/terms.md 9 "The claim delay"): three hosts and a member as processes: the joins under the floor and
+  # over the cap refused with both values, the one at the floor seated (tests/hostile/hh_delay.py).
+  add_test(NAME hostile_hh38_claim_refusal
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_delay.py $<TARGET_FILE:gazpacho-test>)
+  set_tests_properties(hostile_hh38_claim_refusal PROPERTIES TIMEOUT 300 LABELS "hostile")
   # HH-12, the withheld fulfil: EXPECTED RED until its features land (tests/hostile/expected-red.txt). It checks
   # it was given the test build and this tree, runs its oracle, probes the sources and the test build for each
   # feature, writes its ran-marker (hostile_hh12/ran) and passes only on its EXPECTED-RED line naming what is
@@ -1096,6 +1115,16 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_d2_ready_regtest
     COMMAND ${GZP_PY} ${GZP_T}/d2_ready_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_ready)
   set_tests_properties(program_d2_ready_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # B9b (docs/notes/d2-open.md 6): the first channels opened inside the creation round, O1 to O4, by separate programs
+  # with their real signers; a member killed in the middle; no funding until the host's design-2 recovery (M4).
+  add_test(NAME program_d2_open_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/d2_open_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_open)
+  set_tests_properties(program_d2_open_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # The same, over two attempts of a lobby: the first fails with commitments 0 stored (an ack withheld; a member stopped
+  # and killed), and the next is opened and acked by the others.
+  add_test(NAME program_d2_attempts_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/d2_attempts_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_attempts)
+  set_tests_properties(program_d2_attempts_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # Discovery's wiring (program/disc.h; spec/discovery.md design C): one honest host, five lying hosts
   # and two members over the real transport on the local test chain; the host's signatures through the
   # test program's hook only (D-disc1-1).
