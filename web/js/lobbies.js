@@ -6,7 +6,10 @@
   "use strict";
   var gz = window.gz, u = gz.util, h = u.h, W = gz.words, ui = gz.ui, api = gz.api;
   var draftHost = "";          /* what is typed in "add a host", kept across live redraws */
-  var queryNote = null;        /* the last query's outcome, shown until the next one */
+  /* The last query's outcome, shown until the next one: a function that builds the
+     message. One element shared by the redraws would be moved out of the page on
+     screen by an older redraw that ends after a newer one, and be lost with it. */
+  var queryNote = null;
   var rids = {};               /* request ids, kept until their call has an outcome (7.4) */
 
   /* The same request id is sent again after "node busy" or a lost connection,
@@ -141,7 +144,7 @@
   function addHost() {
     var f = ui.field("Add a host by its address", { type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false", placeholder: "host key@address:port", value: draftHost },
       "The host gives you this: its key, then @, then its address and port. Asking a host shows it this computer's network address.");
-    var msg = h("div", { id: "query-note" }, queryNote);
+    var msg = h("div", { id: "query-note" }, queryNote ? queryNote() : null);
     var go = h("button", { type: "submit", class: "btn primary" }, "Ask this host");
     var form = h("form", { novalidate: true, class: "card" }, f.wrap, msg, ui.actions(go));
     f.input.addEventListener("input", function () { draftHost = f.input.value; });
@@ -157,17 +160,22 @@
       var host = f.input.value.trim();
       ev.preventDefault();
       if (!host) { u.clear(msg); u.add(msg, ui.notice("warn", "Type the host's address first.")); return; }
+      queryNote = null;         /* an older answer never stands beside, or hides, this one's outcome */
       ui.run(go, msg, function () {
         u.add(msg, h("p", { role: "status" }, "Asking the host…"));
         return api.call("POST", "/discovery/query", { host: host }).then(function (q) { return settle(q, 0); }).then(function (r) {
           if (r.state === "answered") {
-            queryNote = ui.notice("ok", "The host answered.", u.count((r.lobbies || []).length, "lobby", "lobbies") + " found. It is now on your list of known hosts.");
+            queryNote = function () {
+              return ui.notice("ok", "The host answered.", u.count((r.lobbies || []).length, "lobby", "lobbies") + " found. It is now on your list of known hosts.");
+            };
             draftHost = "";
           } else {
-            queryNote = ui.notice("bad", "The host did not give its lobbies.",
-              r.failed_because === "key_mismatch" ? "The machine at that address has a different key from the one you typed." :
-              r.failed_because === "timed_out" ? "It did not answer within 30 seconds." :
-              r.failed_because === "host_unreachable" ? "Nothing answers at that address." : "The query is still running; look again in a moment.");
+            queryNote = function () {
+              return ui.notice("bad", "The host did not give its lobbies.",
+                r.failed_because === "key_mismatch" ? "The machine at that address has a different key from the one you typed." :
+                r.failed_because === "timed_out" ? "It did not answer within 30 seconds." :
+                r.failed_because === "host_unreachable" ? "Nothing answers at that address." : "The query is still running; look again in a moment.");
+            };
           }
           gz.app.redraw();
         });

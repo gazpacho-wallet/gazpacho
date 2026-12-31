@@ -86,7 +86,7 @@ static int op_reserve(void)
 }
 
 /* Both rounds as at R5: every partial signature in at the host, the member's given, no final signature anywhere. */
-static void op_world(const ct_world_t *w)
+static void op_rounds(const ct_world_t *w)
 {
     lt_key_t hk;
     int next = 2;
@@ -124,6 +124,12 @@ static void op_world(const ct_world_t *w)
     OP_HR = *hr;
     OP_MR = *mr;
     memcpy(CT_K_SPK, N[1].n->slots[gz_route_slot_by_scope(N[1].n, w->scope)].lobby.m.payout_script, 34);
+}
+
+/* The same, and the member's reservation saved with its partial signatures. */
+static void op_world(const ct_world_t *w)
+{
+    op_rounds(w);
     CHECK(op_reserve() == 1 && op_idx(1) && op_idx(1)->state == 1);
 }
 

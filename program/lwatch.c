@@ -16,6 +16,7 @@
 #include "gazpacho/exit_bundle.h"
 #include "gazpacho/node.h"
 #include "gazpacho/runner.h"
+#include "gazpacho/tree.h"
 #include "api.h"
 #include "bunset.h"
 #include "gzp.h"
@@ -938,7 +939,7 @@ int gzp_lwatch_entry_of(const gz_record_t *r, gz_chpf_entry_t *e)
         int has = gz_rec_find(r->bytes, 28, &op);
         if (has < 0 || (has && op.len != 4)) return -1;
         if (has) vout = gz_get_u32(op.data);
-        if (vout > 0xffffu) return -1;
+        if (vout >= GZ_TREE_MAX_OUTPUTS - 1u) return -1;   /* as the node's terms: an index a tree transaction has */
         memcpy(e->funding_txid, v.data, 32);
         e->funding_txid[30] ^= (uint8_t)(vout >> 8);
         e->funding_txid[31] ^= (uint8_t)vout;

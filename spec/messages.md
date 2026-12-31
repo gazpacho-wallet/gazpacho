@@ -1255,7 +1255,7 @@ Decoders are generated from the tables in this document (`DESIGN.md` section 8),
 ### 14.1 Carrier, scope and the rules every channel message follows
 
 - **Kinds** 1024 to 1052, even, in the native channel range of `PROTOCOL.md` 10.1 ("Channel inside a factory, native carrier"). Kinds 1054 to 1060, even, are the wider-network messages (14.11, Slice 5); 1062 is `claim_rung_sigs` (14.12, release gates, TENTATIVE: D-ce2-8); 1053, 1061 and 1063 to 1151 stay reserved. They travel in type 52791 like every factory message, on the member's per-lobby connection (its contribution key, 2).
-- **`scope`** is the lobby identifier of the factory the channel is in. Record 2 of every channel message is `channel_id`. In 1.0.0 that is the leaf transaction's txid, since BOLT 2's "funding txid XOR output index" with index 0 is the txid itself (`channel.md` CN-1, CN-6). A receiver refuses a channel message whose `channel_id` is not a channel of that scope.
+- **`scope`** is the lobby identifier of the factory the channel is in. Record 2 of every channel message is `channel_id`. In 1.0.0 that is the leaf transaction's txid, since BOLT 2's "funding txid XOR output index" with index 0 is the txid itself (`channel.md` CN-1, CN-6). A solo tree's channel can be another output of its transaction: its `channel_id` is then not a txid (`channel.md` CN-1a, CN-1d). A receiver refuses a channel message whose `channel_id` is not a channel of that scope.
 - **Unsigned as messages** (no record 240): the BOLT 8 link authenticates the sender, as in BOLT 2. The signatures inside (`partial_signature_with_nonce`, `htlc_signatures`, the revocation secret) are what the channel relies on.
 - **Never split** (5): the largest, `update_add_htlc` with its 1,366-byte onion and `commitment_signed` with 24 HTLC signatures, are below 2 KB.
 - **Direction.** A kind sent in the wrong direction is refused (4.1). "Either" kinds go both ways.
@@ -1390,7 +1390,7 @@ A receiver refuses a count that differs from the number of untrimmed payment out
 | 2 | `channel_id` | 32 | Yes |
 | 4 | `per_commitment_secret` | 32 | Yes. The secret of the sender's commitment being revoked |
 | 6 | `next_per_commitment_point` | `point` | Yes |
-| 8 | `next_local_nonce` | `nonce` | Yes. The verification nonce for the sender's next commitment (`channel.md` 9.1: one entry; the funding txid is `channel_id`) |
+| 8 | `next_local_nonce` | `nonce` | Yes. The verification nonce for the sender's next commitment (`channel.md` 9.1: one entry; the funding txid is `channel_id`, or in a solo tree the transaction of `channel.md` CN-1d) |
 
 ### 14.7 `channel_reestablish` (1048), either
 
