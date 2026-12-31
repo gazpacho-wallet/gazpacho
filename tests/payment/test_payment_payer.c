@@ -284,6 +284,46 @@ static void kill_each(void)
     if (k < n_acts) sp_free(&S);
 }
 
+/* ---- PM-4a: one invoice is paid once, whatever was paid since. The member's 16 records (GZ_PAY_MAX_OUTP) ---- */
+#define N16 GZ_PAY_MAX_OUTP
+#define LITTLE 1000u
+
+static uint8_t state_of(uint8_t req)
+{
+    const gz_pay_outp_t *o = sp_payment(&S, req);
+    return o ? o->state : 0;
+}
+
+static void paid_now(uint8_t req, const gz_pay_invoice_t *inv)
+{
+    uint64_t had = sp_bal(&S.payee, 0);
+    uint8_t why = 0;
+    CHECK(sp_pay(&S, req, inv, 1000000, &why) == GZ_PAY_OK && why == GZ_PAY_WHY_NONE);
+    CHECK(sp_sync(&S) == 0);
+    CHECK(state_of(req) == GZ_PAY_OUT_DONE && sp_bal(&S.payee, 0) == had + inv->amount_msat / 1000u);
+}
+
+/* Invoice A paid, 16 more payments, A given again (rev454c P1): its hash is sent once, ever. */
+static void once_after_sixteen(void)
+{
+    static gz_pay_invoice_t v[N16 + 1u];
+    uint8_t why = 0;
+    uint32_t i, sent;
+    CHECK(sp_init(&S, ctx));
+    for (i = 0; i <= N16; i++) {
+        CHECK(sp_invoice(&S, LITTLE * 1000u, &v[i], &why) == GZ_PAY_OK);
+        if (i < N16) paid_now((uint8_t)(i + 1u), &v[i]);
+    }
+    (void)sp_pay(&S, N16 + 1u, &v[N16], 1000000, &why);   /* the 16th after A: paid or refused, A is remembered */
+    CHECK(sp_sync(&S) == 0);
+    sent = sp_sent(&S.payer, 0, GZ_CHE_MSG_ADD);
+    CHECK(sent >= N16 && state_of(N16) == GZ_PAY_OUT_DONE);
+    CHECK(sp_pay(&S, 100, &v[0], 1000000, &why) == GZ_PAY_OK && why == GZ_PAY_WHY_ALREADY_PAID);
+    CHECK(sp_sync(&S) == 0);
+    CHECK(sp_sent(&S.payer, 0, GZ_CHE_MSG_ADD) == sent);   /* A is not sent a second time */
+    sp_free(&S);
+}
+
 int main(void)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
@@ -296,6 +336,7 @@ int main(void)
     add_fields();
     fee_rounded_up();
     kill_each();
+    once_after_sixteen();
 #else
     (void)fee_rounded_up;
     (void)refusals;
@@ -303,6 +344,8 @@ int main(void)
     (void)too_close_to_end;
     (void)add_fields;
     (void)kill_each;
+    (void)once_after_sixteen;
+    (void)paid_now;
 #endif
     secp256k1_context_destroy(ctx);
     return check_done();
