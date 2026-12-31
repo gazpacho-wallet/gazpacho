@@ -1377,18 +1377,49 @@ enum {   /* a payment record's fields (0x00060002 .. 0x0006001c, 0x00060010) */
  * LAYOUT-DECODER 0x54b92bdf05501937 */
 #define CHE_TAG_BEFORE_CE1 UINT64_C(0x54b92bdf05501937)
 _Static_assert(CHE_TAG_BEFORE_CE1 == GZ_LAYOUT_CHE_BASE, "the layout before CE-1 is the base layout");
-_Static_assert(GZ_LAYOUT_CHE_SIZE == 18200u, "CE-1 kept gz_che_persist_t's size");
+
+/* gz_che_persist_t before the later versions of a taken-back member commitment were kept (held_more, rev443g
+ * M-1): CE-1's layout, 18,200 bytes, as the layout before CE-1 is. The versions are appended after its last
+ * member with every other leaf at the same offset and the same size (the assertions below), so a record of
+ * either older layout, whole or sparse, is read byte for byte into the head of this build's struct and the rest
+ * is zero: no later version kept, which is the truth of a record that had nowhere to keep one. Such a channel's
+ * host knows the first and the latest version of a number it took back before this build, as before.
+ * LAYOUT-DECODER 0xa5f3e7d937c62588 */
+#define CHE_TAG_BEFORE_HELD UINT64_C(0xa5f3e7d937c62588)
+#define CHE_SIZE_BEFORE_HELD 18200u
+_Static_assert(offsetof(gz_che_persist_t, n_held_more) == CHE_SIZE_BEFORE_HELD,
+               "the versions kept begin where the older layouts end");
+_Static_assert(offsetof(gz_che_persist_t, held_txid) + 32u == CHE_SIZE_BEFORE_HELD, "nothing moved before them");
+_Static_assert(GZ_LAYOUT_CHE_SIZE == CHE_SIZE_BEFORE_HELD + 8u + sizeof(((gz_che_persist_t *)0)->held_more),
+               "gz_che_persist_t grew by the versions kept alone");
 
 #ifdef GZ_TEST_KINDS
 #define CHE_TEST_OLD_PADDING 0xA5A5u   /* tests: the bytes a build before CE-1 left where claim_delay is */
 #endif
 
 /* 1 if this build reads a snapshot of layout `found` as its own layout `want`:
- * the one older channel layout above, and only by a build of this layout (a
+ * the two older channel layouts above, and only by a build of this layout (a
  * test build pretending to have another tag has no decoder). */
 static int old_layout(uint64_t want, uint64_t found)
 {
-    return want == GZ_LAYOUT_CHE && found == CHE_TAG_BEFORE_CE1;
+    return want == GZ_LAYOUT_CHE && (found == CHE_TAG_BEFORE_CE1 || found == CHE_TAG_BEFORE_HELD);
+}
+
+/* The length of a sparse snapshot of layout `found` for a build whose own is `want`, of n bytes: its own, or an
+ * older channel layout's, shorter by the versions kept since. */
+static size_t layout_size(uint64_t want, uint64_t found, size_t n)
+{
+    return found != want && old_layout(want, found) ? n - (sizeof(gz_che_persist_t) - CHE_SIZE_BEFORE_HELD) : n;
+}
+
+/* The length of a whole snapshot for a build whose struct is n bytes: a whole record is the base layout's, at that
+ * layout's length (M6), and the channel's ended before the versions kept. A test build pretending to be an older
+ * one has that length already. So a test build that writes whole snapshots (test_whole_snapshots) saves no later
+ * version of a taken-back commitment: after a restart it knows the first and the latest only (rev449c N-1). The
+ * program writes sparse records, which hold them. */
+static size_t whole_size(int pay, size_t n)
+{
+    return !pay && n + 8u >= sizeof(gz_che_persist_t) ? n - (sizeof(gz_che_persist_t) - CHE_SIZE_BEFORE_HELD) : n;
 }
 
 /* The tag and size this build writes and expects for a struct of `size` bytes
@@ -1399,7 +1430,14 @@ static void snap_shape(const gz_node_t *c, uint64_t *tag, size_t *size)
     if (c->cfg.test_layout_skew == GZ_TEST_SKEW_TAG) *tag ^= 1u;
     if (c->cfg.test_layout_skew == GZ_TEST_SKEW_SMALLER) *size -= 8u;
     if (c->cfg.test_layout_skew == GZ_TEST_SKEW_LARGER) *size += 8u;
-    if (c->cfg.test_layout_skew == GZ_TEST_SKEW_BASE && *tag == GZ_LAYOUT_CHE) *tag = CHE_TAG_BEFORE_CE1;
+    if (c->cfg.test_layout_skew == GZ_TEST_SKEW_BASE && *tag == GZ_LAYOUT_CHE) {
+        *tag = CHE_TAG_BEFORE_CE1;
+        *size = CHE_SIZE_BEFORE_HELD;   /* that build's struct ended there */
+    }
+    if (c->cfg.test_layout_skew == GZ_TEST_SKEW_HELD && *tag == GZ_LAYOUT_CHE) {
+        *tag = CHE_TAG_BEFORE_HELD;
+        *size = CHE_SIZE_BEFORE_HELD;
+    }
     if (c->cfg.test_layout_skew == GZ_TEST_SKEW_CHAN_TAG && *tag == GZ_LAYOUT_CHE) *tag ^= 1u;
 #else
     (void)c;
@@ -1425,13 +1463,15 @@ static gz_status_t put_snap(gz_node_t *c, uint8_t *b, size_t cap, size_t *at, ui
      * read as the base tag) writes what that layout held where claim_delay now is: padding, here a pattern no
      * state has, so a reader that kept it would be seen (rev354d-a M1) */
     if (size == sizeof(gz_che_persist_t) && (tag == CHE_TAG_BEFORE_CE1 || c->cfg.test_whole_snapshots)) {
-        gz_che_persist_t *o = &P(c)->old_snap;
+        gz_che_persist_t *o = &c->test_old_snap;
         memcpy(o, snap, sizeof *o);
         o->own_state.claim_delay = o->other_state.claim_delay = CHE_TEST_OLD_PADDING;
         o->prev_state.claim_delay = o->held_state.claim_delay = CHE_TEST_OLD_PADDING;
         snap = o;
     }
-    if (c->cfg.test_whole_snapshots) return gz_rec_put(b, cap, at, whole_t, snap, n);
+    if (c->cfg.test_whole_snapshots) {
+        return gz_rec_put(b, cap, at, whole_t, snap, whole_size(size != sizeof(gz_che_persist_t), n));
+    }
 #else
     (void)whole_t;
 #endif
@@ -1563,9 +1603,11 @@ static gz_status_t snap_version(gz_node_t *c, const gz_record_t *rec, int pay, g
         if (hw) {
             /* a whole record carries no tag: it is the base layout's, at its length (M6) */
             fsize = w.len;
+            n = whole_size(pay, n);
             st = ((base == tag || old_layout(tag, base)) && w.len == n) ? GZ_OK : GZ_ERR_VERSION;   /* RULE-SPARSE:WHOLE_VERSION */
         } else {
             st = gz_sparse_header(sp, &found, &fsize);
+            if (st == GZ_OK) n = layout_size(tag, found, n);
             if (st == GZ_OK && ((found != tag && !old_layout(tag, found)) || fsize != n)) st = GZ_ERR_VERSION;
         }
         if (st == GZ_OK) {
@@ -1601,12 +1643,14 @@ static gz_status_t get_snap(gz_node_t *c, const gz_record_t *rec, int pay, void 
     snap_shape(c, &tag, &n);
     if (layout != tag && !old_layout(tag, layout)) return GZ_ERR_BUG;   /* snap_version accepted no other */
     if (n > size) return GZ_ERR_BUG;   /* a test build pretending to be larger: never written (put_snap) */
+    n = *whole ? whole_size(pay, n) : layout_size(tag, layout, n);   /* an older layout's head */
     if (*whole) {
+        if (v.len != n) return GZ_ERR_BUG;   /* snap_version accepted no other length */
         memcpy(out, v.data, n);
     } else if ((st = gz_sparse_decode(v, layout, out, n, NULL, NULL)) != GZ_OK) {
         return st;
     }
-    if (n < size) memset((uint8_t *)out + n, 0, size - n);
+    if (n < size) memset((uint8_t *)out + n, 0, size - n);   /* and no later version kept */
     *pre_ce1 = !pay && layout == CHE_TAG_BEFORE_CE1 && old_layout(tag, layout);   /* the fix-up: gz_che_restore */
     return GZ_OK;
 }
@@ -4361,6 +4405,80 @@ int gz_chp_close_held(gz_node_t *c, const uint8_t scope[32], uint64_t *sat)
     *sat = sum;
     return why;
 }
+
+#ifdef GZ_TEST_KINDS
+/* ---- the host's recovery (recslot.c; HOST-RECOVERY.md part 2) ---- */
+
+static chp_chan_t *rec_chan(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33])
+{
+    if (!c->chp_on || !c->cfg.host) return NULL;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        chp_chan_t *k = &P(c)->ch[i];
+        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0 &&
+            memcmp(k->peer.key, key, 33) == 0)
+            return k;
+    }
+    return NULL;
+}
+
+int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const uint8_t script[34],
+                    gz_chhp_t *h, gz_chhp_scratch_t *sc, gz_xhr_chan_t *out, uint8_t *tx, size_t cap)
+{
+    chp_chan_t *k = rec_chan(c, scope, key);
+    if (!k) return 0;
+    /* no copy of the guard is kept here (H22): after a restore the payment engine blocks every channel */
+    (void)gz_chhp_read(&k->e, script, GZ_CHE_NONE, h, sc);
+    memset(out, 0, sizeof *out);
+    _Static_assert(GZ_XHR_MAX_THEIRS == GZ_CHHP_MAX_THEIRS, "the recovery has room for every commitment the channel lists");
+    out->n_theirs = h->n_theirs;
+    for (uint32_t i = 0; i < h->n_theirs && i < GZ_XHR_MAX_THEIRS; i++) {
+        gz_xhr_theirs_t *t = &out->theirs[i];
+        memcpy(t->txid, h->theirs[i].txid, 32);
+        t->revoked = h->theirs[i].revoked;
+        t->vout = h->theirs[i].vout;
+        t->value = h->theirs[i].value;
+        t->n_payments = h->theirs[i].n_payments;
+    }
+    out->stopped = k->e.p.stopped;
+    if (!h->present || h->len > cap) return 1;
+    out->present = 1;
+    out->behind = h->behind;
+    out->may_publish = (uint8_t)(P(c)->pay_ready && gz_pay_may_force(&P(c)->pay, (uint32_t)(k - P(c)->ch)));   /* RULE-NODE:REC_H22 */
+    out->own_n = h->own_n;
+    out->secrets_below = h->secrets_below;
+    memcpy(out->own_txid, h->own_txid, 32);
+    memcpy(tx, h->tx, h->len);
+    out->tx = tx;
+    out->len = h->len;
+    out->local_vout = h->local_vout;
+    out->local_delay = h->local_delay;
+    out->local_value = h->local_value;
+    out->balance = h->balance;
+    out->n_payments = h->n_payments;
+    return 1;
+}
+
+gz_status_t gz_chp_rec_stop(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], gz_action_list_t *out)
+{
+    chp_chan_t *k = rec_chan(c, scope, key);
+    gz_status_t st;
+    if (!k || k->e.p.stopped || gz_che_host_stop(&k->e) != GZ_CHE_OK) return GZ_OK;
+    if ((st = save_batch(c, k, 0, &k->e.p, NULL, out)) != GZ_OK) return st;                        /* RULE-NODE:REC_STOP_SAVED */
+    return log_line(out, "chan-stopped", k, "what=recovery");
+}
+
+int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t *link)
+{
+    if (!c->chp_on || c->cfg.host) return 0;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        const chp_chan_t *k = &c->chp->ch[i];
+        if (k->used && k->role == GZ_CH_SIDE_MEMBER && k->have_link && memcmp(k->scope, scope, 32) == 0 &&
+            np_same_link(&k->link, link))
+            return 1;                                                                             /* RULE-NODE:REC_NOTICE_OWN_HOST */
+    }
+    return 0;
+}
+#endif
 
 /* The member's channel payments go over: the first bound one. */
 static chp_chan_t *pay_channel(chp_t *p)

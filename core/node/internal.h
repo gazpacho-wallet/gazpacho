@@ -13,6 +13,7 @@
 #include <stddef.h>
 
 #include "gazpacho/exit_engine.h"
+#include "gazpacho/exit_force.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
 #include "gazpacho/sparse.h"
@@ -39,6 +40,7 @@
 #include "chanterms.h"
 
 #ifdef GZ_TEST_KINDS
+#include "gazpacho/channel_hostpub.h"
 #define GZ_NODE_CHECKS 1        /* the test-build checks of 7.4 and 8.3 */
 #define GZ_NODE_N_TEST 2
 #else
@@ -617,9 +619,6 @@ typedef struct {
     uint32_t spend_np;
     uint8_t spend_items[101u * GZ_CHW_MAX_ACT];   /* scratch: chan_spend's field 9 (GZ_CHP_SPEND_ITEM each) */
     gz_chpf_entry_t lwe;            /* scratch: a penalty-file entry, for a claim's chain check */
-#ifdef GZ_TEST_KINDS
-    gz_che_persist_t old_snap;      /* scratch (tests): a channel snapshot as the build before CE-1 wrote it */
-#endif
 } chp_t;
 
 /* The isolation check refuses a constant that reads as the vsyscall page:
@@ -1330,6 +1329,9 @@ struct gz_node {
      * host without exit memory or one with no exit_slots */
     struct xs_hmem *xh;
     struct cl_mem *cl;              /* the cooperative close (closeslot.c): the caller's close memory, or NULL */
+#ifdef GZ_TEST_KINDS
+    struct rec_mem *rec;            /* the host's design-2 recovery (recslot.c): the caller's memory, or NULL */
+#endif
     uint32_t n_exit;                /* the host's slots (D33): table entries it may use, at most GZ_NODE_EXIT_SLOTS */
     int xs_resume_at;               /* the host's stepped resume: the next table entry */
     uint32_t xs_dest_next;          /* one past the highest exit_destination index loaded or taken (0: none) */
@@ -1378,6 +1380,12 @@ struct gz_node {
     /* confirmations (7.5): per SAVE returned, the engines whose records it holds */
     uint16_t cq[CQ_MAX];
     size_t cq_head, cq_n;
+#ifdef GZ_TEST_KINDS
+    /* scratch (tests): a channel snapshot as the build before CE-1 wrote it (chanpart.c put_snap). Here, last, and
+     * not in the signing memory: that memory is what every process of a large factory holds and node_sizing bounds,
+     * and no program but a test's writes the old layout */
+    gz_che_persist_t test_old_snap;
+#endif
 };
 
 /* ---- the exit table's host role (exitslot.c, P5) --------------------------- */
@@ -1617,6 +1625,7 @@ typedef enum {
     RT_LISTING,          /* host: a scope-zero hello, to every listed slot */
     RT_UNKNOWN_HELLO,    /* host: lobby_status state 0 for an unknown scope */
     RT_ENDED_HELLO,      /* host: a late hello for ended lobby `slot` of the index: its final state and cancel */
+    RT_NOTICE,           /* test builds: force_notice, to the exit area (recslot.c) */
     RT_DISCOVERY         /* member: a message on the link of a query for a host's lobbies */
 } rt_kind_t;
 
@@ -1625,7 +1634,8 @@ typedef struct {
     int slot, eng, drop;
 } rt_t;
 
-typedef enum { FAM_NONE = 0, FAM_LOBBY, FAM_ROUND, FAM_FUNDED, FAM_TEST, FAM_DISCOVERY, FAM_CHANNEL, FAM_CLOSE } rt_family_t;
+typedef enum { FAM_NONE = 0, FAM_LOBBY, FAM_ROUND, FAM_FUNDED, FAM_TEST, FAM_DISCOVERY, FAM_CHANNEL, FAM_CLOSE,
+               FAM_NOTICE } rt_family_t;
 
 rt_family_t gz_route_family(uint16_t kind, int test_build);
 rt_t gz_route_message(const gz_node_t *c, int conn, const gz_link_t *link, uint16_t kind,
@@ -1712,6 +1722,9 @@ gz_status_t gz_view_attention_not_live(gz_node_t *c, const char *id, const slot_
  * when s is not NULL, the funding txid, and for the second the amount lost; `gone` withdraws it. */
 gz_status_t gz_view_attention_funding(gz_node_t *c, const char *id, uint8_t code, const slot_t *s, const uint8_t txid[32],
                                       uint64_t lost, int gone, gz_action_list_t *out);
+/* host_recovery_unswept (local-api.md 11.4): `sat` in outputs of the factory funded by `txid` that only the host can
+ * spend and nothing sweeps yet (recslot.c); 0 withdraws the item. */
+gz_status_t gz_view_attention_unswept(gz_node_t *c, const char *id, const uint8_t txid[32], uint64_t sat, gz_action_list_t *out);
 /* The live-funding guard's word for factory `scope` (fundslot.c): 1 while its funding is reorganised out or void
  * (spec/exit.md C-9: payments stop), else 0. */
 int gz_fd_payments_stopped(const gz_node_t *c, const uint8_t scope[32]);
@@ -1726,6 +1739,16 @@ uint64_t gz_chp_member_held(gz_node_t *c, const uint8_t scope[32]);
 #define GZ_CHP_CLOSE_IN_FLIGHT 1     /* a payment on either state or an update outstanding: not quiet */
 #define GZ_CHP_CLOSE_UNREADABLE 2    /* a saved channel whose record cannot be read */
 int gz_chp_close_held(gz_node_t *c, const uint8_t scope[32], uint64_t *sat);
+#ifdef GZ_TEST_KINDS
+#include "gazpacho/exit_hostrec.h"
+/* The host's recovery (recslot.c) reads its channel with the member of `key` in the factory `scope`, and stops it: 1 and
+ * *out (its commitment's bytes in `tx`; `h` and `sc` are work space), or 0 for none. The stop saves the channel first; one already stopped, or one
+ * there is none of, changes nothing. gz_chp_rec_peer: does this member hold a channel of `scope` with the link's host? */
+int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const uint8_t script[34],
+                    gz_chhp_t *h, gz_chhp_scratch_t *sc, gz_xhr_chan_t *out, uint8_t *tx, size_t cap);
+gz_status_t gz_chp_rec_stop(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], gz_action_list_t *out);
+int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t *link);
+#endif
 /* Design 2 (G2), the signing engine's commit0 hook (signing.h; docs/notes/d2-open.md 3.2 R6, SL2-B9 B9-5): has
  * commitment 0 been stored for round r's channels? Member: its own channel, the one its channel_index
  * reservation of r names, opened at it (state 2) and its commitment 0 complete. Host: every member's (by the
@@ -1984,6 +2007,22 @@ void gz_cl_in_call(gz_node_t *c, int on);
 gz_status_t gz_cl_timer(gz_node_t *c, gz_action_list_t *out);
 int gz_cl_spend_is_close(const gz_node_t *c, const gz_event_t *ev);
 int gz_cl_scope_keys(const gz_node_t *c, const uint8_t scope[32], int *host, uint32_t *epoch, uint32_t *index);
+/* The host's design-2 recovery (recslot.c; test builds, node_rec.h): a release node refuses its memory and its records. */
+#define GZ_REC_TIMER 2u                   /* its one timer, in the exit area (the close's is 1) */
+int gz_rec_owns(uint32_t type);
+gz_status_t gz_rec_init(gz_node_t *c);
+gz_status_t gz_rec_load(gz_node_t *c, const gz_record_t *rec);
+#ifdef GZ_TEST_KINDS
+int gz_rec_on(const gz_node_t *c);
+gz_status_t gz_rec_start(gz_node_t *c, gz_action_list_t *out);
+gz_status_t gz_rec_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
+gz_status_t gz_rec_timer(gz_node_t *c, gz_action_list_t *out);
+gz_status_t gz_rec_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
+gz_status_t gz_rec_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
+gz_status_t gz_rec_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out);
+#else
+#define gz_rec_on(c) 0
+#endif
 /* A member holds a signed close of the factory, not yet buried or Dead (close.md 8, A-L5): 1, or 0. */
 int gz_cl_holds_open(const gz_node_t *c, const uint8_t scope[32]);
 

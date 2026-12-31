@@ -1,0 +1,5 @@
+# The tip's header time (chain_watch.h, block_time), which the host's dates are judged by (core/exit/exit_tdl.h). Each
+# is killed by simtest.h's rendering of every tip event ("Kills NAME").
+w-tip-time-start ## watch.c ## e->top_time = header_time(hdr); ## (void)0;
+w-tip-time-next ## watch.c ## e->top_time = header_time(e->incoming + (size_t)(take - 1u) * GZ_HEADER_LEN); ## e->top_time = header_time(e->incoming);
+w-tip-time-told ## watch.c ## ev.block_time = e->top_time; ## (void)0;

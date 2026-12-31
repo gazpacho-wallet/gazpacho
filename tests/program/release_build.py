@@ -43,7 +43,7 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"--t
                 b"tests only (gazpacho-test)", b"test-timer fired", b"payload=%s", b"ping-payload",
                 b"--test-plan-once", b"--test-cut-after-mark", b"test-plan ok=", b"test-cut after=",
                 # the host's timeout sweep and the one-coin spend (program/sweep.c, test build only)
-                b"--test-sweep", b"--test-sweep-force", b"--test-sweep-to", b"--test-owed",
+                b"--test-sweep", b"--test-sweep-force", b"--test-sweep-to", b"--test-owed", b"--test-host-recovery",
                 b"--test-close-amount", b"--test-close-force-propose", b"--test-close-refuse", b"--test-close-drop-answer",
                 b"--test-close-bad-answer", b"--test-close-skip-h23", b"--test-close-answer-balance",
                 b"--test-spend-coin", b"sweep-spend", b"spend-coin",
