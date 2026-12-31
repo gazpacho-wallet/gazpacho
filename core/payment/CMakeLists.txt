@@ -10,7 +10,7 @@ set(GZ_PAY_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_PAY_TESTS ${PROJECT_SOURCE_DIR}/tests/payment)
 set(GZ_PAY_SOURCES ${GZ_PAY_DIR}/pay_engine.c ${GZ_PAY_DIR}/pay_payee.c ${GZ_PAY_DIR}/pay_payer.c
     ${GZ_PAY_DIR}/pay_forward.c ${GZ_PAY_DIR}/pay_back.c ${GZ_PAY_DIR}/pay_state.c ${GZ_PAY_DIR}/pay_onion.c
-    ${GZ_PAY_DIR}/pay_ext.c ${GZ_PAY_DIR}/pay_node.c ${GZ_PAY_DIR}/pay_extpay.c)
+    ${GZ_PAY_DIR}/pay_ext.c ${GZ_PAY_DIR}/pay_node.c ${GZ_PAY_DIR}/pay_extpay.c ${GZ_PAY_DIR}/pay_hostpay.c)
 
 add_library(gazpacho_payment STATIC ${GZ_PAY_SOURCES})
 set_target_properties(gazpacho_payment PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -129,6 +129,37 @@ target_link_libraries(test_payment_lock_off15 PRIVATE gazpacho_lock)
 # host test key (signer/tests). Each rule-off build runs with the fake's guard
 # off and asserts the loss
 gz_pay_test(test_payment_extpay test_payment_extpay.c 30 31 32)
+# The host pays a member's invoice (payment.md 15a, HP-1 to HP-10): the first
+# balance of a member of a real factory. Each part is a test entry of its own.
+gz_pay_exe(test_payment_hostpay test_payment_hostpay.c)
+# The parts are read from the test's own list (PARTS), as test_payment_slots
+# does; `random` runs in shards below.
+file(STRINGS ${GZ_PAY_TESTS}/test_payment_hostpay.c gz_hostpay_line REGEX "PARTS\\[\\] = ")
+string(REGEX MATCHALL "\"[a-z0-9-]+\"" gz_hostpay_parts "${gz_hostpay_line}")
+list(REMOVE_ITEM gz_hostpay_parts "\"random\"")
+list(LENGTH gz_hostpay_parts gz_hostpay_n)
+if(gz_hostpay_n LESS 2)
+  message(FATAL_ERROR "tests/payment/test_payment_hostpay.c: PARTS not found (${gz_hostpay_n} parts)")
+endif()
+foreach(p ${gz_hostpay_parts})
+  string(REPLACE "\"" "" part "${p}")
+  add_test(NAME test_payment_hostpay_${part} COMMAND test_payment_hostpay ${part})
+endforeach()
+# the host as payer in the simulator's random runs: seeded histories, in shards
+foreach(shard 0 1 2 3)
+  math(EXPR first "1 + ${shard} * 25")
+  add_test(NAME test_payment_hostpay_random_${shard} COMMAND test_payment_hostpay random 25 ${first})
+endforeach()
+foreach(rule 5 33 34 35)
+  add_executable(test_payment_hostpay_off${rule} ${GZ_PAY_TESTS}/test_payment_hostpay.c ${GZ_PAY_SOURCES})
+  set_target_properties(test_payment_hostpay_off${rule} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+  target_include_directories(test_payment_hostpay_off${rule} PRIVATE ${GZ_PAY_DIR}/include ${GZ_PAY_TESTS}
+                             ${PROJECT_SOURCE_DIR}/tests/channel)
+  target_link_libraries(test_payment_hostpay_off${rule} PRIVATE gazpacho_channel gazpacho_onion gazpacho_signer gazpacho_signer_test_hold)
+  target_compile_definitions(test_payment_hostpay_off${rule} PRIVATE GZ_PAY_RULE_OFF=${rule} GZ_PAY_TEST_RULE_OFF_BUILD)
+  target_compile_options(test_payment_hostpay_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME test_payment_hostpay_off${rule} COMMAND test_payment_hostpay_off${rule})
+endforeach()
 # HH-16, external payer timing (THREAT-MODEL-2 5.2): the engine half, with I-2
 # (claim safety part 2): HH-16b at the member's edge, HH-16d and HH-16e
 # (proposed), every outcome to the msat

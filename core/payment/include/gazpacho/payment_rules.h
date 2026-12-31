@@ -63,7 +63,11 @@ enum {
                                       after a restart, or a lost answer, only track; unknown fails back only once
                                       gz_hn_lost_pay_final holds */
     GZ_PAY_RULE_P8 = 31,           /* P8: ext_pay journaled before the node's pay */
-    GZ_PAY_RULE_EXT_IN_FLIGHT = 32 /* PW-9 step 5: no failure back while the node's payment is in flight */
+    GZ_PAY_RULE_EXT_IN_FLIGHT = 32, /* PW-9 step 5: no failure back while the node's payment is in flight */
+    /* the host pays a member's invoice (payment.md 15a) */
+    GZ_PAY_RULE_HOST_CAP = 33,     /* HP-4: the host's own payment keeps the member's sum at or below UNPROTECTED_MAX */
+    GZ_PAY_RULE_HOST_OWN = 34,     /* HP-3: only the invoice of the channel's own member, made for that channel */
+    GZ_PAY_RULE_HOST_ONE = 35      /* HP-9: no second payment of a hash toward a member beside the host's own */
 };
 
 #endif
