@@ -47,6 +47,8 @@ extern "C" {
 #define GZ_PAY_MAX_FWD 24u
 #define GZ_PAY_MAX_ACT 128u
 #define GZ_PAY_CLTV_MAX 2016u      /* PM-D12 */
+#define GZ_PAY_EXPIRY_MAX_S 608400u /* PM-4a, D-payonce-2 (tentative): an invoice to pay expires at most this long from
+                                    * now: 7 days, the longest a member's lasts, and one hour for the two clocks */
 #define GZ_PAY_PAD 3u              /* PAY_PAD (PM-6, PM-D9) */
 #define GZ_PAY_REQ_LEN 16u         /* a request_id */
 /* payment.md Part 2 (Slice 5 piece 3): payments to and from the wider network */
@@ -103,8 +105,10 @@ enum {
     GZ_PAY_WHY_TOO_MANY_PENDING,   /* the payer's: 4 of its payments still pending on the channel (7.5) */
     GZ_PAY_WHY_CHANNEL_REFUSED,    /* the host's own payment (HP-4): the channel engine refused the offer, by the
                                     * zero-balance gate or the host's floor (channel.md 7.1, 14) */
-    GZ_PAY_WHY_RECORDS_FULL        /* the host's own payment (HP-7): every record is pending, or paid and not yet
-                                    * forgettable; nothing is paid until one is */
+    GZ_PAY_WHY_RECORDS_FULL,       /* either payer's (PM-4a, HP-7): every record is pending, or paid and not yet
+                                    * forgettable; nothing is paid until one is (gz_pay_records_wait: which) */
+    GZ_PAY_WHY_EXPIRES_TOO_LATE,   /* either payer's (PM-4a): the invoice expires more than GZ_PAY_EXPIRY_MAX_S from now */
+    GZ_PAY_WHY_MAYBE_PAID          /* the payer's (PM-4a): restored from a backup, which may not say this invoice was paid */
 };
 
 /* ---- ports ---- */
@@ -177,6 +181,7 @@ typedef struct {
     uint8_t design2;                 /* L1: a design-2 factory that passed the gate */
     uint8_t path_seq1;               /* PM-2: every transaction of the member's path has nSequence 1 */
     uint8_t connected;               /* the host's: the member is connected */
+    uint8_t ended;                   /* the channel's output is spent: no payment of it is settled off chain again */
     uint8_t node_id[33];             /* the member's node_key(ch) (the payee's invoice key) */
     uint8_t host_id[33];             /* the host's long-term key */
     uint8_t channel_id[32];          /* Part 2: the channel_id a quote or hold invoice names (PW-3, PW-12) */
@@ -278,10 +283,13 @@ typedef struct {                     /* 0x00060004 payment_out (P2): a member's 
     /* Part 2 (P2 of payment.md 25): a payment out to the wider network, with
      * the signed quote it pays (PW-7) */
     uint8_t ext;
-    gz_pw_quote_t q;                 /* the host's own payment has no quote: it keeps the invoice's expiry in
-                                      * q.quote_expiry (HP-8), and in q.route_fee_limit_msat its place's mark
-                                      * (HP-7), Unix seconds: the latest expiry of the paid invoices this place
-                                      * held before; no invoice expiring at or before it is paid again */
+    gz_pw_quote_t q;
+    /* PM-4a, HP-7: every payment keeps its invoice's expiry and its place's mark, Unix seconds: the latest expiry
+     * of the invoices this place held before that were, or may have been, paid; no invoice expiring at or before
+     * it is paid again. They are in fields the kind of payment has no other use for, so the layout is unchanged
+     * (read and written by pay_once_expiry, mark_of and pay_once_note alone): with no quote, q.quote_expiry and
+     * q.route_fee_limit_msat; with one (ext), scid and the first 8 bytes of secret. An expiry of 0 is not known (a
+     * record of an older build): never forgotten */
 } gz_pay_outp_t;
 
 /* GZ_PAY_IN_EXT (the host's): a payment out to the wider network, its
@@ -469,6 +477,7 @@ typedef struct {
     /* local-api.md 4.10 IL-5 step 1: the lock is due. Memory only: a start
      * is locked, so a frozen engine never needs it saved (gz_pay_freeze) */
     uint8_t frozen;
+    uint64_t restored_at;            /* gz_pay_set_restored */
     /* rule 9 off only: a learned preimage held in memory until the next
      * S2 of ch_out (the loss P4 prevents); never set otherwise */
     uint8_t late_pre[GZ_PAY_MAX_FWD];      /* 1 held, 2 its S2 passed: on record at the next call */
@@ -504,6 +513,11 @@ gz_pay_err_t gz_pay_restore(gz_pay_t *p, const gz_pay_config_t *cfg, const gz_pa
 gz_pay_err_t gz_pay_reload(gz_pay_t *p, const gz_pay_config_t *cfg, const gz_pay_persist_t *saved);
 /* The wallet's tip and clock; kept until the next call. */
 void gz_pay_set_env(gz_pay_t *p, uint32_t tip, uint64_t now);
+/* The member's (PM-4a): this wallet was restored from a backup at `at`, Unix seconds (0: never), the latest time
+ * where there are several. What it paid after the backup is not on record, and every invoice it can have paid
+ * expires at most GZ_PAY_EXPIRY_MAX_S after `at`: one that does is refused, GZ_PAY_WHY_MAYBE_PAID. Kept in memory
+ * only: the caller says it again after every gz_pay_init, gz_pay_restore and gz_pay_reload. */
+void gz_pay_set_restored(gz_pay_t *p, uint64_t at);
 
 /* ---- the host's restore guard (safety-rule.md H22; payment.md 9, 11; SL2-C3c) ----
  *
@@ -681,16 +695,27 @@ gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint
  * `payment_out` (P2) saved, then update_add_htlc. A `request_id` already on
  * record returns its payment and sends nothing; so does an invoice already
  * paid or pending (`why` GZ_PAY_WHY_ALREADY_PAID). `routing_limit_msat` is the
- * person's fee limit. */
+ * person's fee limit. With all GZ_PAY_MAX_OUTP records in use and none that may
+ * be forgotten (PM-4a): GZ_PAY_E_FULL, `why` GZ_PAY_WHY_RECORDS_FULL. Whatever
+ * refuses leaves every record as it was. */
 gz_pay_err_t gz_pay_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[GZ_PAY_REQ_LEN],
                          const gz_pay_invoice_t *inv, uint64_t routing_limit_msat, uint8_t *why, gz_pay_out_t *out);
 /* PM-4's checks alone, as gz_pay_send runs them, with nothing saved or
  * sent (local-api.md 17, POST /payments/decode's `can_pay` and `reason`):
  * GZ_PAY_OK with the amount it would take from the channel (the invoice's
  * plus the fee, rounded up to the satoshi), or GZ_PAY_E_REFUSED with `why`.
- * An invoice already paid or pending: refused, GZ_PAY_WHY_ALREADY_PAID. */
+ * An invoice already paid or pending: refused, GZ_PAY_WHY_ALREADY_PAID; no
+ * record free: refused, GZ_PAY_WHY_RECORDS_FULL. */
 gz_pay_err_t gz_pay_check(const gz_pay_t *p, uint32_t ch, const gz_pay_invoice_t *inv, uint64_t routing_limit_msat,
                           uint8_t *why, uint64_t *amt_in_sat);
+/* What a person refused with GZ_PAY_WHY_RECORDS_FULL waits for, either payer: a payment is taken again once a
+ * pending one ends, or once the clock has reached `expires_at` and the tip `block`, whichever comes first. */
+typedef struct {
+    uint32_t pending;                /* payments still pending on a channel that has not ended */
+    uint64_t expires_at;             /* Unix seconds; with `block`, the record free first. 0: none is free by waiting */
+    uint32_t block;
+} gz_pay_wait_t;
+void gz_pay_records_wait(const gz_pay_t *p, gz_pay_wait_t *w);
 /* The payment of `request_id`, or NULL. */
 const gz_pay_outp_t *gz_pay_payment(const gz_pay_t *p, const uint8_t request_id[GZ_PAY_REQ_LEN]);
 

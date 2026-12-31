@@ -275,6 +275,8 @@ gz_status_t np_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
     }
     case GZ_RECORD_RESTORED:
         if (!gz_rec_valid(rec->bytes)) return GZ_ERR_CORRUPT;
+        if (gz_rec_find(rec->bytes, 2, &v) == 1 && v.len == 8 && gz_get_u64(v.data) > c->np.restored_ms)
+            c->np.restored_ms = gz_get_u64(v.data);
         c->np.restores_loaded++;   /* batches load in order: a payment record after it counts it (rev206b M-1) */
         return GZ_OK;
     case GZ_RECORD_SLOT_OPENED:
@@ -457,6 +459,7 @@ gz_status_t np_restore_batch(gz_node_t *c, gz_action_list_t *out)
     recs[0].bytes.data = eb;
     recs[0].bytes.len = epoch_record(eb, sizeof eb, epoch);
     gz_put_u64(v, now_ms(c));
+    if (gz_get_u64(v) > c->np.restored_ms) c->np.restored_ms = gz_get_u64(v);
     if (gz_rec_put(rb, sizeof rb, &at, 2, v, 8) != GZ_OK) return GZ_ERR_BUG;
     gz_put_u64(v, c->np.newest_incarnation);
     if (gz_rec_put(rb, sizeof rb, &at, 4, v, 8) != GZ_OK) return GZ_ERR_BUG;

@@ -447,6 +447,38 @@ static int p_invoice(void *ctx, const uint8_t scope[32], uint32_t c, const gz_pa
     return r;
 }
 
+/* PM-4: the string decoded and its signature checked (bolt11_decode does both), on this wallet's network. The
+ * route hint counts only when it is one hop: any other leaves the host's key zero, which no channel has. */
+static int p_read_invoice(void *ctx, const char *s, gz_pay_invoice_t *inv)
+{
+    gzp_chan_t *ch = ctx;
+    const char *net = bolt11_net(ch->cfg.keys->wnet);
+    bolt11_invoice_t *b = calloc(1, sizeof *b);
+    int r = -1;
+    memset(inv, 0, sizeof *inv);
+    if (b && net && bolt11_decode((secp256k1_context *)ch->cfg.secp, s, b) == 1) r = strcmp(b->network, net) == 0 ? 0 : -2;
+    if (r == 0) {
+        memcpy(inv->hash, b->payment_hash, 32);
+        memcpy(inv->secret, b->payment_secret, 32);
+        inv->has_secret = b->has_payment_secret ? 1 : 0;
+        inv->amount_msat = b->has_amount ? b->amount_msat : 0;
+        inv->c = b->min_final_cltv_expiry < 0 ? UINT32_MAX : (uint32_t)b->min_final_cltv_expiry;
+        inv->expires_at = (uint64_t)b->timestamp + b->expiry;
+        memcpy(inv->payee_id, b->payee_pubkey, 33);
+        if (b->n_hints == 1 && b->hints[0].n_hops == 1) {
+            const bolt11_hop_hint_t *h = &b->hints[0].hops[0];
+            memcpy(inv->host_id, h->pubkey, 33);
+            inv->scid = h->short_channel_id;
+            inv->fee_base_msat = h->fee_base_msat;
+            inv->fee_ppm = h->fee_ppm;
+            inv->cltv_expiry_delta = h->cltv_expiry_delta;
+        }
+    }
+    if (b) OPENSSL_cleanse(b, sizeof *b);
+    free(b);
+    return r;
+}
+
 gzp_chan_t *gzp_chan_new(void)
 {
     gzp_chan_t *ch = calloc(1, sizeof *ch);
@@ -472,6 +504,7 @@ const gz_chan_port_t *gzp_chan_start(gzp_chan_t *ch, const gzp_chan_cfg_t *cfg)
     ch->port.node_id = p_node_id;
     ch->port.onion_ecdh = p_onion_ecdh;
     ch->port.invoice = p_invoice;
+    ch->port.read_invoice = p_read_invoice;
     return &ch->port;
 }
 

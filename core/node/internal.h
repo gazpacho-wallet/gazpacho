@@ -1109,6 +1109,7 @@ typedef struct {
     uint32_t file_epochs[NP_MAX_OLD_EPOCHS + 1][2];
     uint32_t n_file_epochs;
     uint64_t newest_incarnation;    /* of the newest batch storage held at load */
+    uint64_t restored_ms;           /* the latest restored record's clock, loaded or written at this start; 0: none (PM-4a) */
     uint32_t restores_loaded;       /* the restored records the load walk met so far (rev206b M-1) */
     /* B9-1 (exit.md 3.4): one past the highest payout index any payout_index record of the journal names, and
      * any index taken in this run; the floor the program's receive allocator is given at each take. */
