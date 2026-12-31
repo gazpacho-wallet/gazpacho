@@ -1142,17 +1142,22 @@ if(Python3_Interpreter_FOUND)
   # The first real factory of a solo tree, at zero balance, its whole life (docs/design-2026-12/SOLO-SWITCHES.md). No build
   # forms one yet: with --until-the-switch it passes only when it stops at today's refusal, by name, with nothing lost.
   # The change that opens the switch takes the option out here.
-  add_test(NAME program_solo_factory_regtest
-    COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory
-            --until-the-switch)
-  set_tests_properties(program_solo_factory_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
+  # It needs the real chain transport: a build without libcurl has no such test.
+  if(TARGET gazpacho_chain_curl)
+    add_test(NAME program_solo_factory_regtest
+      COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory
+              --until-the-switch)
+    set_tests_properties(program_solo_factory_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
+  endif()
   # The stage 1 run: payments over that factory, two endings, two ledgers (docs/design-2026-12/SOLO-PAYMENT-RUN.md). It
   # stops at the same refusal today. The change that opens the switch puts --until-payments for the option here; the
   # change that turns payments on takes that out.
-  add_test(NAME program_solo_payments_regtest
-    COMMAND ${GZP_PY} ${GZP_T}/solo_payments_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_payments
-            --until-the-switch)
-  set_tests_properties(program_solo_payments_regtest PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77)
+  if(TARGET gazpacho_chain_curl)
+    add_test(NAME program_solo_payments_regtest
+      COMMAND ${GZP_PY} ${GZP_T}/solo_payments_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_payments
+              --until-the-switch)
+    set_tests_properties(program_solo_payments_regtest PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77)
+  endif()
   # What of it can run today: its payment steps over the stand-in factory, and its ledger against planted errors.
   add_test(NAME program_solo_payments_rehearsal
     COMMAND ${GZP_PY} ${GZP_T}/solo_payments_rehearsal.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_rehearsal)
