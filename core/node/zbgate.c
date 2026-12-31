@@ -39,12 +39,18 @@
  * proposal must be the frozen terms' (GZ_ZBW_TERMS), its key at the member's seat the member's own for the lobby,
  * and its end height the round's (gz_sg_d2_held). There is no kickoff-payout condition. Every refusal names its
  * reason (gz_c_zb_credit_why). No solo round can be held today: proposing, joining, loading and binding one
- * are all still refused (SOLO-TREE.md 6), so only tests reach these lines. */
+ * are all still refused (SOLO-TREE.md 6), so only tests reach these lines.
+ *
+ * The host's side (gz_c_zb_credit_host; test builds only, D-payon-2): a host offers a member nothing that its own
+ * saved factory does not let that member hold. The same questions of the host's own round, for the member at the
+ * seat the channel is on, whose payout script is the one the signed proposal names (record 64). A host's round has
+ * no Live state, so its caller says whether its own chain view found that very funding buried (channel_live). It
+ * protects the member twice, never instead: the member's own gate is asked on the member's own factory. */
 #include "internal.h"
 #include <string.h>
 
 /* The round that holds factory `funding` of lobby `scope` for this member,
- * signed by it: Complete (acked) or Live. Two such rounds (one funding
+ * signed by it: Complete (acked) or Live; at the host, Complete or Done (every ack in). Two such rounds (one funding
  * output, two trees) give none: which tree is the factory's is not for the
  * slot order to say, so the gate refuses. */
 static const gz_sign_round_t *zb_round(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding)
@@ -52,7 +58,9 @@ static const gz_sign_round_t *zb_round(const gz_node_t *c, const uint8_t scope[3
     const gz_sign_round_t *found = NULL;
     for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         const gz_sign_round_t *r = &c->sign->rounds[i];
-        if (r->state != GZ_SIGN_ROUND_COMPLETE && r->state != GZ_SIGN_ROUND_LIVE) continue;
+        if (c->cfg.host) {
+            if (r->state != GZ_SIGN_ROUND_DONE && r->state != GZ_SIGN_ROUND_COMPLETE) continue;   /* RULE-NODE:ZB_HOST_SIGNED */
+        } else if (r->state != GZ_SIGN_ROUND_COMPLETE && r->state != GZ_SIGN_ROUND_LIVE) continue;
         if (memcmp(r->def.outer_digest, scope, 32) != 0) continue;
         if (memcmp(r->def.funding_txid, funding->txid, 32) != 0 || r->def.funding_vout != funding->vout) continue;
         if (found) return NULL;
@@ -140,20 +148,18 @@ gz_zb_t gz_c_zb_credit(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_
     return gz_c_zb_credit_why(c, scope, funding, owed_held, owed_new, profile, NULL);
 }
 
-gz_zb_t gz_c_zb_credit_why(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, uint64_t owed_held,
-                           uint64_t owed_new, gz_tree_profile_t *profile, gz_zb_reason_t *why)
+/* The answer for the member at `seat` of the held round r (NULL: none is held), whose funding is Live or not. */
+static gz_zb_t zb_answer(gz_node_t *c, const gz_sign_round_t *r, uint32_t seat, int live, uint64_t owed_held,
+                         uint64_t owed_new, gz_tree_profile_t *profile, gz_zb_reason_t *why)
 {
     gz_zb_reason_t w = {GZ_ZBW_NOT_HELD, GZ_ZB_ITEM_NONE, -1};
     int solo_live = 0;
     gz_tree_profile_t p = GZ_PROFILE_UNKNOWN;
-    const gz_sign_round_t *r;
     gz_tree_profile_in_t in;
-    /* sign_on: the engine and its work space are set (signslot.c) */
     size_t n_nodes = 0;
     int d2 = 0;
-    if (c && scope && funding && !c->cfg.host && c->sign_on && c->cfg.tree_crypto && !c->busy[ENG_SIGN] &&
-        (r = zb_round(c, scope, funding)) != NULL &&
-        (!r->def.design2 || (d2 = gz_sg_d2_held(c, r, &n_nodes, &w.why)) != 0) &&       /* RULE-NODE:ZB_D2_SPLIT */
+    if (r != NULL &&
+        (!r->def.design2 || (d2 = gz_sg_d2_held(c, r, seat, &n_nodes, &w.why)) != 0) &&       /* RULE-NODE:ZB_D2_SPLIT */
         zb_held_tree(&r->def, d2 ? n_nodes : r->def.n_items, c->sg_tree)) {
         memset(&in, 0, sizeof in);
         in.t = c->sg_tree;
@@ -182,7 +188,7 @@ gz_zb_t gz_c_zb_credit_why(gz_node_t *c, const uint8_t scope[32], const gz_outpo
                 if (gz_tree_held_solo_check(&c->sg_d2->held, &w)) w.why = GZ_ZBW_PROFILE;   /* the reason, named */
             } else if (!zb_solo_signed(c, r, &w)) {                                     /* RULE-NODE:ZB_SOLO_PATH_SIGNED */
                 p = GZ_PROFILE_UNKNOWN;
-            } else if (r->state != GZ_SIGN_ROUND_LIVE) {                                /* RULE-NODE:ZB_SOLO_LIVE */
+            } else if (!live) {                                                         /* RULE-NODE:ZB_SOLO_LIVE */
                 w.why = GZ_ZBW_NOT_LIVE;
             } else {
                 solo_live = 1;
@@ -197,3 +203,26 @@ gz_zb_t gz_c_zb_credit_why(gz_node_t *c, const uint8_t scope[32], const gz_outpo
     if (p == GZ_PROFILE_SOLO) return gz_tree_zb_decide_solo(p, solo_live, owed_held, owed_new);
     return gz_tree_zb_decide(p, owed_held, owed_new);
 }
+
+gz_zb_t gz_c_zb_credit_why(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, uint64_t owed_held,
+                           uint64_t owed_new, gz_tree_profile_t *profile, gz_zb_reason_t *why)
+{
+    const gz_sign_round_t *r = NULL;
+    /* sign_on: the engine and its work space are set (signslot.c) */
+    if (c && scope && funding && !c->cfg.host && c->sign_on && c->cfg.tree_crypto && !c->busy[ENG_SIGN] &&
+        (r = zb_round(c, scope, funding)) != NULL)
+        return zb_answer(c, r, r->me, r->state == GZ_SIGN_ROUND_LIVE, owed_held, owed_new, profile, why);
+    return zb_answer(c, NULL, 0, 0, owed_held, owed_new, profile, why);
+}
+
+#ifdef GZ_TEST_KINDS
+gz_zb_t gz_c_zb_credit_host(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, uint32_t seat,
+                            int live, uint64_t owed_held, uint64_t owed_new, gz_tree_profile_t *profile,
+                            gz_zb_reason_t *why)
+{
+    const gz_sign_round_t *r = NULL;
+    if (c->cfg.host && c->cfg.tree_crypto && c->sign_on && !c->busy[ENG_SIGN]) r = zb_round(c, scope, funding);
+    if (r && !r->def.design2) r = NULL;   /* a factory of the first design holds no balance, whoever asks */
+    return zb_answer(c, r, seat, live, owed_held, owed_new, profile, why);
+}
+#endif

@@ -1,0 +1,1031 @@
+/* Payments on (docs/notes/d2-open.md 10, S-B and S-C; D-payon-1 to 5; core/node/chanpart.c pay_opens, zbgate.c
+ * gz_c_zb_credit_host, chanterms.c gz_ct_fee). Included by test_node_lobby.c after chan_solo.h; HH-46.
+ *
+ * The world: a host (node 0) and two members (node 1 at seat 2, node 3 at seat 3), whole nodes, on one solo-tree
+ * round of real bytes and real signatures. The two members' channels are outputs 0 and 1 of one transaction. The
+ * channels are opened inside the round, their funding is found buried by each side's own chain view, and channel_ready
+ * goes both ways: from there everything is what the program runs, without --test-pay-live. The gate that opens the
+ * payments is the node's own, on the round each side holds.
+ *
+ * What stands in for a part that is not open yet, and so has never run together: the round is put into each signing
+ * engine by hand (no program proposes, joins or loads a solo tree), again at each start where the load would put it;
+ * the member's reservation is a command's (D-solochan-5); the channel signer is chan_terms.h's, which signs anything
+ * (the real one holds no solo tree: GZ_SG_SOLO_HOLD). The onion and its keys are real.
+ *
+ * test_node_solo runs it ("pay-on", the ctest hostile_payments_on). In the library every program links a solo-tree
+ * factory gives a channel no terms, so none of this world exists there (node_solo_locked). */
+
+enum { PO_H = 0, PO_A = 1, PO_B = 3 };
+static const int PO_NODE[3] = {PO_H, PO_A, PO_B};
+static int PO_CTX[NN] = {0, 1, 2, 3, 4, 5, 6};
+static uint8_t PO_ID[NN][32];                      /* the member's channel */
+static gz_sign_round_t PO_ROUND[NN];               /* what the load would put into the engine at a start */
+static uint8_t PO_FKEY[NN][33];
+static const ct_world_t *PO_W;
+static uint64_t PO_CAP;
+
+static uint32_t po_seat(int n) { return n == PO_A ? 2u : 3u; }
+static gz_sign_round_t *po_round(int n) { return &N[n].n->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1]; }
+static slot_t *po_slot(int n) { return &N[n].n->slots[gz_route_slot_by_scope(N[n].n, PO_W->scope)]; }
+
+/* ---- the port: chan_terms.h's signer, with node keys whose secrets are here ------------------------------------- */
+
+static void po_key(int n, lt_key_t *k)
+{
+    char l[32];
+    if (n == PO_H) { whost(k); return; }
+    snprintf(l, sizeof l, "pay-on node %d", n);
+    lt_key(k, l);
+}
+static int po_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c, uint8_t factory[33],
+                   gz_ch_basepoints_t *bp, uint8_t member_K[33], uint8_t payout[34])
+{
+    return fc_keys(NULL, scope, epoch, index, c + 40u * (uint32_t)*(int *)ctx, factory, bp, member_K, payout);
+}
+/* What a release asks of the signer beyond ct_sign_other: the commitment's own txid (J-1's ladder is on it). And a
+ * signature is good for that very commitment only, so the two ends must build the same one each time. */
+static int po_txid(const gz_ch_state_t *st, gz_ch_side_t side, uint8_t txid[32])
+{
+    static gz_ch_commit_t c;
+    if (gz_ch_build_commitment(w_ctx(), st, side, &c) != GZ_CH_OK) return 0;
+    memcpy(txid, c.txid, 32);
+    return 1;
+}
+static int po_sign_other(void *ctx, const gz_ch_state_t *st, uint64_t n, CT_PAID const uint8_t v[66], gz_che_signed_t *o)
+{
+    const int s = *(int *)ctx;
+#ifdef GZ_CHE_SIGNER_LIMIT
+    if (ct_sign_other(ctx, st, n, paid, n_paid, v, o) != 0) return 1;
+#else
+    if (ct_sign_other(ctx, st, n, v, o) != 0) return 1;
+#endif
+    if (!po_txid(st, s ? GZ_CH_SIDE_HOST : GZ_CH_SIDE_MEMBER, o->txid)) return 1;
+    memcpy(o->psig + 1, o->txid, 32);
+    return 0;
+}
+static int po_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, CT_PAID const uint8_t psig[GZ_CHE_PSIG_LEN], uint8_t sig[64],
+                       uint8_t txid[32])
+{
+    const int s = *(int *)ctx;
+#ifdef GZ_CHE_SIGNER_LIMIT
+    if (ct_complete(ctx, st, n, paid, n_paid, psig, sig, txid) != 0) return 1;
+#else
+    if (ct_complete(ctx, st, n, psig, sig, txid) != 0) return 1;
+#endif
+    return !po_txid(st, s ? GZ_CH_SIDE_MEMBER : GZ_CH_SIDE_HOST, txid) || memcmp(psig + 1, txid, 32) != 0;
+}
+static int po_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint8_t funding_txid[32], uint64_t *amount)
+{
+    if (ct_bind(&CT_SIDE[*(int *)ctx ? 1 : 0], b, sg, funding_txid, amount) != 0) return 1;
+    sg->sign_other = po_sign_other;
+    sg->complete = po_complete;
+    return 0;
+}
+static int po_hold(void *ctx, const gz_chan_hold_t *h) { return ct_hold(&CT_SIDE[*(int *)ctx ? 1 : 0], h); }
+/* The first thing the channel part asks of the signer at a start, after every engine is loaded: the round is there. */
+static void po_fee(int n, uint32_t base, uint32_t ppm, uint8_t out[32]);
+static int po_index(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c)
+{
+    int n = *(int *)ctx;
+    uint8_t d[32];
+    (void)scope; (void)epoch; (void)index; (void)c;
+    if (PO_ROUND[n].state != GZ_SIGN_ROUND_FREE && po_round(n)->state == GZ_SIGN_ROUND_FREE) {
+        memcpy(po_round(n), &PO_ROUND[n], sizeof PO_ROUND[n]);
+        memcpy(n ? po_slot(n)->lobby.m.factory_key : po_slot(n)->lobby.h.me.factory_key, PO_FKEY[n], 33);
+        po_fee(n, 0, 0, d);                        /* the lobby's saved terms are T1's; this world's have a fee of 0 */
+    }
+    return 0;
+}
+static int po_node_id(void *ctx, const uint8_t scope[32], uint32_t c, uint8_t id[33])
+{
+    lt_key_t k;
+    (void)scope; (void)c;
+    po_key(*(int *)ctx, &k);
+    memcpy(id, k.pub, 33);
+    return 0;
+}
+static int po_ecdh(void *ctx, const uint8_t scope[32], uint32_t c, const uint8_t p[33], uint8_t ss[32])
+{
+    lt_key_t k;
+    secp256k1_pubkey pk;
+    uint8_t sec[32], b[33];
+    size_t n = 33;
+    (void)scope; (void)c;
+    po_key(*(int *)ctx, &k);
+    if (!secp256k1_keypair_sec(TCTX, sec, &k.kp) || !secp256k1_ec_pubkey_parse(TCTX, &pk, p, 33) ||
+        !secp256k1_ec_pubkey_tweak_mul(TCTX, &pk, sec) ||
+        !secp256k1_ec_pubkey_serialize(TCTX, b, &n, &pk, SECP256K1_EC_COMPRESSED))
+        return 1;
+    gz_ch_sha256(b, 33, ss);
+    return 0;
+}
+static int po_string(void *ctx, const uint8_t scope[32], uint32_t c, const gz_pay_invoice_t *inv, char *out, size_t cap)
+{
+    (void)ctx; (void)scope; (void)c;
+    snprintf(out, cap, "lntbs-pay-on-%02x%02x", inv->hash[0], inv->hash[1]);
+    return 0;
+}
+#define PO_PORT(n) {.ctx = &PO_CTX[n], .keys = po_keys, .bind = po_bind, .unbind = ct_unbind, .index = po_index, .hold = po_hold, \
+                    .node_id = po_node_id, .onion_ecdh = po_ecdh, .invoice = po_string}
+static const gz_chan_port_t PO_PORTS[4] = {PO_PORT(0), PO_PORT(1), PO_PORT(2), PO_PORT(3)};
+
+/* ---- the world -------------------------------------------------------------------------------------------------- */
+
+static chp_chan_t *po_ch(int n, int m)   /* member m's channel at node n */
+{
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
+        if (N[n].n->chp->ch[i].used && !memcmp(N[n].n->chp->ch[i].channel_id, PO_ID[m], 32)) return &N[n].n->chp->ch[i];
+    return NULL;
+}
+
+static void po_turns(void)
+{
+    for (int i = 0; i < 6; i++) w_turn();
+}
+
+/* One message, the oldest on its way; 0 when there is none. */
+static int po_step(void)
+{
+    for (size_t k = 0; k < NQ; k++) {
+        wmsg_t m = Q[k];
+        const wconn_t *c;
+        if (!m.rec) continue;
+        Q[k].rec = NULL;
+        c = conn_of_member_key(m.to == 0 ? m.link.remote.key : m.link.local.key);
+        if (c && c->up == 1 && ALIVE[m.to]) w_msg(m.to, &m.link, m.kind, m.scope, m.rec, m.len);
+        free(m.rec);
+        return 1;
+    }
+    NQ = 0;
+    return 0;
+}
+
+static void po_final(int n)   /* node n's round as it holds it once complete: the host every signature, a member its own */
+{
+    gz_sign_round_t *r = po_round(n);
+    memset(r->have_final, 0, sizeof r->have_final);
+    for (uint16_t i = 0; i < r->def.n_items; i++) {
+        r->have_final[i] = n == PO_H;
+        for (uint8_t k = 1; k < r->def.items[i].n_signers; k++)
+            if (n != PO_H && r->def.items[i].signers[k] == r->me) r->have_final[i] = 1;
+    }
+    r->tier_state[0] = GZ_SIGN_TIER_DONE;
+    r->state = n == PO_H ? GZ_SIGN_ROUND_DONE : GZ_SIGN_ROUND_COMPLETE;
+}
+
+static void po_conditions(int n)
+{
+    N[n].n->api.have_cond = 1;
+    N[n].n->api.cond.max_channel_feerate = 5000;
+}
+
+/* Node n's lobby says that the host's fee is this now, in the bytes it holds as the current terms (its ranges allow
+ * it); `out` their digest. The round keeps the digest of what was frozen. */
+static void po_fee(int n, uint32_t base, uint32_t ppm, uint8_t out[32])
+{
+    slot_t *s = po_slot(n);
+    gz_terms_outer_t *o = n ? &s->lobby.m.terms : &s->lobby.h.terms;
+    uint8_t *cur = n ? s->lobby.m.current : s->lobby.h.current;
+    size_t *len = n ? &s->lobby.m.current_len : &s->lobby.h.current_len;
+    static gz_terms_current_t v;
+    int set = 0;
+    for (uint8_t k = 0; k < o->n_adj; k++)
+        if (o->adj[k].type == GZ_TT_FEE_BASE || o->adj[k].type == GZ_TT_FEE_PROP) { o->adj[k].min = 0; o->adj[k].max = 100000; }
+    if (gz_terms_decode_current(cur, *len, o, &v) != GZ_TERMS_OK) { CHECK(0); return; }
+    for (uint8_t k = 0; k < v.n_values; k++) {
+        if (v.val[k].type == GZ_TT_FEE_BASE) { v.val[k].value = base; set |= 1; }
+        if (v.val[k].type == GZ_TT_FEE_PROP) { v.val[k].value = ppm; set |= 2; }
+    }
+    CHECK(set == 3);
+    *len = gz_terms_encode_current(&v, cur, GZ_TERMS_CURRENT_MAX);
+    CHECK(*len > 0);
+    gz_terms_current_digest(cur, *len, out);
+}
+
+/* Node n's chain view speaks of member m's own output, the one its channel spends. */
+static void po_word(int n, int m, gz_chain_kind_t kind)
+{
+    gz_event_t ev;
+    const chp_chan_t *k = po_ch(n, m);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = kind;
+    memcpy(ev.u.chain.outpoint.txid, k->chan_txid, 32);
+    ev.u.chain.outpoint.vout = k->chan_vout;
+    ev.u.chain.confirmations = kind == GZ_CHAIN_OUTPOINT_SPENT;
+    if (ev.u.chain.confirmations) memset(ev.u.chain.txid, 0xe7, 32);
+    CHECK(w_event(n, &ev) == GZ_OK);
+}
+
+/* The two channels opened inside the round, both commitments 0 stored on every side; nothing is Live. 1 when so. */
+static int po_open(const ct_world_t *w)
+{
+    PO_W = w;
+    memset(PO_ROUND, 0, sizeof PO_ROUND);
+    memset(PO_ID, 0, sizeof PO_ID);
+    memset(CT_HELD, 0, sizeof CT_HELD);
+    CHECK(w->seat == 2);
+    op_rounds(w);
+    memset(CT_K_SPK, 0, sizeof CT_K_SPK);          /* one stand-in signer for both members */
+    memcpy(po_round(PO_B), po_round(PO_A), sizeof(gz_sign_round_t));
+    po_round(PO_B)->me = 3;
+    N[PO_B].rnd += 50000;                          /* two wallets draw different secrets: the harness's draw alike */
+    w_tip(PO_B, 1000);
+    for (int i = 0; i < 3; i++) {
+        const int n = PO_NODE[i];
+        slot_t *s = po_slot(n);
+        N[n].cfg.chan = N[n].n->cfg.chan = &PO_PORTS[n];
+        N[n].cfg.tree_crypto = N[n].n->cfg.tree_crypto = N[PO_A].n->cfg.tree_crypto;
+        memcpy(PO_FKEY[n], w->pr->participants[n ? po_seat(n) : 0].factory_key, 33);
+        memcpy(n ? s->lobby.m.factory_key : s->lobby.h.me.factory_key, PO_FKEY[n], 33);
+        /* record 10 of the signed proposal: the terms as they were frozen, whose fee is 0 as in every lobby the program
+         * opens today (T1's is not) */
+        CHECK(!memcmp(s->host ? s->lobby.h.current_digest : s->lobby.m.current_digest, po_slot(PO_H)->lobby.h.current_digest, 32));
+        po_fee(n, 0, 0, po_round(n)->def.terms_digest);
+        CHECK(!memcmp(po_round(n)->def.terms_digest, po_round(PO_H)->def.terms_digest, 32));
+        if (n == PO_H) continue;
+        po_conditions(n);
+        s->cond.max_channel_feerate = 5000;
+    }
+    for (int i = 1; i < 3; i++) {
+        const int n = PO_NODE[i];
+        ct_world_t at = *w;
+        uint8_t txid[32];
+        uint32_t vout = 9, c = 0;
+        uint64_t amount = 0;
+        at.seat = po_seat(n);
+        CHECK(gz_tree_solo_channel(&ZD_T, at.seat - 1u, txid, &vout, &amount) == 1 && vout == at.seat - 2u);
+        sc_id(txid, vout, PO_ID[n]);
+        memcpy(CT_ID, PO_ID[n], 32);
+        CHECK(ct_reserve(n, &at, w->prm->depth[at.seat - 1u], &c) == 200);
+    }
+    CHECK(!memcmp(PO_ID[PO_A], PO_ID[PO_B], 31));  /* two channels of one transaction */
+    op_start();
+    po_turns();
+    for (int i = 1; i < 3; i++) {
+        const int n = PO_NODE[i];
+        const chp_chan_t *h = po_ch(PO_H, n), *m = po_ch(n, n);
+        CHECK(h && m && h->e.p.own_n == 0 && m->e.p.own_n == 0 && h->e.p.other_n == 0 && m->e.p.other_n == 0);
+        if (!h || !m) return 0;
+        CHECK(!h->pay_open && !m->pay_open);                       /* nothing Live yet; kills pay-host-live */
+        PO_CAP = gz_che_unprotected_max(&m->e);
+    }
+    for (int i = 0; i < 3; i++) po_final(PO_NODE[i]);
+    CHECK(PO_CAP > 0 && PO_CAP <= 10000);
+    return 1;
+}
+
+/* A timer of node n's signing engine with nothing to do. */
+static void po_tick(int n)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_TIMER_FIRED;
+    ev.u.timer.timer_id = gz_timer_pack(GZ_AREA_ROUND, 0, 0x5347u);
+    w_event(n, &ev);
+}
+static int PO_AT_LIVE;   /* channels opened by the report itself, no later tip needed */
+static void po_live(int n)
+{
+    rd_guard(n, PO_W, 0x3d, GZ_FUND_G_LIVE);
+    rd_report(n, PO_W, GZ_FUND_R_LIVE, 0x3d);
+    po_tick(n);                                                /* any event: the step that found it Live ends */
+    PO_AT_LIVE += po_ch(n, n ? n : PO_A)->pay_open;
+    w_tip(n, 1001);
+    if (n != PO_H) po_word(n, n, GZ_CHAIN_WATCH_SYNCED);           /* until then the member holds every credit back */
+}
+
+/* The same, Live on every side and ready. */
+static int po_ready(const ct_world_t *w)
+{
+    if (!po_open(w)) return 0;
+    PO_AT_LIVE = 0;
+    for (int i = 0; i < 3; i++) po_live(PO_NODE[i]);
+    CHECK(PO_AT_LIVE == 3);                                        /* kills pay-at-live */
+    po_turns();
+    for (int i = 1; i < 3; i++) {
+        const chp_chan_t *h = po_ch(PO_H, PO_NODE[i]), *m = po_ch(PO_NODE[i], PO_NODE[i]);
+        const int ok = h && m && h->live.alias && h->live.alias == m->live.alias && !h->e.p.reest && !m->e.p.reest;
+        CHECK(ok);
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
+static void po_end(void)
+{
+    memset(PO_ROUND, 0, sizeof PO_ROUND);
+    H_REQ = "req-1";
+}
+
+/* ---- commands and balances -------------------------------------------------------------------------------------- */
+
+/* The member's invoice for `sat`; its decoded form, which every test build prints, into inv. The command's status. */
+static int po_invoice(int m, uint64_t sat, uint8_t inv[GZ_PAY_CMD_INVOICE_LEN])
+{
+    static const char head[] = "pay-test-invoice decoded=";
+    uint8_t amt[8], exp[8];
+    size_t mark = N[m].n_log;
+    int st, got = 0;
+    gz_put_u64(amt, sat);
+    gz_put_u64(exp, 3600);
+    h_arg_t a[2] = {{12, amt, 8}, {14, exp, 8}};
+    st = w_cmd(m, 0x0601, a, 2);
+    for (size_t i = mark; i < N[m].n_log; i++) {
+        char t[600];
+        if (N[m].log[i].a.kind != GZ_ACTION_NOTIFY || N[m].log[i].a.u.notify.code != GZ_NOTIFY_LOG) continue;
+        h_text(N[m].log[i].a.u.notify.bytes, 0, t, sizeof t);
+        if (strncmp(t, head, sizeof head - 1) || strlen(t) != sizeof head - 1 + 2 * GZ_PAY_CMD_INVOICE_LEN) continue;
+        for (size_t k = 0; k < GZ_PAY_CMD_INVOICE_LEN; k++) {
+            unsigned v = 0;
+            CHECK(sscanf(t + sizeof head - 1 + 2 * k, "%2x", &v) == 1);
+            inv[k] = (uint8_t)v;
+        }
+        got++;
+    }
+    CHECK(got == (st == 201));                                     /* printed without --test-pay-live; kills pay-invoice-live-only */
+    return st;
+}
+
+static int po_hostpay(int m, const uint8_t inv[GZ_PAY_CMD_INVOICE_LEN], const char *req)
+{
+    h_arg_t a[2] = {{12, PO_ID[m], 32}, {14, inv, GZ_PAY_CMD_INVOICE_LEN}};
+    int st;
+    H_REQ = req;
+    st = w_cmd(PO_H, 0x7e98, a, 2);
+    H_REQ = "req-1";
+    return st;
+}
+
+static int po_send(int m, const uint8_t inv[GZ_PAY_CMD_INVOICE_LEN], uint64_t total, const char *req)   /* total: sat, the fee in it */
+{
+    uint8_t limit[8], amount[8], all[8];
+    int st;
+    gz_put_u64(limit, 100000);
+    gz_put_u64(amount, gz_get_u64(inv + 65) / 1000u);
+    gz_put_u64(all, total);
+    h_arg_t a[4] = {{12, inv, GZ_PAY_CMD_INVOICE_LEN}, {14, limit, 8}, {16, amount, 8}, {18, all, 8}};
+    H_REQ = req;
+    st = w_cmd(m, 0x0602, a, 4);
+    H_REQ = "req-1";
+    return st;
+}
+
+/* Member m's balance, when both ends hold the same on both commitments and nothing is under way; else ~0. */
+static uint64_t po_bal(int m)
+{
+    const chp_chan_t *h = po_ch(PO_H, m), *k = po_ch(m, m);
+    const gz_che_persist_t *a, *b;
+    if (!h || !k) return UINT64_MAX;
+    a = &h->e.p;
+    b = &k->e.p;
+    if (a->failed || b->failed || a->own_state.n_htlcs || a->other_state.n_htlcs || b->own_state.n_htlcs || b->other_state.n_htlcs) return UINT64_MAX;
+    if (a->own_state.member_balance != b->other_state.member_balance || a->other_state.member_balance != b->own_state.member_balance ||
+        a->own_state.member_balance != b->own_state.member_balance)
+        return UINT64_MAX;
+    return b->own_state.member_balance;
+}
+
+/* What a refused payment must leave: every node's journal and messages as they were. */
+static struct { size_t batches[NN], sent; uint64_t bal[NN]; } PO_WAS;
+static void po_mark(void)
+{
+    for (int i = 0; i < 3; i++) PO_WAS.batches[PO_NODE[i]] = N[PO_NODE[i]].n_batches;
+    PO_WAS.sent = NSENT;
+    for (int i = 1; i < 3; i++) PO_WAS.bal[PO_NODE[i]] = po_bal(PO_NODE[i]);
+}
+static int po_same(int line)
+{
+    int ok = NSENT == PO_WAS.sent;
+    for (int i = 0; i < 3; i++) ok &= N[PO_NODE[i]].n_batches == PO_WAS.batches[PO_NODE[i]];
+    for (int i = 1; i < 3; i++) ok &= PO_WAS.bal[PO_NODE[i]] != UINT64_MAX && po_bal(PO_NODE[i]) == PO_WAS.bal[PO_NODE[i]];
+    if (!ok) printf("  po_same: line %d: something moved (sent %zu, was %zu)\n", line, NSENT, PO_WAS.sent);
+    return ok;
+}
+#define PO_SAME() CHECK(po_same(__LINE__))
+
+static int po_refused(int n, size_t mark, const char *why)
+{
+    char t[80];
+    snprintf(t, sizeof t, "pay-refused reason=%s", why);
+    if (said(n, mark, t) == 1) return 1;
+    for (size_t i = mark; i < N[n].n_log; i++)
+        if (N[n].log[i].a.kind == GZ_ACTION_NOTIFY) printf("  node %d said: %s\n", n, N[n].log[i].text);
+    return 0;
+}
+
+/* The host pays member m `sat`, to the end. */
+static int po_give(int m, uint64_t sat, const char *req)
+{
+    uint8_t inv[GZ_PAY_CMD_INVOICE_LEN];
+    uint64_t was = po_bal(m);
+    if (po_invoice(m, sat, inv) != 201 || po_hostpay(m, inv, req) != 202) return 0;
+    po_turns();
+    return po_bal(m) == was + sat;
+}
+
+/* ---- the outcomes ----------------------------------------------------------------------------------------------- */
+
+static void po_pays(const ct_world_t *w)
+{
+    uint8_t inv[GZ_PAY_CMD_INVOICE_LEN], one[GZ_PAY_CMD_INVOICE_LEN];
+    size_t mark;
+    if (!po_ready(w)) return;
+    CHECK(!N[PO_H].n->cfg.test_pay_live && !N[PO_A].n->cfg.test_pay_live);
+    for (int i = 1; i < 3; i++) {
+        const int m = PO_NODE[i];
+        const chp_chan_t *h = po_ch(PO_H, m), *k = po_ch(m, m);
+        CHECK(h->pay_open && k->pay_open && h->e.cfg.gate_passed && k->e.cfg.gate_passed);   /* kills pay-never */
+        CHECK(h->e.cfg.host_stop_credit == h->ct.stop_credit && k->e.cfg.host_stop_credit == gz_ct_stop(&k->ct, 1));
+        CHECK(po_bal(m) == 0);                                     /* row 29: nothing at commitment 0 */
+    }
+    /* one satoshi over the cap, at once: refused, nothing moved */
+    po_mark();
+    mark = h_mark(&N[PO_A]);
+    CHECK(po_invoice(PO_A, PO_CAP + 1, inv) == 409 && po_refused(PO_A, mark, "above_receivable"));
+    PO_SAME();
+    CHECK(po_invoice(PO_A, 1, one) == 201);
+    /* the cap itself goes through, and both ends agree */
+    CHECK(po_invoice(PO_A, PO_CAP, inv) == 201);
+    CHECK(gz_get_u32(inv + 159) == 0 && gz_get_u32(inv + 163) == 0);   /* the host's fee: 0 in these terms */
+    CHECK(po_hostpay(PO_A, inv, "cap") == 202);
+    po_turns();
+    CHECK(po_bal(PO_A) == PO_CAP && po_bal(PO_B) == 0);            /* kills pay-design2 */
+    /* and one satoshi more, on the invoice the member made while it had room: the host refuses */
+    po_mark();
+    mark = h_mark(&N[PO_H]);
+    CHECK(po_hostpay(PO_A, one, "one-more") == 409 && po_refused(PO_H, mark, "above_receivable"));
+    mark = h_mark(&N[PO_A]);
+    CHECK(po_invoice(PO_A, 1, inv) == 409 && po_refused(PO_A, mark, "above_receivable"));
+    PO_SAME();
+    /* the same payment asked for again: the one on record, nothing more */
+    CHECK(po_bal(PO_A) == PO_CAP);
+    /* the neighbour under the same transaction is paid from it, through the host, at a fee of 0 */
+    CHECK(po_invoice(PO_B, PO_CAP - 100, inv) == 201);
+    CHECK(po_send(PO_A, inv, PO_CAP - 100, "to-b") == 202);
+    po_turns();
+    CHECK(po_bal(PO_A) == 100 && po_bal(PO_B) == PO_CAP - 100);
+    /* over the balance: refused, nothing moved */
+    CHECK(po_invoice(PO_B, 100, inv) == 201 && po_invoice(PO_A, 10, one) == 201);
+    CHECK(po_send(PO_A, inv, 100, "all") == 202);
+    po_turns();
+    CHECK(po_bal(PO_A) == 0 && po_bal(PO_B) == PO_CAP);
+    CHECK(po_send(PO_B, one, 10, "back") == 202);
+    po_turns();
+    CHECK(po_bal(PO_A) == 10 && po_bal(PO_B) == PO_CAP - 10);
+    CHECK(po_invoice(PO_B, 10, inv) == 201);
+    CHECK(po_send(PO_A, inv, 10, "again") == 202);
+    po_turns();
+    CHECK(po_invoice(PO_A, 500, inv) == 201 && po_bal(PO_A) == 0);
+    CHECK(po_give(PO_A, 50, "fifty"));
+    CHECK(po_send(PO_B, inv, 500, "half") == 202);
+    po_turns();
+    CHECK(po_bal(PO_A) == 550 && po_bal(PO_B) == PO_CAP - 500);
+    if (PO_CAP > 551) {
+        CHECK(po_invoice(PO_B, 500, inv) == 201 && po_send(PO_A, inv, 500, "500") == 202);
+        po_turns();
+        CHECK(po_give(PO_A, 1, "one") && po_bal(PO_A) == 51);
+    }
+    no_errors(0);
+}
+
+/* ---- a start ---------------------------------------------------------------------------------------------------- */
+
+/* The connection of node n goes, with all that was on its way; then it is there again. */
+static void po_cut_links(int n)
+{
+    lt_key_t hk;
+    whost(&hk);
+    for (size_t k = 0; k < NQ; k++) { free(Q[k].rec); Q[k].rec = NULL; }
+    NQ = 0;
+    for (int i = 0; i < 64; i++) {
+        wconn_t *c = &C[i];
+        const gz_link_t hl = h_link(hk.pub, c->mlink.local.key);
+        if (!c->used || (n && c->node != n) || c->up != 1) continue;
+        c->up = 0;
+        if (n) w_peer(PO_H, &hl, 0, 0, 0, 0);
+        else w_peer(c->node, &c->mlink, 0, 1, c->epoch, c->index);
+    }
+}
+
+/* Node n killed with the first `upto` of its batches written, all it had on its way lost, and started again from
+ * them. The round is put into its signing engine as it was (PO_ROUND), where the load would put it. */
+static int po_restart(int n, size_t upto)
+{
+    h_t *h = &N[n];
+    gz_status_t st;
+    PO_ROUND[n] = *po_round(n);
+    ALIVE[n] = 0;
+    po_cut_links(n);
+    for (int i = 0; i < 64; i++) if (C[i].used && n && C[i].node == n) C[i].wanted = 0;   /* its start asks again */
+    CHECK(upto <= h->n_batches);
+    while (h->n_batches > upto) {
+        h_batch_t *b = &h->batches[--h->n_batches];
+        for (size_t k = 0; k < b->n; k++) free((void *)(uintptr_t)b->recs[k].bytes.data);
+        free(b->recs);
+        memset(b, 0, sizeof *b);
+    }
+    /* the engine's rounds are the test's own, so its journal cannot know one that has ended (rd_kill) */
+    for (size_t b = 0; b < upto; b++)
+        if (h->batches[b].n == 1 && h->batches[b].recs[0].type == GZ_SIGN_REC_ROUND_ENDED) {
+            free((void *)(uintptr_t)h->batches[b].recs[0].bytes.data);
+            h->batches[b].n = 0;
+        }
+    CT_NOW[n ? 1 : 0] = 0;
+    NT[n] = 0;
+    view_restart(n);
+    NOW += 60000;                                                  /* a link that comes back at once is closed */
+    h_new_node(h);
+    po_conditions(n);
+    st = w_start(n);
+    CHECK(st == GZ_OK && gz_node_error_status(h->n) == GZ_OK);
+    if (st != GZ_OK) return 0;
+    if (n == PO_H) rd_fund(n);
+    rd_guard(n, PO_W, 0x3d, GZ_FUND_G_LIVE);
+    CHECK(po_round(n)->state == PO_ROUND[n].state);
+    if (!po_ch(n, n ? n : PO_A)) return 0;
+    if (n) po_word(n, n, GZ_CHAIN_WATCH_SYNCED);
+    return 1;
+}
+
+/* ---- killed at every saved record of a payment ------------------------------------------------------------------ */
+
+static size_t po_released(int n, size_t from)   /* what a node sends that moves a payment: 1034 to 1044 */
+{
+    size_t c = 0;
+    for (size_t i = from; i < NSENT; i++) c += SENT[i].node == n && SENT[i].kind >= 1034 && SENT[i].kind <= 1044;
+    return c;
+}
+
+/* One payment of 10 sat to member A, node `who` killed once `cut` of the batches it writes for it are on disk. With
+ * `sent`, what it sent up to there arrives; else it is lost with the program. 0 when the payment ended before that. */
+static int po_kill_at(int who, int cut, int sent, int *paid, int *waited)
+{
+    uint8_t inv[GZ_PAY_CMD_INVOICE_LEN];
+    char req[24];
+    const uint64_t was = po_bal(PO_A), sat = 10;
+    size_t base, s0;
+    uint64_t now;
+    int n = 0, st;
+    snprintf(req, sizeof req, "k-%d-%d-%d", who, cut, sent);
+    CHECK(was != UINT64_MAX && po_invoice(PO_A, sat, inv) == 201);
+    base = N[who].n_batches;
+    CHECK(po_hostpay(PO_A, inv, req) == 202);
+    while (N[who].n_batches < base + (size_t)cut && po_step() && ++n < 200) {}
+    if (N[who].n_batches < base + (size_t)cut) {
+        po_turns();
+        CHECK(po_bal(PO_A) == was + sat);
+        return 0;
+    }
+    if (sent && N[who].n_batches == base + (size_t)cut)
+        for (size_t k = 0; k < NQ; k++) {
+            wmsg_t m = Q[k];
+            if (!m.rec || (m.to == PO_H) == (who == PO_H)) continue;
+            Q[k].rec = NULL;
+            w_msg(m.to, &m.link, m.kind, m.scope, m.rec, m.len);
+            free(m.rec);
+        }
+    if (!po_restart(who, base + (size_t)cut)) { CHECK(0); return 0; }
+    /* #435: connected again, but this run has heard no tip: nothing of a payment leaves it, released or not */
+    s0 = NSENT;
+    po_turns();
+    if (who != PO_H) CHECK(po_released(who, s0) == 0);             /* a host only says again what it had signed */
+    s0 = NSENT;
+    w_tip(who, 1001);
+    po_turns();
+    *waited += rd_last(who, s0, 1036) != 0;                        /* the secret, given only now */
+    NOW += 60000;
+    po_turns();
+    now = po_bal(PO_A);
+    CHECK(now == was || now == was + sat);                         /* paid once, or not at all; nothing under way */
+    /* asked for again by the same name, and then by another: never twice */
+    st = po_hostpay(PO_A, inv, req);
+    CHECK(st == 202 || st == 409 || st == 200);
+    po_turns();
+    CHECK(po_bal(PO_A) == was || po_bal(PO_A) == was + sat);
+    CHECK(now == was || po_bal(PO_A) == now);
+    snprintf(req, sizeof req, "l-%d-%d-%d", who, cut, sent);
+    (void)po_hostpay(PO_A, inv, req);
+    po_turns();
+    CHECK(po_bal(PO_A) == was + sat);                              /* and the invoice is still good until it is paid */
+    CHECK(po_ch(PO_A, PO_A)->pay_open && po_ch(PO_H, PO_A)->pay_open);   /* the gate, asked again on the saved factory */
+    *paid += now == was + sat;
+    return 1;
+}
+
+static int PO_WHO;
+static void po_killed(const ct_world_t *w)
+{
+    int cuts = 0, paid = 0, waited = 0;
+    if (!po_ready(w)) return;
+    for (int cut = 1; cut < 40; cut++)
+        for (int sent = 0; sent < 2; sent++) {
+            if (!po_kill_at(PO_WHO, cut, sent, &paid, &waited)) { cut = 40; break; }
+            cuts++;
+        }
+    printf("  node %d killed at %d places: %d payments went on after the start, %d secrets waited for its first tip\n", PO_WHO, cuts,
+           paid, waited);
+    CHECK(cuts >= 6 && paid > 0 && paid <= cuts && (PO_WHO == PO_H || waited > 0));
+    CHECK(po_bal(PO_B) == 0);
+    no_errors(0);
+}
+
+/* ---- the gate's answer: no at once, no after a start, no in the middle of a payment ------------------------------ */
+
+/* The last item of node n's path (its own payout): the signature it holds is gone, as after a damaged file. */
+static int po_payout_item(int n, int m)
+{
+    const gz_sign_round_t *r = po_round(n);
+    int at = -1;
+    for (uint16_t i = 0; i < r->def.n_items; i++)
+        for (uint8_t k = 1; k < r->def.items[i].n_signers; k++)
+            if (r->def.items[i].signers[k] == po_seat(m) && r->have_final[i]) at = i;
+    return at;
+}
+static int po_lose(int n, int m)
+{
+    int at = po_payout_item(n, m);
+    CHECK(at >= 0);
+    if (at >= 0) po_round(n)->have_final[at] = 0;
+    return at;
+}
+
+static void po_no_payout(const ct_world_t *w)
+{
+    uint8_t old[GZ_PAY_CMD_INVOICE_LEN], inv[GZ_PAY_CMD_INVOICE_LEN];
+    const chp_chan_t *k;
+    size_t mark;
+    int at;
+    if (!po_ready(w)) return;
+    CHECK(po_invoice(PO_A, 50, old) == 201);
+    /* the host's copy of the member's path has a hole: it pays that member nothing, and the other as before */
+    at = po_lose(PO_H, PO_A);
+    po_mark();
+    mark = h_mark(&N[PO_H]);
+    CHECK(po_hostpay(PO_A, old, "h-hole") == 409 && po_refused(PO_H, mark, "not_live"));   /* kills pay-host-call */
+    PO_SAME();
+    po_round(PO_H)->have_final[at] = 1;
+    /* the member's own */
+    (void)po_lose(PO_A, PO_A);
+    po_mark();
+    mark = h_mark(&N[PO_A]);
+    CHECK(po_invoice(PO_A, 50, inv) == 409 && po_refused(PO_A, mark, "not_live"));         /* kills pay-call */
+    PO_SAME();
+    CHECK(po_give(PO_B, 70, "neighbour") && po_bal(PO_A) == 0);
+    /* a host that pays it all the same, on an invoice from before: a breach (channel.md 7.3 L1), so the channel fails.
+     * Nothing was credited and the member signed no commitment that holds the payment; its neighbour goes on */
+    CHECK(po_hostpay(PO_A, old, "m-hole") == 202);
+    po_turns();
+    k = po_ch(PO_A, PO_A);
+    CHECK(k->e.p.failed && k->e.p.own_state.member_balance == 0 && k->e.p.own_state.n_htlcs == 0 && k->e.p.other_state.n_htlcs == 0 &&
+          k->e.p.other_state.member_balance == 0);
+    CHECK(po_give(PO_B, 30, "neighbour-2") && po_bal(PO_B) == 100);
+    no_errors(0);
+}
+
+/* Yes before a start and no after it. Member A holds a balance: it is frozen, keeps every satoshi and takes nothing
+ * more. Member B holds none: nothing is opened, and nothing moves. */
+static void po_no_after(const ct_world_t *w)
+{
+    uint8_t a[GZ_PAY_CMD_INVOICE_LEN], b[GZ_PAY_CMD_INVOICE_LEN], x[GZ_PAY_CMD_INVOICE_LEN];
+    if (!po_ready(w)) return;
+    CHECK(po_give(PO_A, 300, "before"));
+    CHECK(po_invoice(PO_A, 40, a) == 201 && po_invoice(PO_B, 40, b) == 201);
+    (void)po_lose(PO_A, PO_A);
+    (void)po_lose(PO_B, PO_B);
+    CHECK(po_restart(PO_A, N[PO_A].n_batches) && po_restart(PO_B, N[PO_B].n_batches));
+    w_tip(PO_A, 1001);
+    w_tip(PO_B, 1001);
+    po_turns();
+    CHECK(gz_che_frozen(&po_ch(PO_A, PO_A)->e) && !gz_che_frozen(&po_ch(PO_B, PO_B)->e));
+    CHECK(!po_ch(PO_A, PO_A)->pay_open && !po_ch(PO_B, PO_B)->pay_open);                   /* kills pay-by-gate */
+    CHECK(po_bal(PO_A) == 300 && po_bal(PO_B) == 0);
+    CHECK(po_invoice(PO_A, 5, x) == 409 && po_invoice(PO_B, 5, x) == 409);
+    (void)po_hostpay(PO_A, a, "a-after");
+    po_turns();
+    CHECK(po_ch(PO_A, PO_A)->e.p.own_state.member_balance == 300 && po_ch(PO_A, PO_A)->e.p.other_state.member_balance == 300);
+    CHECK(po_bal(PO_B) == 0 && !po_ch(PO_B, PO_B)->e.p.failed);
+    /* B's file is whole again: at the next tip it is asked again, and opens. A stays frozen (CN-18) */
+    memset(po_round(PO_B)->have_final, 0, sizeof po_round(PO_B)->have_final);
+    po_final(PO_B);
+    po_round(PO_B)->state = GZ_SIGN_ROUND_LIVE;
+    w_tip(PO_B, 1002);
+    po_turns();
+    CHECK(po_ch(PO_B, PO_B)->pay_open && po_hostpay(PO_B, b, "b-whole") == 202);           /* kills pay-at-tip */
+    po_turns();
+    CHECK(po_bal(PO_B) == 40 && po_give(PO_B, 30, "b-more"));
+    memset(po_round(PO_A)->have_final, 0, sizeof po_round(PO_A)->have_final);
+    po_final(PO_A);
+    po_round(PO_A)->state = GZ_SIGN_ROUND_LIVE;
+    w_tip(PO_A, 1002);
+    CHECK(!po_ch(PO_A, PO_A)->pay_open && !po_ch(PO_A, PO_A)->e.cfg.gate_passed);          /* kills pay-frozen-again */
+}
+
+/* The answer turns to no after PO_AT messages of a payment to a member that holds a balance. What the member had is
+ * whole, and the payment is not credited, credited once, or kept for the claim: never failed back once it was
+ * irrevocable, never lost; and a start changes none of that. */
+static int PO_AT, PO_ENDED, PO_KEPT, PO_CREDITED;
+static uint64_t po_holds(int m, int *kept)   /* the member's own latest commitment: its balance, and a kept payment */
+{
+    const gz_che_persist_t *e = &po_ch(m, m)->e.p;
+    *kept = 0;
+    for (uint32_t i = 0; i < e->n_upd; i++) *kept += e->upd[i].kind == GZ_CHE_FULFILL && e->upd[i].from == GZ_CH_SIDE_MEMBER;
+    return e->own_state.member_balance;
+}
+static void po_in_flight(const ct_world_t *w)
+{
+    uint8_t inv[GZ_PAY_CMD_INVOICE_LEN];
+    uint64_t has;
+    int n = 0, kept, was_kept;
+    if (!po_ready(w)) return;
+    CHECK(po_give(PO_A, 200, "first") && po_invoice(PO_A, 30, inv) == 201);
+    CHECK(po_hostpay(PO_A, inv, "second") == 202);
+    while (n < PO_AT && po_step()) n++;
+    if (n < PO_AT) { PO_ENDED = 1; CHECK(po_bal(PO_A) == 230); return; }
+    (void)po_lose(PO_A, PO_A);
+    po_turns();
+    has = po_holds(PO_A, &kept);
+    CHECK(has == 200 || has == 230);
+    CHECK(!po_ch(PO_A, PO_A)->e.p.failed && !po_ch(PO_H, PO_A)->e.p.failed);
+    CHECK(kept <= 1 && (has == 230 || kept || gz_che_frozen(&po_ch(PO_A, PO_A)->e) || po_bal(PO_A) == 200));
+    was_kept = kept;
+    PO_KEPT += kept && has == 200;
+    PO_CREDITED += has == 230;
+    CHECK(po_invoice(PO_A, 5, inv) == 409);
+    CHECK(po_restart(PO_A, N[PO_A].n_batches));
+    w_tip(PO_A, 1001);
+    po_turns();
+    CHECK(gz_che_frozen(&po_ch(PO_A, PO_A)->e));
+    CHECK(po_holds(PO_A, &kept) >= has && kept >= was_kept);                               /* kills pay-frozen-kept */
+    CHECK(!po_ch(PO_A, PO_A)->e.p.failed);
+}
+
+/* ---- the stop date ---------------------------------------------------------------------------------------------- */
+
+static void po_stop(const ct_world_t *w)
+{
+    uint8_t old[GZ_PAY_CMD_INVOICE_LEN], inv[GZ_PAY_CMD_INVOICE_LEN];
+    uint32_t m, h;
+    if (!po_ready(w)) return;
+    m = po_ch(PO_A, PO_A)->e.cfg.host_stop_credit;
+    h = po_ch(PO_H, PO_A)->e.cfg.host_stop_credit;
+    CHECK(m == gz_ct_stop(&po_ch(PO_A, PO_A)->ct, 1) && h == po_ch(PO_H, PO_A)->ct.stop_credit);
+    CHECK(m > 1000 && m <= h && h < ZD_SOLO_E);                    /* the factory's own dates, before its end */
+    CHECK(po_give(PO_A, 400, "early") && po_invoice(PO_A, 20, old) == 201 && po_invoice(PO_B, 20, inv) == 201);
+    /* the member's own date has come and the host does not know it: failed back, nothing credited */
+    w_tip(PO_A, m);
+    po_turns();
+    CHECK(po_hostpay(PO_A, old, "late-m") == 202);
+    po_turns();
+    CHECK(po_bal(PO_A) == 400);                                                            /* kills pay-stop-date */
+    /* the host's: nothing leaves it, and nothing passes through it */
+    w_tip(PO_H, h);
+    w_tip(PO_B, m);
+    po_turns();
+    CHECK(po_hostpay(PO_B, inv, "late-h") == 409);
+    CHECK(po_send(PO_A, inv, 20, "late-a") != 202 || (po_turns(), 1));
+    po_turns();
+    CHECK(po_bal(PO_A) == 400 && po_bal(PO_B) == 0);
+}
+
+/* ---- the host's fee --------------------------------------------------------------------------------------------- */
+
+/* The fee is the one all signers froze. A host that says another after the freeze: before Live its channel opens no
+ * payment, for it has no fee it may charge; after Live the frozen one stays. */
+static void po_fee_changed(const ct_world_t *w)
+{
+    uint8_t inv[GZ_PAY_CMD_INVOICE_LEN], d[32];
+    size_t mark;
+    if (!po_open(w)) return;
+    po_fee(PO_H, 7000, 9000, d);
+    CHECK(memcmp(d, po_round(PO_H)->def.terms_digest, 32) != 0);
+    for (int i = 0; i < 3; i++) po_live(PO_NODE[i]);
+    po_turns();
+    CHECK(!po_ch(PO_H, PO_A)->pay_open && !po_ch(PO_H, PO_B)->pay_open);                   /* kills ct-fee-latest, pay-fee-known */
+    CHECK(po_ch(PO_A, PO_A)->pay_open && po_invoice(PO_A, 25, inv) == 201);
+    po_mark();
+    mark = h_mark(&N[PO_H]);
+    CHECK(po_hostpay(PO_A, inv, "changed") == 409 && po_refused(PO_H, mark, "not_live"));
+    PO_SAME();
+    /* the frozen bytes again: at the next tip it is asked again, and opens at the frozen fee */
+    po_fee(PO_H, 0, 0, d);
+    CHECK(!memcmp(d, po_round(PO_H)->def.terms_digest, 32));
+    w_tip(PO_H, 1002);
+    po_turns();
+    CHECK(po_ch(PO_H, PO_A)->pay_open && po_ch(PO_H, PO_A)->fee_base_msat == 0 && po_ch(PO_H, PO_A)->fee_ppm == 0);
+    CHECK(po_hostpay(PO_A, inv, "frozen") == 202);
+    po_turns();
+    CHECK(po_bal(PO_A) == 25 && po_give(PO_A, 175, "more"));
+    /* and changed once payments run: the member pays what was frozen, 0, and the host takes it */
+    po_fee(PO_H, 7000, 9000, d);
+    w_tip(PO_H, 1003);
+    CHECK(po_invoice(PO_B, 100, inv) == 201 && po_send(PO_A, inv, 100, "still-0") == 202);
+    po_turns();
+    CHECK(po_bal(PO_A) == 100 && po_bal(PO_B) == 100);
+    no_errors(0);
+}
+
+/* A fee that was frozen is charged, by the number: 2 sat and 1 % on 100 sat is 3 sat, the payer's. */
+static void po_fee_frozen(const ct_world_t *w)
+{
+    uint8_t inv[GZ_PAY_CMD_INVOICE_LEN], d[3][32];
+    if (!po_open(w)) return;
+    for (int i = 0; i < 3; i++) {
+        po_fee(PO_NODE[i], 2000, 10000, d[i]);
+        memcpy(po_round(PO_NODE[i])->def.terms_digest, d[i], 32);
+    }
+    CHECK(!memcmp(d[0], d[1], 32) && !memcmp(d[0], d[2], 32));
+    for (int i = 0; i < 3; i++) po_live(PO_NODE[i]);
+    po_turns();
+    CHECK(po_give(PO_A, 200, "in") && po_invoice(PO_B, 100, inv) == 201);
+    CHECK(gz_get_u32(inv + 159) == 2000 && gz_get_u32(inv + 163) == 10000);                /* kills ct-fee-swapped, pay-fee, pay-fee-ppm */
+    po_mark();
+    CHECK(po_send(PO_A, inv, 100, "no-fee") == 409);
+    PO_SAME();
+    CHECK(po_send(PO_A, inv, 103, "fee") == 202);
+    po_turns();
+    CHECK(po_bal(PO_A) == 97 && po_bal(PO_B) == 100);
+    no_errors(0);
+}
+
+/* ---- two channels of one transaction, one closed ---------------------------------------------------------------- */
+
+static void po_closed(const ct_world_t *w)
+{
+    uint8_t a[GZ_PAY_CMD_INVOICE_LEN], b[GZ_PAY_CMD_INVOICE_LEN], x[GZ_PAY_CMD_INVOICE_LEN];
+    if (!po_ready(w)) return;
+    CHECK(po_give(PO_A, 150, "a") && po_give(PO_B, 150, "b"));
+    CHECK(po_invoice(PO_A, 10, a) == 201 && po_invoice(PO_B, 10, b) == 201);
+    CHECK(!memcmp(po_ch(PO_H, PO_A)->chan_txid, po_ch(PO_H, PO_B)->chan_txid, 32) &&
+          po_ch(PO_H, PO_A)->chan_vout != po_ch(PO_H, PO_B)->chan_vout);
+    po_word(PO_H, PO_A, GZ_CHAIN_OUTPOINT_SPENT);
+    po_word(PO_A, PO_A, GZ_CHAIN_OUTPOINT_SPENT);
+    po_turns();
+    CHECK(po_ch(PO_A, PO_A)->on_chain && !po_ch(PO_B, PO_B)->on_chain && !po_ch(PO_H, PO_B)->on_chain);
+    CHECK(po_invoice(PO_A, 10, x) == 409 && po_send(PO_A, b, 10, "from-a") == 409);
+    /* the host's node watches no member's output (on_spent is the member's side only), so it may still offer: the closed
+     * channel's member takes none of it, and whoever pays it through the host keeps his money */
+    (void)po_hostpay(PO_A, a, "closed");
+    po_turns();
+    CHECK(po_ch(PO_A, PO_A)->e.p.own_state.member_balance == 150);
+    CHECK(po_ch(PO_A, PO_A)->e.p.own_state.n_htlcs == 0);
+    CHECK(po_send(PO_B, a, 10, "to-a") != 202 || (po_turns(), po_bal(PO_B) == 150));
+    CHECK(po_hostpay(PO_B, b, "open") == 202);
+    po_turns();
+    CHECK(po_bal(PO_B) == 160 && po_give(PO_B, 5, "open-2"));
+}
+
+/* ---- many small payments ---------------------------------------------------------------------------------------- */
+
+static void po_small(const ct_world_t *w)
+{
+    static uint8_t inv[8][GZ_PAY_CMD_INVOICE_LEN];
+    const uint64_t part = PO_CAP / 5 + 1;   /* four fit under the cap, five do not */
+    char req[16];
+    int taken = 0, st;
+    size_t s0;
+    if (!po_ready(w)) return;
+    for (int i = 0; i < 8; i++) CHECK(po_invoice(PO_A, part, inv[i]) == 201);              /* each alone fits */
+    for (int i = 0; i < 8; i++) {                                                          /* all at once */
+        snprintf(req, sizeof req, "s-%d", i);
+        taken += po_hostpay(PO_A, inv[i], req) == 202;
+    }
+    po_turns();
+    CHECK(taken >= 1 && taken <= 4 && po_bal(PO_A) == (uint64_t)taken * part);
+    for (int i = 0; i < 8; i++) {                                                          /* one after another */
+        snprintf(req, sizeof req, "t-%d", i);
+        (void)po_hostpay(PO_A, inv[i], req);
+        po_turns();
+        CHECK(po_bal(PO_A) <= PO_CAP);
+    }
+    CHECK(po_bal(PO_A) == 4 * part && po_bal(PO_A) <= PO_CAP && po_bal(PO_B) == 0);
+    /* a host that offers what it must not (its own bound put away), on an invoice from when there was room: the member
+     * refuses it, holds what it held, and the channel goes on */
+    CHECK(po_hostpay(PO_A, inv[7], "over") == 409);
+    po_ch(PO_H, PO_A)->e.cfg.balance_cap = PO_CAP * 2;
+    po_ch(PO_H, PO_A)->e.cfg.base.funding_amount *= PO_CAP < 10000 ? 2 : 1;                /* UNPROTECTED_MAX: 1 % of it */
+    s0 = NSENT;
+    st = po_hostpay(PO_A, inv[7], "over-2");
+    po_ch(PO_H, PO_A)->e.cfg.base.funding_amount /= PO_CAP < 10000 ? 2 : 1;
+    po_turns();
+    printf("  over the cap: the host said %d and sent %d\n", st, op_channel_sends(PO_H, s0));
+    CHECK(st == 202 && op_channel_sends(PO_H, s0) > 0);
+    CHECK(po_ch(PO_A, PO_A)->e.p.own_state.member_balance == 4 * part && po_ch(PO_A, PO_A)->e.p.own_state.n_htlcs == 0);
+}
+
+/* ---- the host's own answer (D-payon-2) -------------------------------------------------------------------------- */
+
+static int po_asks(uint32_t seat, int live, gz_zb_t zb, gz_zb_why_t why)   /* 1 sat more for the member at `seat` */
+{
+    gz_outpoint_t fo;
+    gz_tree_profile_t p = GZ_PROFILE_DESIGN2;
+    gz_zb_reason_t w = {GZ_ZBW_OK, 99, 99};
+    gz_zb_t got;
+    int ok;
+    memcpy(fo.txid, po_round(PO_H)->def.funding_txid, 32);
+    fo.vout = po_round(PO_H)->def.funding_vout;
+    got = gz_c_zb_credit_host(N[PO_H].n, PO_W->scope, &fo, seat, live, 0, 1, &p, &w);
+    ok = got == zb && w.why == why && (p == GZ_PROFILE_SOLO) == (why == GZ_ZBW_OK || why == GZ_ZBW_NOT_LIVE);
+    if (!ok) printf("  the host's answer for seat %u: %d (profile %d, why %d), wanted %d (why %d)\n", seat, (int)got, (int)p, (int)w.why, (int)zb, (int)why);
+    return ok;
+}
+
+static void po_host_answers(const ct_world_t *w)
+{
+    gz_sign_round_t *r;
+    uint8_t *key;
+    gz_zb_why_t why;
+    size_t nn;
+    int at;
+    if (!po_open(w)) return;
+    r = po_round(PO_H);
+    CHECK(po_asks(2, 1, GZ_ZB_OK, GZ_ZBW_OK) && po_asks(3, 1, GZ_ZB_OK, GZ_ZBW_OK));        /* kills pay-host-script, pay-host-own */
+    CHECK(po_asks(2, 0, GZ_ZB_REFUSED, GZ_ZBW_NOT_LIVE));
+    CHECK(po_asks(0, 1, GZ_ZB_REFUSED, GZ_ZBW_NOT_HELD) && po_asks(4, 1, GZ_ZB_REFUSED, GZ_ZBW_NOT_HELD));   /* kills pay-host-seat-zero */
+    /* one member's payout is missing: that member's answer alone turns */
+    at = po_lose(PO_H, PO_A);
+    CHECK(!po_asks(2, 1, GZ_ZB_OK, GZ_ZBW_OK) && po_asks(3, 1, GZ_ZB_OK, GZ_ZBW_OK));
+    r->have_final[at] = 1;
+    /* a round whose signatures or acks are not in is no factory */
+    r->state = GZ_SIGN_ROUND_ACTIVE;
+    CHECK(po_asks(2, 1, GZ_ZB_REFUSED, GZ_ZBW_NOT_HELD));                                  /* kills pay-host-any-state */
+    r->state = GZ_SIGN_ROUND_COMPLETE;
+    CHECK(po_asks(2, 1, GZ_ZB_OK, GZ_ZBW_OK));                                             /* kills pay-host-done-only */
+    r->state = GZ_SIGN_ROUND_DONE;
+    /* the host's own key of the lobby is not the one the round names */
+    key = po_slot(PO_H)->lobby.h.me.factory_key;
+    key[5] ^= 1;
+    CHECK(po_asks(2, 1, GZ_ZB_REFUSED, GZ_ZBW_OWN_KEY));                                   /* kills pay-host-key */
+    key[5] ^= 1;
+    /* each side answers from its own seat: a member for itself alone, a host from seat 0 */
+    CHECK(gz_sg_d2_held(N[PO_A].n, po_round(PO_A), 2, &nn, &why) == GZ_SG_HELD_SOLO);
+    CHECK(gz_sg_d2_held(N[PO_A].n, po_round(PO_A), 3, &nn, &why) == 0);                    /* kills pay-seat-any */
+    r->me = 2;
+    CHECK(gz_sg_d2_held(N[PO_H].n, r, 2, &nn, &why) == 0);                                 /* kills pay-seat-any */
+    r->me = 0;
+    r->def.design2 = 0;
+    CHECK(po_asks(2, 1, GZ_ZB_REFUSED, GZ_ZBW_NOT_HELD));                                  /* kills pay-host-interim */
+    r->def.design2 = 1;
+    CHECK(po_asks(2, 1, GZ_ZB_OK, GZ_ZBW_OK));
+}
+
+/* A leaf-pair factory (record 52) that is whole and buried: its member's own gate answers as it always did, and
+ * payments stay shut on both sides, since its rates are not settled (SOLO-SWITCHES.md row 2; D-payon-1). */
+static void po_pair(const ct_world_t *w)
+{
+    const chp_chan_t *h, *m;
+    PO_W = w;
+    rd_open(w);
+    for (int n = 0; n < 2; n++) po_final(n);
+    CHECK(po_asks(w->seat, 1, GZ_ZB_REFUSED, GZ_ZBW_RECORDS));                             /* kills pay-host-pair */
+    for (int n = 0; n < 2; n++) rd_live(n, w, 0x3d);
+    rd_pump();
+    h = ct_chan(0);
+    m = ct_chan(1);
+    printf("  leaf pair: gate passed %d %d, open %d %d\n", h && h->e.cfg.gate_passed, m && m->e.cfg.gate_passed, h && h->pay_open, m && m->pay_open);
+    CHECK(h && m && h->live.have && m->live.have && !h->pay_open && !m->pay_open);         /* kills pay-pair-too */
+    rd_fund_end(0);
+}
+
+static void (*PO_BODY)(const ct_world_t *w);
+static void po_body(const ct_world_t *w)   /* what stands in for the host's funding engine ends before the nodes do */
+{
+    PO_BODY(w);
+    rd_fund_end(PO_H);
+}
+static void po_run(void (*body)(const ct_world_t *w))
+{
+    PO_BODY = body;
+    CT_BODY = po_body;
+    ZD_SOLO = 1;
+    ZD_TWO = 1;
+    zd_gate_at(2);
+    po_end();
+    CT_BODY = NULL;
+    ZD_SOLO = 0;
+    ZD_TWO = 0;
+}
+
+static void test_pay_on(void)
+{
+    po_run(po_pays);
+    po_run(po_host_answers);
+    CT_BODY = po_pair;
+    zd_gate_at(2);
+    CT_BODY = NULL;
+    po_run(po_no_payout);
+    po_run(po_no_after);
+    po_run(po_stop);
+    po_run(po_fee_changed);
+    po_run(po_fee_frozen);
+    po_run(po_closed);
+    po_run(po_small);
+    PO_ENDED = PO_KEPT = PO_CREDITED = 0;
+    for (PO_AT = 0; PO_AT < 30 && !PO_ENDED; PO_AT++) po_run(po_in_flight);
+    printf("  the answer turned to no at %d places: %d kept for the claim, %d credited\n", PO_AT - 1, PO_KEPT, PO_CREDITED);
+    CHECK(PO_ENDED && PO_KEPT > 0 && PO_CREDITED > 0);
+    for (int i = 0; i < 2; i++) {
+        PO_WHO = PO_NODE[i];
+        po_run(po_killed);
+    }
+}

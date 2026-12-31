@@ -416,3 +416,33 @@ int gz_ct_ack_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t depth)
     }
     return 0;
 }
+
+/* ---- the host's fee ------------------------------------------------------- */
+
+int gz_ct_fee(const gz_node_t *c, const gz_sign_round_t *r, uint32_t *base_msat, uint32_t *ppm)
+{
+    const gz_terms_outer_t *o;
+    gz_terms_current_t v;
+    const slot_t *s;
+    const uint8_t *cur;
+    uint8_t d[32];
+    size_t len;
+    int i;
+    *base_msat = *ppm = 0;
+    if (!r || (i = gz_route_slot_by_scope(c, r->def.outer_digest)) < 0) return 0;
+    s = &c->slots[i];
+    if (s->kind != SLOT_KIND_LOBBY) return 0;
+    o = s->host ? &s->lobby.h.terms : &s->lobby.m.terms;
+    cur = s->host ? s->lobby.h.current : s->lobby.m.current;
+    len = s->host ? s->lobby.h.current_len : s->lobby.m.current_len;
+    /* the bytes the round's signers froze (record 10 of the proposal they signed), never the lobby's latest */
+    gz_terms_current_digest(cur, len, d);
+    if (memcmp(d, r->def.terms_digest, 32) != 0) return 0;                                /* RULE-NODE:CT_FEE_FROZEN */
+    if (gz_terms_decode_current(cur, len, o, &v) != GZ_TERMS_OK) return 0;
+    for (uint8_t k = 0; k < v.n_values && k < GZ_TERMS_MAX_ADJ; k++) {
+        if (v.val[k].type != GZ_TT_FEE_BASE && v.val[k].type != GZ_TT_FEE_PROP) continue;
+        if (v.val[k].value > UINT32_MAX) return 0;
+        *(v.val[k].type == GZ_TT_FEE_BASE ? base_msat : ppm) = (uint32_t)v.val[k].value;  /* RULE-NODE:CT_FEE_TERMS */
+    }
+    return 1;
+}

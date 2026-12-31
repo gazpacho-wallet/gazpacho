@@ -4,6 +4,8 @@
 
 Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and the fixes of their round 2. Lane: SAFE (a threat document drives rules). It does not change a rule by itself: every rule it asks for goes through the specification it names.
 
+**Changes, 2026-12-31** (job payon, piece P6): new case HH-46, a host that uses the first payments of a solo-tree factory against its members, green in `hostile_payments_on`; its row in 5.5. Payments open in test builds only, by the zero-balance gate's answer. HH-45 is taken by an open pull request, so this one is 46.
+
 **Changes, 2026-12-30** (job sologate, piece P4): new case HH-42, a host that leaves a member of a solo tree short of one signed item of its path, or hands it a signature made for something else, and then offers it a balance; green in `hostile_solo_gate` (`spec/safety-rule.md` 3a, "As built"); its row in 5.5. HH-40 and HH-41 are taken by open branches. No release program can hold a solo factory yet, so the case runs on whole nodes with the test profile's rounds.
 
 **Changes, 2026-12-30** (job solochan): new case HH-44, a solo tree's channel taken for its neighbour's on the same transaction, green in `hostile_solo_channel`; its row in 5.5. No rule changes, and no program loads a solo tree yet. HH-40 to HH-43 are taken by open pull requests, so this one is 44.
@@ -767,6 +769,16 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-44g, a locked watcher's claim that names the neighbour's output** for a penalty of this channel. Assert: refused, nothing recorded; the one that names its own is recorded, then checked against the chain. Defence off: `solo-claim-any-output`, `solo-claim-checked-zero`.
 - **HH-44h, a retired reservation at output 1.** Assert: this member's attempt is over and its place free; the neighbour's, on the same transaction, is kept. Defence off: `solo-over-output-zero`, `solo-over-txid-alone`.
 
+**HH-46. The first payments used against the member.** Before balances (`docs/notes/d2-open.md` 10; `spec/safety-rule.md` 3a; added 2026-12-31). Payments on a solo-tree factory's channel open when the zero-balance gate, asked on each side's own saved factory, says yes, and a host may look for a way round it. Whole nodes: a host and two members whose channels are outputs 0 and 1 of one real transaction. No program: none can form a solo factory yet, so the round is put into each node by the test and the channel signer is a stand-in. Ctest `hostile_payments_on` (`tests/node/chan_pay_on.h`).
+- **HH-46a, past the cap**: one satoshi more at once, many small payments at the same time, and a host that puts its own bound away. Assert: refused, and the member never holds more than the cap. Defence off: the channel engine's own L5 mutants.
+- **HH-46b, a payout missing**, at the member or in the host's copy. Assert: nothing is invoiced, offered or credited; the neighbour goes on. Defence off: `pay-by-gate`, `pay-call`, `pay-host-call`.
+- **HH-46c, yes before a start and no after it.** Assert: a member with a balance is frozen with every satoshi, one without takes nothing, and only a whole file opens it again. Defence off: `pay-by-gate`, `pay-frozen-again`.
+- **HH-46d, the answer turns to no with a payment under way**, at each of its messages. Assert: not credited, credited once, or kept for the claim; the balance before it is whole, also after a start. Defence off: `pay-frozen-kept`.
+- **HH-46e, another fee after the freeze.** Assert: before Live the host opens nothing; after it the frozen fee is charged. Defence off: `ct-fee-latest`, `pay-fee-known`, `pay-fee`.
+- **HH-46f, after the stop date**, the member's own or the host's. Assert: nothing moves. Defence off: `pay-stop-date`.
+- **HH-46g, one of two channels of one transaction closed.** Assert: it credits nothing more, and its neighbour is paid.
+- **HH-46h, either side killed at every record of a payment**, its messages delivered or lost. Assert: paid once or not at all, also when asked for again; no secret leaves the member before its first tip after the start.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -973,6 +985,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-40 | partial | `hostile_hh40_host_recovery_program`, `hostile_channel_terms` | before balances | an older journal put back by hand is not seen until the host's guard copy is wired (D-hostrec2-6); between separate programs, with the solo factory's creation; what HH-35 still lacks |
 | HH-42 | green | `hostile_solo_gate` | before balances | — (green from its first commit: the gate's solo answer lands with it) |
 | HH-44 | green | `hostile_solo_channel` | before balances | — (green from its first commit: the channel's own output lands with it) |
+| HH-46 | green | `hostile_payments_on` | before balances | between separate programs over a real funding, once a solo factory can form (P5's second half) |
 
 ## 6. The unknowns, as experiments
 

@@ -11,7 +11,7 @@ op2-live-rec-twice	core/node/chanpart.c	    if (k->live.have && (k->live.alias |
 op2-live-twice	core/node/chanpart.c	k->have_fund_op && !k->live.have && op_commit0(k);	k->have_fund_op && op_commit0(k);
 op2-live-unguarded	core/node/chanpart.c	        if (gz_fd_funding_word(c, k->scope, &k->fund_op) != GZ_FD_W_LIVE) { 	        if (0) { 
 op2-live-any-funding	core/node/chanpart.c	        if (!op_becomes_live(k) || memcmp(k->scope, g->scope, 32) != 0 ||\n            memcmp(k->fund_op.txid, g->funding->txid, 32) != 0 || k->fund_op.vout != g->funding->vout)	        if (!op_becomes_live(k) || memcmp(k->scope, g->scope, 32) != 0)
-op2-live-no-pay	core/node/chanpart.c	        if (p->pay_on && !p->pay_held && !paid_slot(p, k)) { 	        if (0) { 
+op2-live-no-pay	core/node/chanpart.c	        if (p->pay_on && !p->pay_held && (opened || !paid_slot(p, k))) { 	        if (0) { 
 op2-late-not-bound	core/node/chanpart.c	        if (!k->active) st = op_bind_live(c, k, out); 	        (void)op_bind_live; 
 op2-late-keeps-opening	core/node/chanpart.c	        if (p->ch[i].used && p->ch[i].opening && memcmp(p->ch[i].scope, k->scope, 32) == 0)	        if (0)
 op2-not-live-taken	core/node/chanpart.c	    if (!k->live.have) return 1; 	    if (!k->live.have) return 0; 

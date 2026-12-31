@@ -6335,6 +6335,8 @@ static void (*CT_BODY)(const ct_world_t *w);
  * solo-tree one, built by hand from the tree library's solo builder as signer/tests/test_signer_hold.c does (no host
  * proposes record 54 before the switch): record 54 = 1, no 52, no 56, the tree in ZD_T and its payouts in ZD_PS. */
 static int ZD_SOLO;
+/* Payments on (chan_pay_on.h): node 3, which op_rounds seats at 3 when node 1 is at 2, is a whole node too. */
+static int ZD_TWO;
 #define ZD_SOLO_E 5000u
 static uint8_t ZD_SOLO_KEYS[3][33];
 
@@ -6414,15 +6416,18 @@ static void zd_gate_at(uint32_t seat)
     ZD_IDX_REFUSE = 0;
     if (CT_BODY) {
         FC_ON[0] = FC_ON[1] = 3;
+        FC_ON[3] = ZD_TWO ? 3 : 0;
         w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
         FC_ON[0] = 0;
     } else {
         w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
     }
     w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
-    for (int n = 2; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    if (ZD_TWO) w_node_engine(3, 3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    else w_node(3, 3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
     W_PAYOUT = 0;
-    FC_ON[1] = 0;
+    FC_ON[1] = FC_ON[3] = 0;
     for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
     W_TREE_DESIGN = 2;
     make_terms(&t, 3, 3, 4300 + seat);
@@ -6443,6 +6448,7 @@ static void zd_gate_at(uint32_t seat)
     for (uint32_t i = 0; i < 4; i++) CHECK(d2s_pub(TCTX, i, parts[i].factory_key));
     for (uint32_t m = 0; m < 3; m++) {
         if (m == seat - 1) { memcpy(scripts[m], s->lobby.m.payout_script, 34); continue; }
+        if (ZD_TWO && m == 2) { memcpy(scripts[m], slot(3, &t)->lobby.m.payout_script, 34); continue; }
         scripts[m][0] = 0x51; scripts[m][1] = 0x20;
         memcpy(scripts[m] + 2, parts[m + 1].factory_key + 1, 32);
     }
@@ -10355,6 +10361,9 @@ static void test_chan_commit0_hook(void)
 #include "solo_gate.h"    /* P4: the zero-balance gate on a held solo round (HH-42) */
 #include "chan_ready.h"   /* B9b, part two: channel_ready at Live */
 #include "chan_solo.h"    /* CN-1a: a solo tree's channel on its own output of the last tree transaction */
+#if SC_ON
+#include "chan_pay_on.h"  /* payments on, by the zero-balance gate */
+#endif
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
  * Live factory with a channel. While its guard has heard from the chain this start, a payment call passes the guard
@@ -13251,6 +13260,13 @@ int main(int argc, char **argv)
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
+#if SC_ON
+    if (argc > 1 && !strcmp(argv[1], "pay-on")) {   /* the ctest hostile_payments_on (HH-46) */
+        RUN_COUNTED(test_pay_on);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
+#endif
     if (argc > 1 && !strcmp(argv[1], "solo")) {   /* the ctests hostile_solo_channel and node_solo_locked */
         RUN_COUNTED(test_chan_solo);
         CHECK(LG_ERRORS == 0);

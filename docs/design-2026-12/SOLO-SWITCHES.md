@@ -63,8 +63,8 @@ Rows 3 to 11 open in **one change** (SOLO-TREE.md 6). Any one alone fails closed
 | # | Lock | Protects | Must be true before it opens | Made true by |
 |---|---|---|---|---|
 | 26 | The zero-balance gate, `core/node/zbgate.c:143`, `gz_c_zb_credit_why` | A member is credited only on a tree it can leave alone | **Never lifted.** Row 1; asked once on a real saved factory after a restart (D-sologate-4) | P4 built it; #453's fix round; P5b's run |
-| 27 | **S-B**, `core/node/chanpart.c:3222` (`design2 = 0`) | No payment on a factory's channel | The gate's answer decides it; owner decision 3 | P6 |
-| 28 | **S-C / MT-58**, `chanpart.c:624` | The second lock of the same | Opens in the same change as S-B | P6 |
+| 27 | **S-B**, `core/node/chanpart.c` `pay_chan` (`design2 = 0`) | No payment on a factory's channel | The gate's answer decides it; owner decision 3 | **P6, built: test builds only.** `pay_opens` asks the zero-balance gate on the saved factory (`PAY_BY_GATE`), for a solo tree only; a release build keeps the line as it is (`program_release_payments`) |
+| 28 | **S-C / MT-58**, `chanpart.c` `config` | The second lock of the same | Opens in the same change as S-B | **P6, built: test builds only**, by the same answer and with it (`PAY_STOP_DATE`) |
 | 29 | Balance 0 at commitment 0, `signer/chan_balance.c:119`; `UNPROTECTED_MAX`, `:124` | No money before Live; at most 1 % after | Stay | - |
 | 30 | `--test-pay-live` and the stand-in hold (MT-54) | Nothing: they fake rows 26 to 28 for tests | Not used by the solo test; deleted in P9 | P9 |
 | 31 | A close with a balance (MT-26), `core/node/closeslot.c:577` | No cooperative close that forgets a member's money | Stays; the run does not close | later |

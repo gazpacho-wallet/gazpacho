@@ -5,8 +5,8 @@
 zb-solo-verifier	core/node/zbgate.c	            if (d2 == GZ_SG_HELD_SOLO) in.design2_payouts = gz_tree_held_solo_payouts;   /* RULE-NODE:ZB_SOLO_VERIFIER */\n	
 zb-solo-form-agrees	core/node/zbgate.c	if (p != GZ_PROFILE_SOLO) {                                                 /* RULE-NODE:ZB_SOLO_FORM_AGREES */	if (0) {                                                 /* RULE-NODE:ZB_SOLO_FORM_AGREES */
 zb-solo-signed-ignored	core/node/zbgate.c	} else if (!zb_solo_signed(c, r, &w)) {	} else if (!(zb_solo_signed(c, r, &w) | 1)) {
-zb-solo-live-any	core/node/zbgate.c	} else if (r->state != GZ_SIGN_ROUND_LIVE) {	} else if (0) {
-zb-solo-live-complete	core/node/zbgate.c	} else if (r->state != GZ_SIGN_ROUND_LIVE) {	} else if (r->state != GZ_SIGN_ROUND_LIVE && r->state != GZ_SIGN_ROUND_COMPLETE) {
+zb-solo-live-any	core/node/zbgate.c	            } else if (!live) { 	            } else if (0) { 
+zb-solo-live-complete	core/node/zbgate.c	r->me, r->state == GZ_SIGN_ROUND_LIVE, owed_held	r->me, r->state == GZ_SIGN_ROUND_LIVE || r->state == GZ_SIGN_ROUND_COMPLETE, owed_held
 zb-solo-never-signed-live	core/node/zbgate.c	                solo_live = 1;	                solo_live = 0;
 zb-solo-decide-plain	core/node/zbgate.c	    if (p == GZ_PROFILE_SOLO) return gz_tree_zb_decide_solo(p, solo_live, owed_held, owed_new);\n	
 zb-solo-decide-forced	core/node/zbgate.c	return gz_tree_zb_decide_solo(p, solo_live, owed_held, owed_new);	return gz_tree_zb_decide_solo(p, 1, owed_held, owed_new);
@@ -28,7 +28,7 @@ zb-solo-terms-funding	core/node/signslot.c	    if (p->funding_amount != prm->fun
 zb-solo-terms-none	core/node/signslot.c	    if (p->tree_feerate != prm->tree_feerate) return GZ_ZBW_TERMS;                      /* RULE-NODE:ZB_SOLO_TERMS_RATE */\n    if (p->fixed_levels != prm->D) return GZ_ZBW_TERMS;                                 /* RULE-NODE:ZB_SOLO_TERMS_LEVELS */\n    if (p->funding_amount != prm->funding_amount) return GZ_ZBW_TERMS;                  /* RULE-NODE:ZB_SOLO_TERMS_FUNDING */\n	
 zb-solo-participants	core/node/signslot.c	        if (p->n_participants != r->def.n_participants) return sg_held_no(why, GZ_ZBW_RECORDS);   /* RULE-NODE:ZB_SOLO_PARTICIPANTS */\n	
 zb-solo-end-height	core/node/signslot.c	        if (p->end_height != r->def.end_height) return sg_held_no(why, GZ_ZBW_RECORDS);           /* RULE-NODE:ZB_SOLO_END_HEIGHT */\n	
-zb-solo-own-key	core/node/signslot.c	        if (!sg_same(p->participants[r->me].factory_key, s->lobby.m.factory_key, 33))\n            return sg_held_no(why, GZ_ZBW_OWN_KEY);                                     /* RULE-NODE:ZB_SOLO_OWN_KEY */\n	
+zb-solo-own-key	core/node/signslot.c	        if (!sg_same(p->participants[r->me].factory_key, s->host ? s->lobby.h.me.factory_key : s->lobby.m.factory_key, 33))\n            return sg_held_no(why, GZ_ZBW_OWN_KEY);                                     /* RULE-NODE:ZB_SOLO_OWN_KEY */\n	
 zb-why-unreadable	core/node/signslot.c	return sg_held_no(why, GZ_ZBW_RECORDS);                                         /* RULE-NODE:ZB_WHY_UNREADABLE */	return 0;
 zb-why-records-solo	core/node/signslot.c	&d->bi)) != GZ_ZBW_OK) return sg_held_no(why, w);	&d->bi)) != GZ_ZBW_OK) return 0;
 zb-why-records-pair	core/node/signslot.c	gz_tree_proposal_rule(p, GZ_TREE_PROFILE_D2, &rule) ? GZ_ZBW_REBUILD : GZ_ZBW_RECORDS);	GZ_ZBW_REBUILD);

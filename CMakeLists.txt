@@ -293,6 +293,10 @@ target_compile_options(test_node_solo PRIVATE ${GZ_NEW_CODE_WARNINGS})
 target_compile_definitions(test_node_solo PRIVATE GZ_TEST_KINDS GZ_CT_SOLO=1)
 add_test(NAME hostile_solo_channel COMMAND test_node_solo solo)
 set_tests_properties(hostile_solo_channel PROPERTIES LABELS hostile)
+# Payments on, opened by the zero-balance gate alone (docs/notes/d2-open.md 10; tests/node/chan_pay_on.h; HH-46): the same
+# library, two members' channels of one transaction, killed at every record of a payment.
+add_test(NAME hostile_payments_on COMMAND test_node_solo pay-on)
+set_tests_properties(hostile_payments_on PROPERTIES LABELS hostile)
 add_test(NAME node_solo_locked COMMAND test_node_lobby solo)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)

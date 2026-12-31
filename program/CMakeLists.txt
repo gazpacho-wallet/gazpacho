@@ -701,6 +701,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_release_build
     COMMAND ${GZP_PY} ${GZP_T}/release_build.py $<TARGET_FILE:gazpacho> $<TARGET_FILE:gazpacho-test>
             ${CMAKE_CURRENT_BINARY_DIR}/release_build $<TARGET_FILE:test_signer_vectors>)
+  # Payments are opened in a test build alone (docs/notes/d2-open.md 10): the release program refuses in every layer.
+  add_test(NAME program_release_payments
+    COMMAND ${GZP_PY} ${GZP_T}/release_payments.py $<TARGET_FILE:gazpacho> $<TARGET_FILE:gazpacho-test>
+            ${CMAKE_SOURCE_DIR} ${CMAKE_C_COMPILER} "$<TARGET_PROPERTY:gazpacho_node,INTERFACE_INCLUDE_DIRECTORIES>")
+  set_tests_properties(program_release_payments PROPERTIES TIMEOUT 300)
   # Storage and node failures, the in-process restart (review of PR 27: H1, M5).
   add_test(NAME program_storage_failure
     COMMAND ${GZP_PY} ${GZP_T}/storage_failure.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/storage_failure)
