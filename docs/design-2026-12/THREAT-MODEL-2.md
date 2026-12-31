@@ -749,6 +749,7 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-42d, records that match no tree**: record 54 with record 52, no record 54 under solo bytes, another stock record, the proposal of another attempt, a cut proposal. Defence off: `zb-solo-records`, `zb-solo-form-agrees`, `zb-held-solo-as-pair`, `solo-held-form`.
 - **HH-42e, not live**: everything held and verified, the funding not buried, and each other state of the round. Defence off: `zb-solo-live-any`, `zb-solo-live-complete`, `zb-solo-never-signed-live`.
 - **HH-42f, another seat, another funding output, another lobby, two attempts held**: only the live attempt's own member is credited, and the answer is the same when asked again from a wiped work space.
+- **HH-42g, a factory that agrees with itself and not with the terms**: built, funded and signed at 20 times the frozen terms' fee rate, so that the member's channel payout is short; the saved rate, fixed levels, funding amount, funding script, end height or number of participants changed alone; the key at the member's seat not its own. Defence off: `zb-solo-terms-none`, `zb-solo-terms-rate`, `zb-solo-terms-levels`, `zb-solo-terms-funding`, `zb-solo-funding-script`, `zb-solo-end-height`, `zb-solo-participants`, `zb-solo-own-key`.
 
 ### 5.3 Harness
 
