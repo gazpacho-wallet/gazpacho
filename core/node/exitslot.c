@@ -383,6 +383,7 @@ int gz_xs_solo_walk_held(gz_node_t *c, const uint8_t scope[32], const gz_outpoin
     int i = gz_xs_on(c) && !c->cfg.host ? xs_find(c, scope) : -1;                       /* RULE-NODE:WALK_ENGINE_ON */
     const gz_xe_t *x = i >= 0 ? xs_at(c, (size_t)i) : NULL;
     if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;                     /* RULE-NODE:WALK_PLANNED */
+    if (xs_is_ended(c, scope)) return 0;            /* it ended, and its place was given away */  /* RULE-NODE:WALK_OVER */
     if (!xs_same_op(&x->plan.funding, funding)) return 0;                               /* RULE-NODE:WALK_THIS_FUNDING */
     return x->have_held && gz_xe_payouts_fit(x, &x->plan, &x->held);                    /* RULE-NODE:WALK_PAYOUTS_IN_USE */
 }
@@ -662,6 +663,7 @@ static gz_status_t xs_plan_scope(gz_node_t *c, const uint8_t scope[32], gz_actio
     /* A plan of another attempt's tree (made at an older ack), not started:
      * made again from the round whose funding went Live (review of #137, H2). */
     if (xs_plan_current(c, i)) return xs_pend_drop(c, scope), GZ_OK;
+    if (xs_is_ended(c, scope)) return xs_pend_drop(c, scope), GZ_OK;   /* over, its place given away */  /* RULE-NODE:ENDED_NOT_PLANNED */
     xs_pend_add(c, scope);                        /* until a plan is saved, tried at every tip (H3) */
     a = xs_att_pick(c, scope, &sure);
     if (!funding && a) funding = &a->held.funding;
@@ -669,9 +671,10 @@ static gz_status_t xs_plan_scope(gz_node_t *c, const uint8_t scope[32], gz_actio
     int why = gz_sg_exit_input(c, scope, funding, &c->xs_tin, &c->xs_member, c->xs_key);
     if (why == 0) return gz_c_exit_live(c, &c->xs_tin, c->xs_member, c->xs_key, out);
     c->xs_failed++;
-    return xs_note(c, scope, why == GZ_SG_EXIT_TERMS ? "exit-refused-terms: the saved tree's rate, levels or funding are not the lobby's terms'"
-                                                     : "exit-no-tree: no completed round with the path's finals, lobby or rebuilt tree",
-                   (uint64_t)why, out);
+    if (why == GZ_SG_EXIT_TERMS)
+        return xs_note(c, scope, "exit-refused-terms: the saved tree's rate, levels or funding are not the lobby's terms'",
+                       (uint64_t)why, out);
+    return xs_note(c, scope, "exit-no-tree: no completed round with the path's finals, lobby or rebuilt tree", (uint64_t)why, out);
 }
 
 gz_status_t gz_xs_plan_at_ack(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out)

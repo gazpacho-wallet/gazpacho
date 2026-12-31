@@ -93,6 +93,10 @@ unsent-unshown	core/node/fundslot.c	    return planned;	    return planned || 1;
 unsent-list-full	core/node/fundslot.c	 || f->n_ended >= GZ_FUND_MAX_ENDED) return 0;	) return 0;
 rec-replace-restored	core/node/recslot.c	if (old->epoch != epoch_now(c) || c->restored) return 0;	(void)old->epoch;
 rec-replace-seen	core/node/recslot.c	    if (old->fund_height) return 0;	    (void)old->fund_height;
+rec-replace-unanswered	core/node/recslot.c	    if (!c->rec->synced || old->w_fund != W_ANSWERED) return 0;	    if (!c->rec->synced) return 0;
+rec-replace-unsynced	core/node/recslot.c	    if (!c->rec->synced || old->w_fund != W_ANSWERED) return 0;	    if (old->w_fund != W_ANSWERED) return 0;
+rec-fund-drop-sent	core/funding/funding.c	    if (!x || x->state != 0) return GZ_OK;\n    f->cfg.wallet.release	    if (!x) return GZ_OK;\n    f->cfg.wallet.release
+rec-fund-plan-sent	core/funding/funding.c	    if (old && old->state != 0) return plan_failed(	    if (0) return plan_failed(
 rec-replace-begun	core/node/recslot.c	if (old->x.m[i].noticed_at || old->x.m[i].started_at || old->x.m[i].loss_at) return 0;	(void)i;
 rec-replace-lost	core/node/recslot.c	        if (old) *f = m->was;                                 /* the earlier plan stands */	        if (old) (void)0;
 rec-replace-watched	core/node/recslot.c	    if (old && (st = unwatch(&m->was, out)) != GZ_OK) return st;	    (void)unwatch;

@@ -339,6 +339,26 @@ static void sgn_walk(gz_node_t *c, slot_t *s, const uint8_t scope[32], gz_sign_r
     CHECK(SGN_NO_WALK(c, scope, fo));
     x->started = x->ended = 0;
     CHECK(SGN_CREDIT(c, scope, fo));
+    /* known as over, whatever stands in the table. Kills zb-walk-over. */
+    CHECK(c->xs_ended_next == 0);
+    memcpy(c->xs_ended[c->xs_ended_next++], scope, 32);
+    CHECK(SGN_NO_WALK(c, scope, fo));
+    /* its place given to another factory (xs_retire_ended), and then, as at the next start, a plan asked for again with the
+     * round still held: none is made, and the gate still says no. Kills zb-plan-ended. */
+    for (size_t k = 0; k < c->xs_cap; k++)
+        if ((gz_xe_t *)(void *)((uint8_t *)c->xs_mem + k * c->xs_stride) == x) c->xs_used[k] = 0;
+    CHECK(gz_xs_find(c, scope) == NULL);
+    memset(c->xs_pend, 0, sizeof c->xs_pend);
+    gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+    CHECK(gz_xs_plan_at_ack(c, scope, &al) == GZ_OK && al.count == 0);
+    CHECK(gz_xs_find(c, scope) == NULL);
+    CHECK(SGN_NO_WALK(c, scope, fo));
+    /* and as before for the cases that follow */
+    memset(c->xs_ended, 0, sizeof c->xs_ended);
+    c->xs_ended_next = 0;
+    sgn_exit_new(c);
+    CHECK(sgn_ack(c, scope, r));
+    CHECK(SGN_CREDIT(c, scope, fo));
 }
 
 static void sgn_gate_at(uint32_t seat)

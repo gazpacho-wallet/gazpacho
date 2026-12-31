@@ -1,6 +1,7 @@
 /* The host's lobby of a factory, put into a node by hand for its recovery to compare the plan with (core/node/recslot.c
  * terms_differ), and taken away again: the tests that hand over a plan run no lobby. Only what is read is set: the
- * slot's state, role, scope and the frozen terms. `o` NULL: taken away. */
+ * slot's state, role, scope and the frozen terms. `o` NULL: taken away. It is the table's last slot, written over: no test
+ * that uses this opens GZ_NODE_MAX_SLOTS lobbies, or any. */
 #ifndef GZ_TESTS_NODE_REC_LOBBY_H
 #define GZ_TESTS_NODE_REC_LOBBY_H
 

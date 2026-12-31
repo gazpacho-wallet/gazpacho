@@ -273,9 +273,12 @@ int gz_fd_host_funding(const gz_node_t *c, const uint8_t scope[32], const uint8_
 }
 
 /* Host: 1 if the funding `op` is the one planned now for this lobby, and neither it nor any funding ever planned for the
- * lobby was signed or handed out: the one entry stands before its outcome, and every end of the lobby is a Failed one,
- * which only an unsigned plan reaches. 0 also when that cannot be shown: no such entry, or a list of ends that is full and
- * may have dropped one. */
+ * lobby was saved as signed or handed to a broadcast: the one entry stands before its outcome, and every end of the lobby
+ * is a Failed one. A Failed one may have been signed: with automatic funding gz_fund_host_h1 has the wallet sign while the
+ * entry still stands before its outcome, and a plan refused after that ends it Failed (gz_fund_host_drop). Those bytes
+ * never left the engine's memory: commit_signed alone saves and sends them, and it leaves Broadcast, which never ends
+ * Failed (tests/node/test_node_hostrec.c, test_attempts_real). 0 also when that cannot be shown: no such entry, or a list
+ * of ends that is full and may have dropped one. */
 int gz_fd_host_never_sent(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op)
 {
     const gz_fund_t *f = c->fund;

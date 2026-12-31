@@ -946,12 +946,13 @@ gz_status_t gz_rec_start(gz_node_t *c, gz_action_list_t *out)
 }
 
 /* May the plan of `d` take the place of the lobby's earlier one (SOLO-SWITCHES.md row 15)? Only while the earlier one
- * can never be needed: no funding of this lobby was ever signed or sent, the one planned now is d's own, and nothing of
- * the earlier plan was seen on chain or begun. After a restore the journal may be older than a sending: never. */
+ * can never be needed: no funding of this lobby was ever saved as signed or sent, the one planned now is d's own, and nothing
+ * of the earlier plan was seen on chain, by a view that has answered for this tip, or begun. After a restore the journal may be older than a sending: never. */
 static int may_replace(const gz_node_t *c, const rec_t *old, const gz_rec_def_t *d)
 {
     gz_outpoint_t op;
     if (old->epoch != epoch_now(c) || c->restored) return 0;                          /* RULE-NODE:REC_REPLACE_RESTORED */
+    if (!c->rec->synced || old->w_fund != W_ANSWERED) return 0;   /* not asked yet is not "not there" */  /* RULE-NODE:REC_REPLACE_ANSWERED */
     if (old->fund_height) return 0;                                                   /* RULE-NODE:REC_REPLACE_SEEN */
     for (uint32_t i = 0; i < old->plan.n_nodes; i++)
         if (old->in[i].height) return 0;

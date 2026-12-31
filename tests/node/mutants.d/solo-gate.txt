@@ -46,6 +46,8 @@ zb-solo-walk-unasked	core/node/zbgate.c	} else if (!gz_xs_solo_walk_held(c, scop
 zb-walk-any-place	core/node/exitslot.c	    int i = gz_xs_on(c) && !c->cfg.host ? xs_find(c, scope) : -1;                       /* RULE-NODE:WALK_ENGINE_ON */	    int i = 0;                       /* RULE-NODE:WALK_ENGINE_ON */
 zb-walk-no-plan	core/node/exitslot.c	    if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;	    if (!x || !x->plan.solo || x->ended) return 0;
 zb-walk-ended	core/node/exitslot.c	    if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;	    if (!x || !x->have_plan || !x->plan.solo) return 0;
+zb-walk-over	core/node/exitslot.c	    if (xs_is_ended(c, scope)) return 0;            /* it ended	    if (0) return 0;            /* it ended
+zb-plan-ended	core/node/exitslot.c	    if (xs_is_ended(c, scope)) return xs_pend_drop(c, scope), GZ_OK;	    if (0) return GZ_OK;
 zb-walk-any-funding	core/node/exitslot.c	    if (!xs_same_op(&x->plan.funding, funding)) return 0;                               /* RULE-NODE:WALK_THIS_FUNDING */\n	
 zb-walk-no-payouts	core/node/exitslot.c	    return x->have_held && gz_xe_payouts_fit(x, &x->plan, &x->held); 	    return gz_xe_payouts_fit(x, &x->plan, &x->held); 
 zb-walk-any-plan	core/node/exitslot.c	    if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;	    if (!x || !x->have_plan || x->ended) return 0;

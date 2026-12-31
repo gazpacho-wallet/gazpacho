@@ -673,12 +673,14 @@ int gz_chp_leaf_over(const gz_node_t *c, const uint8_t txid[32], uint32_t vout)
     return x && x->state == 3u;
 }
 
+#ifdef GZ_TEST_KINDS
 int gz_node_payout_held(const gz_node_t *c)
 {
     for (uint32_t i = 0; c && c->chp_on && !c->cfg.host && i < CHP_IDX_MAX; i++)
         if (c->chp->idx[i].used && c->chp->idx[i].role == 2u && c->chp->idx[i].state == 2u) return 1;   /* RULE-NODE:PAYOUT_HELD */
     return 0;
 }
+#endif
 
 static chp_idx_t *idx_by_c(chp_t *p, uint32_t epoch, uint32_t ci)
 {

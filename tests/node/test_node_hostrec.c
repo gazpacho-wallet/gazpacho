@@ -126,6 +126,18 @@ static void on_line(const char *t)
     }
 }
 
+static int REAL;                         /* the node's own funding engine funds (test_attempts_real) */
+static struct { uint32_t n; uint8_t txid[32]; } SENT;      /* what it handed to a broadcast: how often, and the last one's id */
+static void real_sent(const uint8_t *tx, size_t len)
+{
+    uint8_t bare[4096];
+    size_t bl;
+    int wit;
+    CHECK(gz_xe_strip_witness(tx, len, bare, sizeof bare, &bl, &wit) && wit);
+    gz_tx_txid(bare, bl, SENT.txid);
+    SENT.n++;
+}
+
 static void on_act(void *h, const gz_action_t *a)
 {
     char text[160];
@@ -187,7 +199,9 @@ static void on_act(void *h, const gz_action_t *a)
     case GZ_ACTION_SET_TIMER:
         if (a->u.set_timer.timer_id == gz_timer_pack(GZ_AREA_EXIT, 0, GZ_REC_TIMER)) TIMER_AT = TRUE_S + a->u.set_timer.delay_ms / 1000u;
         break;
-    case GZ_ACTION_BROADCAST: on_sent(a->u.broadcast.tx.data, a->u.broadcast.tx.len, NULL, 0); break;
+    case GZ_ACTION_BROADCAST:
+        if (REAL) { real_sent(a->u.broadcast.tx.data, a->u.broadcast.tx.len); break; }
+        on_sent(a->u.broadcast.tx.data, a->u.broadcast.tx.len, NULL, 0); break;
     case GZ_ACTION_BROADCAST_PACKAGE:
         on_sent(a->u.broadcast_package.txs.data, a->u.broadcast_package.parent_len,
                 a->u.broadcast_package.txs.data + a->u.broadcast_package.parent_len,
@@ -282,6 +296,8 @@ static uint32_t count_of(int i, uint32_t tip, uint32_t height)
     return n > W[i].depth ? W[i].depth : n;
 }
 
+static const uint8_t *SEEN;              /* with ANY_SIG: the one funding on chain, or NULL (none is) */
+
 /* What the view says of watch i at height `tip`. */
 static void answer(int i, uint32_t tip, src_t s)
 {
@@ -293,7 +309,9 @@ static void answer(int i, uint32_t tip, src_t s)
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_CHAIN;
     W[i].fresh = 0;
-    if (tx) {
+    if (ANY_SIG && !(tx && SEEN && memcmp(key, SEEN, 32) == 0)) {
+        ;                                /* a later attempt's own tree and funding: nothing of it is on chain */
+    } else if (tx) {
         ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
         memcpy(ev.u.chain.txid, key, 32);
         ev.u.chain.height = E0 - 5000u;
@@ -433,6 +451,74 @@ static void make_def(uint32_t wd)
     DEF.k = KK;
 }
 
+/* ---- the host's wallet under the real funding engine: one coin, its change, any number of plans ---- */
+
+static struct { uint8_t tx[4][200]; size_t len[4]; uint32_t n, made, signs; } WAL;
+static int wal_plan(void *ctx, uint64_t amount, const uint8_t script[34], uint64_t feerate, const gz_outpoint_t *must, uint8_t *tx,
+                    size_t cap, size_t *len, gz_fund_prevout_t *prev, size_t max_prev, size_t *n_prev)
+{
+    uint8_t *p = tx;
+    (void)ctx; (void)feerate;
+    if (cap < 200 || max_prev < 1) return 0;
+    memset(tx, 0, 200);
+    p[0] = 2; p[4] = 1; p += 5;                                    /* version 2; one input */
+    if (must) { memcpy(p, must->txid, 32); p[32] = (uint8_t)must->vout; }
+    else memset(p, 0x31, 32);
+    p += 36; *p++ = 0; memset(p, 0xff, 4); p[0] = 0xfe; p += 4;
+    *p++ = 2;                                                      /* the factory's output and the change */
+    for (int i = 0; i < 8; i++) p[i] = (uint8_t)(amount >> (8 * i));
+    p[8] = 34; memcpy(p + 9, script, 34); p += 43;
+    p[0] = 0x10; p[1] = (uint8_t)++WAL.made;                       /* another change each time, so another transaction */
+    p[2] = 1;
+    p[8] = 34; p[9] = 0x51; p[10] = 0x20; memset(p + 11, 0xcc, 32); p += 43 + 4;
+    *len = (size_t)(p - tx);
+    memset(&prev[0], 0, sizeof prev[0]);
+    prev[0].amount = amount + 0x10000u + 256u * WAL.made + 0x10u + 200u;
+    prev[0].script_len = 34; prev[0].script[0] = 0x51; prev[0].script[1] = 0x20; memset(prev[0].script + 2, 0xaa, 32);
+    *n_prev = 1;
+    memcpy(WAL.tx[WAL.n % 4], tx, *len);
+    WAL.len[WAL.n++ % 4] = *len;
+    return 1;
+}
+static int wal_sign(void *ctx, const uint8_t txid[32], uint8_t *out, size_t cap, size_t *len)
+{
+    (void)ctx;
+    for (uint32_t i = 0; i < 4; i++) {
+        uint8_t id[32];
+        size_t n = WAL.len[i];
+        if (!n) continue;
+        gz_tx_txid(WAL.tx[i], n, id);
+        if (memcmp(id, txid, 32) != 0 || cap < n + 68u) continue;
+        memcpy(out, WAL.tx[i], 4);
+        out[4] = 0; out[5] = 1;
+        memcpy(out + 6, WAL.tx[i] + 4, n - 8u);
+        out[n - 2u] = 1; out[n - 1u] = 64; memset(out + n, 0xa5, 64);
+        memset(out + n + 64u, 0, 4);
+        *len = n + 68u;
+        WAL.signs++;
+        return 1;
+    }
+    return 0;
+}
+static int wal_adopt(void *ctx, const uint8_t *tx, size_t len, const uint8_t script[34], uint64_t amount)
+{ (void)ctx; (void)tx; (void)len; (void)script; (void)amount; return 1; }
+static void wal_release(void *ctx, const uint8_t *tx, size_t len) { (void)ctx; (void)tx; (void)len; }
+static int wal_back(void *ctx, const uint8_t txid[32], uint32_t index, uint64_t fee, uint8_t *out, size_t cap, size_t *len)
+{ (void)ctx; (void)txid; (void)index; (void)fee; (void)out; (void)cap; (void)len; return 0; }
+static int wal_can(void *ctx, uint64_t amount, uint64_t feerate, uint64_t *have, size_t *n)
+{ (void)ctx; (void)amount; (void)feerate; *have = UINT64_C(1) << 40; *n = 1; return 1; }
+
+static void real_config(void)
+{
+    static gz_wallet_port_t w;
+    static void *mem;
+    if (!mem && !(mem = calloc(1, gz_node_sign_size()))) abort();
+    w.plan = wal_plan; w.sign_plan = wal_sign; w.adopt = wal_adopt; w.release = wal_release; w.spend_back = wal_back; w.can_plan = wal_can;
+    N.cfg.sign_mem = mem;
+    N.cfg.sign_mem_size = gz_node_sign_size();
+    N.cfg.wallet = &w;
+}
+
 /* A host's node with an empty journal. */
 static void machine(void)
 {
@@ -448,6 +534,7 @@ static void machine(void)
     N.cfg.exit_mem_size = gz_node_exit_size();
     N.cfg.rec_mem = REC;
     N.cfg.rec_mem_size = REC_LEN;
+    if (REAL) real_config();
     memset(&S, 0, sizeof S);
     CHECK_EQ(boot(), GZ_OK);
 }
@@ -565,6 +652,8 @@ static void first_attempt(void)
     CHECK(strcmp(arm(), "200 ") == 0);
     IN.funding_txid[5] ^= 1;
     funding_planned();
+    CHECK(strcmp(arm_funded(), "409 already_planned") == 0);   /* nobody has asked the chain for the first one's funding yet */
+    look(HONEST, 0);                                           /* asked, and not there */
 }
 
 /* SOLO-SWITCHES.md row 15: a planned attempt that died before its funding was signed gives its place to the lobby's next;
@@ -636,6 +725,21 @@ static void test_next_attempt(void)
     ev.u.chain.kind = GZ_CHAIN_TX_UNCONFIRMED;
     ev.u.chain.confirmations = 0;
     give(&ev);
+    /* a view that does not know yet: the watch looks again; a new tip nobody has answered for */
+    ev.u.chain.kind = GZ_CHAIN_WATCH_PENDING;
+    ev.u.chain.is_tx = 1;
+    for (int i = 0; i < 64; i++) if (W[i].used && W[i].is_tx) ev.u.chain.gen = W[i].gen;
+    give(&ev);
+    HELD_BACK();                                           /* Kills rec-replace-unanswered. */
+    ev.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+    give(&ev);
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.block_time = BTIME(CH.tip);
+    give(&ev);
+    HELD_BACK();                                           /* Kills rec-replace-unsynced. */
+    ev.u.chain.kind = GZ_CHAIN_TIP_SYNCED;
+    give(&ev);
+    ev.u.chain.kind = GZ_CHAIN_TX_UNCONFIRMED;
     /* the new plan is refused: the first one stands, in memory too */
     DEF.n_nodes = NN - 1u;
     CHECK(strcmp(arm_funded(), "409 signatures") == 0);
@@ -714,6 +818,205 @@ static void test_next_attempt_killed(void)
         CHECK_EQ(status(3).force_by, FORCE_BY);
     }
     ANY_SIG = 0;
+}
+
+/* ---- the same over the node's own funding engine: what it plans, signs, saves and sends, nothing by hand ---- */
+
+/* A step of the node's own, as its lobby and signing engine take them (signslot.c, lobbyslot.c): the actions done, one
+ * after the other, and their saves confirmed. */
+static void step_begin(void) { gz_action_list_reset(&N.list); N.n->base = 0; }
+static void step_done(gz_status_t st) { CHECK_EQ(st, GZ_OK); h_execute(&N, &N.list); h_confirm_all(&N); }
+
+/* The lobby's next attempt planned: 1, and the world's tree is then on its funding. `released`: a partial signature of the
+ * attempt before went out, so this one spends the same coin (H11). */
+static int real_plan(uint16_t attempt, int released)
+{
+    gz_fund_plan_in_t in;
+    gz_fund_plan_out_t res;
+    memset(&in, 0, sizeof in);
+    memcpy(in.scope, SCOPE, 32);
+    in.attempt = attempt;
+    in.amount = IN.funding_amount;
+    in.script[0] = 0x51; in.script[1] = 0x20; memset(in.script + 2, 0x77, 32);
+    in.released = released;
+    step_begin();
+    gz_status_t st = gz_fd_plan(N.n, &in, &N.list, &res);
+    if (res.ok) { memcpy(IN.funding_txid, res.funding.txid, 32); IN.funding_vout = res.funding.vout; }
+    step_done(st);
+    return res.ok;
+}
+
+/* The round's outcome Complete, every member's ack in but `missing` (-1: all): H1's answer. It appends nothing. */
+static int real_h1(int missing)
+{
+    uint8_t acked[NM], ok[1] = { 1 };
+    const gz_fund_factory_t *x = NULL;
+    gz_fund_h1_in_t in;
+    memset(acked, 1, sizeof acked);
+    if (missing >= 0) acked[missing] = 0;
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) if (N.n->fund->fac[i].used) x = &N.n->fund->fac[i];
+    memset(&in, 0, sizeof in);
+    memcpy(in.scope, SCOPE, 32);
+    in.n_members = NM; in.acked = acked;
+    in.n_nodes = 1; in.signed_ok = ok;
+    in.proposed_tx = x ? x->tx : NULL;
+    in.proposed_len = x ? x->tx_len : 0;
+    return gz_fund_host_h1(N.n->fund, &in);
+}
+static void real_apply(void) { step_begin(); step_done(gz_fd_apply(N.n, SCOPE, &N.list)); }
+static void real_drop(void) { step_begin(); step_done(gz_fd_host_drop(N.n, SCOPE, &N.list)); }
+
+static void real_new(void)
+{
+    chain_at(E0 - 2000u);
+    host_new(FORCE_BY);
+    make_def(FORCE_BY);
+    ANY_SIG = REAL = 1;
+    SEEN = NULL;
+    memset(&WAL, 0, sizeof WAL);
+    memset(&SENT, 0, sizeof SENT);
+    machine();
+    CHECK(N.n->fund_on == 1);
+    look(HONEST, 0);
+}
+static void real_over(void)
+{
+    ANY_SIG = REAL = 0;
+    SEEN = NULL;
+    machine();                                             /* no funding engine again */
+}
+
+/* Whether the host's one plan is that of the funding `txid`: the newest one in the journal names it, and the recovery
+ * running watches it and its output. */
+static int planned_for(const uint8_t txid[32])
+{
+    int tx = 0, spend = 0, saved = 0;
+    CHECK(status(0).force_by != 0);
+    for (size_t i = 0; i < N.n_batches; i++)
+        for (size_t k = 0; k < N.batches[i].n; k++) {
+            gz_bytes_t v;
+            if (N.batches[i].recs[k].type != GZ_REC_INPUTS) continue;
+            CHECK(gz_rec_find(N.batches[i].recs[k].bytes, 10, &v) == 1 && v.len == 36);
+            saved = memcmp(v.data, txid, 32) == 0;
+        }
+    for (int i = 0; i < 64; i++) {
+        if (!W[i].used || memcmp(W[i].txid, txid, 32) != 0) continue;
+        if (W[i].is_tx) tx = 1;
+        else spend = 1;
+    }
+    return saved && tx && spend;
+}
+
+/* The funding of the attempt planned now, signed, saved, sent and buried: the host has its plan, for good. */
+static void real_funded(void)
+{
+    static uint8_t mine[32];
+    const uint32_t sent = SENT.n;
+    const size_t inputs = records(GZ_REC_INPUTS);
+    memcpy(mine, IN.funding_txid, 32);
+    CHECK(planned_for(mine));
+    CHECK_EQ(real_h1(-1), GZ_H1_OK);
+    CHECK_EQ(SENT.n, sent);
+    real_apply();
+    CHECK(SENT.n == sent + 1u && memcmp(SENT.txid, mine, 32) == 0);
+    CHECK_EQ(records(GZ_FUND_REC_SIGNED), 1);
+    look(HONEST, 0);
+    /* the twin of every case: a funding that WAS sent. No end by the lobby, no next plan, no other tree's plan; not
+     * before the chain shows it, not after a start. Kills rec-fund-drop-sent, rec-fund-plan-sent. */
+    for (int again = 0; again < 2; again++) {
+        real_drop();
+        CHECK(!real_plan(9, 0) && !real_plan(9, 1));
+        CHECK(memcmp(IN.funding_txid, mine, 32) == 0);
+        look(HONEST, 0);
+        IN.funding_txid[3] ^= 1;
+        CHECK(strcmp(arm(), "409 already_planned") == 0);
+        IN.funding_txid[3] ^= 1;
+        CHECK(strcmp(arm(), "409 already_planned") == 0);
+        CHECK_EQ(records(GZ_REC_INPUTS), inputs);
+        CHECK(planned_for(mine));
+        restart();
+        look(HONEST, 0);
+    }
+    SEEN = mine;                                           /* seen late, and buried */
+    fair(6);
+    CHECK(planned_for(mine));
+    CHECK(strcmp(arm(), "409 already_planned") == 0);
+    CHECK_EQ(records(GZ_REC_INPUTS), inputs);
+    SEEN = NULL;                                           /* and gone again with a reorganisation */
+    restart();
+    look(HONEST, 0);
+    CHECK(planned_for(mine) && strcmp(arm(), "409 already_planned") == 0);
+}
+
+/* How the first attempt dies before its funding is sent. */
+enum { DIES_H1, DIES_DROPPED, DIES_SIGNED, DIES_RELEASED, DIES_UNRELEASED, DIES_N };
+
+static void real_first(int how, uint8_t first[32])
+{
+    real_new();
+    CHECK(real_plan(1, 0));
+    memcpy(first, IN.funding_txid, 32);
+    CHECK(strcmp(arm(), "200 ") == 0);                     /* the plan before the funding's signature */
+    CHECK(planned_for(first));
+    look(HONEST, 0);
+    if (how == DIES_H1) { CHECK(real_h1(1) != GZ_H1_OK); real_apply(); }   /* a member never acked */
+    if (how == DIES_DROPPED) real_drop();                                 /* the exit plan refused before H1 */
+    if (how == DIES_SIGNED) {                                             /* and after it: signed, in memory alone */
+        CHECK_EQ(real_h1(-1), GZ_H1_OK);
+        CHECK_EQ(WAL.signs, 1);
+        real_drop();
+    }
+    CHECK_EQ(SENT.n, 0);
+    CHECK_EQ(records(GZ_FUND_REC_SIGNED), 0);              /* never saved as signed, never handed to a broadcast */
+}
+
+static void test_attempts_real(void)
+{
+    uint8_t first[32], held[32];
+    for (int how = 0; how < DIES_N; how++) {
+        real_first(how, first);
+        if (how < DIES_RELEASED) CHECK(strcmp(arm(), "409 already_planned") == 0);     /* ended, and no next one planned yet */
+        else CHECK(real_h1(1) != GZ_H1_OK);                                            /* the attempt ended before its outcome */
+        CHECK(real_plan(2, how == DIES_RELEASED));
+        CHECK((memcmp(IN.funding_txid, first, 32) == 0) == (how == DIES_UNRELEASED));   /* nothing went out: the same coin and bytes */
+        CHECK(fundings_watched(held) >= 1 && planned_for(first));      /* the first one's plan until the second is saved */
+        CHECK(strcmp(arm(), "200 ") == 0);
+        CHECK(planned_for(IN.funding_txid));
+        CHECK(how == DIES_UNRELEASED || !planned_for(first));
+        real_funded();
+    }
+    /* killed at each action of the second attempt, from its funding's plan to its sending, the two saves among them: at no
+     * start is there a signed funding without its plan, and the attempt can always be planned and funded again */
+    for (volatile int how = 0; how < DIES_N; how++)
+        for (volatile int k = 1, more = 1; more; k++) {
+            real_first(how, first);
+            if (how >= DIES_RELEASED) CHECK(real_h1(1) != GZ_H1_OK);
+            KILL_IN = k;
+            if (setjmp(DEAD)) {
+                KILL_IN = 0;
+                CHECK_EQ(boot(), GZ_OK);
+            } else {
+                CHECK(real_plan(2, how == DIES_RELEASED));
+                CHECK(strcmp(arm(), "200 ") == 0);
+                CHECK_EQ(real_h1(-1), GZ_H1_OK);
+                real_apply();
+                more = 0;                                  /* the steps ended before the k-th action */
+                KILL_IN = 0;
+            }
+            look(HONEST, 0);
+            if (records(GZ_FUND_REC_SIGNED)) {
+                CHECK(planned_for(IN.funding_txid));
+                CHECK(!real_plan(3, 0) && strcmp(arm(), "409 already_planned") == 0);
+            } else {
+                CHECK_EQ(SENT.n, 0);
+                CHECK(real_plan(3, how == DIES_RELEASED));
+                CHECK(strcmp(arm(), "200 ") == 0);
+                real_funded();
+            }
+            CHECK(k < 60);
+            if (k >= 60) break;
+        }
+    real_over();
 }
 
 static void test_before_funding(void)
@@ -1334,6 +1637,7 @@ static void rules(void)
     test_before_funding();
     test_next_attempt();
     test_next_attempt_killed();
+    test_attempts_real();
     test_life();
     test_depth();
     test_away();
