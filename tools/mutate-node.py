@@ -78,8 +78,8 @@ TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and w
          "node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "node_exit", "node_exit_host", "action",
          "node_lobby",
          "node_solo",   # the solo tree's channel (tests/node/chan_solo.h): test_node_lobby.c over the test library
-         # with the solo rebuild switched on, its modes "solo" and "solo-walk" (the end
-         # date, tests/node/solo_walk.h) alone (seconds; the rebuild of that library
+         # with the solo rebuild switched on, its modes "solo", "solo-walk" (the end
+         # date, tests/node/solo_walk.h) and "solo-gate" (the zero-balance gate) alone (seconds; the rebuild of that library
          # is the greater cost). After node_lobby: a mutant killed there does not pay for this run
          "node_close", "core/channel/channel_interim",
          "core/payment/payment_payee",
@@ -109,7 +109,7 @@ TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 # A test program run more than once, with these arguments each time (default: once, with none). test_node_leave
 # holds the hostile cases of the member's close request as a mode of its own (the ctest hostile_leave), and
 # some of leave.c's mutants are killed only there.
-MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"]]}
+MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"], ["solo-gate"]]}
 
 
 # Mutants whose own tests come late in TESTS: these runs go first for them, and only the order changes: one they let

@@ -294,6 +294,10 @@ target_compile_definitions(test_node_solo PRIVATE GZ_TEST_KINDS GZ_CT_SOLO=1)
 add_test(NAME hostile_solo_channel COMMAND test_node_solo solo)
 set_tests_properties(hostile_solo_channel PROPERTIES LABELS hostile)
 add_test(NAME node_solo_locked COMMAND test_node_lobby solo)
+# The zero-balance gate's last question (safety-rule.md 3a; tests/node/solo_gate.h sgn_walk): a credit only while the exit
+# engine holds the plan and the payouts of this funding. The same cases as hostile_solo_gate, over the library that can
+# make such a plan; over the one every program links, hostile_solo_gate finds no credit at all.
+add_test(NAME node_solo_gate_walk COMMAND test_node_solo solo-gate)
 # Its member's end date in the whole node (exit.md 6.4a; tests/node/solo_walk.h): paid once at E over kills, a lying
 # source, a reorganisation, a full journal, a locked wallet and a second attempt; and that the library every program
 # links holds no payouts and no plan for a solo tree.

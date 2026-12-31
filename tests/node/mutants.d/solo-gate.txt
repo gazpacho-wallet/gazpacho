@@ -40,3 +40,15 @@ zb-why-params	core/node/signslot.c	    default: return GZ_ZBW_REBUILD;\n    }	  
 zb-why-build	core/node/signslot.c	!= GZ_TREE_B_OK) return sg_held_no(why, GZ_ZBW_REBUILD);	!= GZ_TREE_B_OK) return 0;
 # equivalent zb-solo-only-by-54: defence in depth: under records that name a leaf-pair tree the profile's verifier is gz_tree_held_d2_payouts, which rebuilds a leaf-pair tree and requires the held bytes to equal it; a leaf-pair tree's bytes are never SOLO (gz_tree_profile: the two never both hold), so SOLO cannot be answered there
 # equivalent zb-solo-from-54: defence in depth: gz_tree_solo_records on the next line refuses every mix of records 52, 54 and 56 that gz_tree_saved_form refuses or names another tree for (54 not 1, 52 present, 56 present); test_solo_gate's record cases pass through both
+# M1 of the review of #459 (SOLO-SWITCHES.md row 37): the walk's plan and payouts of this funding, asked last
+# (core/node/exitslot.c gz_xs_solo_walk_held). Killed by test_node_solo solo-gate (sgn_walk).
+zb-solo-walk-unasked	core/node/zbgate.c	} else if (!gz_xs_solo_walk_held(c, scope, funding)) {	} else if (0) {
+zb-walk-engine-off	core/node/exitslot.c	    int i = gz_xs_on(c) && !c->cfg.host ? xs_find(c, scope) : -1;                       /* RULE-NODE:WALK_ENGINE_ON */	    int i = 0;                       /* RULE-NODE:WALK_ENGINE_ON */
+zb-walk-no-plan	core/node/exitslot.c	    if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;	    if (!x || !x->plan.solo || x->ended) return 0;
+zb-walk-ended	core/node/exitslot.c	    if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;	    if (!x || !x->have_plan || !x->plan.solo) return 0;
+zb-walk-any-funding	core/node/exitslot.c	    if (!xs_same_op(&x->plan.funding, funding)) return 0;                               /* RULE-NODE:WALK_THIS_FUNDING */\n	
+zb-walk-no-payouts	core/node/exitslot.c	    return x->have_held && gz_xe_payouts_fit(x, &x->plan, &x->held); 	    return gz_xe_payouts_fit(x, &x->plan, &x->held); 
+zb-walk-any-plan	core/node/exitslot.c	    if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;	    if (!x || !x->have_plan || x->ended) return 0;
+# equivalent zb-walk-any-plan: defence in depth: the gate asks only for a round whose tree is a solo one, and the engine makes the plan of that round's own proposal, so a plan of this funding is a solo one; a leaf pair's payouts would not fit it (held_fits_plan)
+zb-walk-unfit	core/node/exitslot.c	    return x->have_held && gz_xe_payouts_fit(x, &x->plan, &x->held); 	    return x->have_held; 
+# equivalent zb-walk-unfit: defence in depth: the engine takes no payouts beside a plan they do not fit (gz_xe_use_payouts, plan_held_refusal), so the two are never held together unfit

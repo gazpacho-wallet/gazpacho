@@ -378,6 +378,15 @@ int gz_xs_hold_attempt(gz_node_t *c, const gz_xe_held_t *h)
     return 1;
 }
 
+int gz_xs_solo_walk_held(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding)
+{
+    int i = gz_xs_on(c) && !c->cfg.host ? xs_find(c, scope) : -1;                       /* RULE-NODE:WALK_ENGINE_ON */
+    const gz_xe_t *x = i >= 0 ? xs_at(c, (size_t)i) : NULL;
+    if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;                     /* RULE-NODE:WALK_PLANNED */
+    if (!xs_same_op(&x->plan.funding, funding)) return 0;                               /* RULE-NODE:WALK_THIS_FUNDING */
+    return x->have_held && gz_xe_payouts_fit(x, &x->plan, &x->held);                    /* RULE-NODE:WALK_PAYOUTS_IN_USE */
+}
+
 /* A payouts_held record read back: one an attempt, by its own funding. A second of the same funding is damage, and so
  * is one that is not its plan's, or that comes after its own exit started. */
 static gz_status_t xs_att_load(gz_node_t *c, gz_xe_t *x, const gz_record_t *rec)
