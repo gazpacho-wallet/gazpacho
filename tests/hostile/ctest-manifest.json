@@ -325,6 +325,40 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_hh24_penalty_reorg": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh_resend.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_hh24",
+    "reorg"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 900.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_hh25_breach_flood": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh_resend.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_hh25",
+    "flood"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 900.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
   "hostile_hh26_payout_cross_check": {
    "command": [
     "${BUILD}/core/tree/test_tree_crosscheck",

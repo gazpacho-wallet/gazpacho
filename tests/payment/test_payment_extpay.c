@@ -1904,6 +1904,95 @@ static void hh16_external_timing(void)
     xs_free();
 }
 
+/* ---- HP-9 (payment.md 15a, rule 35) toward a hold of the wider network: the host's own payment of a hash and a
+ * hold's offer of it never travel to one member together ---- */
+#define HP_EXT 3000000ull   /* 3,000 sat from outside, 2,997 to the member: under UNPROTECTED_MAX (HP-4) */
+#define HP_SAT 2997u
+
+/* The member asks for a hold of HP_EXT; with `inv`, a member whose program is not ours asks it for the hash and
+ * secret of its own invoice `inv`. The host's node makes it. */
+static void hp_hold(gz_pw_hold_req_t *req, const gz_pay_invoice_t *inv)
+{
+    uint8_t why = 0, refusal = 0;
+    CHECK(gz_pay_ext_invoice(X->S.payee.pay, 0, HP_EXT, 3600, NULL, req, &why, X->S.out) == GZ_PAY_OK);
+    sp_run(&X->S, &X->S.payee);
+    if (inv) {
+        memcpy(req->payment_hash, inv->hash, 32);
+        memcpy(req->payment_secret, inv->secret, 32);
+    }
+    CHECK(gz_pay_ext_hold_request(X->S.host.pay, SP_B, req, &refusal, X->S.out) == GZ_PAY_OK);
+    sp_run(&X->S, &X->S.host);
+    CHECK(sp_sync(&X->S) == 0);
+    CHECK(fn_hold(&X->f, req->payment_hash) != NULL);
+}
+
+static uint8_t hp_hold_state(const gz_pw_hold_req_t *req)
+{
+    const gz_pay_xhold_t *h = gz_pay_ext_hold_answer(X->S.host.pay, req->payment_hash);
+    return h ? h->state : 0;
+}
+
+/* A hold of the hash on record, not ended: the host's own payment of it is refused, nothing saved and nothing
+ * sent; the hold is then paid from outside and settled as ever, the member paid once. */
+static void own_beside_hold(void)
+{
+    gz_pw_hold_req_t req;
+    gz_pw_hold_inv_t hi;
+    gz_pay_invoice_t inv;
+    uint8_t why = 0;
+    uint32_t saves;
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    hp_hold(&req, NULL);
+    CHECK(hp_hold_state(&req) == GZ_PAY_XH_OPEN);
+    CHECK(sp_invoice(&X->S, HP_SAT * 1000ull, &inv, &why) == GZ_PAY_OK);
+    memcpy(inv.hash, req.payment_hash, 32);
+    memcpy(inv.secret, req.payment_secret, 32);
+    saves = X->S.host.n_saves;
+    CHECK(sp_host_pay(&X->S, SP_B, 9, &inv, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ALREADY_PAID);   /* Kills hostpay-one-hold-own */
+    CHECK(X->S.out->n == 0 && X->S.host.n_saves == saves && !sp_host_payment(&X->S, 9));
+    CHECK(sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 0);
+    hi = host_answer(gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash));
+    CHECK(member_accept(&hi, &why) == GZ_PAY_OK);
+    fn_hold_paid(&X->f, req.payment_hash, HP_EXT, X->S.tip + C_EXT + 3u);
+    CHECK(sp_sync(&X->S) == 0);
+    CHECK(sp_bal(&X->S.payee, 0) == HP_SAT && X->f.node == (int64_t)HP_EXT);
+    CHECK(sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 1 && hp_hold_state(&req) == GZ_PAY_XH_END);
+    CHECK(no_violation());
+    xs_free();
+}
+
+/* The host's own payment pending: a hold of the same hash, paid from outside, waits, and is not offered beside
+ * it. The host's own done, the hold is offered, the member (paid once already) fails it, and it is cancelled:
+ * the public payer gets everything back, the host never settles it with the secret of its own payment. */
+static void hold_beside_own(void)
+{
+    gz_pw_hold_req_t req;
+    gz_pay_invoice_t inv;
+    const gz_pay_xhold_t *h;
+    uint8_t why = 0;
+    int j;
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    CHECK(sp_invoice(&X->S, HP_SAT * 1000ull, &inv, &why) == GZ_PAY_OK);
+    X->S.hold_fulfill_b = 1;
+    CHECK(sp_host_pay(&X->S, SP_B, 9, &inv, &why) == GZ_PAY_OK);
+    CHECK(sp_sync(&X->S) == 0);
+    hp_hold(&req, &inv);
+    fn_hold_paid(&X->f, req.payment_hash, HP_EXT, X->S.tip + C_EXT + 3u);
+    for (j = 0; j < 4; j++) CHECK(sp_sync(&X->S) == 0);
+    CHECK(sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 1);   /* Kills hostpay-one-hold */
+    CHECK(hp_hold_state(&req) == GZ_PAY_XH_OPEN && fn_hold(&X->f, req.payment_hash)->state == GZ_HN_HELD_ACCEPTED);
+    CHECK(!X->S.payee.e[0]->p.failed && sp_host_payment(&X->S, 9)->state == GZ_PAY_OUT_PENDING);
+    X->S.hold_fulfill_b = 0;
+    for (j = 0; j < 4; j++) CHECK(sp_sync(&X->S) == 0);
+    h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
+    CHECK(sp_host_payment(&X->S, 9)->state == GZ_PAY_OUT_DONE && sp_bal(&X->S.payee, 0) == HP_SAT);
+    CHECK(sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 2);   /* offered once its own had ended */
+    CHECK(h && h->state == GZ_PAY_XH_END && h->end == GZ_PAY_XH_END_CANCELLED && !h->settled);
+    CHECK(fn_hold(&X->f, req.payment_hash)->state == GZ_HN_HELD_CANCELLED && X->f.node == 0 && X->f.payer == 0);
+    CHECK(no_violation());
+    xs_free();
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1952,6 +2041,8 @@ int main(int argc, char **argv)
         RUN_COUNTED(hold_stop_credit);
         RUN_COUNTED(hold_cancel_due);
         RUN_COUNTED(hold_fee_all);
+        RUN_COUNTED(own_beside_hold);
+        RUN_COUNTED(hold_beside_own);
         RUN_COUNTED(hh16_external_timing);
     }
     if (FOR_RULE(GZ_PAY_RULE_P8)) RUN_COUNTED(sim_w3);

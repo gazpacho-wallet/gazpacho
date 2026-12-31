@@ -1455,6 +1455,241 @@ static void rd_late_stopped(const ct_world_t *w)
     rd_end();
 }
 
+/* ---- beside the host's own payments and the penalties sent again (payment.md 15a; channel.md 10.3b) ------------- */
+
+/* The member's invoice of 600 sat as the host's command takes it (GZ_PAY_CMD_INVOICE_LEN), naming the address `scid`. */
+static uint64_t RD_MSAT;
+static void rd_bill(uint8_t b[GZ_PAY_CMD_INVOICE_LEN], const uint8_t hash[32], const uint8_t secret[32], uint32_t c, uint64_t scid)
+{
+    const chp_t *h = N[RD_H].n->chp, *m = N[RD_M].n->chp;
+    memset(b, 0, GZ_PAY_CMD_INVOICE_LEN);
+    memcpy(b, hash, 32);
+    memcpy(b + 32, secret, 32);
+    b[64] = 1;
+    gz_put_u64(b + 65, RD_MSAT);
+    gz_put_u32(b + 73, c);
+    gz_put_u64(b + 77, NOW / 1000 + 3600);
+    memcpy(b + 85, m->pay.cfg.ch[ct_chan(RD_M) - m->ch].node_id, 33);
+    memcpy(b + 118, h->pay.cfg.ch[ct_chan(RD_H) - h->ch].host_id, 33);
+    gz_put_u64(b + 151, scid);
+}
+/* The host's own command to pay it (CHP_CMD_HOSTPAY): 1 when it is refused for `why` (NULL: taken), and then nothing of
+ * it is saved or sent. */
+static int rd_hostpay(const uint8_t b[GZ_PAY_CMD_INVOICE_LEN], const char *why)
+{
+    static uint8_t rid[4] = {'h', 'p', '-', 0};                   /* a request of its own each time (HP-7) */
+    const size_t s0 = NSENT, m0 = h_mark(&N[RD_H]), b0 = N[RD_H].n_batches;
+    uint8_t cmd[512], code[2];
+    size_t at = 0;
+    gz_event_t ev;
+    rid[3]++;
+    gz_put_u16(code, 0x7e98);
+    CHECK(gz_rec_put(cmd, sizeof cmd, &at, GZ_CMD_REC_REQUEST_ID, rid, sizeof rid) == GZ_OK && gz_rec_put(cmd, sizeof cmd, &at, 8, code, 2) == GZ_OK &&
+          gz_rec_put(cmd, sizeof cmd, &at, 12, CT_ID, 32) == GZ_OK && gz_rec_put(cmd, sizeof cmd, &at, 14, b, GZ_PAY_CMD_INVOICE_LEN) == GZ_OK);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_USER_COMMAND;
+    ev.u.user.bytes = (gz_bytes_t){cmd, at};
+    CHECK(w_event(RD_H, &ev) == GZ_OK);
+    if (!why && h_said(&N[RD_H], m0, "result 202")) return 1;
+    if (why && h_said(&N[RD_H], m0, "result 409") && h_said(&N[RD_H], m0, why) && op_channel_sends(RD_H, s0) == 0 && N[RD_H].n_batches == b0) return 1;
+    for (size_t i = m0; i < N[RD_H].n_log; i++) if (N[RD_H].log[i].a.kind == GZ_ACTION_NOTIFY) printf("  not %s: %s\n", why ? why : "taken", N[RD_H].log[i].text);
+    return 0;
+}
+static const gz_pay_outp_t *rd_outp(int n, const uint8_t hash[32])
+{
+    const gz_pay_t *p = &N[n].n->chp->pay;
+    for (uint32_t i = 0; i < GZ_PAY_MAX_OUTP; i++)
+        if (p->p.outp[i].used && !memcmp(p->p.outp[i].hash, hash, 32)) return &p->p.outp[i];
+    return NULL;
+}
+/* This world's node keys are no curve points, so BOLT 4's onion cannot be made here (test_payment_onion's): the two hops
+ * in the clear, the outer layer telling the inner one apart. */
+static int rd_onion(void *ctx, const uint8_t host_id[33], const gz_pay_hop_t *h1, const uint8_t payee_id[33], const gz_pay_hop_t *h2,
+                    const uint8_t hash[32], uint8_t onion[GZ_PAY_ONION_LEN])
+{
+    (void)ctx; (void)host_id; (void)payee_id; (void)hash;
+    memset(onion, 0, GZ_PAY_ONION_LEN);
+    onion[0] = 1;
+    memcpy(onion + 1, h1, sizeof *h1);
+    memcpy(onion + 1 + sizeof *h1, h2, sizeof *h2);
+    return 0;
+}
+static uint16_t rd_peel(void *ctx, uint32_t ch, const uint8_t onion[GZ_PAY_ONION_LEN], const uint8_t hash[32], gz_pay_hop_t *hop,
+                        uint8_t next[GZ_PAY_ONION_LEN])
+{
+    (void)ctx; (void)ch; (void)hash;
+    memcpy(hop, onion + 1 + (onion[0] ? 0 : sizeof *hop), sizeof *hop);
+    if (!hop->final) {
+        memcpy(next, onion, GZ_PAY_ONION_LEN);
+        next[0] = 0;
+    }
+    return 0;
+}
+static void rd_let_host(int n)   /* rd_let, the host's side */
+{
+    ct_chan(n)->e.cfg.gate_passed = 1;
+    ct_chan(n)->e.cfg.gate = ct_gate;
+}
+
+/* The host pays its member's invoice over a channel that has just opened: not before both said channel_ready, and only an
+ * invoice that names the address the host drew (never the one anybody can work out). Then the channel stops with a second
+ * payment on its way. RD_MODE 0: the member came back from a backup and says close_request; 1: the host itself came back
+ * from one. Nothing more is offered, now or at a later tip or connection, and the payment is not on record as failed: the
+ * member may hold it. */
+static void rd_first_balance(const ct_world_t *w)
+{
+    static const uint8_t mark[3] = {3, 1, 0};
+    uint8_t b[GZ_PAY_CMD_INVOICE_LEN], amt[8], exp[8], hash[32], sec[32], close[34] = {2, 32};
+    const gz_pay_outp_t *o;
+    const gz_pay_inv_t *v = NULL;
+    size_t s0;
+    RD_MSAT = 600000;
+    rd_open(w);
+    N[0].n->cfg.test_pay_live = N[1].n->cfg.test_pay_live = 1;    /* the switch of every payment, on (a factory past the gate) */
+    memset(hash, 0x61, 32);
+    memset(sec, 0x62, 32);
+    rd_bill(b, hash, sec, 18, 0);
+    rd_let_host(0);
+    CHECK(rd_hostpay(b, "not_live"));                              /* not Live: no address, and none is 0 */
+    rd_live(0, w, 0x3d);
+    rd_bill(b, hash, sec, 18, ct_chan(0)->live.alias);
+    CHECK(rd_hostpay(b, "host_offline"));                          /* Live here, and the member has not said so */
+    rd_live(1, w, 0x3d);
+    rd_pump();
+    rd_let(1);
+    ct_chan(1)->e.cfg.host_stop_credit = gz_ct_stop(&ct_chan(1)->ct, 1);   /* the second lock (MT-58), lifted as the tests of the dates do */
+    gz_put_u64(amt, 600);
+    gz_put_u64(exp, 3600);
+    h_arg_t i[2] = {{12, amt, 8}, {14, exp, 8}};
+    for (int n = 0; n <= 1; n++) {
+        N[n].n->chp->pay.cfg.onion.build = rd_onion;
+        N[n].n->chp->pay.cfg.onion.peel = rd_peel;
+    }
+    (void)w_cmd(1, GZ_CMD_PAY_INVOICE, i, 2);                      /* on record; this world's keys sign no string of it */
+    for (uint32_t j = 0; j < GZ_PAY_MAX_INV; j++) if (N[1].n->chp->pay.p.inv[j].used) v = &N[1].n->chp->pay.p.inv[j];
+    CHECK(v && v->amount_msat == 600000);
+    if (!v) return;
+    memcpy(hash, v->hash, 32);
+    rd_bill(b, v->hash, v->secret, v->c, gz_ct_alias(&ct_chan(0)->ct, CT_ID));
+    CHECK(rd_hostpay(b, "not_live"));                            /* the address part one derived */
+    rd_bill(b, v->hash, v->secret, v->c, ct_chan(0)->live.alias);
+    CHECK(rd_hostpay(b, NULL));
+    rd_pump();
+    o = rd_outp(0, hash);
+    /* in both sides' first commitments, and the member's to take; it takes none here: this world's transaction ids are
+     * made up, and a member that cannot build the commitment it would claim from keeps its preimage (J-1) */
+    CHECK(o && o->state == GZ_PAY_OUT_PENDING);
+    for (int n = 0; n <= 1; n++) {
+        const gz_che_persist_t *q = &ct_chan(n)->e.p;
+        CHECK(!q->failed && !q->stopped && q->own_n == 1 && q->other_n == 1 && q->own_state.n_htlcs == 1 &&
+              q->own_state.htlcs[0].amount == 600 && !memcmp(q->own_state.htlcs[0].payment_hash, hash, 32));
+    }
+    /* a second one is on its way, committed by the host and not yet with the member, when the channel stops */
+    memset(hash, 0x63, 32);
+    RD_MSAT = 300000;
+    rd_bill(b, hash, sec, v->c, ct_chan(0)->live.alias);
+    CHECK(rd_hostpay(b, NULL));
+    if (RD_MODE == 0) {
+        memcpy(close + 2, CT_ID, 32);
+        w_msg(0, &CT_LINK[0], 1052, w->scope, close, sizeof close);
+    } else {
+        rd_append(0, GZ_RECORD_RESTORED, mark, sizeof mark);
+        rd_down();
+        if (!rd_kill(0, N[0].n_batches)) return;
+        rd_let_host(SCRATCH);
+    }
+    CHECK(ct_chan(RD_H)->e.p.stopped);
+    s0 = NSENT;
+    memset(hash, 0x64, 32);
+    rd_bill(b, hash, sec, v->c, ct_chan(RD_H)->live.alias);
+    CHECK(rd_hostpay(b, "not_live"));
+    rd_down();
+    rd_up();
+    w_tip(RD_H, 1003);
+    w_tip(RD_H, 1004);
+    CHECK(sent_count(RD_H, s0, 1034) == 0 && sent_count(RD_H, s0, 1036) == 0 && sent_count(RD_H, s0, 1048) == 0);
+    for (int i = 0; i <= 1; i++) {
+        if (i) memset(hash, 0x63, 32);
+        else memcpy(hash, v->hash, 32);
+        o = rd_outp(RD_H, hash);
+        CHECK(o && o->state == GZ_PAY_OUT_PENDING);
+    }
+    CHECK(gz_node_error_status(N[RD_H].n) == GZ_OK);
+    rd_end();
+}
+
+static void rd_spend(int n, gz_chain_kind_t kind, const uint8_t txid[32], uint32_t vout, const uint8_t spender[32], uint32_t conf)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = kind;
+    memcpy(ev.u.chain.outpoint.txid, txid, 32);
+    ev.u.chain.outpoint.vout = vout;
+    memcpy(ev.u.chain.txid, spender, 32);
+    ev.u.chain.confirmations = conf;
+    CHECK(w_event(n, &ev) == GZ_OK);
+}
+static size_t rd_tip_sends(int n, uint32_t height)
+{
+    const size_t m0 = h_mark(&N[n]);
+    w_tip(n, height);
+    return h_count(&N[n], m0, GZ_ACTION_BROADCAST);
+}
+
+/* A member that came back from a backup is stopped, and answers an old state of its host all the same: every penalty its
+ * file holds, at every tip; at rest on its own confirmation; sent again once a reorganisation takes that away, be it the
+ * penalty's or the commitment's. The channel stays stopped, says nothing of its state, and its item stays shown until the
+ * spend of its output is buried. */
+static void rd_breach_restored(const ct_world_t *w)
+{
+    static const uint8_t mark[3] = {3, 1, 0};
+    const gz_chw_entry_t *e;
+    const gz_chw_pen_t *q;
+    chp_chan_t *k;
+    uint8_t why;
+    size_t s0, all;
+    rd_open(w);
+    rd_live(0, w, 0x3d);
+    rd_live(1, w, 0x3d);
+    rd_pump();
+    rd_let(1);
+    CHECK(rd_pay_at(0, 0x74) == 200);
+    rd_pump();
+    CHECK(rd_settled());
+    rd_append(1, GZ_RECORD_RESTORED, mark, sizeof mark);
+    rd_down();
+    LG_NUM[SCRATCH] = 0;                                           /* another journal: its own numbers and acts */
+    LG_NIDS[SCRATCH] = 0;
+    if (!rd_kill(1, N[1].n_batches)) return;
+    k = ct_chan(SCRATCH);
+    CHECK(k && k->e.p.stopped && k->stop_why == 1 && k->file->n_entries >= 2);
+    if (!k || k->file->n_entries < 2) return;
+    s0 = NSENT;
+    e = &k->file->e[1];
+    q = &k->file->pen[e->first];
+    all = e->count;
+    w_tip(SCRATCH, 1002);
+    rd_spend(SCRATCH, GZ_CHAIN_OUTPOINT_SPENT, k->chan_txid, k->chan_vout, e->txid, 1);
+    CHECK(k->n_breach == 1 && all > 0 && rd_tip_sends(SCRATCH, 1003) == all);
+    for (int whole = 0; whole <= 1; whole++) {
+        size_t rest;
+        rd_spend(SCRATCH, GZ_CHAIN_OUTPOINT_SPENT, q->prev_txid, q->prev_vout, q->txid, 1);
+        rest = rd_tip_sends(SCRATCH, 1004 + 2 * (uint32_t)whole);
+        CHECK(rest < all);                                         /* that input's penalties rest */
+        if (whole) rd_spend(SCRATCH, GZ_CHAIN_OUTPOINT_UNSPENT, k->chan_txid, k->chan_vout, e->txid, 0);
+        else rd_spend(SCRATCH, GZ_CHAIN_OUTPOINT_UNSPENT, q->prev_txid, q->prev_vout, q->txid, 0);
+        CHECK(rd_tip_sends(SCRATCH, 1005 + 2 * (uint32_t)whole) == all);
+        CHECK(k->e.p.stopped && rd_notice(SCRATCH, "rc", &why) == ATT_RESTORED_AT_RISK);
+    }
+    w_peer(SCRATCH, &CT_LINK[1], 1, 1, 0, 0);
+    CHECK(sent_count(SCRATCH, s0, 1048) == 0 && sent_count(SCRATCH, s0, 1032) == 0);
+    rd_spend(SCRATCH, GZ_CHAIN_OUTPOINT_SPENT, k->chan_txid, k->chan_vout, e->txid, CHP_BURY);
+    CHECK(rd_tip_sends(SCRATCH, 1010) == all && !rd_notice(SCRATCH, "rc", &why));   /* buried: the item goes, the penalties do not */
+    CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+    rd_end();
+}
+
 static void rd_run(void (*body)(const ct_world_t *w), uint32_t seat)
 {
     CT_BODY = body;
@@ -1486,5 +1721,7 @@ static void test_chan_ready(void)
     for (RD_MODE = 0; RD_MODE <= 1; RD_MODE++) rd_run(rd_rebind, 2);
     for (RD_MODE = 0; RD_MODE <= 2; RD_MODE++) rd_run(rd_late_stopped, 2);
     rd_run(rd_repair, 3);
+    for (RD_MODE = 0; RD_MODE <= 1; RD_MODE++) rd_run(rd_first_balance, 1);
+    rd_run(rd_breach_restored, 2);
     memset(CT_K_SPK, 0, sizeof CT_K_SPK);
 }

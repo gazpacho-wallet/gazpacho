@@ -728,6 +728,187 @@ static void ea_leaves_early(const ct_world_t *w)
     op_replay_end();
 }
 
+/* ---- the exit and a breach's penalties in one member ------------------------------------------------------------------
+ * The exit of the funded attempt (6.5) and the penalties sent again at every tip (spec/channel.md 10.3b) leave the same
+ * node, on the same tips. A penalty spends an output of a revoked commitment, which no plan names: the two never spend
+ * one output. But both watch the channel output: the revoked commitment took it, and from E the exit pays it out itself
+ * (exit.md 6.4). So: while that commitment has it the exit leaves it alone, and claims it only once it is unspent; the
+ * penalties go out all along; and an exit set aside for another attempt ends its own watch, never the channel part's. */
+static void bk_rung(gz_ch_penalty_signed_t *q, uint8_t target, uint8_t htlc, const uint8_t prev[32], uint32_t vout,
+                    uint32_t k, uint16_t len);
+static struct {
+    uint8_t chan[32], revoked[32];
+    size_t pen, exit, both, freed;     /* inputs spent: of the revoked commitment, others, the channel output; watches freed */
+    size_t told;                       /* the breach reported */
+    uint32_t conf;                     /* how deep it is, 0: not in the chain */
+    int path;                          /* the plan's own transactions are in the chain */
+    gz_outpoint_t ask[32];             /* watches set, not answered yet */
+    size_t n_ask;
+} EB;
+
+static int eb_is_chan(const gz_outpoint_t *o) { return o->vout == 0 && memcmp(o->txid, EB.chan, 32) == 0; }
+
+static void eb_tx(const uint8_t *b, size_t len)
+{
+    size_t at = len > 5 && b[4] == 0 ? 6 : 4, n;
+    CHECK(len > at + 41);
+    if (len <= at + 41) return;
+    for (n = b[at++]; n && at + 41 <= len; n--, at += 41u + b[at + 36]) {
+        if (memcmp(b + at, EB.revoked, 32) == 0) EB.pen++;
+        else EB.exit++;
+        if (memcmp(b + at, EB.chan, 32) == 0 && memcmp(b + at + 32, "\0\0\0\0", 4) == 0) EB.both++;
+    }
+}
+
+static void eb_on_action(void *hv, const gz_action_t *a)
+{
+    (void)hv;
+    if (a->kind == GZ_ACTION_BROADCAST) eb_tx(a->u.broadcast.tx.data, a->u.broadcast.tx.len);
+    if (a->kind == GZ_ACTION_BROADCAST_PACKAGE) eb_tx(a->u.broadcast_package.txs.data, a->u.broadcast_package.parent_len);
+    if (a->kind == GZ_ACTION_UNWATCH && !a->u.unwatch.is_tx)
+        EB.freed += eb_is_chan(&a->u.unwatch.what) || memcmp(a->u.unwatch.what.txid, EB.revoked, 32) == 0;
+    if (a->kind == GZ_ACTION_WATCH_OUTPOINT) {
+        CHECK(EB.n_ask < 32);
+        if (EB.n_ask < 32) EB.ask[EB.n_ask++] = a->u.watch_outpoint.outpoint;
+    }
+}
+
+static void eb_word(const gz_outpoint_t *o, int kind, const uint8_t *by, uint32_t conf, uint32_t height)
+{
+    gz_chain_event_t c;
+    memset(&c, 0, sizeof c);
+    c.kind = kind;
+    c.outpoint = *o;
+    if (by) memcpy(c.txid, by, 32);
+    c.confirmations = conf;
+    c.height = height;
+    ea_event(&c);
+}
+
+/* What the chain has on output `o`, told to the node: the plan's own transactions, and the breach. */
+static void eb_tell(const ct_world_t *w, const gz_outpoint_t *o)
+{
+    const gz_xe_plan_t *p = ea_x(w) ? &ea_x(w)->plan : NULL;
+    if (eb_is_chan(o) && EB.conf) {
+        EB.told++;
+        eb_word(o, GZ_CHAIN_OUTPOINT_SPENT, EB.revoked, EB.conf, EA_E);
+    }
+    for (size_t i = 0; p && EB.path && i < p->n_nodes; i++) {
+        const gz_xe_node_t *nd = &p->node[i];
+        const int root = nd->parent == GZ_XE_FUNDING;
+        if (memcmp(o->txid, root ? p->funding.txid : p->node[nd->parent].txid, 32) == 0
+            && o->vout == (root ? p->funding.vout : nd->parent_vout))
+            eb_word(o, GZ_CHAIN_OUTPOINT_SPENT, nd->txid, 1, EA_E);
+    }
+}
+
+/* The plan's transactions confirmed, as the host or another member sent them. */
+static void eb_path(const ct_world_t *w)
+{
+    const gz_xe_plan_t *p = &ea_x(w)->plan;
+    EB.path = 1;
+    for (size_t i = 0; i < p->n_nodes; i++) {
+        gz_outpoint_t o = p->funding;
+        if (p->node[i].parent != GZ_XE_FUNDING) {
+            memcpy(o.txid, p->node[p->node[i].parent].txid, 32);
+            o.vout = p->node[i].parent_vout;
+        }
+        eb_tell(w, &o);
+    }
+}
+
+/* Every watch set so far answered, and what the answers make it watch. */
+static void eb_answer(const ct_world_t *w, uint32_t height)
+{
+    for (int round = 0; round < 8 && EB.n_ask; round++) {
+        gz_outpoint_t was[32];
+        size_t n = EB.n_ask;
+        memcpy(was, EB.ask, sizeof was);
+        EB.n_ask = 0;
+        for (size_t i = 0; i < n; i++) {
+            eb_tell(w, &was[i]);
+            eb_word(&was[i], GZ_CHAIN_WATCH_SYNCED, NULL, 0, height);
+        }
+    }
+    CHECK(EB.n_ask == 0);
+}
+
+/* A tip and all its answers. The breach known (`pens`): every rung once for the tip, and once for each time the breach
+ * is told again. The exit's own package goes out beside it, and takes the channel output only when `claims`. */
+static void eb_tip(const ct_world_t *w, uint32_t height, int pens, int claims)
+{
+    size_t pen = EB.pen, exit = EB.exit, both = EB.both, told = EB.told;
+    ea_tip(height);
+    eb_answer(w, height);
+    ea_answered(height);
+    eb_answer(w, height);
+    CHECK(EB.pen == pen + (pens ? GZ_CH_LADDER_RUNGS * (1 + EB.told - told) : 0));
+    CHECK(EB.exit > exit);
+    CHECK((EB.both > both) == claims);
+    CHECK(EB.freed == 0);
+}
+
+/* The channel output spent by the revoked commitment; 0: reported unspent, that commitment gone. */
+static void eb_breach(const ct_world_t *w, uint32_t conf)
+{
+    gz_outpoint_t o;
+    memset(&o, 0, sizeof o);
+    memcpy(o.txid, EB.chan, 32);
+    EB.conf = conf;
+    if (conf) eb_tell(w, &o);
+    else eb_word(&o, GZ_CHAIN_OUTPOINT_UNSPENT, EB.revoked, 0, 0);
+}
+
+static void ea_breach(const ct_world_t *w)
+{
+    static gz_ch_penalty_signed_t pen[GZ_CH_LADDER_RUNGS];
+    for (int changed = 0; changed < 2; changed++) {
+        chp_chan_t *k = NULL;
+        uint32_t h = EA_E;
+        LG_NUM[SCRATCH] = 0;                                           /* another journal: its own numbers and acts */
+        LG_NIDS[SCRATCH] = 0;
+        ea_begin(2);
+        for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
+            if (N[SCRATCH].n->chp->ch[i].used && N[SCRATCH].n->chp->ch[i].fund_op.txid[0] == EA_TAG[0]) k = &N[SCRATCH].n->chp->ch[i];
+        CHECK(k != NULL);
+        if (!k) { op_replay_end(); return; }
+        memset(&EB, 0, sizeof EB);
+        memcpy(EB.chan, k->channel_id, 32);
+        memset(EB.revoked, 0xb7, 32);
+        for (uint32_t r = 0; r < GZ_CH_LADDER_RUNGS; r++) bk_rung(&pen[r], 0, 0, EB.revoked, 0, r, 297);
+        CHECK(gz_chw_add(k->file, 0, pen, GZ_CH_LADDER_RUNGS) == GZ_CHW_OK);
+        N[SCRATCH].on_action = eb_on_action;
+        if (changed) {                                                 /* no Live on record: the chain view's word */
+            ea_tip(h);
+            ea_answered(h++);
+            ea_word(0, EA_B);
+        } else ea_report(w, GZ_FUND_R_LIVE, 0);
+        eb_tip(w, h++, 0, 0);                                          /* the funding unspent: the distribution */
+        CHECK(ea_started(w) == 0);
+        eb_path(w);
+        eb_tip(w, h++, 0, 1);                                          /* the channel output is there: paid out */
+        eb_breach(w, 1);                                               /* the host's old commitment took it instead */
+        CHECK(k->n_breach == 1 && EB.pen == GZ_CH_LADDER_RUNGS);
+        eb_tip(w, h++, 1, 0);
+        if (changed) {                                                 /* the funding was the other's: the exit changes */
+            size_t mark = h_mark(&N[SCRATCH]);
+            ea_word(0, 0);
+            ea_word(1, EA_B);
+            EB.path = 0;
+            eb_tip(w, h++, 1, 0);
+            CHECK(ea_started(w) == 1 && h_said(&N[SCRATCH], mark, "exit-attempt-changed"));
+        }
+        eb_breach(w, 0);                                               /* reorganised out: kept, and sent at every tip */
+        eb_tip(w, h++, 1, !changed);
+        eb_breach(w, 1);                                               /* and back: the report still reaches the channel */
+        eb_tip(w, h++, 1, 0);
+        CHECK(ea_started(w) == changed && k->n_breach == 1);
+        CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+        N[SCRATCH].on_action = NULL;
+        op_replay_end();
+    }
+}
+
 /* ---- the model ------------------------------------------------------------------------------------------------------ */
 
 static uint32_t EA_SEED;
@@ -877,6 +1058,7 @@ static void op_at_e(const ct_world_t *w)
         for (int late = 0; late < 2; late++) ea_table_run(w, n, late);
     ea_cases(w);
     ea_leaves_early(w);
+    ea_breach(w);
 }
 
 static void ea_body(const ct_world_t *w)
