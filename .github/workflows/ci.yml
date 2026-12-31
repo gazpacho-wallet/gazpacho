@@ -1609,17 +1609,9 @@ jobs:
   # in 36 shards, 71 %, over the alarm. 54 is the count --plan names (the
   # smallest within half the limit): 17.7 to 17.8 minutes in each shard,
   # 29.8 at worst (50 %). No weight, factor, alarm or limit is changed.
-  # 67 shards since 2026-12-30: with the mutants of the penalties sent again
-  # after a reorganisation and of the order they leave in
-  # (tests/node/mutants.d/resend.txt, spec/channel.md 10.3b rules 7 to 9),
-  # merged with the chain guards' and the host recovery's, the list is 1,830
-  # and 1,199 minutes by the weights. 67 is the count --plan names, as 54
-  # was: 17.8 to 17.9 minutes in each shard, 30.0 at worst (50 %). No weight,
-  # factor, alarm or limit is changed.
-  # 87 shards since 2026-12-31: one count for the pull requests in review
-  # together, so that they do not each change it. --plan names 83 for this
-  # list (2,053 mutants, 1,470 minutes by the weights). No weight, factor,
-  # alarm or limit is changed.
+  # 87 shards since 2026-12-31, for the 2,096 mutants of the solo channel's
+  # and the solo gate's lists merged with the host recovery's (29.4 minutes
+  # at worst, 49 %; --plan names 85 at least; 54 were over the alarm).
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04

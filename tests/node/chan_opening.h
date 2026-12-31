@@ -86,7 +86,7 @@ static int op_reserve(void)
 }
 
 /* Both rounds as at R5: every partial signature in at the host, the member's given, no final signature anywhere. */
-static void op_world(const ct_world_t *w)
+static void op_rounds(const ct_world_t *w)
 {
     lt_key_t hk;
     int next = 2;
@@ -124,6 +124,12 @@ static void op_world(const ct_world_t *w)
     OP_HR = *hr;
     OP_MR = *mr;
     memcpy(CT_K_SPK, N[1].n->slots[gz_route_slot_by_scope(N[1].n, w->scope)].lobby.m.payout_script, 34);
+}
+
+/* The same, and the member's reservation saved with its partial signatures. */
+static void op_world(const ct_world_t *w)
+{
+    op_rounds(w);
     CHECK(op_reserve() == 1 && op_idx(1) && op_idx(1)->state == 1);
 }
 
@@ -945,8 +951,9 @@ static void op_pay_one_live(void)
     k->leaf[k->leaf_len - 4] ^= 1;                                 /* another leaf, by its lock time */
     gz_tx_txid(k->leaf, k->leaf_len, k->channel_id);
     memcpy(y->channel_id, k->channel_id, 32);
+    memcpy(k->chan_txid, k->channel_id, 32);                       /* a leaf pair's: output 0 of the leaf its id names */
     y->c = k->c = 200;
-    gz_chw_init(k->file, k->channel_id, 0);
+    gz_chw_init(k->file, k->chan_txid, k->chan_vout);
     op_member_restart();
     CHECK(live->active && k->active && p->pay_ready);              /* the Live one bound before any newer attempt; kills b9b3-start-live-last */
     CHECK(p->pcfg.ch[live - p->ch].e == &live->e && p->pcfg.ch[k - p->ch].e == &p->dead);   /* kills b9b3-pay-setup */

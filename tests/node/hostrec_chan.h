@@ -19,13 +19,13 @@ static void ct_rec_name(chp_chan_t *k)
 }
 
 /* The host's own, named, and signed by a test key for the output of that key. */
-static void ct_rec_sign(chp_chan_t *k, uint8_t script[34])
+static void ct_rec_sign(chp_chan_t *k, const char *label, uint8_t script[34])
 {
     static gz_ch_commit_t cm;
     static lt_signer_t signer;
     gz_ch_out_t spent;
     uint8_t msg[32];
-    lt_key(&signer.key[1], "hostrec channel output");
+    lt_key(&signer.key[1], label);
     script[0] = 0x51;
     script[1] = 0x20;
     memcpy(script + 2, signer.key[1].pub + 1, 32);
@@ -112,7 +112,7 @@ static void ct_rec_host(const ct_world_t *w)
     CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && !d.present && !d.may_publish && !d.stopped);
     CHECK(d.n_theirs >= 1 && !memcmp(d.theirs[0].txid, k->e.p.other_txid, 32) && !d.theirs[0].revoked);
     CHECK(d.theirs[0].value > 0);
-    ct_rec_sign(k, script);
+    ct_rec_sign(k, "hostrec channel output", script);
     CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present && d.tx == tx && d.len > 0);
     CHECK(!memcmp(d.own_txid, k->e.p.own_txid, 32) && d.own_n == k->e.p.own_n && d.local_delay == 144);
     /* the commitment the recovery would publish holds the factory's own claim delay (term 44; this body runs at

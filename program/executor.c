@@ -1734,6 +1734,7 @@ static int pf_on_save(gzp_exec_t *ex, const gz_action_t *a)
  * never lowered, and the journal is reported behind. */
 static struct pf_key {
     uint8_t txid[32];
+    uint32_t vout;      /* two channels of a solo tree are two outputs of one transaction (channel.md CN-1a) */
     uint64_t n;
     int in_journal;
 } *pf_keys;
@@ -1750,17 +1751,18 @@ static void pf_key(void *ctx, const gz_chpf_entry_t *e)
         pf_cap_keys = cap;
     }
     memcpy(pf_keys[pf_n_keys].txid, e->funding_txid, 32);
+    pf_keys[pf_n_keys].vout = e->funding_vout;
     pf_keys[pf_n_keys].n = e->n;
     pf_keys[pf_n_keys].in_journal = 0;
     pf_n_keys++;
 }
 
-/* Marks every file entry of the same (channel, n); 1 if there was one. */
+/* Marks every file entry of the same (channel output, n); 1 if there was one. */
 static int pf_held(const gz_chpf_entry_t *e)
 {
     int found = 0;
     for (uint32_t i = 0; i < pf_n_keys; i++)
-        if (pf_keys[i].n == e->n && memcmp(pf_keys[i].txid, e->funding_txid, 32) == 0) {
+        if (gzp_lwatch_entry_same(pf_keys[i].txid, pf_keys[i].vout, pf_keys[i].n, e)) {
             pf_keys[i].in_journal = 1;
             found = 1;
         }

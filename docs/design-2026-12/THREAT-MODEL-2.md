@@ -4,6 +4,8 @@
 
 Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and the fixes of their round 2. Lane: SAFE (a threat document drives rules). It does not change a rule by itself: every rule it asks for goes through the specification it names.
 
+**Changes, 2026-12-30** (job solochan): new case HH-44, a solo tree's channel taken for its neighbour's on the same transaction, green in `hostile_solo_channel`; its row in 5.5. No rule changes, and no program loads a solo tree yet. HH-40 to HH-43 are taken by open pull requests, so this one is 44.
+
 **Changes, 2026-12-30** (job sologate, piece P4): new case HH-42, a host that leaves a member of a solo tree short of one signed item of its path, or hands it a signature made for something else, and then offers it a balance; green in `hostile_solo_gate` (`spec/safety-rule.md` 3a, "As built"); its row in 5.5. HH-40 and HH-41 are taken by open branches. No release program can hold a solo factory yet, so the case runs on whole nodes with the test profile's rounds.
 
 **Changes, 2026-12-29** (the claim delay as a signed term): new case HH-38, a host that signs a short claim delay, or uses another one than it signed, green with the floor and ceiling of `spec/terms.md` 9; its row in 5.5. HH-33 to HH-37 are taken by open pull requests, so this one is 38.
@@ -784,6 +786,17 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-42f, another seat, another funding output, another lobby, two attempts held**: only the live attempt's own member is credited, and the answer is the same when asked again from a wiped work space.
 - **HH-42g, a factory that agrees with itself and not with the terms**: built, funded and signed at 20 times the frozen terms' fee rate, so that the member's channel payout is short; the saved rate, fixed levels, funding amount, funding script, end height or number of participants changed alone; the key at the member's seat not its own. Defence off: `zb-solo-terms-none`, `zb-solo-terms-rate`, `zb-solo-terms-levels`, `zb-solo-terms-funding`, `zb-solo-funding-script`, `zb-solo-end-height`, `zb-solo-participants`, `zb-solo-own-key`.
 
+**HH-44. A solo tree's channel taken for its neighbour's.** Before balances (`spec/channel.md` CN-1a, CN-1d; `docs/design-2026-12/SOLO-TREE.md` D-solo4b-26; added 2026-12-30). In a solo tree two members' channels can be outputs 0 and 1 of one transaction, so a side that names a channel by the transaction alone watches, signs or answers for the wrong coin. Whole nodes, a host and a member at each of the three seats of one real solo tree, two of them on one transaction; the member at output 1 is the one a mistake would hurt. No program: every program refuses a solo tree until its switch (`node_solo_locked`). Ctest `hostile_solo_channel` (`tests/node/chan_solo.h`).
+- **HH-44a, a reservation or an opening that names another output**: the neighbour's, another index of the right transaction, an index no transaction has, or the bare txid. Assert, on both sides: refused, no channel, nothing bound, signed or saved. Defence off: `solo-id-txid-only`, `solo-own-output`.
+- **HH-44b, the host's own reservation moved to the neighbour's seat.** Assert: refused, nothing bound. Defence off: `solo-own-output`.
+- **HH-44c, the host's `open_channel` renamed to each of those outputs.** Assert: no answer, nothing signed or saved, the member's own opening untouched. Defence off: `solo-find-prefix`.
+- **HH-44d, a journal that names another output**: the terms' index, the penalties' own, either one missing, or an output named where none belongs. Assert: the start is refused or the channel is not set up; never watched or answered on output 0. Defence off: `solo-bind-other-tx`, `solo-load-kickoff-form`, `solo-load-no-terms`, `solo-s3-output-unchecked`, `solo-s3-output-needed`, `solo-output-alone`.
+- **HH-44e, the host's revoked commitment**, reported on the neighbour's output, on output 0 of the id, then on the channel's own. Assert: nothing for the first two; for the third the breach is saved, every penalty goes out at once and at every tip, and again after a restart. Defence off: `solo-is-output-zero`, `solo-is-any-output`, `solo-resume-output-zero`.
+- **HH-44f, the chain view's other words about the neighbour's output**: its watch answered, put off or failed, a spend taken back, a payout held of it. Assert: none changes this channel's watch, its credit or its spender. Defence off: `solo-word-any-output`, `solo-word-output-zero`, `solo-armed-output-zero`, `solo-unspent-any-output`, `solo-payout-any-output`.
+- **HH-44g, a locked watcher's claim that names the neighbour's output** for a penalty of this channel. Assert: refused, nothing recorded; the one that names its own is recorded, then checked against the chain. Defence off: `solo-claim-any-output`, `solo-claim-checked-zero`.
+- **HH-44h, a retired reservation at output 1.** Assert: this member's attempt is over and its place free; the neighbour's, on the same transaction, is kept. Defence off: `solo-over-output-zero`, `solo-over-txid-alone`.
+- **HH-44i, the host's recovery with both channels in one node** (the neighbour's put in by hand). Assert: each member's seat gets that member's commitments, the one published spends that member's own output, neither passes with the other's output script, and a stop stops one channel. Defence off: `rec-chan-key`. The member's side, an exit handed its sibling's payouts, is in `exit_solo_walk` (`xsw-place-vout`).
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -992,6 +1005,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-39 | green | `hostile_solo_leave` | before balances | — (green from its first commit: the path before E lands with it) |
 | HH-40 | partial | `hostile_hh40_host_recovery_program`, `hostile_channel_terms` | before balances | an older journal put back by hand is not seen until the host's guard copy is wired (D-hostrec2-6); between separate programs, with the solo factory's creation; what HH-35 still lacks |
 | HH-42 | green | `hostile_solo_gate` | before balances | — (green from its first commit: the gate's solo answer lands with it) |
+| HH-44 | green | `hostile_solo_channel` | before balances | — (green from its first commit: the channel's own output lands with it) |
 
 ## 6. The unknowns, as experiments
 

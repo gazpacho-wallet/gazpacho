@@ -6337,6 +6337,66 @@ typedef struct {
 } ct_world_t;
 static void (*CT_BODY)(const ct_world_t *w);
 
+/* The solo tree (terms.md 4.2b; channel.md CN-1a), for chan_solo.h: the same world with the round's proposal a
+ * solo-tree one, built by hand from the tree library's solo builder as signer/tests/test_signer_hold.c does (no host
+ * proposes record 54 before the switch): record 54 = 1, no 52, no 56, the tree in ZD_T and its payouts in ZD_PS. */
+static int ZD_SOLO;
+#define ZD_SOLO_E 5000u
+static uint8_t ZD_SOLO_KEYS[3][33];
+
+static void zd_solo_propose(gz_tree_proposal_t *pr, const gz_tree_params_t *prm, const gz_tree_crypto_t *cr,
+                            const gz_tree_participant_t *parts, const uint8_t (*scripts)[34], const gz_terms_outer_t *o)
+{
+    gz_tree_build_in_t bi;
+    uint8_t internal[32], q[32], txid[32], sh[32];
+    size_t len = 0;
+    int32_t at = -1;
+    for (uint32_t m = 0; m < 3; m++) memcpy(ZD_SOLO_KEYS[m], parts[m + 1].factory_key, 33);
+    CHECK(cr->agg_tweak(cr->ctx, parts[0].factory_key, (const uint8_t(*)[33])ZD_SOLO_KEYS, 3, NULL, internal, q));
+    memcpy(pr->funding_script + 2, q, 32);
+    pr->funding_amount = prm->funding_amount;
+    pr->lstock_delay = GZ_TREE_LSTOCK_DEFAULT;
+    pr->end_height = ZD_SOLO_E;
+    pr->tree_anchors = 1;
+    pr->tree_feerate = o->tree_feerate;
+    pr->fixed_levels = prm->D;
+    pr->k = 1;
+    pr->layer_step = GZ_TREE_SLICE1_STEP;
+    pr->layer_states = GZ_TREE_SLICE1_STATES;
+    pr->payout_scripts = scripts;
+    pr->n_payout_scripts = 3;
+    pr->has_leaf_form = 1;
+    pr->leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    CHECK(gz_tree_solo_records(pr) == GZ_CHK_OK);
+    memset(&bi, 0, sizeof bi);
+    bi.profile = GZ_TREE_PROFILE_D2;
+    bi.levels = prm->levels;
+    bi.n_levels = prm->n_levels;
+    bi.fixed_levels = pr->fixed_levels;
+    bi.n_members = 3;
+    bi.host_key = parts[0].factory_key;
+    bi.member_keys = (const uint8_t(*)[33])ZD_SOLO_KEYS;
+    bi.tree_feerate = pr->tree_feerate;
+    bi.lstock_csv = pr->lstock_delay;
+    memcpy(bi.funding_txid, pr->funding_txid, 32);
+    bi.funding_vout = pr->funding_vout;
+    bi.funding_amount = pr->funding_amount;
+    memcpy(bi.funding_script, pr->funding_script, 34);
+    bi.spare_rule = GZ_TREE_SPARE_RULE_0;
+    bi.capacity = prm->capacity;
+    bi.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    CHECK(gz_tree_build(&bi, cr, &ZD_T) == GZ_TREE_B_OK && ZD_T.leaf_form == GZ_TREE_LEAF_FORM_SOLO);
+    CHECK(gz_tree_solo_tree_check(&ZD_T, &bi, cr, &at) == GZ_CHK_OK);
+    CHECK(gz_tree_payouts(&ZD_T, pr->end_height, pr->tree_feerate, &ZD_PS) == GZ_PAYOUT_OK);
+    CHECK(gz_payout_tx(&ZD_PS, &ZD_PS.p[0], scripts, ZD_BUF, sizeof ZD_BUF, &len, txid, sh) == GZ_PAYOUT_OK);
+    pr->distribution_len = gz_tree_record44(ZD_BUF, len, ZD_REC44, sizeof ZD_REC44);
+    CHECK(pr->distribution_len > 0);
+    pr->distribution = ZD_REC44;
+    pr->has_distribution = 1;
+    pr->n_tiers = 1;
+    pr->tier_sizes[0] = (uint32_t)ZD_T.n_nodes + ZD_PS.n;
+}
+
 static void zd_gate_at(uint32_t seat)
 {
     terms_t t;
@@ -6393,7 +6453,8 @@ static void zd_gate_at(uint32_t seat)
         memcpy(scripts[m] + 2, parts[m + 1].factory_key + 1, 32);
     }
     /* a new design-2 proposal is spare rule 1 (B0-3): T1 at 3 members, R1(root) = 305,200 (terms.md 12 test 24) */
-    CHECK(gz_tree_params_rule(&s->lobby.m.terms, 3, GZ_TREE_PROFILE_D2, GZ_TREE_SPARE_RULE_1, &prm) == GZ_TREE_P_OK);
+    if (ZD_SOLO) CHECK(gz_tree_params_solo(&s->lobby.m.terms, 3, &prm) == GZ_TREE_P_OK);
+    else CHECK(gz_tree_params_rule(&s->lobby.m.terms, 3, GZ_TREE_PROFILE_D2, GZ_TREE_SPARE_RULE_1, &prm) == GZ_TREE_P_OK);
     memset(&pr, 0, sizeof pr);
     pr.purpose = 1;
     pr.participants = parts;
@@ -6418,7 +6479,8 @@ static void zd_gate_at(uint32_t seat)
     di.payouts = &ZD_PS;
     di.rec44 = ZD_REC44; di.rec44_cap = sizeof ZD_REC44;
     di.buf = ZD_BUF; di.buf_cap = sizeof ZD_BUF;
-    CHECK(gz_tree_d2_propose(&di, &pr) == GZ_D2H_OK);
+    if (ZD_SOLO) zd_solo_propose(&pr, &prm, &cr, parts, (const uint8_t(*)[34])scripts, &s->lobby.m.terms);
+    else CHECK(gz_tree_d2_propose(&di, &pr) == GZ_D2H_OK);
     /* the held round, as the member holds it once acked */
     gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
     memset(r, 0, sizeof *r);
@@ -6458,11 +6520,12 @@ static void zd_gate_at(uint32_t seat)
             if (r->def.items[i].signers[k] == r->me) r->have_final[i] = 1;
     /* the member's leaf, and the kickoff payout of it: a tree payout of one member on the leaf kickoff's output */
     leaf = ZD_T.leaf_state[seat - 1];
-    CHECK(ZD_T.node[leaf].kind == GZ_NODE_LEAF_STATE && ZD_T.node[leaf].first == seat - 1);
+    if (ZD_SOLO) kick = 1;   /* no leaf and no kickoff: `leaf` is the member's last tree transaction (chan_solo.h) */
+    else CHECK(ZD_T.node[leaf].kind == GZ_NODE_LEAF_STATE && ZD_T.node[leaf].first == seat - 1);
     for (uint16_t j = 0; j < ZD_PS.n && kick < 0; j++)
         if (ZD_PS.p[j].kind == GZ_PAYOUT_TREE && ZD_PS.p[j].node == ZD_T.node[leaf].parent && ZD_PS.p[j].vout == ZD_T.node[leaf].parent_vout)
             kick = (int)(ZD_T.n_nodes + j);
-    CHECK(kick > 0 && ZD_PS.p[kick - ZD_T.n_nodes].first == seat - 1 && ZD_PS.p[kick - ZD_T.n_nodes].count == 1);
+    if (!ZD_SOLO) CHECK(kick > 0 && ZD_PS.p[kick - ZD_T.n_nodes].first == seat - 1 && ZD_PS.p[kick - ZD_T.n_nodes].count == 1);
     if (kick <= 0) abort();
     if (CT_BODY) {
         const ct_world_t cw = {seat, t.scope, r, leaf, &prm, &pr, &di, &in, (const uint8_t(*)[34])scripts};
@@ -10295,6 +10358,7 @@ static void test_chan_commit0_hook(void)
 
 #include "chan_terms.h"   /* B9c: the channel's terms and dates from its factory */
 #include "chan_opening.h" /* B9b: the openings O1 to O4 inside the creation round */
+#include "chan_solo.h"    /* CN-1a: a solo tree's channel on its own output of the last tree transaction */
 #include "solo_gate.h"    /* P4: the zero-balance gate on a held solo round (HH-42) */
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
@@ -14306,6 +14370,11 @@ int main(int argc, char **argv)
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
+    if (argc > 1 && !strcmp(argv[1], "solo")) {   /* the ctests hostile_solo_channel and node_solo_locked */
+        RUN_COUNTED(test_chan_solo);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
     if (argc > 1 && !strcmp(argv[1], "solo-gate")) {   /* the ctest hostile_solo_gate (HH-42) */
         RUN_COUNTED(test_solo_gate);
         CHECK(LG_ERRORS == 0);
@@ -14434,6 +14503,7 @@ int main(int argc, char **argv)
     test_chan_commit0_hook();
     RUN_COUNTED(test_chan_terms);
     RUN_COUNTED(test_chan_opening);
+    RUN_COUNTED(test_chan_solo);
     test_chan_open_reserved();
     test_unguarded_node();
     test_hostile(events, seed);
