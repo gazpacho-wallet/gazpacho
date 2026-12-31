@@ -136,6 +136,7 @@ typedef struct {
     const char *test_key_store;    /* the key store stand-in folder: KB and the store record (pfile.h, SL2-D1) */
     int test_stay_locked;          /* stay locked (the passphrase file is not used): the locked watcher runs */
     int test_regtest;              /* --test-regtest: the local test chain (P4.6) */
+    long test_clock_ahead;         /* the wall clock this many seconds ahead, + 1; 0 not given (runclock.h; regtest) */
     int test_standin_store;        /* the journal stand-in instead of the sealed journal (its files are read) */
     const char *test_append_batch; /* save this batch (hex: type, len, bytes ...) and stop */
     int test_kill_at;

@@ -62,6 +62,26 @@ static void test_clock(void)
     gz_tdl_tip(&t, &R, 0, T0, now); CHECK_EQ(t.tip, 0);
 }
 
+/* The pace of the regtests' own clock (tests/program/regtest_kit.py, RunClock.BLOCK_S), moved before each block: at
+ * 300 s the date is at most the height of the block about to be mined, at 600 s it is one past it, every time. */
+static void test_pace(void)
+{
+    for (uint32_t step = 300u; step <= 600u; step += 300u) {
+        gz_tdl_t t;
+        uint64_t now = T0;
+        uint32_t early = 0;
+        gz_tdl_init(&t, now);
+        gz_tdl_tip(&t, &R, H0, (uint32_t)now, now);
+        for (uint32_t h = H0 + 1u; h <= H0 + 200u; h++) {
+            now += step;
+            if (gz_tdl_now(&t, &R, now) > h) early++;
+            gz_tdl_tip(&t, &R, h, (uint32_t)now, now);
+            CHECK_EQ(gz_tdl_now(&t, &R, now), h);          /* an honest tip at this pace is believed */
+        }
+        CHECK_EQ(early, step == 300u ? 0u : 200u);
+    }
+}
+
 static void test_restart(void)
 {
     gz_tdl_t t, u;
@@ -276,6 +296,7 @@ int main(void)
     unsigned long long known = 0, unknown = 0;
     gz_tdl_rules(&R);
     test_clock();
+    test_pace();
     test_restart();
     test_lies();
     test_wrong_clock();
