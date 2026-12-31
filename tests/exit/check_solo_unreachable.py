@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The solo tree's end-date walk is code no release program reaches (solo-4 parts 2a and 2d; SOLO-TREE.md 6).
 
-usage: check_solo_unreachable.py [REPO]
+usage: check_solo_unreachable.py [REPO] | --self-test
 
 Fails when anything outside core/exit/ and tests/ names the walk's switch or its calls, or fills a plan's `solo`,
 or when the load refusal of a solo-tree factory (RULE:SOLO_NOT_LOADED, core/tree/checks.c) is not there as code.
@@ -15,10 +15,15 @@ D-solo4b-26 (channel.md CN-1d): the channel part and the locked watcher take a c
 output 0 of the transaction its id names; a line that does so again fails here (OUTPUT_ZERO), and so does one that
 asks whether a channel is over by its transaction alone (OVER, core/node/exitslot.c). The solo rebuild's switch
 (GZ_CT_SOLO) and the test library that sets it stay where they are: any other build file that names either fails (BUILD).
+The outcome test program_solo_factory_regtest needs bitcoind and is skipped without one, so no required check runs it.
+Its option --until-the-switch says that no build forms a solo factory; this check holds the option to the switch: with the
+builder's version above 2, or a build file under program/ naming the switch, the option must be gone, and until then it is
+there (UNTIL). Whichever of the two moves alone fails here, whatever VERSION and SWITCH_LINES are changed to.
 """
 import os
 import re
 import sys
+import tempfile
 
 DIRS = ("core", "program", "ports", "wallet", "signer", "sim", "fuzz", "tools")
 CALLS = re.compile(r"\bgz_xe_solo_(?:on|race_cap|fit_cap|preview|confirm|state|leaving)\b")
@@ -54,6 +59,10 @@ SWITCH_LINES = {
 }
 BUILD = re.compile(r"(?:^CMakeLists\.txt|^CMakePresets\.json|^(?:GNU)?[Mm]akefile|\.cmake|\.mk|\.sh|\.py|\.ya?ml|\.toml|\.in|^Dockerfile.*)$")
 SELF = "tests/exit/check_solo_unreachable.py"
+ANY_VERSION = re.compile(r"^[ \t]*#[ \t]*define[ \t]+GZ_TREE_BUILDER_VERSION_MAX[ \t]+(.*?)[ \t]*$", re.M)
+CLOSED = re.compile(r"^2[uU]?$")
+VERSION_FILE = "core/tree/include/gazpacho/tree.h"
+UNTIL, UNTIL_FILE, UNTIL_TEST = "--until-the-switch", "program/CMakeLists.txt", "solo_factory_regtest.py"
 SKIP = (".git", "node_modules", "target")
 REFUSAL = re.compile(r"if\s*\(\s*p->has_leaf_form\s*\|\|\s*p->has_slot_kinds\s*\)\s*return\s+0\s*;")
 
@@ -87,6 +96,53 @@ def switch_findings(root):
         if sorted(seen.get(name, [])) != sorted(lines):
             out.append("%s: the solo test library's lines are not the ones this check knows, each once" % name)
     return out
+
+
+def until_findings(root):
+    """The outcome test's --until-the-switch against the switch itself: there while it is shut, gone once it is open."""
+    def read(name):
+        try:
+            with open(os.path.join(root, *name.split("/")), encoding="utf-8", errors="replace") as f:
+                return f.read()
+        except OSError:
+            return ""
+    cmake = "\n".join(line.split("#")[0] for line in read(UNTIL_FILE).split("\n"))
+    if cmake.count(UNTIL_TEST) != 1:
+        return ["%s: %s is not run by exactly one test" % (UNTIL_FILE, UNTIL_TEST)]
+    versions = ANY_VERSION.findall(code(read(VERSION_FILE)))
+    shut = len(versions) == 1 and CLOSED.match(versions[0]) is not None and SWITCH.search(cmake) is None
+    if not shut and UNTIL in cmake:
+        return ["%s: the switch is not shut and %s still has %s: the outcome test would pass at the old refusal"
+                % (UNTIL_FILE, UNTIL_TEST, UNTIL)]
+    if shut and UNTIL not in cmake:
+        return ["%s: %s runs without %s while no build forms a solo factory" % (UNTIL_FILE, UNTIL_TEST, UNTIL)]
+    return []
+
+
+def self_test():
+    """until_findings over small trees: each of the two moved alone fails, both together pass."""
+    on = "add_test(NAME x\n  COMMAND py solo_factory_regtest.py exe\n          %s)\n"
+    noted = "# the change that opens the switch takes --until-the-switch out here\n" + on % ""
+    cases = (("shut, the option there", "2u", on % UNTIL, 0), ("the version moved alone", "3u", on % UNTIL, 1),
+             ("moved to an expression", "(GZ_SOLO_ON ? 3u : 2u)", on % UNTIL, 1), ("both moved", "3u", on % "", 0),
+             ("the option gone alone", "2u", on % "", 1), ("the option in a comment only", "2u", noted, 1),
+             ("moved, and a comment names the option", "3u", noted, 0), ("the define gone", None, on % UNTIL, 1),
+             ("a program with the switch on", "2u", on % UNTIL + "target_compile_definitions(p PRIVATE GZ_CT_SOLO=1)\n", 1),
+             ("the test gone", "2u", "", 1))
+    bad = 0
+    for name, version, cmake, want in cases:
+        with tempfile.TemporaryDirectory() as d:
+            for path, text in ((VERSION_FILE, "" if version is None else "#define GZ_TREE_BUILDER_VERSION_MAX %s\n" % version),
+                               (UNTIL_FILE, cmake)):
+                os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
+                with open(os.path.join(d, path), "w", encoding="utf-8") as f:
+                    f.write(text)
+            got = until_findings(d)
+        if len(got) != want:
+            bad += 1
+            print("self-test: %s: %d findings, not %d: %s" % (name, len(got), want, got))
+    print("check_solo_unreachable --self-test: %s" % ("FAIL" if bad else "PASS (%d cases)" % len(cases)))
+    return 1 if bad else 0
 
 
 def findings(root):
@@ -128,6 +184,7 @@ def findings(root):
                     if CALLS.search(line) or LOADER.search(line) or (engine and FILLS.search(line)):
                         out.append("%s/%s:%d: reaches the solo walk: %s" % (rel, n, i, line.strip()))
     out += switch_findings(root)
+    out += until_findings(root)
     if loader != 1:
         out.append("%s: the locked watcher's loader is not named exactly once under GZP_TEST_BUILD" % LOADER_FILE)
     for f, want in sorted(NODE_FILES.items()):
@@ -149,6 +206,8 @@ def findings(root):
 
 
 def main():
+    if sys.argv[1:] == ["--self-test"]:
+        return self_test()
     root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
     bad = findings(root)
     for b in bad:
