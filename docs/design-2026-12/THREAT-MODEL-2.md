@@ -12,7 +12,7 @@ Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and 
 
 **Changes, 2026-12-28** (job fixc7): new case HH-27, a host that has a member sign a second tree on a funding output that was buried too late to be live, green with C7's record kept for good (`spec/safety-rule.md` section 2, C7); its row in 5.5. HH-24 to HH-26 are taken by open pull requests (#427, #430), so this one is 27.
 
-**Changes, 2026-12-31** (job payonce): new case HH-46, one invoice handed out again to be paid twice, green in `hostile_hh46_paid_twice`; its row in 5.5. HH-40 to HH-44 are taken, so this one is 45.
+**Changes, 2026-12-31** (job payonce): new case HH-46, one invoice handed out again to be paid twice, green in `hostile_hh46_paid_twice`; its row in 5.5. HH-41 to HH-45 are taken by open branches, so this one is 46.
 
 **Changes, 2026-12-29** (solo-4 part 2c): new case HH-39, a member leaving a solo tree before its end date, for the leaver and for every sibling, green in `hostile_solo_leave`; its row in 5.5. Not built: leaving brings no money before E, since the commitment is not sent (`SOLO-TREE.md` D-solo4c-1), and a wallet that locks half way is not told so (D-solo4c-7). HH-38 is taken by an open branch, so this one is 39. Merged with the host's recovery (HH-35) on 2026-12-29: HH-39k runs both engines on one chain.
 
