@@ -296,6 +296,7 @@ static void held_tree_bind(void)
     before = bound_channels(W.host.sg);
     /* a hold with the channel's kickoff -> leaf pair: bound, the outpoint and amount the leaf's */
     hold_pair(W.kick_txid, W.funding_txid);
+    CHECK(sg_hold_names(W.host.sg, &W.host.slot, 1, W.member.factory, W.kick_txid, W.funding_txid));
     CHECK(host_bind(1) == GZ_SG_OK && W.host.h != 0);
     CHECK(bound_channels(W.host.sg) == before + 1);
     gz_sg_ch_unbind(W.host.sg, W.host.h);
@@ -303,6 +304,9 @@ static void held_tree_bind(void)
     /* no hold at all: refused (C569 (c), "no hold binds unchecked", is gone), nothing to sign with */
     sg_hold_forget(W.host.sg, W.host.slot.scope);
     CHECK(host_bind(1) == GZ_SG_E_HOLD && W.host.h == 0);
+    /* and by the names check itself: the bind above would also refuse for the missing D (RULE-SG:CLAIM_DELAY_TERM),
+     * so it alone cannot show this lock is there. Kills hold-none-binds */
+    CHECK(!sg_hold_names(W.host.sg, &W.host.slot, 1, W.member.factory, W.kick_txid, W.funding_txid));
     CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, pub) == GZ_SG_E_ARG);
     CHECK(gz_sg_ch_vnonce(W.host.sg, old, 0, pub) == GZ_SG_E_ARG);
     /* the hold has the kickoff but another leaf: refused */
