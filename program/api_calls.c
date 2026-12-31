@@ -512,7 +512,7 @@ static int draft_terms(gzp_api_t *a, const gz_json *d, gz_terms_outer_t *o, gz_t
      * and a lobby opened with a past deadline ends at once. */
     if (!d || !gz_json_get(d, "deadline_at")) { *why = "deadline_missing"; return 0; }
     o->deadline = (uint64_t)jint(d, "deadline_at", 0);
-    if (o->deadline <= (uint64_t)time(NULL)) { *why = "deadline_past"; return 0; }
+    if (o->deadline <= gzp_wall_ms() / 1000u) { *why = "deadline_past"; return 0; }
     o->ready_window_ms = (uint32_t)jint(d, "ready_window_ms", o->ready_window_ms);
     o->signing_budget_ms = (uint32_t)jint(d, "signing_budget_ms", o->signing_budget_ms);
     o->step_timeout_ms = (uint32_t)jint(d, "step_timeout_ms", o->step_timeout_ms);
