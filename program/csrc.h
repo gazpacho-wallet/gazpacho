@@ -11,7 +11,8 @@
  * next start uses them) and become the pending set. The old sources keep serving the node, every watch and every
  * deadline check, until EVERY new source has synced to the tip the node was last told: its tip at or above that
  * height and its block at that height the same block. Only then, and only at a turn of the loop when nothing waits
- * on the old worker (no broadcast without its final result, no held request), is the old worker stopped and a new
+ * on the old worker (no broadcast without its final result, no held request; the penalties a tip sends again, pchain.h
+ * THE LAST LANE, do not count and go over to the new worker), is the old worker stopped and a new
  * one started over the new sources, every watch the node holds set again on it with its tag. A new source that
  * cannot be reached, is on another network, or shows a key not yet confirmed holds the change back: the old
  * sources go on, and the status says why. Allowed while factories are open: no deadline is checked by nobody.

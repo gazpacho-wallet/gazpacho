@@ -101,8 +101,8 @@
 #include "gazpacho/ports.h"
 
 /* The list one node call may fill, at most (see SIZING). */
-#define GZ_NODE_LIST_ACTIONS 3008  /* with the signing engine's worst step (P4.3), the exit engines' (P5) and the channel part's (its tip rebroadcasts and its payments: SL2-E2b) */
-#define GZ_NODE_LIST_BYTES   (6400u * 1024u)   /* with the signing engine's worst step (P4.3), the exit engines' and the channel part's with its payments, their journaled ladders (J-1) and a member's leaving (S3-4): and the first tip after a start, which re-establishes every channel that waited for it, and every member exit changed to another attempt (docs/notes/d2-open.md 6.5): test builds need 6,166,690, other builds 5,730,306; ctest node_sizing prints the figure and holds 5 % of this free */
+#define GZ_NODE_LIST_ACTIONS 4096  /* with the signing engine's worst step (P4.3), the exit engines' (P5) and the channel part's (its tip rebroadcasts, five revoked commitments' a channel, and its payments: SL2-E2b, channel.md 10.3b rule 8): and the first tip after a start: test builds need 3,649, other builds 3,601 */
+#define GZ_NODE_LIST_BYTES   (7168u * 1024u)   /* with the signing engine's worst step (P4.3), the exit engines' and the channel part's with its payments, their journaled ladders (J-1), a member's leaving (S3-4), five revoked commitments' resends a channel (channel.md 10.3b rule 8) and the first tip after a start, which re-establishes every channel that waited for it, and every member exit changed to another attempt (docs/notes/d2-open.md 6.5): test builds need 6,881,185, other builds 6,444,801; ctest node_sizing prints the figure and holds 5 % of this free */
 
 /* Timers the node may have set at once: the program's table holds this many.
  * core/node keeps the engines' budgets within it by a static assertion. */
@@ -698,9 +698,20 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
  * nothing; its budget is 0): four channels, each its funding output, the 17
  * inputs of a revoked state's penalties (the to_local, 8 payment outputs, 8
  * second-stage outputs; a ladder's rungs share one; SL2-E1b, rev2nd200 M-1,
- * SL2-B6c) and the outpoints of up to 16 locked-watcher claims (C486,
- * qrstack M-1); core/node/internal.h checks it equals CHP_MAX_WATCHES. */
-#define GZ_NODE_CHAN_WATCHES 136
+ * SL2-B6c) for each of the five revoked commitments answered in full at once
+ * (the four recorded and the confirmed one over them; channel.md 10.3b rule 8)
+ * and the outpoints of up to 16 locked-watcher claims (C486, qrstack M-1):
+ * 4 x (1 + 5 x 17 + 16); core/node/internal.h checks it equals CHP_MAX_WATCHES. */
+#define GZ_NODE_CHAN_WATCHES 408
+/* The most penalties the channel part sends again at one tip, over all its
+ * channels: 4 x 5 x 44 (channel.md 10.3b rule 8); core/node/internal.h checks
+ * it. The last lane of the program's chain backlog holds them all at once
+ * (program/pchain.c). */
+#define GZ_NODE_MAX_RESENDS 880
+/* Of these, the most that are the confirmed breaches', one a channel: 4 x 44.
+ * They are sent as any other broadcast (action.h, A BROADCAST SENT AGAIN),
+ * and no more of them than a chain guard's queue holds (program/pchain.c). */
+#define GZ_NODE_MAX_CONFIRMED_RESENDS 176
 /* The budgets that depend on the node's role, the larger role's: a host's
  * exit engines (P5), or a member's exit engines and channel part. */
 #define GZ_NODE_ROLE_WATCHES                                                                  \

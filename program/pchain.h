@@ -21,7 +21,9 @@
  * has three lanes, each in its own order and with its own room: watches,
  * then the answers to a breach, then everything else sent; only the first is
  * fatal when full, and a channel's output is the guards' at once, whatever
- * waits (docs/notes/chain-port.md 18.1, "The program's backlog"). A broadcast of bytes that are not a transaction
+ * waits (docs/notes/chain-port.md 18.1, "The program's backlog"). With or
+ * without guards, the penalties a tip sends again wait in a last lane behind
+ * all of that (THE LAST LANE below). A broadcast of bytes that are not a transaction
  * is answered with a BROADCAST_RESULT REFUSED.
  *
  * A restart from storage calls gzp_chain_restart: the worker forgets every
@@ -45,7 +47,7 @@
 #include "diag_chain.h"
 #endif
 
-#define GZP_MAX_WATCHES 1024   /* GZ_NODE_MAX_WATCHES (892: the host's exit engines included, P5) at most; the chain
+#define GZP_MAX_WATCHES 1024   /* GZ_NODE_MAX_WATCHES (1,020: the host's exit engines included, P5) at most; the chain
                                 * port's GZ_CHAINW_WATCHES_LIMIT */
 #define GZP_CHAIN_SERVERS 4
 /* Requests the worker refused as BUSY (or FULL, for a broadcast), kept and
@@ -53,8 +55,27 @@
  * watch. */
 #define GZP_CHAIN_BACKLOG 1024
 /* The backlog's lanes, in the order they are asked. Without guards everything
- * is in the first. */
-enum { GZP_LANE_WATCH = 0, GZP_LANE_ANSWER, GZP_LANE_SEND, GZP_LANES };
+ * but the last lane's is in the first.
+ * THE LAST LANE (spec/channel.md 10.3b rule 9; reviews e and f of #427): the
+ * penalties the node sends again at a tip for breaches not reported confirmed
+ * (GZ_ACTION_BROADCAST with `again`), up to 880 a tip where all others are 176.
+ * The node offers each again at every tip, so here, and only here:
+ *  - they wait behind every watch, every answer to a breach and everything
+ *    else sent, whenever those were asked, in the order the node gave them;
+ *  - none is kept twice: one whose bytes wait anywhere in the backlog is not
+ *    queued, and one that waits here leaves for its own lane when a report
+ *    sends the same bytes (a server shows its breach, or it is confirmed);
+ *  - one at a time is with the worker. The worker runs every broadcast it
+ *    holds after each watch it asks about, so sixteen of them would put 32
+ *    seconds between two watches at a public server's pace;
+ *  - no guard has a copy: a guard's queue is for what answers a breach its
+ *    server shows, which the node sends at that report, not at a tip;
+ *  - full (it holds a whole tip's, pchain.c asserts it), the newcomer is left
+ *    out, said (chain-resend-left-out, with its txid), never fatal;
+ *  - a change of chain servers (gzp_chain_swap) does not wait for it: what
+ *    waits here, and the one the old worker held, go to the new worker in the
+ *    same order. Under a flood it is never empty. */
+enum { GZP_LANE_WATCH = 0, GZP_LANE_ANSWER, GZP_LANE_SEND, GZP_LANE_AGAIN, GZP_LANES };
 /* How soon the loop asks again while the backlog holds something. */
 #define GZP_CHAIN_RETRY_MS 50
 
@@ -184,6 +205,9 @@ typedef struct {
     size_t n_watches;
     /* Broadcasts handed to the worker whose final result has not come: a swap waits for none. */
     uint32_t inflight;
+    uint64_t again_id;  /* the last lane's broadcast that the worker holds, by its id; 0: none (THE LAST LANE) */
+    uint8_t *again_tx;  /* and its bytes: a swap gives it to the new worker */
+    size_t again_len;
     /* Guards `tip` and `have_tip` for the monitor thread (the loop writes them). */
     pthread_mutex_t tip_mu;
     int have_tip_mu;
@@ -279,8 +303,8 @@ void gzp_chain_client_close(gzp_chain_client_t *k);
 void gzp_chain_client_interrupt(gzp_chain_client_t *k, int on);
 /* From the loop thread: the worker and the lookup client are replaced by `worker` and `lookup` (made by
  * gzp_chain_client_open for src[0..n)), and every watch the node holds is set again on the new worker. Only when
- * nothing waits on the old one (no broadcast without its final result, no backlog): 1 done, 0 not now (asked
- * again at the next turn), -1 the new worker could not start (the old one keeps serving). */
+ * nothing waits on the old one (no broadcast without its final result, no backlog; the last lane does not count, it
+ * goes over to the new worker): 1 done, 0 not now (asked again at the next turn), -1 the new worker could not start (the old one keeps serving). */
 int gzp_chain_swap(gzp_chain_t *c, gzp_chain_client_t *worker, gzp_chain_client_t *lookup, const gz_source_spec *src,
                    size_t n);
 /* The tip told to the node last, for the monitor thread: 1 and *out, or 0 before the first. */
@@ -310,6 +334,9 @@ int gzp_chain_unwatch(gzp_chain_t *c, int is_tx, const uint8_t txid[32], uint32_
 /* *id (may be NULL): the broadcast's id, 0 if it was not handed on (no chain,
  * mainnet, not a transaction). */
 int gzp_chain_broadcast(gzp_chain_t *c, const uint8_t *tx, size_t len, uint64_t *id);
+/* The same for a penalty a tip sends again (GZ_ACTION_BROADCAST with `again`):
+ * THE LAST LANE above. 0 also when it waits already, or was left out. */
+int gzp_chain_broadcast_again(gzp_chain_t *c, const uint8_t *tx, size_t len);
 /* BROADCAST_PACKAGE (action.h, PACKAGES): txs[0..parent_len) the parent,
  * the rest its child. Sent as one package; where no server has a package
  * endpoint, as two broadcasts, the parent first, the child only after the
