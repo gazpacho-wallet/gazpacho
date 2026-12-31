@@ -492,6 +492,15 @@ static int rd_fee(int n)
     h_arg_t a[2] = {{12, CT_ID, 32}, {14, rate, 4}};
     return w_cmd(n, 0x7e92, a, 2);
 }
+static int rd_invoice(int n, const char *why)   /* member n's PAY_INVOICE is refused for `why` */
+{
+    uint8_t amt[8], exp[8];
+    const size_t m0 = h_mark(&N[n]);
+    gz_put_u64(amt, 5000);
+    gz_put_u64(exp, 3600);
+    h_arg_t i[2] = {{12, amt, 8}, {14, exp, 8}};
+    return w_cmd(n, GZ_CMD_PAY_INVOICE, i, 2) == 409 && h_said(&N[n], m0, why);
+}
 static void rd_let(int n)   /* the member's gate open and its watch answered */
 {
     chp_chan_t *k = ct_chan(n);
@@ -675,10 +684,14 @@ static void rd_hostile(const ct_world_t *w)
         s0 = NSENT;
         m0 = h_mark(&N[1]);
         w_msg(1, &CT_LINK[1], 1032, w->scope, RD_B, n);
-        CHECK(h_said(&N[1], m0, "chan-not-taken") && op_channel_sends(1, s0) == 0 && !ct_chan(1)->live.alias);   /* refused twice over: op2-ready-before-reest is equivalent */
+        CHECK(h_said(&N[1], m0, "chan-not-taken") && op_channel_sends(1, s0) == 0 && !ct_chan(1)->live.alias);   /* refused twice over in a round's channel: op2-ready-before-reest is test_channel_reconnect's */
     }
     /* c. both re-established, each channel_ready held back here, and bad ones sent in its place */
     rd_down();
+    /* no invoice of a member whose address has not come: it has nothing to write into one, connected or not. (Connected,
+     * the payment engine refuses as well; without a connection this rule answers before "host_offline".) */
+    rd_let(1);
+    CHECK(!ct_chan(1)->live.alias && rd_invoice(1, "not_live"));   /* kills op2-invoice-no-alias */
     s0 = NSENT;
     rd_up();
     for (; RD_AT < NSENT; RD_AT++) {
@@ -692,15 +705,6 @@ static void rd_hostile(const ct_world_t *w)
     CHECK(ct_chan(0)->e.p.reest == GZ_CHE_REEST_READY && ct_chan(1)->e.p.reest == GZ_CHE_REEST_READY);
     if (good[0].kind != 1032 || good[1].kind != 1032) return;
     CHECK(ct_pay(0x52) != 200);                                    /* no payment before the member's channel_ready; kills op2-pay-before-ready */
-    {   /* nor an invoice of the member's, whose address has not come */
-        uint8_t amt[8], exp[8];
-        gz_put_u64(amt, 5000);
-        gz_put_u64(exp, 3600);
-        h_arg_t i[2] = {{12, amt, 8}, {14, exp, 8}};
-        rd_let(1);
-        m0 = h_mark(&N[1]);
-        CHECK(!ct_chan(1)->live.alias && w_cmd(1, GZ_CMD_PAY_INVOICE, i, 2) == 409 && h_said(&N[1], m0, "not_live"));   /* kills op2-invoice-no-alias */
-    }
     for (int to = 0; to <= 1; to++) {
         const wsent_t *g = &good[1 - to];
         const gz_bytes_t r = {g->rec, g->len};
@@ -751,6 +755,7 @@ static void rd_hostile(const ct_world_t *w)
     }
     /* e. the next connection, with another address: the first one stays */
     rd_down();
+    CHECK(ct_chan(1)->live.alias && rd_invoice(1, "host_offline"));   /* the control: now only the connection is missing */
     s0 = NSENT;
     rd_up();
     for (; RD_AT < NSENT; RD_AT++) {
@@ -1162,13 +1167,7 @@ static void rd_backup(const ct_world_t *w)
         /* nobody pays into it: the host's offer, on either side of the restore, and the member's invoice */
         rd_let(RD_M);
         CHECK(rd_pay_at(RD_H, 0x54) == 409);
-        {
-            uint8_t amt[8], exp[8];
-            gz_put_u64(amt, 5000);
-            gz_put_u64(exp, 3600);
-            h_arg_t i[2] = {{12, amt, 8}, {14, exp, 8}};
-            CHECK(w_cmd(RD_M, GZ_CMD_PAY_INVOICE, i, 2) == 409);
-        }
+        CHECK(rd_invoice(RD_M, "not_live"));
         w_tip(SCRATCH, 1003 + (uint32_t)conn);
         w_tip(other, 1003 + (uint32_t)conn);
         CHECK(sent_count(SCRATCH, s0, 1052) == 1);                 /* once a connection */
