@@ -255,14 +255,25 @@ def restart_all(r):
     return True
 
 
+def funded(r, tx):
+    """The funding transaction holds its amount; r.change is its other output, (script, sat), and r.fund_fee its fee:
+    the ledger starts at the host's coin, since --follow counts the transaction it starts from whole."""
+    outs = [(o["scriptPubKey"]["hex"], round(o["value"] * 1e8)) for o in tx["vout"]]
+    r.ok(outs[0][1] == FUNDING_SAT, "the funding output holds exactly %d sat" % FUNDING_SAT)
+    r.change, r.fund_fee = outs[1], COIN_SAT - sum(v for _, v in outs)
+    r.ok(len(outs) == 2 and tx["vsize"] <= 10 * r.fund_fee < 2 * tx["vsize"] + 20,
+         "beside it the host's change alone; its fee is %d sat for %d vB: 0.1 sat/vB" % (r.fund_fee, tx["vsize"]))
+
+
 def ledger(r, label, groups, expect):
-    """tools/chain-ledger.py: the funding output followed through every spend, each group's total known."""
+    """tools/chain-ledger.py: the host's coin, the funding output followed through every spend, each group's total known.
+    `expect` names the fees after the funding; the change and the funding's own fee (funded) are added here."""
     a = [sys.executable, "-I", os.path.join(TOOLS, "chain-ledger.py"), "--one-server", "--server", r.rt.url,
-         "--funding", str(FUNDING_SAT), "--no-tree", "--follow", "%s:0" % r.funding, "--json"]
-    for g, script in groups:
+         "--funding", str(COIN_SAT), "--no-tree", "--follow", "%s:0" % r.funding, "--json"]
+    for g, script in list(groups) + [("change", r.change[0])]:
         a += ["--group", "%s=%s" % (g, script)]
-    for g, v in list(expect) + [("in", FUNDING_SAT)]:
-        a += ["--expect", "%s=%d" % (g, v)]
+    for g, v in list(expect) + [("in", COIN_SAT), ("change", r.change[1])]:
+        a += ["--expect", "%s=%d" % (g, v + r.fund_fee if g == "fees" else v)]
     q = subprocess.run(a, capture_output=True, text=True, timeout=300)
     with open(os.path.join(r.w.work, "ledger-%s.txt" % label), "w") as f:
         f.write(q.stdout + q.stderr)
@@ -309,7 +320,7 @@ def case(exe, work, rt, name, folder, host_stays):
             return
         tx = chain_tx(rt, r.funding)
         r.funding = tx.get("txid", r.funding)
-        r.ok(round(tx["vout"][0]["value"] * 1e8) == FUNDING_SAT, "the funding output holds exactly %d sat" % FUNDING_SAT)
+        funded(r, tx)
         if not r.ok(bury(rt, [p for _, p in r.all()], r.t), "it is buried, and every party is Live by its own chain view"):
             return
         if not restart_all(r):

@@ -2,29 +2,29 @@
 # channel's payments in a test build (core/node/chanpart.c pay_opens), the host's own answer (zbgate.c, signslot.c) and
 # the frozen fee (chanterms.c gz_ct_fee). Format: tests/node/mutants.txt. Killed by test_node_solo pay-on (ctest
 # hostile_payments_on; tests/node/chan_pay_on.h), each named there beside the assertion that kills it.
-pay-by-gate	core/node/chanpart.c	if (chp_zb(c, k, 0, 1, &profile) != GZ_ZB_OK) return 0;	(void)chp_zb(c, k, 0, 1, &profile);
-pay-pair-too	core/node/chanpart.c	    return profile == GZ_PROFILE_SOLO; 	    return 1; 
-pay-never	core/node/chanpart.c	    k->pay_open = 1;\n	
-pay-host-live	core/node/chanpart.c	x ? x->pos : 0u, k->live.have, owed_held	x ? x->pos : 0u, 1, owed_held
-pay-fee-known	core/node/chanpart.c	if (!gz_ct_fee(c, gz_ct_round(c, x), &base, &ppm)) return 0;	(void)gz_ct_fee(c, gz_ct_round(c, x), &base, &ppm);
-pay-stop-date	core/node/chanpart.c	    cfg->host_stop_credit = gz_ct_stop(&k->ct, k->role == GZ_CH_SIDE_MEMBER);                /* RULE-NODE:PAY_STOP_DATE */	    cfg->host_stop_credit = UINT32_MAX;                /* RULE-NODE:PAY_STOP_DATE */
-pay-frozen-again	core/node/chanpart.c	!k->pay_open && !gz_che_frozen(&k->e) && pay_opens	!k->pay_open && pay_opens
-pay-frozen-kept	core/node/chanpart.c	if (k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO && gz_che_frozen(&k->e)) cc->design2 = 1;	if (0) cc->design2 = 1;
-pay-design2	core/node/chanpart.c	        cc->design2 = 1;                                                                     /* RULE-NODE:PAY_DESIGN2 */\n	
-pay-fee	core/node/chanpart.c	        cc->fee_base_msat = k->fee_base_msat; 	        cc->fee_base_msat = 0; 
-pay-fee-ppm	core/node/chanpart.c	        cc->fee_ppm = k->fee_ppm;\n	
-pay-call	core/node/chanpart.c	if (k->pay_open && !pay_still(c, k)) return "not_live";	if (0) return "not_live";
-pay-host-call	core/node/chanpart.c	if (k->pay_open && !pay_still(c, k)) return refused	if (0) return refused
-pay-at-live	core/node/chanpart.c	        opened = pay_opens_now(c, k); 	        opened = 0; 
-pay-at-tip	core/node/chanpart.c	if ((st = pay_ask_tip(c, out)) != GZ_OK) return st;	if (0) return pay_ask_tip(c, out);
-pay-invoice-live-only	core/node/chanpart.c	if ((st = log_test_invoice(c, j, out)) != GZ_OK) return st;	if (c->cfg.test_pay_live && (st = log_test_invoice(c, j, out)) != GZ_OK) return st;
-ct-fee-latest	core/node/chanterms.c	    if (memcmp(d, r->def.terms_digest, 32) != 0) return 0;                                /* RULE-NODE:CT_FEE_FROZEN */\n	
-ct-fee-swapped	core/node/chanterms.c	*(v.val[k].type == GZ_TT_FEE_BASE ? base_msat : ppm)	*(v.val[k].type == GZ_TT_FEE_BASE ? ppm : base_msat)
-pay-seat-any	core/node/signslot.c	    if (r->me != (s->host ? 0u : seat)) return 0; 	    if (0) return 0; 
-pay-host-pair	core/node/signslot.c	if (s->host && !solo) return sg_held_no(why, GZ_ZBW_RECORDS);	if (0) return sg_held_no(why, GZ_ZBW_RECORDS);
-pay-host-script	core/node/signslot.c	s->host ? p->payout_scripts[seat - 1u] : s->lobby.m.payout_script;	s->host ? p->payout_scripts[0] : s->lobby.m.payout_script;
-pay-host-seat-zero	core/node/signslot.c	!r->def.design2 || seat < 1 || seat >= r->def.n_participants	!r->def.design2 || seat < 1 || seat > r->def.n_participants
-pay-host-key	core/node/signslot.c	s->host ? s->lobby.h.me.factory_key : s->lobby.m.factory_key, 33)	s->host ? p->participants[0].factory_key : s->lobby.m.factory_key, 33)
-pay-host-any-state	core/node/zbgate.c	if (r->state != GZ_SIGN_ROUND_DONE && r->state != GZ_SIGN_ROUND_COMPLETE) continue;	if (r->state == GZ_SIGN_ROUND_FREE) continue;
-pay-host-done-only	core/node/zbgate.c	if (r->state != GZ_SIGN_ROUND_DONE && r->state != GZ_SIGN_ROUND_COMPLETE) continue;	if (r->state != GZ_SIGN_ROUND_DONE) continue;
-pay-host-interim	core/node/zbgate.c	    if (r && !r->def.design2) r = NULL; 	    if (0) r = NULL; 
+payon-by-gate	core/node/chanpart.c	if (chp_zb(c, k, 0, 1, &profile) != GZ_ZB_OK) return 0;	(void)chp_zb(c, k, 0, 1, &profile);
+payon-pair-too	core/node/chanpart.c	    return profile == GZ_PROFILE_SOLO; 	    return 1; 
+payon-never	core/node/chanpart.c	    k->pay_open = 1;\n	
+payon-host-live	core/node/chanpart.c	x ? x->pos : 0u, k->live.have, owed_held	x ? x->pos : 0u, 1, owed_held
+payon-fee-known	core/node/chanpart.c	if (!gz_ct_fee(c, gz_ct_round(c, x), &base, &ppm)) return 0;	(void)gz_ct_fee(c, gz_ct_round(c, x), &base, &ppm);
+payon-stop-date	core/node/chanpart.c	    cfg->host_stop_credit = gz_ct_stop(&k->ct, k->role == GZ_CH_SIDE_MEMBER);                /* RULE-NODE:PAY_STOP_DATE */	    cfg->host_stop_credit = UINT32_MAX;                /* RULE-NODE:PAY_STOP_DATE */
+payon-frozen-again	core/node/chanpart.c	!k->pay_open && !gz_che_frozen(&k->e) && pay_opens	!k->pay_open && pay_opens
+payon-frozen-kept	core/node/chanpart.c	if (k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO && gz_che_frozen(&k->e)) cc->design2 = 1;	if (0) cc->design2 = 1;
+payon-design2	core/node/chanpart.c	        cc->design2 = 1;                                                                     /* RULE-NODE:PAY_DESIGN2 */\n	
+payon-fee	core/node/chanpart.c	        cc->fee_base_msat = k->fee_base_msat; 	        cc->fee_base_msat = 0; 
+payon-fee-ppm	core/node/chanpart.c	        cc->fee_ppm = k->fee_ppm;\n	
+payon-call	core/node/chanpart.c	if (k->pay_open && !pay_still(c, k)) return "not_live";	if (0) return "not_live";
+payon-host-call	core/node/chanpart.c	if (k->pay_open && !pay_still(c, k)) return refused	if (0) return refused
+payon-at-live	core/node/chanpart.c	        opened = pay_opens_now(c, k); 	        opened = 0; 
+payon-at-tip	core/node/chanpart.c	if ((st = pay_ask_tip(c, out)) != GZ_OK) return st;	if (0) return pay_ask_tip(c, out);
+payon-invoice-live-only	core/node/chanpart.c	if ((st = log_test_invoice(c, j, out)) != GZ_OK) return st;	if (c->cfg.test_pay_live && (st = log_test_invoice(c, j, out)) != GZ_OK) return st;
+payon-ct-fee-latest	core/node/chanterms.c	    if (memcmp(d, r->def.terms_digest, 32) != 0) return 0;                                /* RULE-NODE:CT_FEE_FROZEN */\n	
+payon-ct-fee-swapped	core/node/chanterms.c	*(v.val[k].type == GZ_TT_FEE_BASE ? base_msat : ppm)	*(v.val[k].type == GZ_TT_FEE_BASE ? ppm : base_msat)
+payon-seat-any	core/node/signslot.c	    if (r->me != (s->host ? 0u : seat)) return 0; 	    if (0) return 0; 
+payon-host-pair	core/node/signslot.c	if (s->host && !solo) return sg_held_no(why, GZ_ZBW_RECORDS);	if (0) return sg_held_no(why, GZ_ZBW_RECORDS);
+payon-host-script	core/node/signslot.c	s->host ? p->payout_scripts[seat - 1u] : s->lobby.m.payout_script;	s->host ? p->payout_scripts[0] : s->lobby.m.payout_script;
+payon-host-seat-zero	core/node/signslot.c	!r->def.design2 || seat < 1 || seat >= r->def.n_participants	!r->def.design2 || seat < 1 || seat > r->def.n_participants
+payon-host-key	core/node/signslot.c	s->host ? s->lobby.h.me.factory_key : s->lobby.m.factory_key, 33)	s->host ? p->participants[0].factory_key : s->lobby.m.factory_key, 33)
+payon-host-any-state	core/node/zbgate.c	if (r->state != GZ_SIGN_ROUND_DONE && r->state != GZ_SIGN_ROUND_COMPLETE) continue;	if (r->state == GZ_SIGN_ROUND_FREE) continue;
+payon-host-done-only	core/node/zbgate.c	if (r->state != GZ_SIGN_ROUND_DONE && r->state != GZ_SIGN_ROUND_COMPLETE) continue;	if (r->state != GZ_SIGN_ROUND_DONE) continue;
+payon-host-interim	core/node/zbgate.c	    if (r && !r->def.design2) r = NULL; 	    if (0) r = NULL; 

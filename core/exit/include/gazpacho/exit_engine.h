@@ -659,6 +659,12 @@ gz_status_t gz_xe_set_plan(gz_xe_t *x, const gz_xe_plan_t *plan, gz_action_list_
  * GZ_XE_REFUSED_PAYOUTS while its payouts are not held. */
 gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out,
                         int *refused);
+/* 1 when an exit may be begun with `reason`: never started, or started at or after E with the tip below it now. A
+ * deadline and the gate, which nobody confirms, ask this first: theirs begins again only at a synced tip farther below E
+ * than the path is long (exit.md 6.4, "A tip that goes back"); nearer, the payouts at E are the way. */
+int gz_xe_may_begin(const gz_xe_t *x, uint8_t reason);
+/* 1 while an exit started at or after E runs: its payouts, not the path (exit.md 6.4). */
+int gz_xe_at_end(const gz_xe_t *x);
 
 /* The cooperative close buried at depth B (spec/close.md 8; journal.md
  * exit_ended): exit_ended with ended_how 6 joins the batch at `save_at` of
@@ -909,10 +915,13 @@ gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_
  * nothing changed: of another scope, or the exit started or ended (its own set stays). gz_xe_set_plan and gz_xe_begin
  * then judge a plan against it, as the load does. */
 int gz_xe_use_payouts(gz_xe_t *x, const gz_xe_held_t *h);
+/* gz_xe_held_decode as engine `x` reads its own records: a solo set too, when the walk is on (gz_xe_solo_on). */
+int gz_xe_held_read(const gz_xe_t *x, const uint8_t *bytes, size_t len, gz_xe_held_t *out);
 /* A member's exit as before its first plan, for another completed creation of the same lobby (docs/notes/d2-open.md 6.5,
  * EA-2): the plan, the payouts, the start and all that was sent are forgotten; the scope, the port, the fee cap, what is
- * owed and the tip stay. Nothing is saved: the plan taken next is. `out` NULL: at a load, with no watch set. 1, or 0
- * with nothing changed: ended, a host's, or a solo tree's walk. */
+ * owed and the tip stay. A solo tree's walk (gz_xe_solo_on) stays on, with nothing of its payouts; b, the other
+ * creation's channel's, is to be told again. Nothing is saved: the plan taken next is. `out` NULL: at a load, with no
+ * watch set. 1, or 0 with nothing changed: ended, or a host's. */
 int gz_xe_set_aside(gz_xe_t *x, gz_action_list_t *out, gz_status_t *st);
 /* 1 when the set is exactly the payouts of member plan `p`'s path: the same factory, funding, E, member and leaf. */
 int gz_xe_payouts_fit(const gz_xe_t *x, const gz_xe_plan_t *p, const gz_xe_held_t *h);
@@ -928,7 +937,8 @@ void gz_xe_set_owed(gz_xe_t *x, uint64_t owed_sat);
  * Built on tentative owner decisions; every number is gz_xso_params_default's [TENTATIVE, owner to confirm].
  * Between gz_xe_init and the first plan or record, the caller hands the engine the walk's memory, the parameters
  * (NULL: the defaults), the person's fee help setting (NULL: the default preset) and the servers' port (NULL: none).
- * NOTHING IN THE NODE OR THE PROGRAM CALLS IT YET (tests/exit/check_solo_unreachable.py): without it a solo plan is
+ * The member's node calls it (core/node/exitslot.c) only in a build that loads a solo tree (GZ_CT_SOLO), which no
+ * program is yet (tests/exit/check_solo_unreachable.py): without it a solo plan is
  * refused (GZ_XE_REFUSED_SOLO) and a saved one is another build's (GZ_ERR_VERSION). A leaf-pair plan in an engine
  * with it keeps the walk of exit.md 6.4, unchanged.
  *

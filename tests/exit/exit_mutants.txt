@@ -747,6 +747,7 @@ xso-end-at-once ## exit_solo.c ## gone = st->clear_set && obs->tip >= st->clear_
 xso-end-one-clear ## exit_solo.c ## if (!c.have && clear_count(st, obs) >= hold_need(p)) { ## if (!c.have && clear_count(st, obs) >= 1) {
 xso-clear-unanswered ## exit_solo.c ## if (!s->answered) continue;\n        if (s->conflict ## (void)0;\n        if (s->conflict
 xso-clear-reorg-wrap ## exit_solo.c ## gone = st->clear_set && obs->tip >= st->clear_since && ## gone = st->clear_set &&
+# survivor: xso-clear-reorg-wrap since RULE:SOLO_CLEAR_TIP_GONE clear_since is never above the tip here; the check stays as a second one
 xso-cand-reset-at-once ## exit_solo.c ## if (!c.have && clear_count(st, obs) >= hold_need(p)) { ## if (!c.have) {
 xso-own-dup ## exit_solo.c ## if (ours(st, txid)) return 1; ## (void)0;
 xso-encode-own-dropped ## exit_solo.c ## if (st->n_own) {\n        uint32_t n ## if (0) {\n        uint32_t n
@@ -767,6 +768,10 @@ xso-confirm-free-pv-y ## exit_solo.c ## if (pv->has_y != now.has_y || (now.has_y
 xso-confirm-cap-ignored ## exit_solo.c ## if (gz_fc_judge(gz_fc_package(st->po.fee, amount), gz_fc_cap(obs->fee_cap), 0, 0) != GZ_FC_WITHIN)\n        return GZ_XSO_OVER_CAP; ## (void)0;
 xso-preview-cap-unsaid ## exit_solo.c ## pv->over_cap = gz_fc_judge( ## pv->over_cap = 0 && gz_fc_judge(
 xso-raise-reorg-wrap ## exit_solo.c ## since = obs->tip >= st->sign_tip ? obs->tip - st->sign_tip : 0; ## since = obs->tip - st->sign_tip;
+# survivor: xso-raise-reorg-wrap since RULE:SOLO_SIGN_TIP_GONE sign_tip is never above the tip here; the check stays as a second one
+xso-false-tip-raise ## exit_solo.c ## if (st->sign_tip > obs->tip) st->sign_tip = obs->tip; ## (void)0;
+xso-false-tip-hold ## exit_solo.c ## if (st->cand_since > obs->tip) st->cand_since = obs->tip; ## (void)0;
+xso-false-tip-clear ## exit_solo.c ## if (st->clear_since > obs->tip) st->clear_since = obs->tip; ## (void)0;
 xso-hold-start-unsaved ## exit_solo.c ## d->save = 1;                                        /* field 18 written ## (void)0;                                        /* field 18 written
 xso-hold-end-unsaved ## exit_solo.c ## st->live = 0;\n        d->save = 1;\n    } ## st->live = 0;\n    }
 # Fix round 2 of #350 (re-checks A and B): the four reviewer mutants that survived, then the

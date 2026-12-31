@@ -2332,6 +2332,22 @@ static int may_begin_again(const gz_xe_t *x, uint8_t reason, uint32_t tip)
     return x->started && !x->ended && end_started(x) && reason != GZ_XE_WHY_PAYOUT && tip < x->plan.end_height;
 }
 
+int gz_xe_may_begin(const gz_xe_t *x, uint8_t reason)
+{
+    if (!x || x->ended) return 0;
+    if (!x->started) return 1;
+    if (!x->tip_known || !may_begin_again(x, reason, x->tip)) return 0;
+    /* A deadline and the gate wait for E within the path's length of it, as waits_end: a begin at such a tip, a small
+     * reorganisation across E, would send the root kickoff and void the distribution for every member. */
+    if (reason != GZ_XE_WHY_DEADLINE && reason != GZ_XE_WHY_GATE_FAILED) return 1;
+    return x->tip_synced && (uint64_t)x->tip + (uint64_t)x->plan.n_steps * x->plan.c.A < x->plan.end_height;   /* RULE-EXIT:AGAIN_NOT_NEAR_E */
+}
+
+int gz_xe_at_end(const gz_xe_t *x)
+{
+    return x && x->started && !x->ended && end_started(x);
+}
+
 gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out,
                         int *refused)
 {
@@ -4236,13 +4252,44 @@ gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_
     return save(out, &r, 1);
 }
 
+/* The solo walk as gz_xe_solo_on left it: its parameters, limits and port stay, every payout's state goes. What the
+ * channel owes goes with it: b is one channel's, and another creation has another channel. */
+static void solo_forget(gz_xe_t *x)
+{
+    gz_xe_solo_t *s = x->solo;
+    gz_xso_params_t params;
+    gz_xso_limits_t lim;
+    gz_xe_solo_port_t port;
+    if (!s) return;
+    params = s->params;
+    lim = s->lim;
+    port = s->port;
+    memset(s, 0, sizeof *s);
+    s->params = params;
+    s->lim = lim;
+    s->port = port;
+    x->owed_known = 0;                                                          /* RULE-EXIT:SOLO_OWED_ONE_CHANNEL */
+    x->owed_sat = 0;
+}
+
 int gz_xe_use_payouts(gz_xe_t *x, const gz_xe_held_t *h)
 {
     if (!x || x->started || x->ended || (h && memcmp(h->scope, x->scope, 32) != 0)) return 0;
     memset(x->pst, 0, sizeof x->pst);                            /* another set: nothing of the last one's bids */
+    solo_forget(x);                                                             /* RULE-EXIT:SOLO_STATE_ONE_SET */
     x->have_held = h != NULL;
     if (h) memcpy(&x->held, h, sizeof x->held);
+    /* the plan held is this set's own (a load): the walk is made ready now; else gz_xe_set_plan does it */
+    if (h && x->have_plan && x->plan.solo && held_fits(x, &x->held) && !solo_ready(x)) {
+        x->have_held = 0;
+        return 0;
+    }
     return 1;
+}
+
+int gz_xe_held_read(const gz_xe_t *x, const uint8_t *bytes, size_t len, gz_xe_held_t *out)
+{
+    return x && held_decode(bytes, len, x->solo != NULL, out);
 }
 
 int gz_xe_set_aside(gz_xe_t *x, gz_action_list_t *out, gz_status_t *st)
@@ -4253,9 +4300,12 @@ int gz_xe_set_aside(gz_xe_t *x, gz_action_list_t *out, gz_status_t *st)
     uint8_t owed_known;
     uint32_t tip;
     int tip_known, tip_synced;
+    gz_xe_solo_t *solo;
     *st = GZ_OK;
-    if (x->ended || x->solo || (x->have_plan && x->plan.host)) return 0;
+    if (x->ended || (x->have_plan && x->plan.host)) return 0;
     if (out && (*st = unwatch_all(x, out)) != GZ_OK) return 0;
+    solo_forget(x);                                                             /* RULE-EXIT:SOLO_ASIDE_FORGETS */
+    solo = x->solo;
     memcpy(scope, x->scope, 32);
     memcpy(hash, x->tip_hash, 32);
     port = x->port;
@@ -4269,6 +4319,7 @@ int gz_xe_set_aside(gz_xe_t *x, gz_action_list_t *out, gz_status_t *st)
     memcpy(x->scope, scope, 32);
     memcpy(x->tip_hash, hash, 32);
     x->port = port;
+    x->solo = solo;                                                             /* RULE-EXIT:SOLO_ASIDE_KEEPS_WALK */
     x->fee_cap = cap;
     x->owed_sat = owed;
     x->owed_known = owed_known;
@@ -4808,6 +4859,7 @@ static gz_status_t decide_solo(gz_xe_t *x, gz_action_list_t *out)
     if (x->n_unsynced && !solo_answered(x)) {
         /* Asked in this very block: the answers come. In a later one the source is late: nothing new is decided, and
          * what was sent is pushed again, once a block; a child too dear for a race goes only when none is there. */
+        if (x->solo->late_since > x->tip) x->solo->late_since = x->tip;         /* RULE-EXIT:SOLO_LATE_TIP_GONE */
         if (at_block(x, &x->solo->asked)) return GZ_OK;
         if (!x->solo->late) {
             x->solo->late = 1;

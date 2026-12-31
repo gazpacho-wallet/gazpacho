@@ -298,6 +298,12 @@ set_tests_properties(hostile_solo_channel PROPERTIES LABELS hostile)
 add_test(NAME hostile_payments_on COMMAND test_node_solo pay-on)
 set_tests_properties(hostile_payments_on PROPERTIES LABELS hostile)
 add_test(NAME node_solo_locked COMMAND test_node_lobby solo)
+# Its member's end date in the whole node (exit.md 6.4a; tests/node/solo_walk.h): paid once at E over kills, a lying
+# source, a reorganisation, a full journal, a locked wallet and a second attempt; and that the library every program
+# links holds no payouts and no plan for a solo tree.
+add_test(NAME hostile_solo_node COMMAND test_node_solo solo-walk)
+set_tests_properties(hostile_solo_node PROPERTIES LABELS hostile)
+add_test(NAME node_solo_walk_locked COMMAND test_node_lobby solo-walk)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)

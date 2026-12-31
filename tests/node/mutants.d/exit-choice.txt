@@ -49,9 +49,10 @@ ea-dead-counted	core/node/exitslot.c	        if (was >= a->depth || a->conf < a-
 ea-place-watched	core/node/exitslot.c	        if (!xs_att(c, k)->watched && xs_att_over(c, xs_att(c, k))) {	        if (xs_att_over(c, xs_att(c, k))) {
 ea-place-fresh	core/node/exitslot.c	    if (!a->used) a->watched = a->said = 0;\n	
 ea-said-again	core/node/exitslot.c	        if (was >= a->depth || a->conf < a->depth || xs_att_over(c, a)) return GZ_OK; 	        if (a->conf < a->depth || xs_att_over(c, a)) return GZ_OK; 
-ea-aside-ended	core/exit/exit_engine.c	    if (x->ended || x->solo || (x->have_plan && x->plan.host)) return 0;	    if (x->solo || (x->have_plan && x->plan.host)) return 0;
-ea-aside-solo	core/exit/exit_engine.c	    if (x->ended || x->solo || (x->have_plan && x->plan.host)) return 0;	    if (x->ended || (x->have_plan && x->plan.host)) return 0;
-ea-aside-host	core/exit/exit_engine.c	    if (x->ended || x->solo || (x->have_plan && x->plan.host)) return 0;	    if (x->ended || x->solo) return 0;
+ea-aside-ended	core/exit/exit_engine.c	    if (x->ended || (x->have_plan && x->plan.host)) return 0;	    if (x->have_plan && x->plan.host) return 0;
+ea-aside-solo	core/exit/exit_engine.c	    solo_forget(x);                                                             /* RULE-EXIT:SOLO_ASIDE_FORGETS */	    (void)0;
+ea-aside-solo-off	core/exit/exit_engine.c	    x->solo = solo;                                                             /* RULE-EXIT:SOLO_ASIDE_KEEPS_WALK */	    (void)solo;
+ea-aside-host	core/exit/exit_engine.c	    if (x->ended || (x->have_plan && x->plan.host)) return 0;	    if (x->ended) return 0;
 ea-load-not-started	core/node/exitslot.c	    if (x->started && gz_rec_find(rec->bytes, 4, &v) == 1 && v.len == 36) {	    if (gz_rec_find(rec->bytes, 4, &v) == 1 && v.len == 36) {
 ea-load-len	core/node/exitslot.c	    if (x->started && gz_rec_find(rec->bytes, 4, &v) == 1 && v.len == 36) {	    if (x->started && gz_rec_find(rec->bytes, 4, &v) == 1 && v.len >= 32) {
 # untested ea-load-not-started: with the fault, an engine that has not started and is given another held attempt's plan at a load is set aside first, so it also forgets what it had read back for the first plan (a child's spend verdict); the plan and payouts it ends with are the same. No node test's journal has such a record between two plans of a lobby that has not started; the started case is ea-load-changed.

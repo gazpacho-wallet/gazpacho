@@ -64,6 +64,15 @@ typedef struct {
     int (*dest_script)(void *ctx, uint32_t index, uint8_t script[34]);
 } gz_node_exit_port_t;
 
+/* What a member's end-date walk of a solo-tree factory asks of the program (gz_node_config_t.exit_solo), each part
+ * optional; as built nothing in program/ gives one yet (D-enddatewalk-2). */
+typedef struct {
+    gz_xe_port_t wallet;               /* bump: a child on the member's own output, from the unlocked wallet (0: locked);
+                                        * verify: its signature. The rest is not used by a member. */
+    gz_xe_solo_port_t servers;         /* what the wallet's own fee servers say of the payout due at this block */
+    const gz_xso_setting_t *setting;   /* the person's fee help setting; NULL: the default preset */
+} gz_node_exit_solo_t;
+
 /* The host's recovery engine of `scope`, for the local API's reads (spec/local-api.md 15.6; P5 build step 6,
  * TENTATIVE 2026-12-08), on the executor's thread between node calls, never kept: NULL when the node has no
  * exit engine for it. `key` (optional) gets the signer slot; `dest` (optional) the saved destination index, or
