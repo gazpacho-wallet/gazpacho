@@ -56,3 +56,4 @@ node-may-begin-no-tip	core/exit/exit_engine.c	    if (x->started && (!x->tip_kno
 node-owed-any-role	core/node/chanpart.c	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;\n        if (op &&	        if (!k->used || memcmp(k->scope, scope, 32) != 0) continue;\n        if (op &&
 # equivalent node-may-begin-no-tip: gz_xe_begin refuses the same begin with the same answer (already_exiting) while no tip is known
 # equivalent node-owed-any-role: a member's node holds no channel of the host's side, and a host's never asks
+# equivalent node-owed-prev-first: GZ_CHE_NONE is the largest 64-bit number, so one more than it is 0, below every other_n that gets there; the words stay for the reader

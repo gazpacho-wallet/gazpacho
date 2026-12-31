@@ -30,7 +30,8 @@ static struct {
     uint32_t fake_conf;
     int faked, mute;                  /* mute: the source has no word of any funding */
     int unbound;                      /* the signer did not bind the channel at the start: its snapshot alone is right */
-    uint64_t turn, asked_b;           /* turn: b from just before the next "synced" on; asked_b: b known at the last question about fees */
+    uint64_t turn;                    /* not 0: b before the next event, one satoshi more before each one after it */
+    int asked, late;                  /* questions about fees; those asked while the walk held another b than SW.owed */
 } SW;
 static const ct_world_t *SWC;
 static size_t SW_UPTO[3];             /* the journal with one attempt, and with two */
@@ -248,7 +249,8 @@ static int sw_observe(void *c, const uint8_t scope[32], const gz_outpoint_t *spe
     uint8_t op[36];
     int s;
     (void)c; (void)scope; (void)tip;
-    SW.asked_b = gz_xs_find(N[SCRATCH].n, SWC->scope)->owed_sat;
+    SW.asked++;
+    if (SW.turn && gz_xs_find(N[SCRATCH].n, SWC->scope)->owed_sat != SW.owed) SW.late++;
     sw_op36(spent->txid, spent->vout, op);
     s = sw_spender(op);
     for (int i = 0; i < 3; i++) {
@@ -336,6 +338,7 @@ static void sw_feed(gz_chain_event_t c)
 {
     gz_event_t ev;
     if (SW.dead) return;
+    if (SW.turn) { SW.owed = SW.turn++; sw_owe(); }
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_CHAIN;
     ev.u.chain = c;
@@ -393,7 +396,6 @@ static void sw_hear(void)
     c.block_hash[31] = SW.said ? 2 : 1;
     sw_feed(c);
     for (size_t i = 0; i < SWW_N; i++) if (SWW[i].used && !SWW[i].fresh && !SW.dead) sw_report(i);
-    if (SW.turn) { SW.owed = SW.turn; SW.turn = 0; sw_owe(); }
     c.kind = GZ_CHAIN_TIP_SYNCED;
     sw_feed(c);
     for (int again = 1; again && !SW.dead;) {
@@ -949,7 +951,7 @@ static void sw_setting(void)
     CHECK(fee[1] > 0 && fee[1] <= 5000 && fee[1] < fee[0]);            /* kills node-setting-dropped */
 }
 
-/* b as it is when the walk decides, not as it was at the event before: it changes between a tip and its answers. */
+/* b as it is when the walk decides, not as it was at the event before: it changes before every event. */
 static void sw_told_before(void)
 {
     sw_begin(1, 0, SW_E - 6);
@@ -959,8 +961,10 @@ static void sw_told_before(void)
     sw_path(0);
     sw_until(SW_E - 1);
     SW.turn = 52000;
+    SW.asked = 0;
     sw_next();
-    CHECK(SW.n_push > 0 && SW.asked_b == 52000);                       /* kills node-owed-told-after */
+    CHECK(SW.n_push > 0 && SW.asked > 0 && SW.owed > 52000);
+    CHECK(SW.late == 0);                                               /* kills node-owed-told-after */
     sw_end();
 }
 
@@ -1010,8 +1014,7 @@ static void sw_owed_number(void)
     {
         const uint64_t was_n = s->other_n, was_r = s->other_revoked;
         static const struct { uint64_t n, revoked, want; } t[] = {
-            {1, GZ_CHE_NONE, 1560}, {2, 0, 1560}, {9, 7, 1560},        /* not revoked: the host can still send it; kills node-owed-no-prev, node-owed-no-flight-prev,
-                                                                        * node-owed-prev-first */
+            {1, GZ_CHE_NONE, 1560}, {2, 0, 1560}, {9, 7, 1560},        /* not revoked: the host can still send it; kills node-owed-no-prev, node-owed-no-flight-prev */
             {2, 1, 500}, {9, 8, 500}, {1, 0, 500},                     /* revoked: it costs the host everything; kills node-owed-prev-revoked */
             {0, GZ_CHE_NONE, 500}, {GZ_CHE_NONE, GZ_CHE_NONE, 500},    /* there is none before the first; kills node-owed-prev-none */
         };
