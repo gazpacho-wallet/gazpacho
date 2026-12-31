@@ -926,6 +926,97 @@ static void sw_race_unbound(void)
     sw_end();
 }
 
+/* The host's old commitment, a payment of the host's to the member (payment.md 15a) still on the latest states, and the
+ * walk, all on one channel output. The payout went at E with the wallet's own child, not mined; the old commitment is in
+ * the next block, is reorganised out across E and, with `keep`, waits in a mempool again. The penalties go out at every
+ * tip all along (channel.md 10.3b rule 8), none of them on the channel output; the walk leaves that output alone while it
+ * is spent, and sends the payout again once it is not. Against the old commitment the child it holds goes only while it
+ * leaves the member its balance and the payment on its way to it. */
+static struct { size_t pen, other; uint8_t revoked[32], chan[36]; } SWB;
+static void sw_breach_action(void *vh, const gz_action_t *a)
+{
+    if (a->kind == GZ_ACTION_BROADCAST) {
+        const uint8_t *b = a->u.broadcast.tx.data;
+        CHECK(a->u.broadcast.tx.len > 48);
+        if (a->u.broadcast.tx.len > 48 && !memcmp(b + 7, SWB.revoked, 32)) SWB.pen++;
+        else SWB.other++;
+    }
+    sw_action(vh, a);
+}
+static void sw_breach(uint64_t b, int keep)
+{
+    static gz_ch_penalty_signed_t pen[GZ_CH_LADDER_RUNGS];
+    const uint64_t flight = 600;
+    const int small = b < SW_SAT / 2;
+    const gz_tree_t *t = &SW_TREE[0];
+    const uint32_t m = SWC->seat - 1;
+    uint64_t v[2] = {100, SW_SAT - 100 - 700};
+    chp_chan_t *k = NULL;
+    uint64_t held;
+    size_t was, n;
+    int c;
+    sw_begin(1, 0, SW_E - 6);
+    N[SCRATCH].on_action = sw_breach_action;
+    SW.owed = b;
+    sw_owe();
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) if (N[SCRATCH].n->chp->ch[i].used) k = &N[SCRATCH].n->chp->ch[i];
+    CHECK(k != NULL && k->active);
+    if (!k) { sw_end(); return; }
+    for (int i = 0; i < 2; i++) {
+        gz_ch_state_t *s = i ? &k->e.p.other_state : &k->e.p.own_state;
+        s->n_htlcs = 1;
+        s->htlcs[0].amount = flight;
+        s->htlcs[0].cltv_expiry = SW_E + 2000;
+        s->htlcs[0].offered_by_host = 1;
+    }
+    memset(&SWB, 0, sizeof SWB);
+    memset(SWB.revoked, 0xb7, 32);
+    sw_op36(SW_CHAN[0], t->chan_vout[m], SWB.chan);
+    for (uint32_t r = 0; r < GZ_CH_LADDER_RUNGS; r++) bk_rung(&pen[r], 0, 0, SWB.revoked, 0, r, 297);
+    CHECK(gz_chw_add(k->file, 0, pen, GZ_CH_LADDER_RUNGS) == GZ_CHW_OK);
+    sw_hear();
+    sw_path(0);
+    SW.rate = 80000;
+    SW.least = UINT64_MAX;
+    sw_until(SW_E);
+    CHECK(sw_x()->owed_known && sw_x()->owed_sat == b + flight && SWB.pen == 0);
+    CHECK(SW.n_push == 1 && SW.push[0].own);
+    held = SW.push[0].fee;
+    CHECK(held <= SW_SAT - b && held > SW_SAT - 90000 - flight);       /* at b = 90,000 the payment on its way decides */
+    CHECK((c = sw_host_tx(SWB.revoked, SWB.chan, v, 2)) >= 0);
+    sw_next();                                                         /* the old commitment is in this block */
+    CHECK(c >= 0 && SWT[c].height == SW_E + 1 && k->n_breach == 1 && SWB.pen >= GZ_CH_LADDER_RUNGS && SW.n_push == 1);
+    for (int i = 0; i < 6; i++) {                                      /* E - 1, reorganised; then E and four more, empty */
+        was = SWB.pen;
+        n = SW.n_push;
+        if (!i) sw_reorg(SW_E - 1, keep);
+        else SW.tip++, SW.fork++;
+        sw_hear();
+        CHECK(SWB.pen >= was + GZ_CH_LADDER_RUNGS);                    /* sent again at this tip */
+        CHECK((SW.n_push > n) == (i > 0));                             /* the payout from E on, and not before */
+    }
+    CHECK(sw_x()->started && !sw_x()->ended);
+    for (n = 0; n < SW.n_push; n++) {
+        CHECK(!memcmp(SW.push[n].par, sw_pay(GZ_PAYOUT_CHANNEL)->txid, 32));
+        CHECK(SW.push[n].fee == (n && keep && !small ? 0 : held));     /* kills node-owed-no-flight-both */
+    }
+    SW.least = 0;
+    for (uint32_t i = 0; i < 2u + sw_x()->plan.c.B; i++) {
+        was = SWB.pen;
+        sw_next();
+        CHECK(SWB.pen >= was + GZ_CH_LADDER_RUNGS);                    /* the walk's end is not the channel's */
+    }
+    CHECK(k->n_breach == 1 && SWB.other == 0);
+    if (small || !keep) {                                              /* the payout won: paid once, by it alone */
+        (void)sw_paid(GZ_PAYOUT_CHANNEL, GZ_XE_END_PAID_AT_END_DATE);
+        CHECK(!SWT[c].live);
+    } else {                                                           /* not bid away: the penalties answer it */
+        uint8_t how = 0;
+        CHECK(SWT[c].live && SWT[c].height && gz_xe_has_ended(sw_x(), &how) && how == GZ_XE_END_HOST_AFTER_END);
+    }
+    sw_end();
+}
+
 /* The person's fee help setting reaches the walk: in a dear market Low stays under its own limits (5,000 sat, 20 sat/vB)
  * where the default bids more (rev460b L3). */
 static void sw_setting(void)
@@ -1203,6 +1294,7 @@ static void sw_body(const ct_world_t *w)
     sw_told_first();
     sw_race_unbound();
     sw_told_before();
+    for (int i = 0; i < 4; i++) sw_breach(i & 1 ? 90000 : 41000, i >> 1);
     sw_no_leave();
     sw_dead_attempt();
     if (w->seat == 2) {                                 /* the rest does not depend on the seat: once */
