@@ -169,6 +169,18 @@
     "WORKING_DIRECTORY": "${BUILD}/core/exit"
    }
   },
+  "hostile_fee_squeeze": {
+   "command": [
+    "${BUILD}/core/channel/test_channel_feechange",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/channel"
+   }
+  },
   "hostile_feemarket": {
    "command": [
     "${PYTHON}",

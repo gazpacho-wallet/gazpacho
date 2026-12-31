@@ -1,0 +1,31 @@
+# The host's floor on the commitments still to come (channel.md 7.1; rules 39 and 40, FLOOR_AHEAD): a fee change or a
+# payment of the host's never fails an honest channel. core/channel/chan_engine.c, killed by
+# tests/channel/test_channel_feechange.c (ctest channel_feechange: shortest(), exact(), slots(), lowered(), window(),
+# hostile() (HH-43); ctests channel_feechange_histories_*: histories() against the rule by arithmetic).
+# ffa-fee-unchecked and ffa-off also by tests/node/chan_terms.h ct_fee_crossing() (ctest node_lobby), two whole nodes.
+ffa-off	core/channel/chan_engine.c	    if (!GZ_CH_RULE(GZ_CH_RULE_FLOOR_AHEAD)) return 1;	    return 1;
+ffa-fee-unchecked	core/channel/chan_engine.c	    if (!floor_holds(e) || (raised && !floor_ahead(e))) {   /* 7.1: no update_fee that breaks the floor, now or later */	    if (!floor_holds(e)) {
+ffa-add-unchecked	core/channel/chan_engine.c	    if (!floor_ahead(e)) {   /* 7.1: nor on a commitment still to come (rule 39) */	    if (0) {
+ffa-host-only	core/channel/chan_engine.c	    if (!floor_ahead(e)) {   /* 7.1: nor on a commitment still to come (rule 39) */	    if (me(e) == GZ_CH_SIDE_HOST && !floor_ahead(e)) {
+ffa-member-only	core/channel/chan_engine.c	    if (!floor_ahead(e)) {   /* 7.1: nor on a commitment still to come (rule 39) */	    if (me(e) == GZ_CH_SIDE_MEMBER && !floor_ahead(e)) {
+ffa-rate-ignored	core/channel/chan_engine.c	        if (u->kind == GZ_CHE_FEE && u->amount > rate) rate = u->amount;   /* RULE-CH:AHEAD_RATE */	        (void)u;
+ffa-rate-latest	core/channel/chan_engine.c	        if (u->kind == GZ_CHE_FEE && u->amount > rate) rate = u->amount;   /* RULE-CH:AHEAD_RATE */	        if (u->kind == GZ_CHE_FEE) rate = u->amount;
+ffa-rate-in-force	core/channel/chan_engine.c	    uint64_t rate = e->p.feerate;   /* RULE-CH:AHEAD_IN_FORCE */	    uint64_t rate = e->cfg.tree_rate;
+ffa-lower-refused	core/channel/chan_engine.c	    raised = rate > highest_rate(e);   /* RULE-CH:AHEAD_RAISED */	    raised = 1;
+ffa-same-refused	core/channel/chan_engine.c	    raised = rate > highest_rate(e);   /* RULE-CH:AHEAD_RAISED */	    raised = rate >= highest_rate(e);
+ffa-raised-over-force	core/channel/chan_engine.c	    raised = rate > highest_rate(e);   /* RULE-CH:AHEAD_RAISED */	    raised = rate > e->p.feerate;
+ffa-host-side-less	core/channel/chan_engine.c	        if (u->from == GZ_CH_SIDE_HOST) most += u->amount;   /* RULE-CH:AHEAD_HOST_SIDE */	        if (u->from == GZ_CH_SIDE_HOST) (void)0;
+ffa-refused-counted	core/channel/chan_engine.c	        if (refused(u)) continue;   /* RULE-CH:AHEAD_REFUSED: on no commitment still to come (7.4) */	        (void)0;
+ffa-small-slot-used	core/channel/chan_engine.c	        if (u->from == GZ_CH_SIDE_MEMBER && u->amount >= hmin) used++;   /* RULE-CH:AHEAD_SLOT_USED */	        if (u->from == GZ_CH_SIDE_MEMBER) used++;
+ffa-output-slot-free	core/channel/chan_engine.c	        if (u->from == GZ_CH_SIDE_MEMBER && u->amount >= hmin) used++;   /* RULE-CH:AHEAD_SLOT_USED */	        (void)0;
+ffa-no-slots	core/channel/chan_engine.c	    if (me(e) == GZ_CH_SIDE_HOST && hmin) {   /* RULE-CH:AHEAD_FREE_SLOTS */	    if (0) {
+ffa-one-slot-less	core/channel/chan_engine.c	        k = used < GZ_CHE_MAX_EACH_WAY ? GZ_CHE_MAX_EACH_WAY - used : 0;	        k = used + 1 < GZ_CHE_MAX_EACH_WAY ? GZ_CHE_MAX_EACH_WAY - 1 - used : 0;
+ffa-slot-more	core/channel/chan_engine.c	        k = used < GZ_CHE_MAX_EACH_WAY ? GZ_CHE_MAX_EACH_WAY - used : 0;	        k = GZ_CHE_MAX_EACH_WAY + 1 - used;
+ffa-slots-all	core/channel/chan_engine.c	        if (k > most / hmin) k = most / hmin;	        (void)0;
+ffa-empty-member	core/channel/chan_engine.c	    st->member_balance = most ? 1 : 0;   /* RULE-CH:AHEAD_TOPUP */	    st->member_balance = 1;   /* RULE-CH:AHEAD_TOPUP */
+ffa-no-topup	core/channel/chan_engine.c	    st->member_balance = most ? 1 : 0;   /* RULE-CH:AHEAD_TOPUP */	    st->member_balance = most ? 330 : 0;   /* RULE-CH:AHEAD_TOPUP */
+ffa-member-raised	core/channel/chan_engine.c	    if (me(e) == GZ_CH_SIDE_MEMBER && e->p.member_base >= own + GZ_CH_DUST) st->member_balance = GZ_CH_DUST;   /* RULE-CH:AHEAD_OWN_LEAST */	    (void)own;
+ffa-member-never-raised	core/channel/chan_engine.c	    if (me(e) == GZ_CH_SIDE_MEMBER && e->p.member_base >= own + GZ_CH_DUST) st->member_balance = GZ_CH_DUST;   /* RULE-CH:AHEAD_OWN_LEAST */	    if (me(e) == GZ_CH_SIDE_MEMBER) st->member_balance = GZ_CH_DUST;
+ffa-member-raise-late	core/channel/chan_engine.c	    if (me(e) == GZ_CH_SIDE_MEMBER && e->p.member_base >= own + GZ_CH_DUST) st->member_balance = GZ_CH_DUST;   /* RULE-CH:AHEAD_OWN_LEAST */	    if (me(e) == GZ_CH_SIDE_MEMBER && e->p.member_base + 1 >= own + GZ_CH_DUST) st->member_balance = GZ_CH_DUST;
+ffa-member-raise-early	core/channel/chan_engine.c	    if (me(e) == GZ_CH_SIDE_MEMBER && e->p.member_base >= own + GZ_CH_DUST) st->member_balance = GZ_CH_DUST;   /* RULE-CH:AHEAD_OWN_LEAST */	    if (me(e) == GZ_CH_SIDE_MEMBER && e->p.member_base > own + GZ_CH_DUST) st->member_balance = GZ_CH_DUST;
+ffa-host-least-known	core/channel/chan_engine.c	    if (me(e) == GZ_CH_SIDE_MEMBER && e->p.member_base >= own + GZ_CH_DUST) st->member_balance = GZ_CH_DUST;   /* RULE-CH:AHEAD_OWN_LEAST */	    if (e->p.member_base >= own + GZ_CH_DUST) st->member_balance = GZ_CH_DUST;

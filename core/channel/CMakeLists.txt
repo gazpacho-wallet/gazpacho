@@ -124,6 +124,43 @@ foreach(rule 38)
   target_compile_options(test_channel_refusals_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   add_test(NAME channel_refusals_off${rule} COMMAND test_channel_refusals_off${rule})
 endforeach()
+# A host's fee change, or a payment it offers, never fails an honest channel (7.1; rules 39 and 40): the shortest
+# histories that failed, the most the host may set against the worst the member can still do, a slot of the member's
+# emptied and filled again; the host's recovery stopping the channel at every point of a fee change; random histories of
+# two honest sides against the rule worked out by arithmetic. The histories are seeds 1 to 60 in parts of twenty: far
+# from ctest's limit, and enough in each part for the test's quotas of rare events (a program stopped inside a call),
+# which a part of ten can miss by the draw alone (seeds 41 to 50 did). With rule 39 off, honest channels fail and stop;
+# with rule 40 off (the member's own check), none does: the host's check is enough by itself.
+add_executable(test_channel_feechange ${GZ_CH_TESTS}/test_channel_feechange.c)
+target_link_libraries(test_channel_feechange PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
+target_include_directories(test_channel_feechange PRIVATE ${GZ_CH_TESTS})
+target_compile_options(test_channel_feechange PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_feechange COMMAND test_channel_feechange)
+foreach(first 0 20 40)
+  add_test(NAME channel_feechange_histories_${first} COMMAND test_channel_feechange histories 20 ${first})
+endforeach()
+# A few long histories: 1,000 steps each.
+foreach(first 100 103)
+  add_test(NAME channel_feechange_long_${first} COMMAND test_channel_feechange histories 3 ${first} 1000)
+  set_tests_properties(channel_feechange_long_${first} PROPERTIES LABELS slow)
+endforeach()
+# HH-43 alone: a host that uses fee changes to push a member out (docs/design-2026-12/THREAT-MODEL-2.md 5.2).
+add_test(NAME hostile_fee_squeeze COMMAND test_channel_feechange hostile)
+set_tests_properties(hostile_fee_squeeze PROPERTIES LABELS hostile)
+foreach(rule 39 40)
+  add_executable(test_channel_feechange_off${rule} ${GZ_CH_TESTS}/test_channel_feechange.c ${GZ_CH_DIR}/chan_engine.c)
+  target_link_libraries(test_channel_feechange_off${rule} PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
+  target_include_directories(test_channel_feechange_off${rule} PRIVATE ${GZ_CH_TESTS})
+  target_compile_definitions(test_channel_feechange_off${rule} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
+  target_compile_options(test_channel_feechange_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME channel_feechange_off${rule} COMMAND test_channel_feechange_off${rule})
+endforeach()
+foreach(first 20 40)   # seeds 21 to 60; each part must hold a channel that fails and one that stops
+  add_test(NAME channel_feechange_off39_histories_${first} COMMAND test_channel_feechange_off39 histories 20 ${first})
+endforeach()
+foreach(first 0 20 40)
+  add_test(NAME channel_feechange_off40_histories_${first} COMMAND test_channel_feechange_off40 histories 20 ${first})
+endforeach()
 add_executable(test_channel_reconnect ${GZ_CH_TESTS}/test_channel_reconnect.c)
 target_link_libraries(test_channel_reconnect PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)
 target_include_directories(test_channel_reconnect PRIVATE ${GZ_CH_TESTS})
