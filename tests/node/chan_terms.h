@@ -967,6 +967,15 @@ static void ct_wait_sends(void)
     ct_settle();
     CHECK(ct_count(CT_M, s0, 1048) == 1 && ct_count(CT_M, s0, 1038) == 1 && ct_count(CT_M, s0, 1036) == 0);
     CHECK(inv->state == GZ_PAY_INV_OPEN && inv->fails == 1);
+    /* payment.md PM-4a: before each step the payment engine is told whether the channel has ended on chain, and when
+     * this journal was last restored (whole seconds, rounded up). Kills payonce-ended-live, payonce-restored-told */
+    N[CT_M].n->np.restored_ms = 1500;
+    CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200 && pay->cfg.ch[CT_INV.ch].ended == 0 && pay->restored_at == 2);
+    k->on_chain = 1;
+    CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200 && pay->cfg.ch[CT_INV.ch].ended == 1);   /* Kills payonce-ended-told */
+    k->on_chain = 0;
+    N[CT_M].n->np.restored_ms = 0;
+    CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200 && pay->cfg.ch[CT_INV.ch].ended == 0 && pay->restored_at == 0);
     memset(inv, 0, sizeof *inv);
     pay->cfg.onion = onion;
     cc->design2 = design2;

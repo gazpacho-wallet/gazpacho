@@ -59,7 +59,7 @@ static void read_invoice(const gz_chan_port_t *port)
           memcmp(v.secret, secret, 32) == 0 && v.amount_msat == 700000u && v.c == 94 && v.expires_at == 1800007200u);
     /* no route hint: no channel of the host's is named, so it is paid over none */
     CHECK(v.host_id[0] == 0 && v.scid == 0);
-    /* every character changed in turn, its checksum not made again: never taken (hostpay-glue-read, killed by program_hostpay) */
+    /* every character changed in turn, its checksum not made again: never taken */
     n = strlen(s);
     for (i = 0; i < n; i++) {
         memcpy(t, s, n + 1u);

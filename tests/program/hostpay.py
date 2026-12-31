@@ -227,8 +227,7 @@ def run(f):
         refused(f, "m2", inv2, None, "a member's own process given the host's command", proc=f.members["m2"].proc)
     above_cap(f, "m1", H.CAP - 600 + 1, "m1 holds 600: one satoshi more than the cap leaves")
 
-    # 3b. the invoice as a person has it: its signature is checked by the program itself (payment.md PM-4).
-    # Kills hostpay-glue-read
+    # 3b. the invoice as a person has it: its signature is checked by the program itself (payment.md PM-4)
     s, dec = signed_invoice(f, "m1", 110)
     chan, limits = (12, bytes.fromhex(f.members["m1"].chan)), ((14, u64(10000)), (16, u64(110)), (18, u64(120)))
     i = len(s) - 60   # inside the signature

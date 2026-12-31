@@ -3,7 +3,8 @@
 # the node tells it (chanpart.c, nodepart.c). Killed by core/payment/test_payment_payer (once_after_sixteen, records,
 # withheld, expiry_bound, backup), test_payment_extpay (ext_once), test_node, test_node_release and test_node_lobby,
 # each named beside the assertion that kills it. The rule's other mutants are the host's, in hostpay.txt; hostpay-glue-wait
-# (what a refusal tells to wait for) and hostpay-glue-read (an invoice's signature) are killed by program_hostpay.
+# (what a refusal tells to wait for) is killed by program_hostpay. The string's reading (program/chan_port.c
+# p_read_invoice) is outside this runner: program_chan_port and program_hostpay hold it.
 payonce-check-full	core/payment/pay_payer.c	if (!w && pay_once_place(p) < 0) w = GZ_PAY_WHY_RECORDS_FULL;	if (0) w = GZ_PAY_WHY_RECORDS_FULL;
 payonce-full-why	core/payment/pay_payer.c	if (why) *why = GZ_PAY_WHY_RECORDS_FULL;	if (0) *why = GZ_PAY_WHY_RECORDS_FULL;
 payonce-note	core/payment/pay_payer.c	    pay_once_note(o, inv->expires_at, &was);\n	
@@ -35,4 +36,3 @@ payonce-ended-told	core/node/chanpart.c	(p->ch[i].used && p->ch[i].on_chain);\n 
 payonce-decoded-release	core/node/chanpart.c	#ifdef GZ_TEST_KINDS\n    if (gz_rec_find(cmd, decoded_t, &v) == 1) return	#if 1\n    if (gz_rec_find(cmd, decoded_t, &v) == 1) return
 payonce-read-answer	core/node/chanpart.c	return r == 0 ? NULL : r == -2	return r != -2 ? NULL : r == -2
 hostpay-glue-wait	core/node/chanpart.c	t_u64(&t, w.expires_at);	t_u64(&t, 1);
-hostpay-glue-read	program/chan_port.c	if (b && net && bolt11_decode((secp256k1_context *)ch->cfg.secp, s, b) == 1) r =	if (b && net && bolt11_decode((secp256k1_context *)ch->cfg.secp, s, b) != 2) r =
