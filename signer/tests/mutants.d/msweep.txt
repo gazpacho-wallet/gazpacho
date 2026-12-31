@@ -44,6 +44,7 @@ sg-msweep-code-outpoint	signer/chan_sweep.c	    case GZS_WHY_TWICE: return GZ_SG
 sg-msweep-code-seq	signer/chan_sweep.c	    case GZS_WHY_SEQUENCE: return GZ_SG_E_SWEEP_SEQ;	    case GZS_WHY_SEQUENCE: return GZ_SG_E_ARG;
 sg-msweep-code-dest	signer/chan_sweep.c	    case GZS_WHY_DEST: return GZ_SG_E_SWEEP_DEST;	    case GZS_WHY_DEST: return GZ_SG_E_ARG;
 sg-msweep-code-fee	signer/chan_sweep.c	    case GZS_WHY_FEE_ABS: return GZ_SG_E_FEE;	    case GZS_WHY_FEE_ABS: return GZ_SG_E_ARG;
+sg-msweep-code-outputs	signer/chan_sweep.c	    case GZS_WHY_OUTPUTS: return GZ_SG_E_LIMIT;	    case GZS_WHY_OUTPUTS: return GZ_SG_E_ARG;
 sg-msweep-code-fee-input	signer/chan_sweep.c	    case GZS_WHY_FEE_INPUT:\n	
 sg-msweep-code-fee-share	signer/chan_sweep.c	    case GZS_WHY_FEE_SHARE:\n	
 # --- the check itself (wallet/sweep/src/sweep.c gzs_check; reviews of #410: rev a M1, rev b L4): what decides

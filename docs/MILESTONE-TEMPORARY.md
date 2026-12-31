@@ -196,3 +196,32 @@ Program wiring of discovery (#404, fix round 1). Not a `[MILESTONE-ONLY]` measur
 |---|---|---|---|
 | TOR-1 | One Tor stranger can lock every Tor asker out of a host's listings: free Tor connections are one source for places (`same_source`), so a stranger holding the 32 free-Tor places refuses every other free Tor asker (`conn_new`) | `core/discovery/query.c` `same_source`, `conn_new` | a place rule under which one Tor connection, or a set of free Tor keys from one stranger, cannot refuse another Tor asker for more than one turn, with a test of 32 stranger connections and one honest Tor asker |
 | TOR-2 | Every Tor asker of an onion host shares one budget: the Tor totals (8 index, 32 listing requests per 10 s) are counted per host, not per asker, so a fast Tor client spends them before an honest one is served | `core/discovery/query.c` `tor_idx_used`, `tor_lst_used`; `spec/discovery.md` 6.4 H2, open point 17 | per-connection turns that hold under a flood (vector D27 run by the program, not only the reference reader), or the owner's acceptance of a shared total, written into the spec |
+
+## 7. Must be true before signer purpose 0x0612 is switched on
+
+The member's own sweeps after a forced exit (MT-84; pull request #410). The purpose is **off and refused in every build outside tests** (`signer/chan_sweep.c`, `signer_msweep_off`), and nothing asks for it (`sweep_unreachable`). **No change may let the shipped signer sign under 0x0612 while a row below is owed.** What it would sign, and the worst a hacked program could do with it, is in `docs/notes/signer-process.md` 5.8, 0x0612. The rows keep their numbers; one that is met says so and stays.
+
+| # | Condition | State (2026-12-31) |
+|---|---|---|
+| 1 | The owner has read the text "What the owner would be approving" of pull request #410, corrected to whatever is then true, and said yes to the exact transaction shape; and has settled D-sweeps-1, D-sweeps2-1 to -7, D-sweeps3-1 to -7, D-fix410e-1 to -3 and the figures (10,000 sat a sweep, 7,000 sat an output, a quarter of the value, 63,000 sat a channel, 1,008,000 sat for 16 channels, 8 versions, 144 blocks) | **owed:** the owner |
+| 2 | The signer remembers across a restart: the address pinned for each channel, the commitment swept, its own address mark, and which commitments were revoked | **owed:** A4 (MT-85) |
+| 3 | The signer hands out the receive addresses itself, so a wallet that has used 20, 500 or more can sweep; tested through the real channel signer | **owed:** A2, with A4. Until then the refusal is stated by tests (`signer_msweep`, `refused_though_honest`), fails closed, and the engine tells the member |
+| 4 | The destination index has a limit compiled in, not a start setting | done (1,000, `GZ_SG_MSWEEP_INDEX_MAX`) |
+| 5 | The output script's length has its test, and the mutants of the purpose's check are in a list CI runs | done (`swp-*` in `signer/tests/mutants.d/msweep.txt`) |
+| 6 | There is a total fee limit for each channel, and the program cannot raise the worst case through the signer's settings | done (63,000 sat, compiled in, with no record) |
+| 7 | The signer runs as its own process, so the program can neither choose its settings nor reach its keys | **owed:** the signer service (S1-13) |
+| 8 | A refused signature is shown to the person, and the wallet and the signer use the same fee limits | done |
+| 9 | A "returned" that was false or is reorganised away is noticed and the sweep sent again | done (looked at again until 144 blocks deep) |
+| 10 | A stuck sweep can always reach the going rate (more than 8 versions; a batch that cannot rise is split) | **owed:** the fee-bump design (D-sweeps2-4 option (d)) |
+| 11 | The screen never promises a date in a build that cannot sweep | done |
+| 12 | The regtest, with the re-fee scenario, has passed on a real node | done (`exit_sweep_regtest`, Bitcoin Core 29.2) |
+| 13 | Every CI job (regtest, clang, MSan, the valgrind shards, both mutant suites) has run green on the head that is switched on. The pull-request and merge-queue jobs have no node, so `exit_sweep_regtest` skips there (exit 77): its green run is the nightly deep checks', or one by hand on that head | **owed:** the change that switches it on |
+| 14 | The member program is wired (MT-84; `docs/SLICE-3-PLAN.md` 7.4): the record in the journal and synced before each send, dates and spends from its own chain view, two chain sources agreeing, the exit screen with the alerts | **owed:** S3-4 with SL2-D3a |
+| 15 | A program test on regtest with a real host and a real member shows the exact amounts, with a kill at each save, a reorganisation and two chain sources; then a signet run of a real forced exit and sweep | **owed:** R2-10, then SN-5 |
+| 16 | There is a way to sweep after a restore from the words (0x0617), or the owner accepts in writing that there is none | **owed:** 0x0617, or the owner |
+| 17 | Switching on is its own reviewed change of `signer/chan_sweep.c` and of the allow list, with the owner's yes; `signer_msweep_off`, its guard and `sweep_unreachable` are then replaced, not weakened | **owed:** that change |
+| 18 | A refused broadcast of one saved sweep holds back no other output | done (`test_refused_send_alone`) |
+| 19 | A refused **re-fee** of one saved sweep holds back no other output: a wait of its own for each sweep's re-fee, the shared one for first sweeps only, with a test like row 18's and its mutant | **owed:** D-fix410e-1 option (b), `core/exit/exit_sweep.c` `gz_xsw_next`, `gz_xsw_refused` |
+| 20 | The 9 outputs are the channel signer's own rule, or the owner has read that a larger state is never swept | **owed:** the owner has the text; the rule comes with A4. The sweep's refusal has a code of its own (`GZ_SG_E_LIMIT`) |
+| 21 | The rounding of the quarter has its test and mutants | done |
+| 22 | A sweep the signer refused to sign again, whose earlier broadcast then confirms, is shown as returning and no longer as refused | done (`test_refused_send_confirms`) |

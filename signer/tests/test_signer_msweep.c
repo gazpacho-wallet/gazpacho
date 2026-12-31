@@ -684,8 +684,10 @@ static void fee_compiled(void)
         sweep(&I, 1u << i, 0, 3750, &tx);
         CHECK(ask(0, &tx, 0, &out, &why) == GZ_SG_OK && out.fee == 3750);
     }
-    /* A CHANNEL HAS AT MOST 9 SUCH OUTPUTS: a recorded state with 9 payments (10 outputs to sweep) is no
-     * channel's (channel.md 7.5: 4 + 4), and nothing of it is signed; with 8 it is (9 outputs) */
+    /* A SWEEP IS SIGNED ONLY OF A STATE WITH AT MOST 9 SUCH OUTPUTS. The member's program makes no larger one
+     * (channel.md 7.5: 4 + 4), but the channel signer itself would complete it (exit.md 6.3 step 7): so with 9
+     * payments (10 outputs) recorded as completed, every sweep of it is refused, that of its to_local alone
+     * included, with a code of its own and not the one of bytes that do not parse; with 8 (9 outputs) it is signed */
     {
         static gz_ch_state_t big;
         static gzs_item_t matched[GZ_XSW_MAX_ITEMS];
@@ -714,11 +716,15 @@ static void fee_compiled(void)
             CHECK(B.n == 10);
             sweep(&B, 1, 0, 14, &tx);
             CHECK(gzs_check(ctx, &big, &tx, dest, &pol, matched, &w) == GZS_E_REFUSED && w == GZS_WHY_OUTPUTS);   /* Kills swp-channel-outputs */
+            chan(&W.member)->own_st = big;
+            CHECK(refuses(0, &tx, 0, GZ_SG_E_LIMIT, GZS_WHY_OUTPUTS));   /* Kills sg-msweep-code-outputs */
             big.n_htlcs = 8;
             items_of(&big, &B);
             CHECK(B.n == 9);
             sweep(&B, 1, 0, 14, &tx);
             CHECK(gzs_check(ctx, &big, &tx, dest, &pol, matched, &w) == GZS_OK && w == GZS_WHY_NONE);
+            chan(&W.member)->own_st = big;
+            CHECK(ask(0, &tx, 0, &out, &why) == GZ_SG_OK && out.n == 1 && out.fee == 14);
         }
     }
 }

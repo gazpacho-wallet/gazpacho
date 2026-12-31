@@ -701,6 +701,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_release_build
     COMMAND ${GZP_PY} ${GZP_T}/release_build.py $<TARGET_FILE:gazpacho> $<TARGET_FILE:gazpacho-test>
             ${CMAKE_CURRENT_BINARY_DIR}/release_build $<TARGET_FILE:test_signer_vectors>)
+  # Signer purpose 0x0612 is off (MT-84): no product source names the member's sweep and neither program holds a
+  # symbol of it, so no exit of theirs can ask for one; the two tests that do use it show that the look would see it.
+  add_test(NAME sweep_unreachable
+    COMMAND ${GZP_PY} ${PROJECT_SOURCE_DIR}/tests/exit/check_sweep_unreachable.py ${PROJECT_SOURCE_DIR}
+            --program $<TARGET_FILE:gazpacho> $<TARGET_FILE:gazpacho-test>
+            --holds $<TARGET_FILE:test_exit_sweep> $<TARGET_FILE:test_signer_msweep_off>)
   # Storage and node failures, the in-process restart (review of PR 27: H1, M5).
   add_test(NAME program_storage_failure
     COMMAND ${GZP_PY} ${GZP_T}/storage_failure.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/storage_failure)

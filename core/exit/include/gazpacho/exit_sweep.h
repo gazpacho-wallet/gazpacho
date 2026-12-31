@@ -124,9 +124,15 @@
  *     then the signer is asked once more. A saved sweep the signer will not
  *     sign again for a broadcast (GZ_XSW_A_SEND) is reported with the same
  *     call and shows REFUSED, with its own reason and the next block, until
- *     it is next offered, at the next tip. That refusal is this sweep's
+ *     it is next offered, at the next tip, or until it is confirmed or an
+ *     input of it is spent and it is offered no more (review rev410d, L2).
+ *     That refusal is this sweep's
  *     alone (review rev410c of #410, M1): it neither starts nor moves the
- *     wait above, so the other outputs are still built and re-feed. This
+ *     wait above, so the other outputs are still built and re-feed. A
+ *     refused BUMP is not so: it starts the shared wait, so a re-fee refused
+ *     once a day holds back the first sweep of every other output for as
+ *     long as it is refused (D-fix410e-1; row 19 of what must be true before
+ *     the purpose is switched on, docs/MILESTONE-TEMPORARY.md section 7). This
  *     run only: after a restart the signer is asked again at once. The
  *     coins stay the member's alone.
  *   - RELEASE BUILDS (D-sweeps-1): with no signer purpose for sweeps

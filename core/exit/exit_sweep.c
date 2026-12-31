@@ -900,8 +900,10 @@ gz_xsw_err_t gz_xsw_view_item(const gz_xsw_t *s, const gz_xsw_params_t *p, const
         const gz_xsw_sweep_t *w = &s->sweep[k];
         if (!(w->mask & (1u << i)) || w->state == GZ_XSW_S_DEAD) continue;
         o->state = w->state == GZ_XSW_S_RETURNED ? GZ_XSW_V_RETURNED : GZ_XSW_V_SENT;
-        if (w->state == GZ_XSW_S_SAVED && ((s->refused_send >> k) & 1u)) {
-            /* saved, and the signer would not sign it again for this broadcast: never "returning" */
+        if (w->state == GZ_XSW_S_SAVED && ((s->refused_send >> k) & 1u) &&
+            !(v->agreed && (v->sweep_conf[k] || any_spent(s, v, w->mask)))) {   /* RULE:XSW_REFUSED_SEND_WHILE_OFFERED */
+            /* saved, and the signer would not sign it again for this broadcast: never "returning". Not once it is
+             * confirmed (an earlier broadcast's) or an input is spent: send_next then offers it no more. */
             o->state = GZ_XSW_V_REFUSED;
             o->alert = 1;
             o->why = s->refused_send_why[k];                                    /* RULE:XSW_REFUSED_SEND_WHY */

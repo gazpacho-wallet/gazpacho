@@ -84,5 +84,8 @@ xsw-signed-clears ## exit_sweep.c ## s->refused = 0; ## (void)0;
 xsw-refused-send-shown ## exit_sweep.c ## s->refused_send |= 1u << a->sweep; ## (void)0;
 xsw-refused-send-alone ## exit_sweep.c ## return GZ_XSW_OK;                                                       /* RULE:XSW_REFUSED_SEND_ALONE */ ## (void)0;
 xsw-refused-send-why ## exit_sweep.c ## o->why = s->refused_send_why[k]; ## o->why = s->refused;
+xsw-refused-send-confirmed ## exit_sweep.c ## !(v->agreed && (v->sweep_conf[k] || any_spent(s, v, w->mask)))) { ## !(v->agreed && any_spent(s, v, w->mask))) {
+xsw-refused-send-spent ## exit_sweep.c ## !(v->agreed && (v->sweep_conf[k] || any_spent(s, v, w->mask)))) { ## !(v->agreed && v->sweep_conf[k])) {
+xsw-refused-send-one-source ## exit_sweep.c ## !(v->agreed && (v->sweep_conf[k] || any_spent(s, v, w->mask)))) { ## !(v->sweep_conf[k] || any_spent(s, v, w->mask))) {
 xsw-refused-send-anew ## exit_sweep.c ## s->refused_send &= ~(1u << k); ## (void)0;
 xsw-no-date-when-off ## exit_sweep.c ## o->state = GZ_XSW_V_NOT_ENABLED;                                        /* RULE:XSW_NO_DATE_WHEN_OFF */ ## o->state = due(s, p, v, i) ? GZ_XSW_V_NOT_ENABLED : GZ_XSW_V_MATURING;

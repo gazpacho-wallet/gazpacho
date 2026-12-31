@@ -156,6 +156,7 @@ static gz_sg_err_t refused(gzs_why_t w)
     case GZS_WHY_FEE_INPUT:
     case GZS_WHY_FEE_SHARE:
     case GZS_WHY_FEE_ABS: return GZ_SG_E_FEE;
+    case GZS_WHY_OUTPUTS: return GZ_SG_E_LIMIT;
     default: return GZ_SG_E_ARG;
     }
 }

@@ -155,6 +155,49 @@ static void test_items(void)
     }
 }
 
+/* No other exit spends what a sweep spends (the merge of #449 and #451). The host's recovery sends the host's
+ * commitment, the exit engine the path and the payout: each spends the channel's output, never one of the items. And
+ * on the host's commitment of the same state, its HTLC transactions included, there is no item: the outputs are other
+ * outputs, and none of those transactions' inputs is an item either. */
+static void test_other_exits_apart(void)
+{
+    static gz_ch_commit_t host;
+    static gz_ch_htlc_tx_t hh[GZ_CH_MAX_HTLC];
+    uint32_t nh = 0, i, k;
+    CHECK(gz_ch_build_commitment(test_ctx(), &ST, GZ_CH_SIDE_HOST, &host) == GZ_CH_OK);
+    CHECK(gz_ch_build_htlc_txs(test_ctx(), &ST, &host, hh, GZ_CH_MAX_HTLC, &nh) == GZ_CH_OK && nh == 2);
+    /* both commitments spend the channel's output, so at most one of them ever confirms */
+    CHECK(host.tx.n_in == 1 && OWN.tx.n_in == 1 && memcmp(host.txid, OWN.txid, 32) != 0);
+    CHECK(memcmp(host.tx.in[0].txid, ST.funding_txid, 32) == 0 && host.tx.in[0].vout == ST.funding_vout);
+    CHECK(memcmp(OWN.tx.in[0].txid, ST.funding_txid, 32) == 0 && OWN.tx.in[0].vout == ST.funding_vout);
+    for (i = 0; i < NI; i++) {
+        CHECK(memcmp(IT[i].core.txid, ST.funding_txid, 32) != 0 && memcmp(IT[i].core.txid, host.txid, 32) != 0);
+        for (k = 0; k < nh; k++)
+            CHECK(memcmp(IT[i].core.txid, hh[k].txid, 32) != 0 &&
+                  (memcmp(IT[i].core.txid, hh[k].tx.in[0].txid, 32) != 0 || IT[i].core.vout != hh[k].tx.in[0].vout));
+    }
+    /* the claim delay of the factory's terms (term 44, #447) is a rule of the host's commitment alone: under another
+     * one the member's own outputs, and so the sweep and what the signer judges it by, are the same to the byte */
+    {
+        gz_ch_state_t st = ST;
+        static gz_ch_commit_t own;
+        static gz_ch_htlc_tx_t ht[GZ_CH_MAX_HTLC];
+        static gzs_item_t it[GZ_XSW_MAX_ITEMS];
+        uint32_t n = 0, ni = 0;
+        st.claim_delay = 1008;
+        CHECK(gz_ch_build_commitment(test_ctx(), &st, GZ_CH_SIDE_MEMBER, &own) == GZ_CH_OK);
+        CHECK(gz_ch_build_htlc_txs(test_ctx(), &st, &own, ht, GZ_CH_MAX_HTLC, &n) == GZ_CH_OK && n == NH);
+        CHECK(gzs_items(test_ctx(), &st, &own, ht, n, it, GZ_XSW_MAX_ITEMS, &ni) == GZS_OK && ni == NI);
+        for (i = 0; i < NI && i < ni; i++)
+            CHECK(memcmp(it[i].core.txid, IT[i].core.txid, 32) == 0 && it[i].core.vout == IT[i].core.vout &&
+                  it[i].core.csv == IT[i].core.csv && memcmp(it[i].spk, IT[i].spk, 34) == 0);
+        CHECK(gz_ch_build_commitment(test_ctx(), &st, GZ_CH_SIDE_HOST, &own) == GZ_CH_OK);
+        CHECK(gz_ch_build_htlc_txs(test_ctx(), &st, &own, ht, GZ_CH_MAX_HTLC, &n) == GZ_CH_OK && n == nh);
+        for (k = i = 0; i < n && i < nh; i++) k += memcmp(ht[i].txid, hh[i].txid, 32) != 0;
+        CHECK(k == 1);                                     /* the check can see D: the host's timeout of the payment */
+    }
+}
+
 static void test_build_and_sign(void)
 {
     gz_xsw_t s;
@@ -554,6 +597,7 @@ int main(int argc, char **argv)
     CHECK(setup());
     if (!hostile) {
         RUN_COUNTED(test_items);
+        RUN_COUNTED(test_other_exits_apart);
         RUN_COUNTED(test_build_and_sign);
         RUN_COUNTED(test_sighash);
         RUN_COUNTED(test_restore_finds);

@@ -535,6 +535,8 @@ gz_sg_err_t gz_sg_ch_invoice(gz_signer_t *sg, const uint8_t scope[32], uint32_t 
  *   - no fee, a fee above the signer's sweep ceiling on the signed
  *     size, above its absolute fee limit, above 7,000 sat an
  *     input or a quarter of the swept value (compiled in)     GZ_SG_E_FEE
+ *   - the recorded commitment has more than 9 outputs to sweep
+ *     (more than 4 + 4 payments, compiled in)                 GZ_SG_E_LIMIT
  *   - bytes that do not parse, another version than 2, a scriptSig,
  *     not exactly one output, an output below 330 sat         GZ_SG_E_ARG
  * and on GZ_SG_OK `out` would hold one BIP 340 signature per input

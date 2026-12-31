@@ -580,6 +580,97 @@ static void test_refused_send_alone(void)
     }
 }
 
+/* A REFUSED SWEEP THAT CONFIRMS AFTER ALL (rev410d L2): sent, then refused at the next tip (the signer started
+ * again), and the earlier broadcast confirms. From the tip that shows it confirmed the line says "returning", not
+ * "your signer refused, asked again at block N": it is not asked again. The same when the chain names the sweep, or
+ * an earlier version of it, as the spender of its input. On one source's word the sweep is still offered, so the
+ * refusal is still shown. */
+static void test_refused_send_confirms(void)
+{
+    gz_xsw_t s;
+    gz_xsw_params_t p;
+    gz_xsw_view_t v;
+    gz_xsw_action_t a;
+    gz_xsw_vitem_t vi;
+    gz_xsw_item_t tl = item(GZ_XSW_TO_LOCAL, 1, 60000, TL_W);
+    uint32_t T = C + W - 1, how;
+    int b, se, d;
+    params(&p);
+    for (how = 0; how < 3; how++) {
+        uint8_t who[32];
+        init_dest(&s);
+        CHECK(gz_xsw_add_item(&s, &tl) == GZ_XSW_OK);
+        view_at(&v, T);
+        v.conf[0] = C;
+        CHECK(run_tip(&s, &p, &v, &b, &se, &d) && b == 1 && se == 1);
+        memcpy(who, s.sweep[0].txid, 32);
+        if (how == 2) {                                    /* a second version, the first one confirms */
+            view_at(&v, T + GZ_XSW_REFEE_GAP);
+            v.conf[0] = C;
+            v.estimate = 5000;
+            CHECK(run_tip(&s, &p, &v, &b, &se, &d) && s.n_sweeps == 1 && s.sweep[0].n_old == 1);
+        }
+        view_at(&v, T + 10u);
+        v.conf[0] = C;
+        if (how == 2) v.estimate = 5000;
+        CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_SEND);
+        CHECK(gz_xsw_refused(&s, &a, GZ_XSW_R_ADDRESS) == GZ_XSW_OK);
+        CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_REFUSED && vi.alert == 1);
+        view_at(&v, T + 11u);
+        v.conf[0] = C;
+        if (how == 0) v.sweep_conf[0] = T + 11u;
+        else spent(&v, 0, T + 11u, who, 1);
+        v.agreed = 0;
+        CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK &&
+              vi.state == GZ_XSW_V_REFUSED);   /* Kills xsw-refused-send-one-source. */
+        v.agreed = 1;
+        CHECK(gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind == GZ_XSW_A_NONE);
+        CHECK(gz_xsw_view_item(&s, &p, &v, 0, &vi) == GZ_XSW_OK && vi.state == GZ_XSW_V_SENT && vi.alert == 0 &&
+              vi.why == 0);   /* Kills xsw-refused-send-confirmed, xsw-refused-send-spent. */
+    }
+}
+
+/* BESIDE THE OTHER EXITS (the merge of #449 and #451): the host's recovery publishes the host's own commitment, and
+ * the exit of the funded attempt publishes the path and, from E, the channel's payout. Each spends the channel's
+ * output, as the member's own commitment does, so one of the three confirms and the others never can. Switched off,
+ * nothing is asked for at any tip, whichever it was: no address, no signature, no broadcast. Switched on, nothing is
+ * asked for either when it was not the member's commitment. */
+static void test_beside_other_exits(void)
+{
+    gz_xsw_t s;
+    gz_xsw_params_t p;
+    gz_xsw_view_t v;
+    gz_xsw_action_t a;
+    gz_xsw_item_t tl = item(GZ_XSW_TO_LOCAL, 1, 60000, TL_W), ss = item(GZ_XSW_SECOND_SUCCESS, 2, 20000, SS_W);
+    uint32_t t, own, on, asked, alerts;
+    for (own = 0; own < 2; own++) {
+        for (on = 0; on < 2; on++) {
+            params(&p);
+            p.enabled = (uint8_t)on;
+            gz_xsw_init(&s);
+            CHECK(gz_xsw_add_item(&s, &tl) == GZ_XSW_OK && gz_xsw_add_item(&s, &ss) == GZ_XSW_OK);
+            asked = alerts = 0;
+            for (t = C; t < C + 1000u; t++) {
+                int guard = 0;
+                view_at(&v, t);
+                if (own) v.conf[0] = v.conf[1] = C;
+                else v.gone[0] = v.gone[1] = t >= C + 2u;   /* the other spend of the channel's output is buried */
+                while (guard++ < 8 && gz_xsw_next(&s, &p, &v, &a) == GZ_XSW_OK && a.kind != GZ_XSW_A_NONE) {
+                    if (a.kind != GZ_XSW_A_ALERT) {
+                        asked++;
+                        break;
+                    }
+                    alerts++;
+                    CHECK(gz_xsw_saved(&s, &a) == GZ_XSW_OK);
+                }
+            }
+            CHECK(alerts == (own ? 0u : 2u));
+            if (own && on) CHECK(asked != 0);              /* the check can see a request */
+            else CHECK(asked == 0 && s.dest_state == GZ_XSW_DEST_NONE && s.n_sweeps == 0);
+        }
+    }
+}
+
 /* "RETURNED" IS LOOKED AT AGAIN (rev a M4, rev b L1): a sweep recorded returned whose block is reorganised away,
  * or whose burial was a false report, is noticed at the next agreed tip, saved again and sent again. After 144
  * confirmations it is final. */
@@ -1777,6 +1868,8 @@ int main(int argc, char **argv)
     RUN_COUNTED(test_stall);
     RUN_COUNTED(test_refused);
     RUN_COUNTED(test_refused_send_alone);
+    RUN_COUNTED(test_refused_send_confirms);
+    RUN_COUNTED(test_beside_other_exits);
     RUN_COUNTED(test_returned_recheck);
     RUN_COUNTED(test_dead_confirms);
     RUN_COUNTED(test_corrupt);
