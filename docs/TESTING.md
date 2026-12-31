@@ -79,6 +79,7 @@ Added 2026-12-21. The suite is specified in `docs/design-2026-12/THREAT-MODEL-2.
 | `hostile_reuse_outpoint` | HH-27: a second tree on a funding output that was buried too late to be live; whole nodes, no program | no |
 | `hostile_solo_channel` | HH-44: a solo tree's channel taken for its neighbour's on the same transaction; whole nodes over the test library, no program | no |
 | `hostile_solo_leave` | HH-39: a member leaves a solo tree before its end date, judged for it and for every sibling; no program | no |
+| `hostile_solo_gate` | HH-42: a balance offered on a solo tree whose member lacks a signed item of its path, holds a signature for something else, or whose attempt is not live; whole nodes, no program | no |
 | `hostile_solo_locked` | HH-37: a wallet locked over the end date of a solo tree, its bundle and its locked watcher; no program | no |
 | `hostile_solo_walk` | HH-34: the end-date walk of a solo tree in the exit engine under each of its dangers; no program | no |
 | `hostile_host_recovery` | HH-35: random worlds of the host's design-2 recovery, every satoshi accounted for; no program | no |

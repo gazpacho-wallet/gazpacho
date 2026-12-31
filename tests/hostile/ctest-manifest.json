@@ -547,6 +547,18 @@
     "WORKING_DIRECTORY": "${BUILD}"
    }
   },
+  "hostile_solo_gate": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "solo-gate"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
   "hostile_solo_leave": {
    "command": [
     "${BUILD}/core/exit/test_exit_solo_walk",
