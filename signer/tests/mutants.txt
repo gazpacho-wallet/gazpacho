@@ -410,3 +410,12 @@ solo3-restore-own	core/channel/chan_engine.c	    e->p.own_state.leaf_form = cfg-
 solo3-restore-other	core/channel/chan_engine.c	    e->p.other_state.leaf_form = cfg->base.leaf_form;\n	
 solo3-restore-prev	core/channel/chan_engine.c	    e->p.prev_state.leaf_form = cfg->base.leaf_form;\n	
 solo3-restore-held	core/channel/chan_engine.c	    e->p.held_state.leaf_form = cfg->base.leaf_form;\n	
+# --- the solo hold's terms (hold.c rebuild_solo; C8 as core/tree/checks.c makes it): the fixed levels, the tree fee
+# rate and the funding amount are the frozen terms', never the saved proposal's. Killed by
+# signer/tests/test_signer_hold.c built as test_signer_hold_solo (solo_hold_terms).
+solo-terms-skipped	signer/hold.c	    if (p->fixed_levels != prm.D || p->tree_feerate != prm.tree_feerate || p->funding_amount != prm.funding_amount)\n        return 0;\n	
+solo-terms-rate	signer/hold.c	p->fixed_levels != prm.D || p->tree_feerate != prm.tree_feerate || p->funding_amount	p->fixed_levels != prm.D || p->funding_amount
+solo-terms-fixed	signer/hold.c	    if (p->fixed_levels != prm.D || p->tree_feerate != prm.tree_feerate	    if (p->tree_feerate != prm.tree_feerate
+# equivalent solo-terms-fixed: a second lock: gz_tree_build, called next with the terms' levels, computes D from them and refuses every other fixed_levels itself (core/tree/model.c GZ_TREE_B_FIXED_LEVELS; its mutant is the tree list's fixed-levels-above)
+solo-terms-funding	signer/hold.c	 || p->funding_amount != prm.funding_amount)\n        return 0;	)\n        return 0;
+# equivalent solo-terms-funding: a second lock: with the rate the terms' (solo-terms-rate), gz_tree_build is given the levels, c and rate gz_tree_params_solo used, computes the same R_S(root) and refuses every other funding amount itself (core/tree/model.c GZ_TREE_B_SOLO_FUNDING; its mutant is the tree list's build-solo-funding-unchecked)

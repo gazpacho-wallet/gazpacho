@@ -1055,6 +1055,10 @@ static void two_lobbies(void)
 #define CHAN_SOLO 100253u        /* c = 100,000 + P(R), every channel output of T1-4's solo tree */
 #define FUNDING_SOLO 401783u     /* R_S(root) of T1-4 (SOLO-X) */
 
+/* The tree fee rate of the next prop_build_solo (0: the terms'). The whole proposal is then built at that
+ * rate: the funding its own R_S(root) under the terms' c, the tree, the payouts and record 44, the round_id. */
+static uint64_t SOLO_RATE;
+
 static void prop_build_solo(prop_t *P, const terms_t *t, const uint8_t host_f[33], const uint8_t host_c[33],
                             const uint8_t (*mf)[33], const uint8_t (*mc)[33], const uint8_t (*scr)[34], const char *fund,
                             const char *rid)
@@ -1062,6 +1066,7 @@ static void prop_build_solo(prop_t *P, const terms_t *t, const uint8_t host_f[33
     gz_tree_params_t prm;
     gz_tree_build_in_t bi;
     uint8_t keys[NM][33], internal[32], q[32], prev[32], txid[32], sh[32];
+    uint64_t rate = SOLO_RATE ? SOLO_RATE : t->o.tree_feerate, funding;
     size_t i = 0, k, len;
     if (!P->tree && !(P->tree = calloc(1, sizeof *P->tree))) abort();
     if (!P->pay && !(P->pay = calloc(1, sizeof *P->pay))) abort();
@@ -1076,6 +1081,8 @@ static void prop_build_solo(prop_t *P, const terms_t *t, const uint8_t host_f[33
     }
     CHECK(gz_tree_params_solo(&t->o, NM, &prm) == GZ_TREE_P_OK);
     CHECK(prm.funding_amount == FUNDING_SOLO && prm.capacity == CHAN_SOLO);
+    funding = prm.funding_amount;
+    if (SOLO_RATE) CHECK(gz_tree_requirement_solo(prm.levels, prm.n_levels, NM, prm.capacity, rate, &funding));
     if (!CR.agg_tweak(CR.ctx, host_f, (const uint8_t(*)[33])keys, NM, NULL, internal, q)) abort();
     P->p.funding_script[0] = 0x51;
     P->p.funding_script[1] = 0x20;
@@ -1089,7 +1096,7 @@ static void prop_build_solo(prop_t *P, const terms_t *t, const uint8_t host_f[33
     P->ftx[i++] = 0;
     memset(P->ftx + i, 0xfd, 1); memset(P->ftx + i + 1, 0xff, 3); i += 4;
     P->ftx[i++] = 1;
-    le64(P->ftx + i, prm.funding_amount); i += 8;
+    le64(P->ftx + i, funding); i += 8;
     P->ftx[i++] = 34;
     memcpy(P->ftx + i, P->p.funding_script, 34); i += 34;
     memset(P->ftx + i, 0, 4); i += 4;
@@ -1098,7 +1105,7 @@ static void prop_build_solo(prop_t *P, const terms_t *t, const uint8_t host_f[33
     P->p.funding_tx = P->ftx;
     P->p.funding_tx_len = i;
     P->p.funding_vout = 0;
-    P->p.funding_amount = prm.funding_amount;
+    P->p.funding_amount = funding;
     P->p.purpose = 1;
     P->p.terms_version = t->c.version;
     memcpy(P->p.terms_digest, t->cd, 32);
@@ -1109,7 +1116,7 @@ static void prop_build_solo(prop_t *P, const terms_t *t, const uint8_t host_f[33
     P->p.lstock_delay = GZ_TREE_LSTOCK_DEFAULT;   /* D-solospec-5 */
     P->p.end_height = E_SOLO;
     P->p.tree_anchors = 1;
-    P->p.tree_feerate = t->o.tree_feerate;
+    P->p.tree_feerate = rate;
     P->p.fixed_levels = prm.D;
     P->p.k = 1;
     P->p.layer_step = GZ_TREE_SLICE1_STEP;
@@ -1759,6 +1766,107 @@ static void rs6(void)
     party_free(&m0);
     prop_free(&PS);
 }
+
+/* The solo hold takes nothing of the tree from the saved proposal that the frozen terms give (C8, as
+ * core/tree/checks.c makes it for a new round): the tree fee rate, the fixed levels and the funding amount are
+ * gz_tree_params_solo's. A saved proposal that names others is no hold and no bind, on both roles, and takes
+ * the scope's earlier hold away (TH-3). Each proposal here is signed by the host's own key and carries the
+ * round_id of the tree it names. */
+static void solo_hold_terms(void)
+{
+    party_t h0, m0;
+    terms_t TS;
+    prop_t G, B;
+    gz_tree_params_t prm;
+    uint8_t mf[NM][33], mc[NM][33], scr[NM][34], txid[32];
+    gz_sg_ch_t x;
+    uint64_t a = 0, r1 = 0, r2 = 0;
+    memset(&G, 0, sizeof G);
+    memset(&B, 0, sizeof B);
+    member_keys(mf, mc);
+    party_init(&h0, GZ_SG_ROLE_HOST, "host");
+    party_init(&m0, GZ_SG_ROLE_MEMBER, "member 0");
+    terms_make(&TS, HPUB, 2, "lobby T", &HKP, 1);
+    party_slot(&h0, TS.od, 2);
+    party_slot(&m0, TS.od, 3);
+    memcpy(mf[0], M[1].factory, 33);   /* m0 sits second, as in rs6 */
+    memcpy(mc[0], M[1].contribution, 33);
+    memcpy(mf[1], m0.factory, 33);
+    memcpy(mc[1], m0.contribution, 33);
+    memcpy(scr[0], PSCR[1], 34);
+    memcpy(scr[1], PSCR[0], 34);
+    memcpy(scr[2], PSCR[2], 34);
+    memcpy(scr[3], PSCR[3], 34);
+    CHECK(gz_tree_params_solo(&TS.o, NM, &prm) == GZ_TREE_P_OK && prm.tree_feerate == 100 && prm.D >= 1);
+    prop_build_solo(&G, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                    (const uint8_t(*)[34])scr, "funding T", "T1");
+    prop_sign_host(&G, &TS, &h0);
+/* B refused by both roles: the hold of the good proposal G, made first, is gone with it, and neither B's own
+ * channel nor G's binds (with no hold of the scope a bind that names no kickoff is refused as an argument:
+ * gz_sg_ch_bind knows a solo channel only from a solo hold) */
+#define SOLO_REFUSED()                                                                                                 \
+    do {                                                                                                               \
+        CHECK(hold(&h0, &TS, &G, NULL) == GZ_SG_OK && hold(&m0, &TS, &G, NULL) == GZ_SG_OK && held(&m0) != NULL);      \
+        CHECK(hold(&m0, &TS, &B, NULL) == GZ_SG_E_HOLD && held(&m0) == NULL);                                          \
+        CHECK(hold(&h0, &TS, &B, NULL) == GZ_SG_E_HOLD && held(&h0) == NULL);                                          \
+        CHECK(bind_solo(&m0, 60, h0.factory, B.tree, 1, 1, &x, txid, &a) == GZ_SG_E_ARG && x == 0);                   \
+        CHECK(bind_solo(&h0, 60, m0.factory, B.tree, 1, 2, &x, txid, &a) == GZ_SG_E_ARG && x == 0);                   \
+        CHECK(bind_solo(&m0, 61, h0.factory, G.tree, 1, 1, &x, txid, &a) == GZ_SG_E_ARG && x == 0);                   \
+    } while (0)
+
+    /* (1) built and signed whole at another rate, with its own R_S(root): a real solo tree, of other terms.
+     * Kills solo-terms-skipped */
+    SOLO_RATE = 200;
+    prop_build_solo(&B, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                    (const uint8_t(*)[34])scr, "funding T", "T1");
+    SOLO_RATE = 0;
+    prop_sign_host(&B, &TS, &h0);
+    CHECK(B.p.tree_feerate == 200 && B.p.funding_amount != FUNDING_SOLO && B.p.fixed_levels == prm.D);
+    CHECK(memcmp(B.round_id, G.round_id, 32) != 0);
+    SOLO_REFUSED();
+    /* (2) another rate whose every tree fee rounds to the terms' (99 against 100): R_S(root), and with it the
+     * funding amount, is the terms', and only the rate differs. The rate itself is compared. Kills solo-terms-rate */
+    CHECK(gz_tree_requirement_solo(prm.levels, prm.n_levels, NM, prm.capacity, 100, &r1) &&
+          gz_tree_requirement_solo(prm.levels, prm.n_levels, NM, prm.capacity, 99, &r2) && r1 == r2 && r1 == FUNDING_SOLO);
+    SOLO_RATE = 99;
+    prop_build_solo(&B, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                    (const uint8_t(*)[34])scr, "funding T", "T1");
+    SOLO_RATE = 0;
+    prop_sign_host(&B, &TS, &h0);
+    CHECK(B.p.tree_feerate == 99 && B.p.funding_amount == FUNDING_SOLO && B.p.fixed_levels == prm.D);
+    SOLO_REFUSED();
+    /* (3) other fixed levels, one more and one fewer than the terms' D, all else the terms'. core/tree's builder
+     * refuses these too (GZ_TREE_B_FIXED_LEVELS), so solo-terms-fixed alone is not seen here: a second lock */
+    prop_build_solo(&B, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                    (const uint8_t(*)[34])scr, "funding T", "T1");
+    B.p.fixed_levels = prm.D + 1u;
+    prop_sign_host(&B, &TS, &h0);
+    SOLO_REFUSED();
+    B.p.fixed_levels = prm.D - 1u;
+    prop_sign_host(&B, &TS, &h0);
+    SOLO_REFUSED();
+    /* (4) another funding amount at the terms' rate, a satoshi more and a satoshi less. The builder refuses
+     * these too (GZ_TREE_B_SOLO_FUNDING), so solo-terms-funding alone is not seen here: a second lock */
+    B.p.fixed_levels = prm.D;
+    B.p.funding_amount = FUNDING_SOLO + 1u;
+    prop_sign_host(&B, &TS, &h0);
+    SOLO_REFUSED();
+    B.p.funding_amount = FUNDING_SOLO - 1u;
+    prop_sign_host(&B, &TS, &h0);
+    SOLO_REFUSED();
+#undef SOLO_REFUSED
+    /* the same proposal with the terms' own three values again: held, and its channel binds on both roles */
+    B.p.funding_amount = FUNDING_SOLO;
+    prop_sign_host(&B, &TS, &h0);
+    CHECK(hold(&m0, &TS, &B, NULL) == GZ_SG_OK && hold(&h0, &TS, &B, NULL) == GZ_SG_OK);
+    CHECK(bind_solo(&m0, 60, h0.factory, B.tree, 1, 1, &x, txid, &a) == GZ_SG_OK && a == CHAN_SOLO);
+    CHECK(bind_solo(&h0, 60, m0.factory, B.tree, 1, 2, &x, txid, &a) == GZ_SG_OK && a == CHAN_SOLO);
+    party_free(&h0);
+    party_free(&m0);
+    prop_free(&G);
+    prop_free(&B);
+}
+
 #else
 /* The order rule (SOLO-TREE.md 6): built as the product is, no build before
  * the exit piece (solo-4, GZ_TREE_BUILDER_VERSION_MAX 3) holds a solo
@@ -1984,6 +2092,7 @@ int main(int argc, char **argv)
     two_processes();
 #if GZ_SG_SOLO_HOLD
     rs6();
+    solo_hold_terms();
 #else
     order_rule();
 #endif

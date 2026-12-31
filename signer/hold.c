@@ -72,6 +72,11 @@ static int rebuild_solo(gz_signer_t *sg, const gz_terms_outer_t *o, const gz_tre
     int32_t at = -1;
     uint32_t i;
     if (gz_tree_solo_records(p) != GZ_CHK_OK || gz_tree_params_solo(o, n, &prm) != GZ_TREE_P_OK) return 0;
+    /* C8, as core/tree/checks.c makes it for a new round: the fixed levels, the tree fee rate and the funding
+     * amount are the frozen terms' (prm), never the saved proposal's own. Without the rate a proposal built whole
+     * at another rate, with its own R_S(root), would be held, and a channel of a tree below its terms bound. */
+    if (p->fixed_levels != prm.D || p->tree_feerate != prm.tree_feerate || p->funding_amount != prm.funding_amount)
+        return 0;
     for (i = 0; i < n; i++) memcpy(keys[i], p->participants[i + 1].factory_key, 33);
     memset(&bi, 0, sizeof bi);
     bi.profile = GZ_TREE_PROFILE_D2;
