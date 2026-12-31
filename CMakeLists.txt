@@ -138,6 +138,9 @@ target_include_directories(gazpacho_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sim)
 target_link_libraries(gazpacho_sim PUBLIC gazpacho_node_test)
 target_compile_options(gazpacho_sim PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
+# Found here, before the first test that needs it: a test registered under if(GZ_PYTHON3) further up than the first
+# find_program was missing on a first configure and there on the second (rev449b M-1; ci_first_configure checks it).
+find_program(GZ_PYTHON3 python3)
 function(gz_add_test name source library)
   add_executable(test_${name} ${source})
   target_link_libraries(test_${name} PRIVATE ${library})
@@ -217,6 +220,34 @@ set_tests_properties(hostile_hh38_claim_delay PROPERTIES LABELS "hostile")
 # The host's role of the exit table in the composite (P5 steps 4 to 6): real BIP 340 signatures on the round's tree.
 target_link_libraries(test_node_exit_host PRIVATE secp256k1 gazpacho_tree)
 target_include_directories(test_node_exit_host PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
+# The host's design-2 recovery run by the composite (recslot.c; docs/design-2026-12/HOST-RECOVERY.md part 2), over the
+# engine test's own model world; its random worlds are the hostile suite's HH-40.
+gz_add_test(node_hostrec tests/node/test_node_hostrec.c gazpacho_node_test)
+target_compile_definitions(test_node_hostrec PRIVATE GZ_TEST_KINDS)
+target_link_libraries(test_node_hostrec PRIVATE secp256k1 gazpacho_tree_import)
+target_include_directories(test_node_hostrec PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+add_test(NAME hostile_hh40_host_recovery_program COMMAND test_node_hostrec hostile)
+# rev449a L-2: the same source at the recovery's limits, two factories of eight members (the product's tree for eight:
+# five transactions) acting in one block; run once.
+gz_add_test(node_hostrec_wide tests/node/test_node_hostrec.c gazpacho_node_test)
+target_compile_definitions(test_node_hostrec_wide PRIVATE GZ_TEST_KINDS NM=8u NN=5u)
+target_link_libraries(test_node_hostrec_wide PRIVATE secp256k1 gazpacho_tree_import)
+target_include_directories(test_node_hostrec_wide PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+set_tests_properties(hostile_hh40_host_recovery_program PROPERTIES LABELS hostile)
+# The same on a real regtest node (GZ_BITCOIN_BIN; skipped without it): every round a start of the host's whole node from
+# its journal, the life of core/exit's exit_hostrec_regtest, every satoshi read from the blocks.
+add_executable(hostrec_node_regtest tests/regtest/hostrec_node_regtest.c)
+target_compile_definitions(hostrec_node_regtest PRIVATE GZ_TEST_KINDS)
+target_include_directories(hostrec_node_regtest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+target_compile_options(hostrec_node_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
+target_link_libraries(hostrec_node_regtest PRIVATE gazpacho_node_test gazpacho_channel gazpacho_tree_import
+                      gazpacho_signer_exit_test_keys)
+if(GZ_PYTHON3)
+  add_test(NAME node_hostrec_regtest
+    COMMAND ${GZ_PYTHON3} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/regtest/hostrec_regtest.py $<TARGET_FILE:hostrec_node_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostrec_node_regtest_work --node)
+  set_tests_properties(node_hostrec_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+endif()
 # The cooperative close in the composite (closeslot.c; spec/close.md, S14's node half): a host and two
 # members, whole nodes with their signing engines, real keys and real MuSig2, messages carried by the test.
 gz_add_test(node_close tests/node/test_node_close.c gazpacho_node_test)
@@ -827,6 +858,12 @@ if(Python3_FOUND)
   # skipped), every error running everything, the documents ctests read, and the workflows' draft and heavy
   # conditions; throwaway git repositories, nothing built
   add_test(NAME ci_changes COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_changes.py)
+  # rev449b M-1: no test stands under if(VAR) before the find_program that sets VAR, where a first configure (CI's
+  # only one) would leave it out; and the check's own test.
+  add_test(NAME ci_first_configure COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-first-configure.py
+           ${CMAKE_CURRENT_SOURCE_DIR})
+  add_test(NAME ci_first_configure_selftest
+           COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-first-configure.py --self-test)
   # CI's shared third-party sources (.github/actions/ci-sources): a wrong commit, a missing object, a changed
   # file or tarball are refused, a missing copy is fetched, a download that fails twice works on the third try,
   # and every job that configures the project takes its sources that way; stand-in repositories, nothing built

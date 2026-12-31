@@ -105,6 +105,7 @@ typedef struct {
     int diagnostics;               /* --diagnostics=off|on|1h|24h (diag_prog.h); -1: not given */
     long test_sweep;               /* host: print the timeout sweep at this height and stop (sweep.h); 0: none */
     int test_sweep_force;          /* build the spends below their heights too (the node must refuse them) */
+    int test_host_recovery;        /* host: the design-2 recovery's engine runs (node_rec.h); no program funds such a factory */
     int test_owed;                 /* the sweep counts this member (1-based, tree order) as owed */
     int test_close_member;         /* host: the cooperative close's records say this member (1-based) ... */
     long long test_close_amount;   /* ... is owed this many sat, and the close pays it nothing (S14e) */

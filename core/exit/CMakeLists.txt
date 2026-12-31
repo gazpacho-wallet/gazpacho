@@ -12,7 +12,7 @@ set(GZ_EXIT_TESTS ${PROJECT_SOURCE_DIR}/tests/exit)
 set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c ${GZ_EXIT_DIR}/exit_force.c
                      ${GZ_EXIT_DIR}/exit_cycle.c ${GZ_EXIT_DIR}/exit_hostpath.c ${GZ_EXIT_DIR}/exit_solo.c
                      ${GZ_EXIT_DIR}/exit_request.c ${GZ_EXIT_DIR}/exit_drain.c ${GZ_EXIT_DIR}/exit_rules.c
-                     ${GZ_EXIT_DIR}/exit_hostrec.c)
+                     ${GZ_EXIT_DIR}/exit_hostrec.c ${GZ_EXIT_DIR}/exit_tdl.c)
 
 add_library(gazpacho_exit STATIC ${GZ_EXIT_SOURCES})
 set_target_properties(gazpacho_exit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -173,8 +173,15 @@ add_executable(test_exit_hostrec $<TARGET_OBJECTS:test_exit_hostrec_obj>)
 target_link_libraries(test_exit_hostrec PRIVATE gazpacho_exit gazpacho_channel gazpacho_tree_import)
 add_test(NAME exit_hostrec COMMAND test_exit_hostrec)
 add_test(NAME hostile_host_recovery COMMAND test_exit_hostrec hostile)
+# T_dl from the counted tip and the clock (exit_tdl.c): lying, lagging and silent servers, wrong clocks, restarts.
+add_library(test_exit_tdl_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_tdl.c)
+target_link_libraries(test_exit_tdl_obj PRIVATE gazpacho_exit)
+target_compile_options(test_exit_tdl_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_tdl $<TARGET_OBJECTS:test_exit_tdl_obj>)
+target_link_libraries(test_exit_tdl PRIVATE gazpacho_exit)
+add_test(NAME exit_tdl COMMAND test_exit_tdl)
 set_tests_properties(hostile_host_recovery PROPERTIES LABELS hostile)
-# MT-86: no program calls it (part 2 removes this check with the marker)
+# MT-86: only test builds call it, and a release refuses its records (the last part removes this check with the marker)
 if(GZ_PYTHON3)
   add_test(NAME hostrec_unreachable COMMAND ${GZ_PYTHON3} -I ${GZ_EXIT_TESTS}/check_hostrec_unreachable.py ${PROJECT_SOURCE_DIR})
 endif()
@@ -281,6 +288,7 @@ drain_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_drain_obj>,;>
 solo_walk_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_walk_obj>,;>
 solo_bundle_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_bundle_obj>,;>
 hostrec_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostrec_obj>,;>
+tdl_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_tdl_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_channel>;$<TARGET_LINKER_FILE:gazpacho_signing>;$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
   # The list as GZ_EXIT_MUTANT_PARTS tests, exit_mutants_1 to _N, each the
@@ -289,9 +297,14 @@ lib=$<TARGET_LINKER_FILE:gazpacho_channel>;$<TARGET_LINKER_FILE:gazpacho_signing
   # by side. In one piece, exit_mutants took up to 922 s of its 1,200 s limit
   # in clang plain (77 %) and 731 s in gcc (tools/ctest-weights-*.json), and
   # then timed out at 1,200 s in "clang (plain, shard 1)" (#414's run). With
-  # 736 mutants the largest of six parts holds 142 (19 %); at two compile jobs
-  # each (PROCESSORS 2, so ctest -j 4 runs at most two parts at once) that is
+  # 736 mutants the largest of six parts held 142 (19 %); at two compile jobs
+  # each (PROCESSORS 2, so ctest -j 4 runs at most two parts at once) that was
   # about 2 x 0.19 x 922 = 356 s, 30 % of the limit. The limit is unchanged.
+  # Since 2026-12-30 the list holds 1,215 and the largest part 216 (18 %): by
+  # the same time a mutant about 2 x 0.18 x 922 x 1,215 / 736 = 541 s, 45 % of
+  # the limit, an estimate until a full CI run times the parts (rev449f N-2).
+  # A part that nears the limit is answered with more parts, never a longer
+  # limit.
   # tests/tools/test_exit_mutant_parts.py checks that the parts hold every
   # mutant exactly once.
   set(GZ_EXIT_MUTANT_PARTS 6)

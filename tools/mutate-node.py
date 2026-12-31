@@ -103,6 +103,7 @@ TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and w
          "node_j1", "core/channel/channel_j1",   # J-1: the release journaled (record codec; the engine's release)
          "core/channel/channel_ce2",   # CE-2: the rung message, its check, a covered release (chan_cover.c, chan_engine.c)
          "core/channel/channel_hostpub",   # HOST-RECOVERY.md: the host's own commitment read back (chan_hostpub.c)
+         "node_hostrec",   # HOST-RECOVERY.md part 2: the recovery run by the composite (recslot.c)
          "node_j1_ax_drop2"]   # safety-rule.md 3b: the release_ladder's replay with the register compiled without AX-2
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 # A test program run more than once, with these arguments each time (default: once, with none). test_node_leave
@@ -111,8 +112,17 @@ TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"]]}
 
 
-def test_runs(build):
-    """Every run of the unit tests, in order: (its name for the result line, the command)."""
+# Mutants whose own tests come late in TESTS: these runs go first for them, and only the order changes: one they let
+# through still meets every run of TESTS.
+FIRST = {"rec-": [("node_release", []), ("node_lobby", ["terms"]), ("node_hostrec", [])]}   # HOST-RECOVERY.md part 2
+
+
+def test_runs(build, name=""):
+    """Every run of the unit tests, in order, for mutant `name`: (the run's name for the result line, the command)."""
+    for prefix, runs in FIRST.items():
+        if name.startswith(prefix):
+            for t, extra in runs:
+                yield " ".join([t] + extra), [test_exe(build, t)] + extra
     for t in TESTS:
         for extra in MODES.get(t, [[]]):
             yield " ".join([t] + extra), [test_exe(build, t)] + extra
@@ -391,7 +401,7 @@ def main():
                     print("         " + line, flush=True)
                 continue
             by = None
-            for t, cmd in test_runs(build):
+            for t, cmd in test_runs(build, name):
                 code, out = run(cmd, timeout=300)
                 if code:
                     by = t

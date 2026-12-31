@@ -698,8 +698,26 @@ static void hold(void)
     CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_E_STATE);             /* ... or released */
     CHECK(S.member.e->p.own_state.member_balance == 50000);
     sim_free(&S);
+    /* the host's own stop (its recovery): the host's channel only, and nothing of it moves again */
+    start(0, 0);
+    pay(30000);
+    CHECK(gz_che_host_stop(NULL) == GZ_CHE_E_STATE);
+    CHECK(gz_che_host_stop(S.member.e) == GZ_CHE_E_STATE && !S.member.e->p.stopped);   /* Kills ch-host-stop-member. */
+    CHECK(gz_che_host_stop(S.host.e) == GZ_CHE_OK && S.host.e->p.stopped == 1);        /* Kills ch-host-stop-not-stopped. */
+    CHECK(gz_che_host_stop(S.host.e) == GZ_CHE_OK && S.host.e->p.stopped == 1);
+    {
+        const uint64_t own = S.host.e->p.own_n, other = S.host.e->p.other_n;
+        hash_of(pre, hs, ++seq);
+        CHECK(sim_call_add(&S, &S.host, 1000, hs, 900) == GZ_CHE_E_STATE);
+        (void)sim_call_add(&S, &S.member, 1000, hs, 900);                              /* the member goes on: unheard */
+        (void)sim_sync(&S);
+        CHECK(S.host.e->p.own_n == own && S.host.e->p.other_n == other && !S.host.e->p.failed);
+        CHECK(S.host.e->p.own_state.member_balance == 30000 && S.host.e->p.own_state.n_htlcs == 0);
+    }
+    sim_free(&S);
     /* not during the opening */
     CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(gz_che_host_stop(S.host.e) == GZ_CHE_E_STATE && !S.host.e->p.stopped);       /* Kills ch-host-stop-opening. */
     CHECK(gz_che_closing(S.member.e) == GZ_CHE_E_STATE && !S.member.e->p.stopped);   /* Kills ch-closing-opening. */
     sim_free(&S);
     /* the member's close_request comes on a new connection with no channel_reestablish (it stopped the

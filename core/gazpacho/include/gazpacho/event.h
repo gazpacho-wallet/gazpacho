@@ -113,6 +113,7 @@ typedef struct {
     uint8_t block_hash[32];  /* NEW_TIP, TIP_SYNCED: the tip block's hash, as the chain hashes
                                 it; a TIP_SYNCED is for that block only, not another block at
                                 the same height. All zero: not given. Step P4.5 */
+    uint32_t block_time;     /* NEW_TIP: the time in the tip block's header; 0: not given */
 } gz_chain_event_t;
 
 typedef struct {

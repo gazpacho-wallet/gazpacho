@@ -16,6 +16,7 @@ stand-in and never no_wallet:
      the start): once the wallet port finds it, the same open is accepted
      and the lobby opens.
   3. No answer anywhere is no_wallet or coins_unknown.
+  4. The same folder with --test-host-recovery: the host starts and works.
 Exits 77 (skipped) without bitcoind.
 """
 import os
@@ -84,6 +85,13 @@ def main():
         check(not any(e in ("no_wallet", "coins_unknown") for _, e in rs),
               "3: no answer is no_wallet or coins_unknown (%s)" % rs)
         check(not slice1.has(h, r"node-error|repair|fatal"), "no node-error, repair or fatal line")
+        # docs/design-2026-12/HOST-RECOVERY.md part 2: the same folder with the design-2 recovery's engine in the node
+        h.stop()
+        h = w.host("--test-host-recovery")
+        check(started(h), "4: the host starts with its design-2 recovery's engine")
+        check(h.wait_for(r"wallet-coins count=1 total_sat=%d" % slice1.FUNDED_SAT, timeout=30) is not None,
+              "4: and works as before")
+        check(not slice1.has(h, r"node-error|repair|fatal"), "4: no node-error, repair or fatal line")
     finally:
         kill_all(w.procs)
         rt.stop()

@@ -29,7 +29,13 @@ is a restart.
             nothing and records the loss for each member, and the
             distribution pays the members at E.
 
-usage: hostrec_regtest.py HOSTREC_REGTEST WORKDIR
+With --node the tool is hostrec_node_regtest: the same life, each round one start
+of the host's whole node (core/node/recslot.c, a test build) from its journal.
+Its plan is saved before anything else and never made again, every member's
+connection is handed the notice, and the item on the host's screen names the
+coins that wait in outputs nothing sweeps yet.
+
+usage: hostrec_regtest.py HOSTREC_REGTEST WORKDIR [--node]
 Exit 77 (skipped) without GZ_BITCOIN_BIN.
 """
 import os
@@ -43,6 +49,7 @@ from regtest_kit import Net, Node, RPCError  # noqa: E402
 
 FUNDING, W = 401783, 144
 LOCAL, PAYOUT = 1, 5   # gz_xhr_place_t
+NODE = False           # --node
 
 
 def sats(v):
@@ -70,7 +77,7 @@ class Host:
         self.E = self.node.tip() + life
         self.force_by = self.E - 28
         self.wd = self.force_by - 20
-        self.stopped, self.sent, self.refused = set(), {}, []
+        self.stopped, self.sent, self.refused, self.unswept = set(), {}, [], 0
 
     def run(self, *args, stdin=""):
         r = subprocess.run([self.tool, *map(str, args)], capture_output=True, text=True, input=stdin)
@@ -88,6 +95,8 @@ class Host:
 
     def view(self, estimate=100):
         lines = [f"tip {self.node.tip()}", f"estimate {estimate}"]
+        if NODE:
+            lines.append(f"time {self.node.rpc('getblockheader', self.node.rpc('getbestblockhash'))['time']}")
         lines += [f"stopped {m}" for m in self.stopped]
         for key, txid in self.sent.items():
             h = self.height_of(txid)
@@ -96,7 +105,9 @@ class Host:
         return "\n".join(lines) + "\n"
 
     def round(self, kill=0, estimate=100):
-        """One start, one round. Returns the sends: [(node or -1 - member, child or None)]."""
+        """One start, one round. Returns the sends: [(node or -1 - member, child or None)]. The node, just started, may
+        send what it began once more before the chain has answered: those are sent, and only counted when it is killed."""
+        self.told, self.early = set(), []
         out, self.where, self.notices, self.losses, self.killed = [], {}, 0, 0, False
         for line in self.run("round", self.state, *self.args(), kill, stdin=self.view(estimate)).splitlines():
             w = line.split()
@@ -108,6 +119,12 @@ class Host:
                 child = None if d["child"] == "-" else d["child"]
                 self.send(d["tx"], child)
                 out.append((key, child))
+            elif w[0] == "synced":
+                self.early, out = out, []
+            elif w[0] == "told":
+                self.told.add(int(w[1]))
+            elif w[0] == "unswept":
+                self.unswept = int(w[1])
             elif w[0] == "stop":
                 self.stopped.add(int(w[1]))
             elif w[0] == "where":
@@ -120,7 +137,7 @@ class Host:
                 raise AssertionError(line)
             elif w[0] == "killed":
                 self.killed = True
-        return out
+        return self.early + out if self.killed else out
 
     def send(self, tx, child):
         try:
@@ -173,8 +190,9 @@ def vanished(tool, net, work):
     print("vanished: every member gone")
     h = Host(tool, net, work, "vanished")
     node = h.node
-    assert h.round(kill=1) == [] and h.killed and not os.path.exists(h.state)
+    assert h.round(kill=1) == [] and h.killed and (NODE or not os.path.exists(h.state))
     assert h.round() == [] and h.notices == 4
+    assert not NODE or h.told == {0, 1, 2, 3}                  # the notice, to every member's connection
     while node.tip() < h.wd - 1:
         net.mine(min(40, h.wd - 1 - node.tip()))
         assert h.round() == [], node.tip()
@@ -215,6 +233,7 @@ def vanished(tool, net, work):
         assert h.utxo(commits[m], w["vout"]) == 100000
     got = ledger(h)
     assert got == {"host": 400000, "member": 0, "fees": 103, "anchors": 1680, "left": 0}, got
+    assert not NODE or h.unswept == 400000, h.unswept          # on the host's screen
     print("   a reorganisation of two blocks, sent again; the ledger from the blocks:", got)
     # E: the payouts, all signed, find nothing
     net.mine(h.E - node.tip())
@@ -282,6 +301,8 @@ def late(tool, net, work):
 
 
 def main():
+    global NODE
+    NODE = "--node" in sys.argv[3:]
     bindir = os.environ.get("GZ_BITCOIN_BIN")
     if not bindir or not os.path.exists(os.path.join(bindir, "bitcoind")):
         print("skipped: GZ_BITCOIN_BIN is not set")
