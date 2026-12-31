@@ -13,7 +13,7 @@ b9c-interim-terms	core/node/chanterms.c	if (!p->has_distribution) return "not_de
 b9c-path-constant	core/node/chanterms.c	if (info.n_in != 1 || seq != GZ_TREE_D2_NSEQUENCE) out->path_seq1 = 0;	if (0) out->path_seq1 = 0;
 b9c-end-height	core/node/chanterms.c	out->end_height = p->end_height;	out->end_height = p->end_height + 1u;
 b9c-capacity-unchecked	core/node/chanterms.c	if (out->capacity != prm->capacity) return "capacity";	if (0) return "capacity";
-b9c-own-leaf	core/node/chanterms.c	if (memcmp(id, x->channel_id, 32) != 0) return GZ_CT_WRONG;	if (0) return GZ_CT_WRONG;
+b9c-own-leaf	core/node/chanterms.c	if (!gz_ct_channel_id(txid, out->vout, id) || memcmp(id, x->channel_id, 32) != 0) return GZ_CT_WRONG;	if (0) return GZ_CT_WRONG;
 b9c-saved-depth	core/node/chanterms.c	if (!s->host && x->d != out->d) return GZ_CT_WRONG;	if (0) return GZ_CT_WRONG;
 b9c-dead-round	core/node/chanterms.c	q->state == GZ_SIGN_ROUND_ABORTED || q->state == GZ_SIGN_ROUND_DEAD ||	q->state == GZ_SIGN_ROUND_ABORTED ||
 b9c-ack-depth-any	core/node/chanterms.c	        return x->d == depth;	        return 1;

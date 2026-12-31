@@ -137,6 +137,10 @@ void gzp_lwatch_to_api(const gzp_lwatch_t *w, struct gzp_api *api);
  * (spec/safety-rule.md 3b: never acted on; the locked watcher counts it
  * missed with reason "family"). */
 int gzp_lwatch_entry_of(const gz_record_t *r, gz_chpf_entry_t *e);
+/* 1 if the penalty-file key (txid, vout, n) is entry e's: the same channel OUTPUT and the same revoked number. Two
+ * channels of a solo tree are two outputs of one transaction (channel.md CN-1a), each with its own commitment
+ * numbers from 0, so the transaction alone does not tell them apart (the executor's merge of file and journal). */
+int gzp_lwatch_entry_same(const uint8_t txid[32], uint32_t vout, uint64_t n, const gz_chpf_entry_t *e);
 
 /* At unlock: every claim of the watcher's log is read and reported
  * "written while locked, not yet checked" (storage 8.7.4 rule 6). The
