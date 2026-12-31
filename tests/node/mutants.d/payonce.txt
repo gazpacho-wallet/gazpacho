@@ -33,6 +33,6 @@ payonce-restore-load	core/node/nodepart.c	            c->np.restored_ms = gz_get
 payonce-restored-told	core/node/chanpart.c	c->np.restored_ms / 1000u + (c->np.restored_ms % 1000u != 0)	c->np.restored_ms / 1000u
 payonce-ended-live	core/node/chanpart.c	(p->ch[i].used && p->ch[i].on_chain);\n    gz_pay_set	(p->ch[i].used);\n    gz_pay_set
 payonce-ended-told	core/node/chanpart.c	(p->ch[i].used && p->ch[i].on_chain);\n    gz_pay_set	(0);\n    gz_pay_set
-payonce-decoded-release	core/node/chanpart.c	#ifdef GZ_TEST_KINDS\n    if (gz_rec_find(cmd, decoded_t, &v) == 1) return	#if 1\n    if (gz_rec_find(cmd, decoded_t, &v) == 1) return
+payonce-decoded-release	core/node/chanpart.c	    (void)decoded_t;	    if (gz_rec_find(cmd, decoded_t, &v) == 1) return NULL;
 payonce-read-answer	core/node/chanpart.c	return r == 0 ? NULL : r == -2	return r != -2 ? NULL : r == -2
 hostpay-glue-wait	core/node/chanpart.c	t_u64(&t, w.expires_at);	t_u64(&t, 1);
