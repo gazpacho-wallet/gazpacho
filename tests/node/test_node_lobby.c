@@ -12587,6 +12587,11 @@ static void test_breach_kept(void)
         k = &h.n->chp->ch[0];
         bk_live(&h, id, C, O);
         CHECK(bk_tip(&h, 1000) == 0);
+        /* payment.md PM-4a: the payment engine is told, before each step, whether the channel has ended on chain
+         * and when this journal was last restored, whole seconds, rounded up. Kills payonce-ended-live */
+        h.n->np.restored_ms = 1500;
+        CHECK(h.n->chp->pay_ready && h_cmd(&h, GZ_CMD_CHAN_PAY_TICK, NULL, 0) == GZ_OK);
+        CHECK(h.n->chp->pay.cfg.ch[0].ended == 0 && h.n->chp->pay.restored_at == 2);   /* Kills payonce-restored-told */
         /* the channel output not reported spent: no duty named, and nothing said to have ended. Kills
          * duty-xd-open-ended, duty-xd-open-duty */
         CHECK(bk_duty(&h) == 0 && !bk_ended(&h) && gz_chp_slot_xd(h.n, 0) == GZ_CHP_XD_OPEN);
@@ -12622,6 +12627,7 @@ static void test_breach_kept(void)
         k = &h.n->chp->ch[0];
         bk_live(&h, id, C, O);
         CHECK(k->on_chain && !k->fund_seen);
+        CHECK(h_cmd(&h, GZ_CMD_CHAN_PAY_TICK, NULL, 0) == GZ_OK && h.n->chp->pay.cfg.ch[0].ended == 1);   /* Kills payonce-ended-told */
         CHECK(bk_duty(&h) == GZ_NODE_DUTY_CHANNEL && !bk_ended(&h));
         bk_spent(&h, id, 0, C, CHP_BURY + 5);
         CHECK(bk_duty(&h) == 0 && bk_ended(&h));

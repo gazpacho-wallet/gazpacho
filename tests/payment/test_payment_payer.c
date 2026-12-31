@@ -557,7 +557,7 @@ static void expiry_bound(void)
     start_with_invoice(&inv);
     x = inv;
     x.expires_at = S.now + GZ_PAY_EXPIRY_MAX_S + 1u;
-    not_paid(1, &x, GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRES_TOO_LATE);   /* Kills payonce-bound, payonce-bound-edge */
+    not_paid(1, &x, GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRES_TOO_LATE);   /* Kills payonce-bound, payonce-bound-edge, payonce-once-why */
     CHECK(sp_host_pay(&S, SP_B, 1, &x, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_EXPIRES_TOO_LATE);
     x.expires_at = UINT64_MAX;
     not_paid(1, &x, GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRES_TOO_LATE);
@@ -600,7 +600,7 @@ static void backup(void)
     CHECK(gz_pay_check(S.payer.pay, 0, &x, 1000000, &why, NULL) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_MAYBE_PAID);
     /* the host is not asked this way: a restored one pays nothing (H22) */
     gz_pay_set_restored(S.host.pay, S.now);
-    CHECK(S.host.pay->restored_at == 0);
+    CHECK(S.host.pay->restored_at == 0);   /* Kills payonce-restored-member */
     sp_free(&S);
 }
 

@@ -636,7 +636,7 @@ static void ext_once(void)
     a.expires_at = X->S.now + 100u;
     late = a;
     late.expires_at = X->S.now + GZ_PAY_EXPIRY_MAX_S + 1u;
-    CHECK(ext_give(1, &late, &qa, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_EXPIRES_TOO_LATE);
+    CHECK(ext_give(1, &late, &qa, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_EXPIRES_TOO_LATE);   /* Kills payonce-ext-once-why */
     CHECK(ext_give(1, &a, &qa, &why) == GZ_PAY_OK && sp_sync(&X->S) == 0);
     paid_once();
     p = X->S.payer.pay->p.outp;
@@ -664,7 +664,7 @@ static void ext_once(void)
     X->S.payer.e[0]->p.reest = 1;
     CHECK(ext_give(100, &b, &qb, &why) != GZ_PAY_OK && memcmp(&was, &p[0], sizeof was) == 0);   /* Kills payonce-ext-slot-back */
     X->S.payer.e[0]->p.reest = 0;
-    CHECK(ext_give(100, &b, &qb, &why) == GZ_PAY_OK && sp_sync(&X->S) == 0);
+    CHECK(ext_give(100, &b, &qb, &why) == GZ_PAY_OK && sp_sync(&X->S) == 0);   /* Kills payonce-ext-expiry */
     CHECK(payment(1) == NULL && payment(100) && payment(100)->state == GZ_PAY_OUT_DONE);
     /* the clock back before A's expiry, a restart: A is refused. Kills payonce-ext-note, payonce-ext-mark */
     set_now(a.expires_at - 50u);

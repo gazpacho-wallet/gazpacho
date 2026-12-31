@@ -208,7 +208,7 @@ static void test_release_pays_signed(secp256k1_context *ctx, void *mem)
             h_arg_t b[4] = {{14, n8, 8}, {16, n8, 8}, {18, n8, 8}, {20, T[i].s, strlen(T[i].s)}};
             m = h_mark(&h);
             h_cmd(&h, CODE[k], b, 4);
-            CHECK(h_said(&h, m, T[i].want));
+            CHECK(h_said(&h, m, T[i].want));   /* Kills payonce-read-answer */
         }
     }
     h_free(&h);

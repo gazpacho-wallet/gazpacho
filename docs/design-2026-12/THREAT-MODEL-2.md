@@ -12,6 +12,8 @@ Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and 
 
 **Changes, 2026-12-28** (job fixc7): new case HH-27, a host that has a member sign a second tree on a funding output that was buried too late to be live, green with C7's record kept for good (`spec/safety-rule.md` section 2, C7); its row in 5.5. HH-24 to HH-26 are taken by open pull requests (#427, #430), so this one is 27.
 
+**Changes, 2026-12-31** (job payonce): new case HH-45, one invoice handed out again to be paid twice, green in `hostile_hh45_paid_twice`; its row in 5.5. HH-40 to HH-44 are taken by open branches, so this one is 45.
+
 **Changes, 2026-12-29** (solo-4 part 2c): new case HH-39, a member leaving a solo tree before its end date, for the leaver and for every sibling, green in `hostile_solo_leave`; its row in 5.5. Not built: leaving brings no money before E, since the commitment is not sent (`SOLO-TREE.md` D-solo4c-1), and a wallet that locks half way is not told so (D-solo4c-7). HH-38 is taken by an open branch, so this one is 39. Merged with the host's recovery (HH-35) on 2026-12-29: HH-39k runs both engines on one chain.
 
 **Changes, 2026-12-29** (solo-4 part 2b): new case HH-37, a wallet locked over the end date of a solo tree, green in `hostile_solo_locked`; its row in 5.5. No rule of the walk changes. HH-35 and HH-36 are taken by open branches, so this one is 37.
@@ -735,6 +737,14 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-39k, the host's recovery at the same time** (`core/exit/exit_hostrec.c` on the same chain, its record on its own disk): the leaver first, the host awake only after its last start for a path all missing (E − 28): the leaver's steps count as done, so the host still starts until E − 16 for the leaver and the member beside it and until E − 22 for the others, and a block later it has lost them; without a leaver the same host starts nothing. The host first, the member leaving 0 to 3 blocks into its window by each code: the wallet sends only the steps still missing. In both orders, with both programs started again at every block and the leaver's stopped after each save: exactly b from the host's commitment, the exit ended as forced by the host and not below E, the host's part in its own output, no loss on record for a channel it forced.
 - **The model** (`exit_solo_leave_model`): random trees of depth 1 to 8, random leavers, a hostile host and siblings, 1,200 worlds. **On regtest** (`exit_solo_leave_regtest`): one leaves, two leave with a kill, a dear market, one block too late, the host's commitment in the middle; every satoshi of the funding is accounted.
 
+**HH-45. One invoice, handed out again.** Before balances (`spec/payment.md` PM-4a; added 2026-12-31, job payonce). The payee and the host know an invoice's secret once it is paid, so a second payment of it is theirs to keep: nobody else loses, and nobody has to break a rule. They hand the member an old invoice again, after many payments, after the clock went wrong, after the wallet stopped or was restored. In every case the member pays each invoice at most once, by an independent list of what was paid, and its records are unchanged by a refusal.
+- **HH-45a, after enough other payments** that the first is off a wallet's list: invoice A, 16 more, A again. Defence off: `hostpay-keep-paid`, `payonce-note`, `payonce-ext-note`.
+- **HH-45b, the clock**: set forward so that old payments are forgotten, then back so that their invoices are valid again. Defence off: `hostpay-forget-mark`, `hostpay-mark-carried`.
+- **HH-45c, the wallet killed** at any action of a payment, and started again. Defence off: `payonce-slot-back`.
+- **HH-45d, the records filled for good**: an invoice that never expires, 16 payments withheld. The first is refused; for the second the person is told that payments on their way must end, and they are given up only when their channel has ended on chain. Defence off: `payonce-bound`, `payonce-pending-ended`, `payonce-wait-pending`.
+- **HH-45e, a restored backup** from before the payment: refused as perhaps paid. Defence off: `payonce-restored`, `payonce-restore-load`.
+- `hostile_hh45_paid_twice` is a long random history of a, b and c (new invoices, old ones given again, the clock moving both ways, blocks, kills); d and e are cases of `test_payment_payer`. Not covered: a data folder copied back by hand, which no wallet can tell from a start.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -938,6 +948,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-35 | partial | `hostile_host_recovery` | before balances | through the host's program (HOST-RECOVERY.md part 2); the sweeps (part 3, signer purpose 0x0615); payments in flight, on either side's commitment (part 4); the penalty on an old state (part 6) |
 | HH-37 | green | `hostile_solo_locked` | before balances | — (green from its first commit: the bundle's entry lands with it) |
 | HH-39 | green | `hostile_solo_leave` | before balances | — (green from its first commit: the path before E lands with it) |
+| HH-45 | green | `hostile_hh45_paid_twice` | before balances | — (green from its first commit: the rule lands with it) |
 
 ## 6. The unknowns, as experiments
 

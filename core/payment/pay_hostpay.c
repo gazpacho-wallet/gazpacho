@@ -12,9 +12,9 @@
  * it. An invoice paid, or that may be paid, is never paid again: its record
  * is kept until the invoice can no longer be paid by any clock (HP-7), and
  * with no record free the host pays nothing; the member's own payer has the
- * same rule and the same code (pay_once_*). The member checks the payment as it checks every other (PM-14), and
- * the channel engine keeps the gate, the cap, the host's floor and 7.4's
- * waits as for every offer of the host. Built on tentative owner decisions
+ * same rule and the same code (pay_once_*). The member checks the payment as
+ * it checks every other (PM-14), and the channel engine keeps the gate, the
+ * cap, the host's floor and 7.4's waits as for every offer of the host. Built on tentative owner decisions
  * (2026-12-07); to be compared with the owner's final answers. */
 #include "pay_internal.h"
 

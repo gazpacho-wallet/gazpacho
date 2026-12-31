@@ -65,7 +65,6 @@ uint64_t pay_host_offered(const gz_pay_t *p, uint32_t ch);
 /* The pending value the host offers on `ch`, forwards and its own payments, sat (PM-10 step 5) */
 uint64_t pay_offered(const gz_pay_t *p, uint32_t ch);
 
-
 /* One invoice is paid once (PM-4a, HP-7; pay_hostpay.c): the memory of the
  * payments of either payer, a member or the host. pay_once_why: the reason an
  * invoice expiring at `expires_at` is not paid, or GZ_PAY_WHY_NONE.

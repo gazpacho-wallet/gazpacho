@@ -59,7 +59,7 @@ static void read_invoice(const gz_chan_port_t *port)
           memcmp(v.secret, secret, 32) == 0 && v.amount_msat == 700000u && v.c == 94 && v.expires_at == 1800007200u);
     /* no route hint: no channel of the host's is named, so it is paid over none */
     CHECK(v.host_id[0] == 0 && v.scid == 0);
-    /* every character changed in turn, its checksum not made again: never taken. Kills payonce-read-unsigned */
+    /* every character changed in turn, its checksum not made again: never taken (hostpay-glue-read, killed by program_hostpay) */
     n = strlen(s);
     for (i = 0; i < n; i++) {
         memcpy(t, s, n + 1u);
@@ -68,7 +68,7 @@ static void read_invoice(const gz_chan_port_t *port)
     }
     CHECK(taken == 0);
     CHECK(port->read_invoice(port->ctx, "", &v) == -1 && port->read_invoice(port->ctx, "lntbs1", &v) == -1);
-    /* another network's, signed. Kills payonce-read-network */
+    /* another network's, signed */
     CHECK(gzst_fn_invoice(test_ctx(), sec, "tb", hash, 700000u, 94, 1800000000u, 7200u, NULL, s, sizeof s));
     CHECK(port->read_invoice(port->ctx, s, &v) == -2);
 }

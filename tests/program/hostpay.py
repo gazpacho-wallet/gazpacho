@@ -227,7 +227,8 @@ def run(f):
         refused(f, "m2", inv2, None, "a member's own process given the host's command", proc=f.members["m2"].proc)
     above_cap(f, "m1", H.CAP - 600 + 1, "m1 holds 600: one satoshi more than the cap leaves")
 
-    # 3b. the invoice as a person has it: its signature is checked by the program itself (payment.md PM-4)
+    # 3b. the invoice as a person has it: its signature is checked by the program itself (payment.md PM-4).
+    # Kills hostpay-glue-read
     s, dec = signed_invoice(f, "m1", 110)
     chan, limits = (12, bytes.fromhex(f.members["m1"].chan)), ((14, u64(10000)), (16, u64(110)), (18, u64(120)))
     i = len(s) - 60   # inside the signature
@@ -370,7 +371,7 @@ def run(f):
         for when in ("", " after the host's restart"):   # Kills hostpay-glue-full
             hm = f.host.proc.mark()
             refused(f, "m1", inv, "records_full", "records full: a 17th payment%s" % when)
-            # what to wait for (PM-4a): no payment is pending; a time and a block
+            # what to wait for (PM-4a): no payment is pending; a time and a block. Kills hostpay-glue-wait
             told = f.host.proc.wait_for(r'"reason":"records_full","pending":0,"free_at":(\d+),"free_block":(\d+)}',
                                         start=hm, timeout=5)
             check(told is not None and int(told.group(1)) > time.time(),
