@@ -243,7 +243,7 @@ static void sgn_walk(gz_node_t *c, slot_t *s, const uint8_t scope[32], gz_sign_r
     gz_xe_t *x;
     static gz_sign_round_t keep;
     char want[16];
-    /* no exit engine at all. Kills zb-walk-engine-off (a read of no memory), zb-solo-walk-unasked. */
+    /* no exit engine at all. Kills zb-solo-walk-unasked. */
     CHECK(SGN_NO_WALK(c, scope, fo));
     /* acked by nobody yet: an engine, no plan */
     sgn_exit_new(c);
@@ -312,8 +312,15 @@ static void sgn_walk(gz_node_t *c, slot_t *s, const uint8_t scope[32], gz_sign_r
     *r = keep;
     CHECK((x = gz_xs_find(c, scope)) != NULL && x->have_plan && x->have_held);
     CHECK(SGN_NO_WALK(c, scope, fo));
-    /* this one's: its plan with its payouts, and the credit */
+    /* this one's: its plan with its payouts, and the credit. Another factory has the first place of the table, so this
+     * one's is found by its scope. Kills zb-walk-any-place. */
     sgn_exit_new(c);
+    {
+        uint8_t other[32];
+        memset(other, 0xc0, 32);
+        CHECK(gz_xe_init((gz_xe_t *)c->xs_mem, other, NULL) == GZ_OK);
+        c->xs_used[0] = 1;
+    }
     CHECK(sgn_ack(c, scope, r));
     CHECK((x = gz_xs_find(c, scope)) != NULL);
     if (!x) return;

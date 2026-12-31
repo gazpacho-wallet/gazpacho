@@ -391,6 +391,7 @@ static const char *rebuild(gz_node_t *c, gz_bytes_t r, rec_t *f)
 /* The plan's tree against its lobby's frozen terms, by the one comparison every rebuild of a solo tree makes
  * (gz_ct_solo_terms): NULL, or why not. "lobby": this node hosts no open lobby of the scope, so nothing says what the
  * terms are. */
+static const char WHY_TERMS[] = "terms";
 static const char *terms_differ(const gz_node_t *c, const rec_t *f)
 {
     gz_tree_params_t prm;
@@ -399,7 +400,7 @@ static const char *terms_differ(const gz_node_t *c, const rec_t *f)
     return gz_ct_solo_terms(&c->slots[i].lobby.h.terms, f->plan.n, f->tree_rate, f->fixed_levels, f->fund_sat, &prm) ==
                    GZ_CT_TERMS_SAME
                ? NULL
-               : "terms";
+               : WHY_TERMS;
 }
 
 /* ---- load --------------------------------------------------------------------- */
@@ -937,7 +938,7 @@ gz_status_t gz_rec_start(gz_node_t *c, gz_action_list_t *out)
     for (size_t j = 0; j < GZ_REC_MAX && st == GZ_OK; j++)
         if (c->rec->f[j].used) {
             const char *why = terms_differ(c, &c->rec->f[j]);
-            if (why && strcmp(why, "terms") == 0) return GZ_ERR_CORRUPT;               /* RULE-NODE:REC_TERMS_AT_START */
+            if (why == WHY_TERMS) return GZ_ERR_CORRUPT;                               /* RULE-NODE:REC_TERMS_AT_START */
             st = watch(&c->rec->f[j], 0, out);
         }
     c->rec->round_ms = mono(c) - REC_RESEND_MS;               /* the first tick is a round */

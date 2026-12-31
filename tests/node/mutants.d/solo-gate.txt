@@ -43,7 +43,7 @@ zb-why-build	core/node/signslot.c	!= GZ_TREE_B_OK) return sg_held_no(why, GZ_ZBW
 # M1 of the review of #459 (SOLO-SWITCHES.md row 37): the walk's plan and payouts of this funding, asked last
 # (core/node/exitslot.c gz_xs_solo_walk_held). Killed by test_node_solo solo-gate (sgn_walk).
 zb-solo-walk-unasked	core/node/zbgate.c	} else if (!gz_xs_solo_walk_held(c, scope, funding)) {	} else if (0) {
-zb-walk-engine-off	core/node/exitslot.c	    int i = gz_xs_on(c) && !c->cfg.host ? xs_find(c, scope) : -1;                       /* RULE-NODE:WALK_ENGINE_ON */	    int i = 0;                       /* RULE-NODE:WALK_ENGINE_ON */
+zb-walk-any-place	core/node/exitslot.c	    int i = gz_xs_on(c) && !c->cfg.host ? xs_find(c, scope) : -1;                       /* RULE-NODE:WALK_ENGINE_ON */	    int i = 0;                       /* RULE-NODE:WALK_ENGINE_ON */
 zb-walk-no-plan	core/node/exitslot.c	    if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;	    if (!x || !x->plan.solo || x->ended) return 0;
 zb-walk-ended	core/node/exitslot.c	    if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;	    if (!x || !x->have_plan || !x->plan.solo) return 0;
 zb-walk-any-funding	core/node/exitslot.c	    if (!xs_same_op(&x->plan.funding, funding)) return 0;                               /* RULE-NODE:WALK_THIS_FUNDING */\n	
