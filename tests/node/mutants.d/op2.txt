@@ -72,3 +72,5 @@ op2-stop-early-lost	core/node/chanpart.c	        k->stop_early = 1;
 op2-stop-early-unused	core/node/chanpart.c	        if (k->stop_early) chan_stop(k, CHP_STOP_OTHER); 	
 op2-told-then-restored	core/node/chanpart.c	    if (k->e.p.stopped) k->stop_why = CHP_STOP_RESTORED, k->stop_due = 1; 	
 op2-stop-shown-unsaved	core/node/chanpart.c	        if (k->stop_due) continue;   /* channel.md 12.3	        /* channel.md 12.3
+op2-no-address-quiet	core/node/chanpart.c	        return k->live.refused = GZ_UNUSABLE_NO_ADDRESS, log_line	        return log_line
+op2-notice-after-exit	core/node/chanpart.c	    if ((x = gz_xs_find(c, k->scope)) != NULL && x->ended) return 0;	    (void)x;

@@ -581,10 +581,32 @@ static void rd_same(void *ctx, gz_random_purpose_t purpose, uint8_t *out, size_t
     (void)ctx; (void)purpose;
     memset(out, 0x37, len);
 }
+/* The same port, and every address about to be drawn from it is another channel's already (RD_TAKEN's): op_alias_draw's
+ * own derivation (PROTOCOL.md 8.2, "gazpacho/alias-1"), worked out here a step ahead of it. */
+static chp_chan_t *RD_TAKEN;
+static uint8_t RD_DRAWS;
+static void rd_taken(void *ctx, gz_random_purpose_t purpose, uint8_t *out, size_t len)
+{
+    uint8_t b[16 + 32 + 8 + 32 + 1], h[32];
+    rd_same(ctx, purpose, out, len);
+    if (len != 32) return;
+    memcpy(b, "gazpacho/alias-1", 16);
+    memset(b + 16, 0x37, 32);
+    gz_put_u64(b + 48, N[0].n->incarnation);
+    memcpy(b + 56, CT_ID, 32);
+    b[88] = RD_DRAWS++;
+    gz_ch_sha256(b, sizeof b, h);
+    RD_TAKEN->live.alias = gz_get_u64(h);
+}
+#define ATT_RESTORED_AT_RISK 15
+#define ATT_NOT_USABLE       16
+static int rd_notice(int n, const char *kind, uint8_t *why);
 static void rd_draw(const ct_world_t *w)
 {
     uint64_t alias[2] = {0, 0};
     chp_chan_t *k, *o = NULL;
+    uint8_t why;
+    size_t m0;
     rd_open(w);
     k = ct_chan(0);
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS && !o; i++) if (!N[0].n->chp->ch[i].used) o = &N[0].n->chp->ch[i];
@@ -605,7 +627,24 @@ static void rd_draw(const ct_world_t *w)
         CHECK(alias[again] != 0);
     }
     CHECK(alias[0] != alias[1]);                                   /* kills op2-draw-any */
-    memset(o, 0, sizeof *o);
+    /* every draw is taken: the channel has no address, is not Live, and the person is told why; with a free one it is Live */
+    for (int free_one = 0; free_one <= 1; free_one++) {
+        void (*const fill)(void *, gz_random_purpose_t, uint8_t *, size_t) = N[0].n->ports.random.fill;
+        if (!free_one) memset(&k->live, 0, sizeof k->live);
+        memset(o, 0, sizeof *o);
+        o->used = o->in_round = 1;
+        RD_TAKEN = o;
+        RD_DRAWS = 0;
+        m0 = h_mark(&N[0]);
+        if (!free_one) N[0].n->ports.random.fill = rd_taken;
+        rd_report(0, w, GZ_FUND_R_LIVE, 0x3d);
+        N[0].n->ports.random.fill = fill;
+        memset(o, 0, sizeof *o);
+        w_tip(0, 1001 + (uint32_t)free_one);
+        CHECK(RD_DRAWS == (free_one ? 0 : 8) && h_said(&N[0], m0, "why=alias") == (free_one ? 0 : 1));
+        CHECK(k->live.have == free_one && (k->live.alias != 0) == free_one);
+        CHECK(rd_notice(0, "cu", &why) == (free_one ? 0 : ATT_NOT_USABLE) && why == (free_one ? 0 : 4));   /* kills op2-no-address-quiet */
+    }
     rd_end();
 }
 
@@ -859,8 +898,6 @@ static void rd_reorg(const ct_world_t *w)
     rd_end();
 }
 
-#define ATT_RESTORED_AT_RISK 15
-#define ATT_NOT_USABLE       16
 /* Node n's attention item of this channel: its code, and its reason in *why; 0 when none is shown. */
 static int rd_notice(int n, const char *kind, uint8_t *why)
 {
@@ -1162,6 +1199,34 @@ static void rd_stop_field(void)
     free(b);
 }
 
+/* The channel's item at node n and its factory's exit (local-api.md 11.4): shown while the exit runs, gone once it is
+ * over. The exit is a bare entry of the exit engine, in memory lent to the node for this check alone. */
+static void rd_exit_over(int n, const ct_world_t *w, const char *kind)
+{
+    gz_node_t *c = N[n].n;
+    void *mem = calloc(1, gz_node_exit_size());
+    gz_xe_t *x;
+    uint8_t why;
+    if (!mem) abort();
+    CHECK(!gz_xs_on(c) && rd_notice(n, kind, &why));
+    N[n].cfg.exit_mem = c->cfg.exit_mem = mem;
+    N[n].cfg.exit_mem_size = c->cfg.exit_mem_size = gz_node_exit_size();
+    CHECK(gz_xs_init(c) == GZ_OK && gz_xs_on(c));
+    c->xs_used[0] = 1;
+    x = (gz_xe_t *)c->xs_mem;
+    memcpy(x->scope, w->scope, 32);
+    for (int over = 0; over <= 1; over++) {
+        x->ended = over;
+        w_tip(n, 1005);
+        CHECK(gz_xs_find(c, w->scope) == x && (rd_notice(n, kind, &why) == 0) == over);   /* kills op2-notice-after-exit */
+    }
+    c->xs_used[0] = 0;
+    N[n].cfg.exit_mem = c->cfg.exit_mem = NULL;
+    N[n].cfg.exit_mem_size = c->cfg.exit_mem_size = 0;
+    CHECK(gz_xs_init(c) == GZ_OK && !gz_xs_on(c));
+    free(mem);
+}
+
 /* CH-21 (channel.md 12.3; exit.md 6.7): node RD_WHO comes back from a backup taken after both were ready. Its state may
  * be an old one, so the channel is stopped, on record with its reason, before anything is said: it sends no
  * channel_reestablish or channel_ready, takes nothing, and tells the other side with close_request, once a connection;
@@ -1224,6 +1289,8 @@ static void rd_backup(const ct_world_t *w)
         CHECK(sent_count(SCRATCH, s0, 1052) == 1);                 /* once a connection */
         rd_down();
     }
+    rd_exit_over(SCRATCH, w, host ? "cu" : "rc");
+    rd_exit_over(other, w, "cu");
     CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK && gz_node_error_status(N[other].n) == GZ_OK);
     if (!host) {   /* a restored member's item stays until the spend of its channel's output is buried */
         chp_chan_t *k = ct_chan(SCRATCH);
