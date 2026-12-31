@@ -49,6 +49,8 @@ extern "C" {
 #define GZ_PAY_CLTV_MAX 2016u      /* PM-D12 */
 #define GZ_PAY_EXPIRY_MAX_S 608400u /* PM-4a, D-payonce-2 (tentative): an invoice to pay expires at most this long from
                                     * now: 7 days, the longest a member's lasts, and one hour for the two clocks */
+#define GZ_PAY_RESTORE_SLACK_S 7200u /* PM-4a, D-fix463-1 (tentative): how far the clock that paid may have run ahead of the
+                                    * moment of a restore: two hours, the chain's own tolerance for a clock */
 #define GZ_PAY_PAD 3u              /* PAY_PAD (PM-6, PM-D9) */
 #define GZ_PAY_REQ_LEN 16u         /* a request_id */
 /* payment.md Part 2 (Slice 5 piece 3): payments to and from the wider network */
@@ -108,7 +110,9 @@ enum {
     GZ_PAY_WHY_RECORDS_FULL,       /* either payer's (PM-4a, HP-7): every record is pending, or paid and not yet
                                     * forgettable; nothing is paid until one is (gz_pay_records_wait: which) */
     GZ_PAY_WHY_EXPIRES_TOO_LATE,   /* either payer's (PM-4a): the invoice expires more than GZ_PAY_EXPIRY_MAX_S from now */
-    GZ_PAY_WHY_MAYBE_PAID          /* the payer's (PM-4a): restored from a backup, which may not say this invoice was paid */
+    GZ_PAY_WHY_MAYBE_PAID          /* either payer's (PM-4a, HP-7): this invoice may have been paid, and no record says so: it
+                                    * expires no later than a paid one that was forgotten, or, a member's, the wallet was
+                                    * restored from a backup */
 };
 
 /* ---- ports ---- */
@@ -181,7 +185,6 @@ typedef struct {
     uint8_t design2;                 /* L1: a design-2 factory that passed the gate */
     uint8_t path_seq1;               /* PM-2: every transaction of the member's path has nSequence 1 */
     uint8_t connected;               /* the host's: the member is connected */
-    uint8_t ended;                   /* the channel's output is spent: no payment of it is settled off chain again */
     uint8_t node_id[33];             /* the member's node_key(ch) (the payee's invoice key) */
     uint8_t host_id[33];             /* the host's long-term key */
     uint8_t channel_id[32];          /* Part 2: the channel_id a quote or hold invoice names (PW-3, PW-12) */
@@ -513,9 +516,11 @@ gz_pay_err_t gz_pay_restore(gz_pay_t *p, const gz_pay_config_t *cfg, const gz_pa
 gz_pay_err_t gz_pay_reload(gz_pay_t *p, const gz_pay_config_t *cfg, const gz_pay_persist_t *saved);
 /* The wallet's tip and clock; kept until the next call. */
 void gz_pay_set_env(gz_pay_t *p, uint32_t tip, uint64_t now);
-/* The member's (PM-4a): this wallet was restored from a backup at `at`, Unix seconds (0: never), the latest time
- * where there are several. What it paid after the backup is not on record, and every invoice it can have paid
- * expires at most GZ_PAY_EXPIRY_MAX_S after `at`: one that does is refused, GZ_PAY_WHY_MAYBE_PAID. Kept in memory
+/* The member's (PM-4a): this wallet was restored from a backup at `at`, Unix seconds (0: never;
+ * UINT64_MAX: restored, but not known when, so every invoice is refused), the latest time where there are several.
+ * What it paid after the backup is not on record, and every invoice it can have paid expires at most
+ * GZ_PAY_EXPIRY_MAX_S after `at` by the clock that paid, which may have run ahead: one that expires within that and
+ * GZ_PAY_RESTORE_SLACK_S is refused, GZ_PAY_WHY_MAYBE_PAID. Kept in memory
  * only: the caller says it again after every gz_pay_init, gz_pay_restore and gz_pay_reload. */
 void gz_pay_set_restored(gz_pay_t *p, uint64_t at);
 
@@ -711,7 +716,7 @@ gz_pay_err_t gz_pay_check(const gz_pay_t *p, uint32_t ch, const gz_pay_invoice_t
 /* What a person refused with GZ_PAY_WHY_RECORDS_FULL waits for, either payer: a payment is taken again once a
  * pending one ends, or once the clock has reached `expires_at` and the tip `block`, whichever comes first. */
 typedef struct {
-    uint32_t pending;                /* payments still pending on a channel that has not ended */
+    uint32_t pending;                /* payments still pending: each holds its record until it ends */
     uint64_t expires_at;             /* Unix seconds; with `block`, the record free first. 0: none is free by waiting */
     uint32_t block;
 } gz_pay_wait_t;

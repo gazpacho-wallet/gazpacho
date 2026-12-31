@@ -17,6 +17,7 @@
  * owner's final answers. */
 #include <fcntl.h>
 #include <stdio.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -67,6 +68,14 @@ static void read_invoice(const gz_chan_port_t *port)
         if (t[i] != s[i] && port->read_invoice(port->ctx, t, &v) == 0) taken++;
     }
     CHECK(taken == 0);
+    /* payment metadata, of one byte or as much as the encoder writes: signed and sound, and refused, in capitals too
+     * (rev463a L3); the same invoice without it is read, above */
+    for (i = 1; i <= 64; i += 63) {
+        CHECK(gzst_fn_invoice_meta(test_ctx(), sec, "tbs", hash, 700000u, 94, 1800000000u, 7200u, i, s, sizeof s));
+        CHECK(port->read_invoice(port->ctx, s, &v) == -1);
+        for (n = 0; s[n]; n++) s[n] = (char)toupper((unsigned char)s[n]);
+        CHECK(port->read_invoice(port->ctx, s, &v) == -1);
+    }
     CHECK(port->read_invoice(port->ctx, "", &v) == -1 && port->read_invoice(port->ctx, "lntbs1", &v) == -1);
     /* another network's, signed */
     CHECK(gzst_fn_invoice(test_ctx(), sec, "tb", hash, 700000u, 94, 1800000000u, 7200u, NULL, s, sizeof s));

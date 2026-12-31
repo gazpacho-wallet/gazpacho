@@ -341,8 +341,8 @@
                                             * reason, nothing saved, nothing sent, the channel works again; 503
                                             * no tip or no exit plan yet */
 /* The node reads the string and checks its signature itself (chan_port.h, read_invoice), so no caller can leave
- * that out (payment.md PM-4). Test builds alone also take the invoice decoded, unsigned, as field 12: hash 32, secret 32, has_secret 1, amount_msat 8,
- * c 4, expires_at 8, payee 33, host 33, scid 8, fee_base_msat 4, fee_ppm 4,
+ * that out (payment.md PM-4). Test builds alone also take the invoice decoded, unsigned, as field 12: hash 32,
+ * secret 32, has_secret 1, amount_msat 8, c 4, expires_at 8, payee 33, host 33, scid 8, fee_base_msat 4, fee_ppm 4,
  * cltv_expiry_delta 4; integers big-endian. */
 #define GZ_PAY_CMD_INVOICE_LEN     171
 

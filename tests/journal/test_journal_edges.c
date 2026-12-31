@@ -81,6 +81,7 @@ static void test_constants(void)
         0x00010008, 0x0001000a, 0x0001000c, 0x0001000e, 0x00010010, 0x00010012, 0x00010014,
         0x00010016, 0x00020002, 0x00020004, 0x00020006, 0x00020008, 0x0002000a, 0x0002000c,
         0x0002000e, 0x00030002, 0x00030004, 0x00030006, 0x0004000c, 0x0004000e, 0x00010018,
+        0x00040012,   /* restore_dated (journal.md 9): a restored member's journal holds one */
         0x0001001c,   /* seat_key (K1, journal.md 9.1): a member's journal holds one after its first ready */
         0x00010020,   /* watch_dropped (journal.md 9.1; re-reviews of #137, round 4) */
         /* Exit and Watch (journal.md 9.1): the types the host's exit engines write (P5 step 4). */

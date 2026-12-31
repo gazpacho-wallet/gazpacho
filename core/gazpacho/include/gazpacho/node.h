@@ -151,6 +151,8 @@
  *   key_epoch  2: epoch (u32)
  *   restored   2: clock (u64), 4: the incarnation of the newest batch the
  *              restored journal holds (u64), whatever area its records are
+ *   restore_dated  2: when the last restore was (u64 ms, never 0), a member's: written once after each restored
+ *              record, at the first new tip that agrees with the clock (payment.md PM-4a)
  * The guard record is not a TLV stream: it is the guard file's contents as
  * storage reads them (journal.md section 8.3), "GZGUARD1", the chain (32),
  * the counter (u64), the number of epochs (u16), per epoch its number and
@@ -162,6 +164,7 @@
 #define GZ_RECORD_KEY_INDEX 0x00040004u
 #define GZ_RECORD_RESTORED  0x00040006u
 #define GZ_RECORD_GUARD     0x0004000au
+#define GZ_RECORD_RESTORE_DATED 0x00040012u
 /* A slot's two records (composite-node.md 7.3; layouts in core/node/lobbyslot.c):
  *   slot_opened  in the slot's first batch, with key_index and guard
  *   slot_closed  in the batch that ends its lobby */

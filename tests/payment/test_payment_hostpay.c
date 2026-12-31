@@ -1421,10 +1421,10 @@ static void full(void)
     /* the clock set back to before the expiry of the forgotten invoice, then a restart: never paid again.
      * Kills hostpay-forget-mark, hostpay-mark-edge */
     at(S.tip, t0);
-    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
-    not_paid(1, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);   /* nor under its old request */
+    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);
+    not_paid(1, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);   /* nor under its old request */
     host_killed();
-    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
+    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);
     not_paid(102, &v[1], GZ_PAY_OK, GZ_PAY_WHY_ALREADY_PAID);
     clean();
     no_force();
@@ -1447,7 +1447,7 @@ static void full(void)
     paid_now(103, &y);   /* a failed payment's record goes first. Kills hostpay-failed-first */
     CHECK(state_of(100) == 0 && state_of(2) == GZ_PAY_OUT_DONE);
     host_killed();
-    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
+    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);
     sp_free(&S);
 
     /* (e) a failed payment's record is taken before any paid one, wherever it stands; a command refused after

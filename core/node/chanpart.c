@@ -3245,8 +3245,7 @@ static void pay_env(gz_node_t *c)
             env.hold = lv_hold(c, &p->ch[i]);   /* S3-4: the pre-freeze and the watch duty's return, per channel */
             gz_che_set_env(&p->ch[i].e, &env);
         }
-    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) p->pay.cfg.ch[i].ended = (uint8_t)(p->ch[i].used && p->ch[i].on_chain);
-    gz_pay_set_restored(&p->pay, c->np.restored_ms / 1000u + (c->np.restored_ms % 1000u != 0));   /* PM-4a */
+    gz_pay_set_restored(&p->pay, np_restored_at(c));   /* PM-4a */
     gz_pay_set_env(&p->pay, c->tip, c->ports.clock.now_ms(c->ports.clock.ctx) / 1000u);
     /* the idle lock's freeze (local-api.md 4.10 IL-5), again before every
      * step: an engine set up again since keeps it */

@@ -420,6 +420,7 @@ int gz_journal_type_known(uint32_t type)
 {
     static const uint32_t known[] = {
         0x00040002, 0x00040004, 0x00040006, 0x0004000a, 0x0004000c, 0x0004000e,
+        0x00040012, /* restore_dated (journal.md 9; payment.md PM-4a): when a member's restore was */
         0x00010018, 0x0001001c,   /* lobby_state; seat_key (K1, journal.md 9.1) */
         0x00010002, 0x00010004, 0x00010006, 0x00010008, 0x0001000a, 0x0001000c, 0x0001000e,
         0x00010010, 0x00010012, 0x00010014, 0x00010016,

@@ -668,10 +668,10 @@ static void ext_once(void)
     CHECK(payment(1) == NULL && payment(100) && payment(100)->state == GZ_PAY_OUT_DONE);
     /* the clock back before A's expiry, a restart: A is refused. Kills payonce-ext-note, payonce-ext-mark */
     set_now(a.expires_at - 50u);
-    CHECK(ext_give(101, &a, &qa, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_EXPIRED);
+    CHECK(ext_give(101, &a, &qa, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_MAYBE_PAID);
     X->S.payer.crashed = 1;
     CHECK(sp_restart(&X->S, &X->S.payer) && sp_sync(&X->S) == 0);
-    CHECK(ext_give(101, &a, &qa, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_EXPIRED);
+    CHECK(ext_give(101, &a, &qa, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_MAYBE_PAID);
     CHECK(fn_paid_count(&X->f, a.hash) == 1 && no_violation());
     xs_free();
 }

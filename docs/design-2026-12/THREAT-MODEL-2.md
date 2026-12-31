@@ -780,8 +780,8 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-46a, after enough other payments** that the first is off a wallet's list: invoice A, 16 more, A again. Defence off: `hostpay-keep-paid`, `payonce-note`, `payonce-ext-note`.
 - **HH-46b, the clock**: set forward so that old payments are forgotten, then back so that their invoices are valid again. Defence off: `hostpay-forget-mark`, `hostpay-mark-carried`.
 - **HH-46c, the wallet killed** at any action of a payment, and started again. Defence off: `payonce-slot-back`.
-- **HH-46d, the records filled for good**: an invoice that never expires, 16 payments withheld. The first is refused; for the second the person is told that payments on their way must end, and they are given up only when their channel has ended on chain. Defence off: `payonce-bound`, `payonce-pending-ended`, `payonce-wait-pending`.
-- **HH-46e, a restored backup** from before the payment: refused as perhaps paid. Defence off: `payonce-restored`, `payonce-restore-load`.
+- **HH-46d, the records filled for good**: an invoice that never expires, 16 payments withheld. The first is refused; for the second the person is told that payments on their way must end; none is given up, its channel ended or not, for the host can still claim it. Defence off: `payonce-bound`, `payonce-pending-live`, `payonce-wait-pending`.
+- **HH-46e, a restored backup** from before the payment, also on a machine whose clock is a day behind, says 0, or disagrees with the chain: refused as perhaps paid, and every invoice refused until the clock and the chain agree. Defence off: `payonce-restored`, `payonce-restore-load`, `payonce-dated-open`, `payonce-dated-behind`, `payonce-dated-zero`.
 - `hostile_hh46_paid_twice` is a long random history of a, b and c (new invoices, old ones given again, the clock moving both ways, blocks, kills); d and e are cases of `test_payment_payer`. Not covered: a data folder copied back by hand, which no wallet can tell from a start.
 
 ### 5.3 Harness

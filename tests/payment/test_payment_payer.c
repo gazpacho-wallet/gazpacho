@@ -432,9 +432,9 @@ static void records(void)
     CHECK(state_of(1) == 0 && state_of(2) == GZ_PAY_OUT_DONE);
     not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
     at(S.tip, t0);
-    not_paid(1, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
+    not_paid(1, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);   /* not `expired`: it is not, by this clock */
     payer_killed();
-    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
+    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);
     CHECK(S.v_p2 == 0);
     sp_free(&S);
 
@@ -457,7 +457,7 @@ static void records(void)
         CHECK(sp_sync(&S) == 0);
         CHECK(state_of(100) == GZ_PAY_OUT_DONE && sp_bal(&S.payee, 0) == 2u * LITTLE);
         at(S.tip, t0);
-        not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
+        not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);
         CHECK(S.v_p2 == 0);
         sp_free(&S);
     }
@@ -483,8 +483,8 @@ static void records(void)
     sp_free(&S);
 }
 
-/* Every record held by a withheld payment: the person is told what is pending, and what to wait for once the
- * channel has ended (PM-4a) */
+/* Every record held by a withheld payment: the person is told what is pending; no record is given up, whatever the
+ * dates and the channel's end (PM-4a, D-fix463-2) */
 static void withheld(void)
 {
     static gz_pay_invoice_t v[4];
@@ -513,32 +513,45 @@ static void withheld(void)
     t0 = S.now;
     h_in = p[0].h_in;
     waits_for(N16, 0, 0);   /* nothing but a payment ending. Kills payonce-wait-pending */
-    /* past every date, the channel live: never forgotten. Kills payonce-pending-live */
-    at(h_in + 1u, v[3].expires_at);
+    /* past every date: never forgotten, and an invoice is refused with every record as it was. Kills
+     * payonce-pending-live, payonce-pending-h-in */
+    at(h_in + 5000u, v[3].expires_at + GZ_PAY_EXPIRY_MAX_S);
     CHECK(pay_once_place(S.payer.pay) == -1);
     waits_for(N16, 0, 0);
-    /* its channel ended on chain: given up past its own block and its invoice's expiry, not before. Kills
-     * payonce-pending-h-in, payonce-pending-ended */
-    S.payer.pay->cfg.ch[0].ended = 1;
-    at(h_in, v[0].expires_at);
-    CHECK(pay_once_place(S.payer.pay) == -1);
-    waits_for(N16 - 4u, v[0].expires_at, h_in + 1u);
-    at(h_in + 1u, v[0].expires_at - 1u);
-    CHECK(pay_once_place(S.payer.pay) == -1);
-    at(h_in + 1u, v[0].expires_at);
-    CHECK(pay_once_place(S.payer.pay) == 0);
-    /* its place taken, its invoice is never paid again */
     S.payer.pay->cfg.ch[0].host_stop_credit = S.payer.pay->cfg.ch[0].host_force_by = 1000000u;
     CHECK(sp_invoice(&S, LITTLE * 1000u, &x, &why) == GZ_PAY_OK);
+    CHECK(gz_pay_check(S.payer.pay, 0, &x, 1000000, &why, NULL) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_TOO_MANY_PENDING);
+    CHECK(gz_pay_check(S.payer.pay, 0, &v[0], 1000000, &why, NULL) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ALREADY_PAID);
+    /* its channel stopped for good: the same */
+    S.payer.e[0]->p.failed = 1;
+    CHECK(pay_once_place(S.payer.pay) == -1);
+    waits_for(N16, 0, 0);
+    S.payer.e[0]->p.failed = 0;
+    /* what the mark takes from the record it replaces: the later of the expiry of a payment not failed, and the
+     * place's own mark. Kills payonce-mark-done, payonce-mark-later */
     {
-        gz_pay_outp_t was = p[0];
-        memset(&p[0], 0, sizeof p[0]);
-        p[0].used = 1;
-        p[0].state = GZ_PAY_OUT_FAILED;
-        pay_once_note(&p[0], x.expires_at, &was);
+        gz_pay_outp_t was = p[0], o;
+        uint64_t e = v[0].expires_at;
+        was.q.quote_expiry = e;
+        was.q.route_fee_limit_msat = e - 100u;
+        memset(&o, 0, sizeof o);
+        pay_once_note(&o, e + 900u, &was);   /* pending: it may have been paid */
+        CHECK(o.q.quote_expiry == e + 900u && o.q.route_fee_limit_msat == e);
+        was.q.route_fee_limit_msat = e + 100u;
+        pay_once_note(&o, e + 900u, &was);
+        CHECK(o.q.route_fee_limit_msat == e + 100u);
+        was.q.route_fee_limit_msat = e - 100u;
+        was.state = GZ_PAY_OUT_FAILED;
+        pay_once_note(&o, e + 900u, &was);
+        CHECK(o.q.route_fee_limit_msat == e - 100u);
+        was.state = GZ_PAY_OUT_PENDING;
+        pay_once_note(&o, x.expires_at, &was);
+        o.used = 1;
+        o.state = GZ_PAY_OUT_FAILED;
+        p[0] = o;
     }
     at(S.tip, t0);
-    CHECK(gz_pay_check(S.payer.pay, 0, &v[0], 1000000, &why, NULL) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_EXPIRED);
+    CHECK(gz_pay_check(S.payer.pay, 0, &v[0], 1000000, &why, NULL) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_MAYBE_PAID);
     /* a record of an older build, its invoice's expiry not known: never forgotten. Kills payonce-unknown-expiry */
     p[0] = p[1];
     p[0].state = GZ_PAY_OUT_DONE;
@@ -588,15 +601,22 @@ static void backup(void)
     CHECK(sp_pay(&S, 2, &inv, 1000000, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_MAYBE_PAID);   /* Kills payonce-restored */
     /* the last invoice it can have paid, and the first it cannot. Kills payonce-restored-edge */
     x = inv;
-    S.now += 10u;
+    S.now += 10u + GZ_PAY_RESTORE_SLACK_S;
     gz_pay_set_env(S.payer.pay, S.tip, S.now);
-    x.expires_at = S.now - 10u + GZ_PAY_EXPIRY_MAX_S;
+    x.expires_at = S.now - 10u + GZ_PAY_EXPIRY_MAX_S;   /* the clock that paid ran two hours ahead. Kills payonce-restored-slack */
     CHECK(gz_pay_check(S.payer.pay, 0, &x, 1000000, &why, NULL) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_MAYBE_PAID);
     x.expires_at++;
     CHECK(gz_pay_check(S.payer.pay, 0, &x, 1000000, &why, NULL) == GZ_PAY_OK);
     /* a clock behind the restore: an invoice that expires before it is refused too. Kills payonce-restored-before */
-    gz_pay_set_env(S.payer.pay, S.tip, S.now - 5000u);
-    x.expires_at = S.now - 4000u;
+    gz_pay_set_env(S.payer.pay, S.tip, S.now - 50000u);
+    x.expires_at = S.now - 40000u;
+    CHECK(gz_pay_check(S.payer.pay, 0, &x, 1000000, &why, NULL) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_MAYBE_PAID);
+    /* restored, not known when: every invoice is refused, the longest and the shortest */
+    gz_pay_set_restored(S.payer.pay, UINT64_MAX);
+    gz_pay_set_env(S.payer.pay, S.tip, S.now);
+    x.expires_at = S.now + GZ_PAY_EXPIRY_MAX_S;
+    CHECK(gz_pay_check(S.payer.pay, 0, &x, 1000000, &why, NULL) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_MAYBE_PAID);
+    x.expires_at = S.now + 1u;
     CHECK(gz_pay_check(S.payer.pay, 0, &x, 1000000, &why, NULL) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_MAYBE_PAID);
     /* the host is not asked this way: a restored one pays nothing (H22) */
     gz_pay_set_restored(S.host.pay, S.now);
@@ -660,7 +680,7 @@ static void hh46(uint32_t seed, uint32_t n)
             memset(rid, 0xee, sizeof rid);
             r = gz_pay_send(S.payer.pay, 0, rid, &v[k], 1000000, &why, S.out);
             CHECK(S.out->n == 0 && !gz_pay_payment(S.payer.pay, rid));
-            CHECK((r == GZ_PAY_OK && why == GZ_PAY_WHY_ALREADY_PAID) || (r == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_EXPIRED));
+            CHECK((r == GZ_PAY_OK && why == GZ_PAY_WHY_ALREADY_PAID) || (r == GZ_PAY_E_REFUSED && (why == GZ_PAY_WHY_EXPIRED || why == GZ_PAY_WHY_MAYBE_PAID)));
             again++;
         }
     }

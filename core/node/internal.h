@@ -1115,7 +1115,11 @@ typedef struct {
     uint32_t file_epochs[NP_MAX_OLD_EPOCHS + 1][2];
     uint32_t n_file_epochs;
     uint64_t newest_incarnation;    /* of the newest batch storage held at load */
-    uint64_t restored_ms;           /* the latest restored record's clock, loaded or written at this start; 0: none (PM-4a) */
+    /* payment.md PM-4a: when this journal was last restored, ms: the latest of the restored and restore_dated
+     * records, loaded or written at this start; 0: none. `restore_open`: the last restore has no restore_dated yet,
+     * so its moment is not known (np_restored_at) */
+    uint64_t restored_ms;
+    uint8_t restore_open;
     uint32_t restores_loaded;       /* the restored records the load walk met so far (rev206b M-1) */
     /* B9-1 (exit.md 3.4): one past the highest payout index any payout_index record of the journal names, and
      * any index taken in this run; the floor the program's receive allocator is given at each take. */
@@ -1634,6 +1638,12 @@ void np_seat_changed(gz_node_t *c, int slot, const gz_node_id_t *member, int sea
 gz_status_t np_idle_check(gz_node_t *c, gz_action_list_t *out);
 gz_status_t np_restore_batch(gz_node_t *c, gz_action_list_t *out);
 gz_status_t np_resume(gz_node_t *c, gz_action_list_t *out);
+/* payment.md PM-4a: when this wallet was last restored, Unix seconds rounded up, as gz_pay_set_restored takes it:
+ * 0 never, UINT64_MAX not known (not dated yet, so no invoice is paid). */
+uint64_t np_restored_at(const gz_node_t *c);
+/* A new tip whose header says `block_time` (0: not given): a member's restore not dated yet is dated by it when the
+ * clock agrees, in a node bracket. */
+gz_status_t np_restore_tip(gz_node_t *c, uint32_t block_time, gz_action_list_t *out);
 gz_status_t np_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t np_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t np_timer(gz_node_t *c, uint32_t id, gz_action_list_t *out);

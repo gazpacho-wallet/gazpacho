@@ -277,7 +277,13 @@ gz_status_t np_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
         if (!gz_rec_valid(rec->bytes)) return GZ_ERR_CORRUPT;
         if (gz_rec_find(rec->bytes, 2, &v) == 1 && v.len == 8 && gz_get_u64(v.data) > c->np.restored_ms)
             c->np.restored_ms = gz_get_u64(v.data);
+        c->np.restore_open = 1;
         c->np.restores_loaded++;   /* batches load in order: a payment record after it counts it (rev206b M-1) */
+        return GZ_OK;
+    case GZ_RECORD_RESTORE_DATED:
+        if (gz_rec_find(rec->bytes, 2, &v) != 1 || v.len != 8 || gz_get_u64(v.data) == 0) return GZ_ERR_CORRUPT;
+        if (gz_get_u64(v.data) > c->np.restored_ms) c->np.restored_ms = gz_get_u64(v.data);
+        c->np.restore_open = 0;
         return GZ_OK;
     case GZ_RECORD_SLOT_OPENED:
         return gz_ls_load_opened(c, rec);
@@ -460,6 +466,7 @@ gz_status_t np_restore_batch(gz_node_t *c, gz_action_list_t *out)
     recs[0].bytes.len = epoch_record(eb, sizeof eb, epoch);
     gz_put_u64(v, now_ms(c));
     if (gz_get_u64(v) > c->np.restored_ms) c->np.restored_ms = gz_get_u64(v);
+    c->np.restore_open = 1;
     if (gz_rec_put(rb, sizeof rb, &at, 2, v, 8) != GZ_OK) return GZ_ERR_BUG;
     gz_put_u64(v, c->np.newest_incarnation);
     if (gz_rec_put(rb, sizeof rb, &at, 4, v, 8) != GZ_OK) return GZ_ERR_BUG;
@@ -474,6 +481,41 @@ gz_status_t np_restore_batch(gz_node_t *c, gz_action_list_t *out)
     recs[2].bytes.data = gb;
     recs[2].bytes.len = guard_record(c, gb);
     return save_records(out, recs, 3);
+}
+
+uint64_t np_restored_at(const gz_node_t *c)
+{
+    if (c->np.restore_open) return UINT64_MAX;
+    return c->np.restored_ms / 1000u + (c->np.restored_ms % 1000u != 0);
+}
+
+/* PM-4a, D-fix463-1: a restore is dated by two witnesses, the clock and the chain. The clock of a new or reset
+ * machine may be years behind, or say 0; a chain still catching up gives an old tip. So neither is believed alone:
+ * the first new tip whose header time is at most NP_TIP_AHEAD_S after the clock (the chain's own tolerance) and at
+ * most NP_TIP_OLD_S before it dates the restore, at the latest of the clock at the restore, the clock now and the
+ * tip's time. Until then nothing is paid. Saved, so that a later start does not move it. */
+#define NP_TIP_AHEAD_S 7200u
+#define NP_TIP_OLD_S 86400u
+gz_status_t np_restore_tip(gz_node_t *c, uint32_t block_time, gz_action_list_t *out)
+{
+    const uint64_t ms = now_ms(c), now = ms / 1000u, tip = block_time;
+    uint8_t rb[16], v[8];
+    size_t at = 0;
+    gz_record_t rec;
+    gz_status_t st;
+    if (!c->np.restore_open || c->cfg.host) return GZ_OK;   /* a restored host pays nothing (H22) */
+    if (!now || !tip || tip > now + NP_TIP_AHEAD_S || now > tip + NP_TIP_OLD_S) return GZ_OK;
+    if (ms > c->np.restored_ms) c->np.restored_ms = ms;
+    if (tip * 1000u > c->np.restored_ms) c->np.restored_ms = tip * 1000u;
+    c->np.restore_open = 0;
+    gz_put_u64(v, c->np.restored_ms);
+    if (gz_rec_put(rb, sizeof rb, &at, 2, v, 8) != GZ_OK) return GZ_ERR_BUG;
+    rec.type = GZ_RECORD_RESTORE_DATED;
+    rec.bytes.data = rb;
+    rec.bytes.len = at;
+    if ((st = gz_c_node_bracket_begin(c, out)) != GZ_OK) return st;
+    if ((st = save_records(out, &rec, 1)) != GZ_OK) return st;
+    return gz_c_node_bracket_end(c, out);
 }
 
 /* The node part's resume. The start saves nothing but the restore batch

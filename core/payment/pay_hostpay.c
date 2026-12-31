@@ -40,10 +40,10 @@ static int present(const gz_pay_t *p, const gz_pay_outp_t *o, gz_che_htlc_t *inf
  * Which records may be forgotten. A failed payment's at any time (nothing
  * was paid by it). A paid one's only once its invoice has expired by the
  * clock and its own expiry block has passed on the chain. A pending one's
- * never while its channel lives (it may be paid, and the channel needs it);
- * once the channel has ended on chain nothing settles it here any more, and
- * it is given up as a paid one is, past the block by which it was back. What
- * is forgotten leaves its invoice's expiry behind, the mark, kept in the
+ * never (it may be paid, and the channel needs it), also when its channel
+ * has ended on chain: the payee's side can claim its output there until the
+ * payer's own claim is buried, and nothing here is told of that yet
+ * (D-fix463-2). What is forgotten leaves its invoice's expiry behind, the mark, kept in the
  * record that takes its place and in every later one there. No invoice that
  * expires at or before a mark is paid (pay_once_why): a forgotten paid
  * invoice expires at or before its mark, so it is never paid again, whatever
@@ -82,22 +82,22 @@ static int forgotten(const gz_pay_t *p, uint64_t expires_at)
 uint8_t pay_once_why(const gz_pay_t *p, uint64_t expires_at)
 {
     if (p->now >= expires_at) return GZ_PAY_WHY_EXPIRED;
-    /* expired by the clock once already, when a paid invoice was forgotten (the clock was set back) */
-    if (forgotten(p, expires_at)) return GZ_PAY_WHY_EXPIRED;
+    /* it may be the paid invoice that was forgotten here (the clock was set back since) */
+    if (forgotten(p, expires_at)) return GZ_PAY_WHY_MAYBE_PAID;
     /* D-payonce-2: a record is kept until its invoice expires, so that is bounded */
     if (expires_at - p->now > GZ_PAY_EXPIRY_MAX_S) return GZ_PAY_WHY_EXPIRES_TOO_LATE;
-    /* D-payonce-4: what was paid after the backup is on no record */
-    if (p->restored_at && (expires_at <= p->restored_at || expires_at - p->restored_at <= GZ_PAY_EXPIRY_MAX_S))
+    /* D-payonce-4, D-fix463-1: what was paid after the backup is on no record */
+    if (p->restored_at && (expires_at <= p->restored_at ||
+                           expires_at - p->restored_at <= GZ_PAY_EXPIRY_MAX_S + GZ_PAY_RESTORE_SLACK_S))
         return GZ_PAY_WHY_MAYBE_PAID;
     return GZ_PAY_WHY_NONE;
 }
 
 /* The tip above which record `o`, not failed, may be forgotten; 0: at no tip. */
-static uint32_t kept_through(const gz_pay_t *p, const gz_pay_outp_t *o)
+static uint32_t kept_through(const gz_pay_outp_t *o)
 {
     if (expiry_of(o) == 0) return 0;   /* not known: an older build's record */
-    if (o->state == GZ_PAY_OUT_DONE) return o->h_out;
-    return o->ch < p->cfg.n_ch && p->cfg.ch[o->ch].ended ? o->h_in : 0;
+    return o->state == GZ_PAY_OUT_DONE ? o->h_out : 0;
 }
 
 /* A place for a new record: an unused one, a failed payment's, then one
@@ -111,7 +111,7 @@ int pay_once_place(const gz_pay_t *p)
         if (p->p.outp[i].state == GZ_PAY_OUT_FAILED) return i;
     for (i = 0; i < (int)GZ_PAY_MAX_OUTP; i++) {
         const gz_pay_outp_t *o = &p->p.outp[i];
-        uint32_t h = kept_through(p, o);
+        uint32_t h = kept_through(o);
         if (h && p->now >= expiry_of(o) && p->tip > h) return i;
     }
     return -1;
@@ -126,7 +126,7 @@ void gz_pay_records_wait(const gz_pay_t *p, gz_pay_wait_t *w)
     if (!p) return;
     for (i = 0; i < GZ_PAY_MAX_OUTP; i++) {
         const gz_pay_outp_t *o = &p->p.outp[i];
-        uint32_t h = o->used && o->state != GZ_PAY_OUT_FAILED ? kept_through(p, o) : 0;
+        uint32_t h = o->used && o->state != GZ_PAY_OUT_FAILED ? kept_through(o) : 0;
         uint64_t at;
         if (o->used && o->state == GZ_PAY_OUT_PENDING && !h) w->pending++;
         if (!h) continue;

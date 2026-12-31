@@ -47,11 +47,11 @@ hostpay-glue-already	core/node/chanpart.c	    if (r == GZ_PAY_OK && why == GZ_PA
 hostpay-one-hold	core/payment/pay_extpay.c	           !pay_host_pays(p, h->ch, h->hash) &&   /* HP-9: not beside the host's own payment of this hash */\n	
 hostpay-one-hold-own	core/payment/pay_hostpay.c	        if (h->used && h->state != GZ_PAY_XH_END && h->ch == ch && memcmp(h->hash, hash, 32) == 0) return 1;	        if (h->used && 0) return 1;
 hostpay-keep-paid	core/payment/pay_hostpay.c	if (h && p->now >= expiry_of(o) && p->tip > h) return i;	if (o->state == GZ_PAY_OUT_DONE) return i;
-hostpay-keep-pending	core/payment/pay_hostpay.c	p->cfg.ch[o->ch].ended ? o->h_in : 0;	p->cfg.ch[o->ch].ended ? o->h_in : o->h_out;
+hostpay-keep-pending	core/payment/pay_hostpay.c	return o->state == GZ_PAY_OUT_DONE ? o->h_out : 0;	return o->state != GZ_PAY_OUT_FAILED ? o->h_out : 0;
 hostpay-forget-clock	core/payment/pay_hostpay.c	if (h && p->now >= expiry_of(o) && p->tip > h) return i;	if (h && p->tip > h) return i;
 hostpay-forget-height	core/payment/pay_hostpay.c	if (h && p->now >= expiry_of(o) && p->tip > h) return i;	if (h && p->now >= expiry_of(o)) return i;
 hostpay-forget-height-edge	core/payment/pay_hostpay.c	if (h && p->now >= expiry_of(o) && p->tip > h) return i;	if (h && p->now >= expiry_of(o) && p->tip >= h) return i;
-hostpay-forget-mark	core/payment/pay_hostpay.c	if (forgotten(p, expires_at)) return GZ_PAY_WHY_EXPIRED;	if (0) return GZ_PAY_WHY_EXPIRED;
+hostpay-forget-mark	core/payment/pay_hostpay.c	if (forgotten(p, expires_at)) return GZ_PAY_WHY_MAYBE_PAID;	if (0) return GZ_PAY_WHY_MAYBE_PAID;
 hostpay-mark-edge	core/payment/pay_hostpay.c	expires_at <= mark_of(&p->p.outp[i])) return 1;	expires_at < mark_of(&p->p.outp[i])) return 1;
 hostpay-mark-carried	core/payment/pay_hostpay.c	uint64_t m = was->used ? mark_of(was) : 0;	uint64_t m = 0;
 hostpay-failed-first	core/payment/pay_hostpay.c	if (p->p.outp[i].state == GZ_PAY_OUT_FAILED) return i;	if (0) return i;
