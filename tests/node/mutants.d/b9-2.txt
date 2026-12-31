@@ -41,7 +41,7 @@ b92-payout-merkle	core/node/signslot.c	        if (q->has_merkle) memcpy(it->mer
 b92-payout-signers	core/node/signslot.c	it->signers[1 + m] = (uint8_t)(1u + q->first + m);	it->signers[1 + m] = (uint8_t)(1u + m);
 b92-payout-script	core/node/signslot.c	        memcpy(it->spent_script, q->spent_script, 34);	        (void)0;
 # equivalent b92-held-count: the def was fixed by C1 (the rules' items), and gz_xe_held_make checks each final against the rebuilt payouts, so a count that differs fails there (review B of #282, B1)
-b92-held-count	core/node/signslot.c	!sg_tree(c, &s->lobby.m.terms, p, c->sg_tree) ||\n        (size_t)c->sg_tree->n_nodes + d->ps.n != r->def.n_items)	!sg_tree(c, &s->lobby.m.terms, p, c->sg_tree))
+b92-held-count	core/node/signslot.c	!sg_held_tree(c, &s->lobby.m.terms, p, c->sg_tree) ||\n        (size_t)c->sg_tree->n_nodes + d->ps.n != r->def.n_items)	!sg_held_tree(c, &s->lobby.m.terms, p, c->sg_tree))
 b92-d2held-nodes	core/node/signslot.c	    if (d->t2.n_nodes >= r->def.n_items) return sg_held_no(why, GZ_ZBW_COUNT);          /* no payout held at all */\n	
 # equivalent b92-d2held-records: without record 64 the member's own script is zero, and gz_tree_d2_scripts refuses it, so the hook still answers 0 (fails closed; review B of #282, B4)
 b92-d2held-records	core/node/signslot.c	if (s->host || !s->lobby.m.have_terms || !s->lobby.m.payout_records) return 0;	if (s->host || !s->lobby.m.have_terms) return 0;

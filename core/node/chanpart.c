@@ -4363,6 +4363,26 @@ static uint64_t state_flight(const gz_ch_state_t *s)
     return sum;
 }
 
+int gz_chp_owed(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op, uint64_t *sat)
+{
+    int n = 0;
+    *sat = 0;
+    if (!c->chp_on) return 0;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        const chp_chan_t *k = &c->chp->ch[i];
+        const gz_che_persist_t *s = k->active ? &k->e.p : &k->snap;
+        uint64_t own, other;
+        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;
+        if (op && (k->chan_vout != op->vout || memcmp(k->chan_txid, op->txid, 32) != 0)) continue;   /* RULE-NODE:OWED_OWN_OUTPUT */
+        n++;
+        if (!k->active && !k->have_snap) { *sat = UINT64_MAX; continue; }                   /* RULE-NODE:OWED_UNREADABLE */
+        own = sat_add(s->own_state.member_balance, state_flight(&s->own_state));
+        other = sat_add(s->other_state.member_balance, state_flight(&s->other_state));
+        *sat = sat_add(*sat, own > other ? own : other);                                    /* RULE-NODE:OWED_THE_MOST */
+    }
+    return n;
+}
+
 /* What stands against a cooperative close of factory `scope` in this member's channels (the close's fail-closed
  * gate before balances, closeslot.c recorded_balance; fix round 1 of the audit of #382: review b M-1, M-2, review
  * a M-3, L-4). Unlike gz_chp_member_held (the guard's amount lost, which reads active channels only), every used

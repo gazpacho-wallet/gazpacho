@@ -839,7 +839,8 @@ static void op_next(const ct_world_t *w, uint8_t tag)
     uint8_t id[32];
     memset(id, tag, 32);
     memset(w->pr->funding_txid, tag, 32);
-    CHECK(gz_tree_d2_propose(w->di, w->pr) == GZ_D2H_OK);
+    if (ZD_SOLO) zd_solo_propose(w->pr, w->prm, w->di->crypto, w->pr->participants, w->scripts, w->di->outer);
+    else CHECK(gz_tree_d2_propose(w->di, w->pr) == GZ_D2H_OK);
     w->in->distribution = w->pr->distribution;
     w->in->distribution_len = w->pr->distribution_len;
     w->in->round_id = id;
