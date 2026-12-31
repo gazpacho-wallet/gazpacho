@@ -21,6 +21,7 @@
  * THE ENGINE RULE. Nothing a peer, the chain, a source or the clock can cause is an error here. */
 #include "internal.h"
 #include "gazpacho/node_rec.h"
+#include "chanterms.h"
 #include <secp256k1.h>
 #include <secp256k1_extrakeys.h>
 #include <secp256k1_schnorrsig.h>
@@ -69,6 +70,8 @@ typedef struct {
     uint8_t host_key[33], key[GZ_REC_MAX_MEMBERS][33], script[GZ_REC_MAX_MEMBERS][34];   /* script: the channel output's */
     uint8_t fund_txid[32];
     uint32_t fund_vout;
+    uint64_t tree_rate, fund_sat;        /* the three figures its tree was built by, for terms_differ */
+    uint8_t fixed_levels;
     /* what the chain said, this run */
     uint32_t fund_height;
     uint8_t all;                         /* every watch the facts call for has had its answer */
@@ -360,12 +363,29 @@ static const char *rebuild(gz_node_t *c, gz_bytes_t r, rec_t *f)
     if (gz_xhr_init(&f->x, &f->plan) != GZ_XHR_OK) return "tree";
     memcpy(f->fund_txid, in.funding_txid, 32);
     f->fund_vout = in.funding_vout;
+    f->tree_rate = in.tree_feerate;
+    f->fund_sat = in.funding_amount;
+    f->fixed_levels = in.fixed_levels;
     for (i = 0; i < in.n_members; i++) {
         const gz_tree_node_t *nd = &m->tree.node[m->tree.leaf_state[i]];
         memcpy(f->key[i], m->keys[i], 33);
         memcpy(f->script[i], nd->out_script[m->tree.chan_vout[i]], 34);
     }
     return NULL;
+}
+
+/* The plan's tree against its lobby's frozen terms, by the one comparison every rebuild of a solo tree makes
+ * (gz_ct_solo_terms): NULL, or why not. "lobby": this node hosts no open lobby of the scope, so nothing says what the
+ * terms are. */
+static const char *terms_differ(const gz_node_t *c, const rec_t *f)
+{
+    gz_tree_params_t prm;
+    int i = gz_route_slot_by_scope(c, f->plan.scope);
+    if (i < 0 || c->slots[i].kind != SLOT_KIND_LOBBY || !c->slots[i].host) return "lobby";
+    return gz_ct_solo_terms(&c->slots[i].lobby.h.terms, f->plan.n, f->tree_rate, f->fixed_levels, f->fund_sat, &prm) ==
+                   GZ_CT_TERMS_SAME
+               ? NULL
+               : "terms";
 }
 
 /* ---- load --------------------------------------------------------------------- */
@@ -877,14 +897,20 @@ gz_status_t gz_rec_timer(gz_node_t *c, gz_action_list_t *out)
     return run(c, mono(c) - c->rec->round_ms >= REC_RESEND_MS, 0, out);            /* RULE-NODE:REC_CLOCK_ROUND */
 }
 
-/* A start: the watches, and the first look soon after, when the channels are bound again. */
+/* A start: a plan whose lobby is still held is compared with its terms again, and a difference is damage: nothing starts.
+ * A lobby no longer held is no reason to leave the host's coins: the plan was compared before it was saved. Then the
+ * watches, and the first look soon after, when the channels are bound again. */
 gz_status_t gz_rec_start(gz_node_t *c, gz_action_list_t *out)
 {
     gz_status_t st = GZ_OK;
     if (!c->rec || !any(c)) return GZ_OK;
     c->rec->tip = gz_tdl_view(&c->rec->tdl);
     for (size_t j = 0; j < GZ_REC_MAX && st == GZ_OK; j++)
-        if (c->rec->f[j].used) st = watch(&c->rec->f[j], 0, out);
+        if (c->rec->f[j].used) {
+            const char *why = terms_differ(c, &c->rec->f[j]);
+            if (why && strcmp(why, "terms") == 0) return GZ_ERR_CORRUPT;               /* RULE-NODE:REC_TERMS_AT_START */
+            st = watch(&c->rec->f[j], 0, out);
+        }
     c->rec->round_ms = mono(c) - REC_RESEND_MS;               /* the first tick is a round */
     return st == GZ_OK ? timer(c, REC_SOON_MS, out) : st;
 }
@@ -913,7 +939,7 @@ gz_status_t gz_rec_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     if ((n = inputs_encode(d, epoch_now(c), m->rec, sizeof m->rec)) == 0) return np_command_result(out, cmd, 409, "too_large");
     r.data = m->rec;
     r.len = n;
-    if ((why = rebuild(c, r, f)) != NULL) {                                           /* RULE-NODE:REC_PLAN_BEFORE_FUNDING */
+    if ((why = rebuild(c, r, f)) != NULL || (why = terms_differ(c, f)) != NULL) {   /* RULE-NODE:REC_PLAN_BEFORE_FUNDING */
         memset(f, 0, sizeof *f);
         return np_command_result(out, cmd, 409, why);
     }

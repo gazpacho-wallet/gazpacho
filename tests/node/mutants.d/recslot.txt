@@ -27,6 +27,9 @@ rec-now	core/node/recslot.c	d->now = (uint8_t)(d->stopped && f->x.m[i].started_a
 rec-watch-late	core/node/recslot.c	            st = watch(&c->rec->f[j], 0, out);                /* a step	            (void)0;                /* a step
 rec-watch-never-again	core/node/recslot.c	(again && (w) == W_FAILED)	(0 && (w) == W_FAILED)
 rec-planned-twice	core/node/recslot.c	    if (find(c, d->scope)) return np_command_result(out, cmd, 409, "already_planned");\n	
+rec-terms-unasked	core/node/recslot.c	    if ((why = rebuild(c, r, f)) != NULL || (why = terms_differ(c, f)) != NULL) {	    if ((why = rebuild(c, r, f)) != NULL) {
+rec-terms-no-lobby	core/node/recslot.c	|| !c->slots[i].host) return "lobby";	|| !c->slots[i].host) return NULL;
+rec-terms-at-start	core/node/recslot.c	            if (why && strcmp(why, "terms") == 0) return GZ_ERR_CORRUPT; 	            (void)why; 
 rec-h22	core/node/chanpart.c	(uint8_t)(P(c)->pay_ready && gz_pay_may_force(&P(c)->pay, (uint32_t)(k - P(c)->ch)))	1
 rec-cap-tx	core/node/chanpart.c	if (!h->present || h->len > cap) return 1;	if (!h->present) return 1;
 rec-chan-key	core/node/chanpart.c	        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0 &&\n            memcmp(k->peer.key, key, 33) == 0)	        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0)

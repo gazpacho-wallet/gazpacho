@@ -254,8 +254,19 @@ const gz_sign_round_t *gz_ct_round(const gz_node_t *c, const chp_idx_t *x)
     return NULL;
 }
 
+int gz_ct_solo_terms(const gz_terms_outer_t *o, uint32_t n, uint64_t rate, uint32_t fixed_levels, uint64_t funding_amount,
+                     gz_tree_params_t *prm)
+{
+    if (gz_tree_params_solo(o, n, prm) != GZ_TREE_P_OK) return GZ_CT_TERMS_NONE;
+    if (rate != prm->tree_feerate) return GZ_CT_TERMS_DIFFER;                             /* RULE-NODE:SOLO_TERMS_RATE */
+    if (fixed_levels != prm->D) return GZ_CT_TERMS_DIFFER;                                /* RULE-NODE:SOLO_TERMS_LEVELS */
+    if (funding_amount != prm->funding_amount) return GZ_CT_TERMS_DIFFER;                 /* RULE-NODE:SOLO_TERMS_FUNDING */
+    return GZ_CT_TERMS_SAME;
+}
+
 /* The solo tree of proposal p (terms.md 4.2b) into *t, as the signer's own rebuild makes it (signer/hold.c
- * rebuild_solo): the records of step 1, the solo builder under c and R_S(root), step 4 on the bytes. */
+ * rebuild_solo): the records of step 1, the frozen terms' figures, the solo builder under c and R_S(root), step 4 on
+ * the bytes. 1; 0; or GZ_CT_HELD_TERMS, its figures are not the terms'. */
 static int ct_solo_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_params_t *prm,
                         gz_tree_t *t)
 {
@@ -263,7 +274,11 @@ static int ct_solo_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_p
     const uint32_t n = (uint32_t)p->n_participants - 1u;
     gz_tree_build_in_t bi;
     int32_t at = -1;
-    if (gz_tree_solo_records(p) != GZ_CHK_OK || gz_tree_params_solo(o, n, prm) != GZ_TREE_P_OK) return 0;
+    int same;
+    if (gz_tree_solo_records(p) != GZ_CHK_OK) return 0;
+    same = gz_ct_solo_terms(o, n, p->tree_feerate, p->fixed_levels, p->funding_amount, prm);
+    if (same == GZ_CT_TERMS_DIFFER) return GZ_CT_HELD_TERMS;                              /* RULE-NODE:CT_SOLO_TERMS */
+    if (same != GZ_CT_TERMS_SAME) return 0;
     if (n > GZ_NODE_MAX_PARTICIPANTS - 1u || !p->payout_scripts || p->n_payout_scripts != n) return 0;
     for (uint32_t i = 0; i < n; i++) memcpy(c->sg_keys[i], p->participants[i + 1].factory_key, 33);
     memset(&bi, 0, sizeof bi);
@@ -292,10 +307,12 @@ int gz_ct_solo_held(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_propo
     gz_tree_params_t prm;
     uint8_t form = GZ_TREE_FORM_NONE;
     uint32_t version = 0;
-    if (!gz_tree_saved_form(p, GZ_TREE_PROFILE_D2, &form, &version) || form != GZ_TREE_FORM_SOLO) return -1;
+    int got;
+    if (!gz_tree_saved_form(p, GZ_TREE_PROFILE_D2, &form, &version) || form != GZ_TREE_FORM_SOLO) return GZ_CT_HELD_NOT_SOLO;
     if (!GZ_CT_SOLO) return 0;                                                            /* RULE-NODE:XS_SOLO_SWITCH */
-    return p->has_distribution && c->sg_d2 && c->cfg.tree_crypto && ct_solo_tree(c, o, p, &prm, t) &&
-           gz_tree_payouts(t, p->end_height, p->tree_feerate, &c->sg_d2->ps) == GZ_PAYOUT_OK;
+    if (!p->has_distribution || !c->sg_d2 || !c->cfg.tree_crypto) return 0;
+    if ((got = ct_solo_tree(c, o, p, &prm, t)) != 1) return got;
+    return gz_tree_payouts(t, p->end_height, p->tree_feerate, &c->sg_d2->ps) == GZ_PAYOUT_OK;
 }
 
 /* Round r's tree rebuilt into c->sg_tree, its proposal in c->sg_d2->prop.p and its parameters in *prm. */
@@ -332,7 +349,9 @@ static int ct_rebuild(gz_node_t *c, const gz_sign_round_t *r, gz_tree_params_t *
         *why = "solo_not_loaded";
         if (!GZ_CT_SOLO) return GZ_CT_WRONG;                                              /* RULE-NODE:CT_SOLO_SWITCH */
         *why = "tree";
-        if (!ct_solo_tree(c, o, p, prm, c->sg_tree)) return GZ_CT_WRONG;
+        int got = ct_solo_tree(c, o, p, prm, c->sg_tree);
+        if (got == GZ_CT_HELD_TERMS) *why = "terms";
+        if (got != 1) return GZ_CT_WRONG;
     } else if (!gz_tree_proposal_rule(p, GZ_TREE_PROFILE_D2, &rule) ||
                gz_tree_params_rule(o, (uint32_t)p->n_participants - 1u, GZ_TREE_PROFILE_D2, rule, prm) != GZ_TREE_P_OK ||
                !gz_sg_tree(c, o, p, c->sg_tree)) {

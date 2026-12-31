@@ -29,3 +29,10 @@ node-hold-at-host	core/node/exitslot.c	        if (gz_xs_host_on(c)) return GZ_E
 node-sign-tip-kept	core/exit/exit_solo.c	    if (st->sign_tip > obs->tip) st->sign_tip = obs->tip;                               /* RULE:SOLO_SIGN_TIP_GONE */	    (void)0;
 node-solo-state-kept	core/exit/exit_engine.c	    memset(s, 0, sizeof *s);\n    s->params = params;	    s->params = params;
 node-solo-owed-kept	core/exit/exit_engine.c	    x->owed_known = 0;                                                          /* RULE-EXIT:SOLO_OWED_ONE_CHANNEL */	    (void)0;
+# SOLO-SWITCHES.md row 33, the node's half: every rebuild of a solo tree asks gz_ct_solo_terms (core/node/chanterms.c).
+# Killed by test_node_solo solo-walk (tests/node/solo_walk.h sw_terms); the host's caller by node_hostrec. The three
+# comparisons' own mutants are zb-solo-terms-rate, -levels and -funding (solo-gate.txt), which end here too.
+solo-terms-rate-any	core/node/chanterms.c	    if (same == GZ_CT_TERMS_DIFFER) return GZ_CT_HELD_TERMS;                              /* RULE-NODE:CT_SOLO_TERMS */\n    if (same != GZ_CT_TERMS_SAME) return 0;	    if (same == GZ_CT_TERMS_NONE) return 0;
+solo-terms-held-unnamed	core/node/signslot.c	 == GZ_CT_HELD_TERMS && c->sg_out && c->sg_line_st == GZ_OK)	 == GZ_CT_HELD_TERMS && 0)
+solo-terms-exit-unnamed	core/node/signslot.c	 == GZ_CT_HELD_TERMS) return GZ_SG_EXIT_TERMS; 	 == GZ_CT_HELD_TERMS) return GZ_SG_EXIT_TREE; 
+solo-terms-chan-unnamed	core/node/chanterms.c	        if (got == GZ_CT_HELD_TERMS) *why = "terms";\n	

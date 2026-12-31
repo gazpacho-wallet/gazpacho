@@ -1551,7 +1551,7 @@ int gz_sg_exit_input(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t 
                      uint32_t *member, uint8_t own_key[33]);
 /* Why gz_sg_exit_input gave no input (0: it did). */
 enum { GZ_SG_EXIT_NO_ROUND = 1, GZ_SG_EXIT_NO_LOBBY, GZ_SG_EXIT_PROPOSAL, GZ_SG_EXIT_NOT_OURS, GZ_SG_EXIT_TREE,
-       GZ_SG_EXIT_FINALS, GZ_SG_EXIT_TOO_DEEP, GZ_SG_EXIT_OTHER_FUNDING };
+       GZ_SG_EXIT_FINALS, GZ_SG_EXIT_TOO_DEEP, GZ_SG_EXIT_OTHER_FUNDING, GZ_SG_EXIT_TERMS };
 #ifdef GZ_TEST_KINDS
 /* Test builds: a stand-in for a channel engine's state, so the M5 gate can be
  * seen to bite. */
@@ -1851,7 +1851,10 @@ uint32_t gz_chp_il_unreleased(const gz_node_t *c);
 int gz_ls_key_sign(const gz_node_t *c, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64]);
 const gz_engine_ops_t *gz_sg_ops(void);
 /* A saved proposal's solo tree and its payouts, for the member's exit (chanterms.c): 1, into *t and c->sg_d2->ps; 0, it
- * is one this build does not load (GZ_CT_SOLO) or not what its records say; -1, not a solo tree. */
+ * is one this build does not load (GZ_CT_SOLO) or not what its records say; NOT_SOLO, another tree; TERMS, its fee rate,
+ * fixed levels or funding amount is not the frozen terms' (gz_ct_solo_terms): nothing of it is held or planned. */
+#define GZ_CT_HELD_NOT_SOLO (-1)
+#define GZ_CT_HELD_TERMS (-2)
 int gz_ct_solo_held(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t);
 /* The tree a proposal names, from the lobby's terms (signslot.c): 1, or 0. */
 int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t);

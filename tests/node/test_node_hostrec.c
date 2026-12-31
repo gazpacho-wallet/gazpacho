@@ -17,6 +17,7 @@
 #include "gazpacho/test_engine.h"
 #include "internal.h"
 #include "gazpacho/view.h"
+#include "rec_lobby.h"
 
 #define FORCE_BY (E0 - 28u)              /* exit.md 4.4a at depth 2 */
 
@@ -387,6 +388,8 @@ static gz_tree_build_in_t IN;
 static uint8_t LV[GZ_TREE_MAX_DEPTH];
 static gz_rec_def_t DEF;
 
+static gz_terms_outer_t TERMS;           /* the frozen terms of the factory's lobby (make_def) */
+
 /* The build inputs of the world's tree, read off the tree (hostrec_world.h, build_tree). */
 static void make_def(uint32_t wd)
 {
@@ -395,6 +398,7 @@ static void make_def(uint32_t wd)
     t1_terms(&t);
     t.tree_feerate = 100;
     if (gz_tree_params_solo(&t, NM, &prm) != GZ_TREE_P_OK) abort();
+    TERMS = t;
     memset(&IN, 0, sizeof IN);
     memcpy(LV, prm.levels, prm.n_levels);
     IN.profile = GZ_TREE_PROFILE_D2;
@@ -434,18 +438,22 @@ static void machine(void)
     CHECK_EQ(boot(), GZ_OK);
 }
 
-/* The answer to the plan before funding. */
-static const char *arm(void)
+/* The answer to the plan before funding, the host's lobby of its scope open under `terms` (NULL: no such lobby). */
+static const char *arm_under(const gz_terms_outer_t *terms)
 {
     static char ans[80];
     gz_node_rec_arm(N.n, &DEF);
     N.n_log = 0;
+    rec_lobby(N.n, DEF.scope, terms);
     CHECK_EQ(h_cmd(&N, GZ_TE_CMD_REC_ARM, NULL, 0), GZ_OK);
+    rec_lobby(N.n, DEF.scope, NULL);
     snprintf(ans, sizeof ans, "none");
     for (size_t i = 0; i < N.n_log; i++)
         if (N.log[i].a.kind == GZ_ACTION_NOTIFY && strncmp(N.log[i].text, "result ", 7) == 0) snprintf(ans, sizeof ans, "%s", N.log[i].text + 7);
     return ans;
 }
+
+static const char *arm(void) { return arm_under(&TERMS); }
 
 static size_t records(uint32_t type) { return h_records_of(&N, type); }
 
@@ -517,8 +525,35 @@ static void test_before_funding(void)
     IN.capacity++;
     CHECK(strcmp(arm(), "409 tree") == 0);
     IN.capacity--;
+    /* the lobby's frozen terms say another fee rate or another channel size than the tree was built
+     * and signed by: the tree agrees with itself, and not with them. And no lobby of the scope to compare with. */
+    {
+        gz_terms_outer_t other = TERMS;
+        other.tree_feerate *= 20u;
+        CHECK(strcmp(arm_under(&other), "409 terms") == 0);     /* Kills rec-terms-unasked. */
+        other = TERMS;
+        other.channel_sat += 1000u;
+        CHECK(strcmp(arm_under(&other), "409 terms") == 0);
+        IN.fixed_levels++;                                      /* four members split in one way: no tree of other levels */
+        CHECK(strcmp(arm(), "409 tree") == 0);
+        IN.fixed_levels--;
+        CHECK(strcmp(arm_under(NULL), "409 lobby") == 0);       /* Kills rec-terms-no-lobby. */
+    }
     CHECK_EQ(records(GZ_REC_INPUTS) + records(GZ_REC_STATE), 0);   /* a refusal leaves nothing */
     CHECK(strcmp(arm(), "200 ") == 0);
+    {   /* a start with that lobby still held compares again; without it (every other start here) the plan stands */
+        gz_terms_outer_t other = TERMS;
+        other.tree_feerate *= 20u;
+        gz_action_list_reset(&N.list);
+        rec_lobby(N.n, SCOPE, &other);
+        CHECK_EQ(gz_rec_start(N.n, &N.list), GZ_ERR_CORRUPT);   /* Kills rec-terms-at-start. */
+        rec_lobby(N.n, SCOPE, &TERMS);
+        gz_action_list_reset(&N.list);
+        CHECK_EQ(gz_rec_start(N.n, &N.list), GZ_OK);
+        rec_lobby(N.n, SCOPE, NULL);
+        gz_action_list_reset(&N.list);
+        restart();
+    }
     CHECK_EQ(records(GZ_REC_INPUTS), 1);                   /* Kills rec-inputs-unsaved. */
     CHECK(strcmp(arm(), "409 already_planned") == 0);      /* Kills rec-planned-twice. */
     /* A later attempt of the same lobby (docs/notes/d2-open.md 6.4: the same scope, another funding outpoint) is

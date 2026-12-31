@@ -497,11 +497,12 @@ int gz_sg_own_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t *depth
 static int sg_solo(const gz_tree_t *t) { return t->leaf_form == GZ_TREE_LEAF_FORM_SOLO; }
 
 /* The tree of a proposal this member holds signed: a leaf pair's (sg_tree), or a solo tree's in a build that loads one
- * (gz_ct_solo_held); a design-2 one's payouts in c->sg_d2->ps. */
+ * (gz_ct_solo_held); a design-2 one's payouts in c->sg_d2->ps. 1; 0; or GZ_CT_HELD_TERMS, a solo tree whose figures
+ * are not the frozen terms'. */
 static int sg_held_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t)
 {
     int solo = gz_ct_solo_held(c, o, p, t);
-    return solo < 0 ? sg_tree(c, o, p, t) : solo;
+    return solo == GZ_CT_HELD_NOT_SOLO ? sg_tree(c, o, p, t) : solo;
 }
 
 /* The last transaction of member m's (from 0) path: its leaf transaction, or in a solo tree the one its channel is an
@@ -527,7 +528,7 @@ static size_t sg_held(void *ctx, const gz_sign_round_t *r, gz_record_t *recs, si
     const gz_tree_proposal_t *p;
     const slot_t *s;
     size_t len;
-    int i, leaf = -1;
+    int i, leaf = -1, got;
     uint32_t own;
     if (c->cfg.host || !d || cap < 1 || !c->sg_tree || r->me < 1 || r->me >= r->def.n_participants) return 0;
     if ((i = sg_slot(c, r->def.outer_digest)) < 0) return 0;
@@ -538,7 +539,10 @@ static size_t sg_held(void *ctx, const gz_sign_round_t *r, gz_record_t *recs, si
         gz_rmsg_propose_decode(d->msg.records, d->msg.records_len, &d->prop) != GZ_RMSG_OK)
         return 0;
     p = &d->prop.p;
-    if (!p->has_distribution || !sg_held_tree(c, &s->lobby.m.terms, p, c->sg_tree) ||
+    if (!p->has_distribution) return 0;
+    if ((got = sg_held_tree(c, &s->lobby.m.terms, p, c->sg_tree)) == GZ_CT_HELD_TERMS && c->sg_out && c->sg_line_st == GZ_OK)
+        c->sg_line_st = sg_line(c, c->sg_out, "payouts-refused-terms", r->def.outer_digest, NULL, NULL, 0, NULL, 0);
+    if (got != 1 ||
         (size_t)c->sg_tree->n_nodes + d->ps.n != r->def.n_items)
         return 0;
     own = (uint32_t)r->me - 1u;
@@ -873,10 +877,11 @@ static gz_zb_why_t sg_build_in_solo(gz_node_t *c, const gz_terms_outer_t *o, con
     n = (uint32_t)p->n_participants - 1;
     if (!gz_tree_saved_form(p, GZ_TREE_PROFILE_D2, &form, &version) || form != GZ_TREE_FORM_SOLO) return GZ_ZBW_RECORDS;   /* RULE-NODE:ZB_SOLO_FROM_54 */
     if (gz_tree_solo_records(p) != GZ_CHK_OK) return GZ_ZBW_RECORDS;                    /* RULE-NODE:ZB_SOLO_RECORDS */
-    if (gz_tree_params_solo(o, n, prm) != GZ_TREE_P_OK) return GZ_ZBW_REBUILD;
-    if (p->tree_feerate != prm->tree_feerate) return GZ_ZBW_TERMS;                      /* RULE-NODE:ZB_SOLO_TERMS_RATE */
-    if (p->fixed_levels != prm->D) return GZ_ZBW_TERMS;                                 /* RULE-NODE:ZB_SOLO_TERMS_LEVELS */
-    if (p->funding_amount != prm->funding_amount) return GZ_ZBW_TERMS;                  /* RULE-NODE:ZB_SOLO_TERMS_FUNDING */
+    switch (gz_ct_solo_terms(o, n, p->tree_feerate, p->fixed_levels, p->funding_amount, prm)) {
+    case GZ_CT_TERMS_SAME: break;
+    case GZ_CT_TERMS_DIFFER: return GZ_ZBW_TERMS;                                       /* RULE-NODE:ZB_SOLO_TERMS */
+    default: return GZ_ZBW_REBUILD;
+    }
     for (uint32_t i = 0; i < n; i++) memcpy(c->sg_keys[i], p->participants[i + 1].factory_key, 33);
     memset(bi, 0, sizeof *bi);
     bi->profile = GZ_TREE_PROFILE_D2;
@@ -1043,7 +1048,7 @@ static int sg_exit_round(gz_node_t *c, const gz_sign_round_t *r, const uint8_t s
 {
     const gz_tree_proposal_t *p = &c->xs_prop.p;
     uint32_t m = 0, n;
-    int leaf;
+    int leaf, got;
     if (!gz_sign_decode(r->proposal, r->proposal_len, &c->xs_msg) || c->xs_msg.kind != GZ_KIND_ROUND_PROPOSE ||
         !sg_same(c->xs_msg.scope, scope, 32) ||
         gz_rmsg_propose_decode(c->xs_msg.records, c->xs_msg.records_len, &c->xs_prop) != GZ_RMSG_OK)
@@ -1057,7 +1062,9 @@ static int sg_exit_round(gz_node_t *c, const gz_sign_round_t *r, const uint8_t s
     while (m < n && !sg_same(p->participants[m + 1].factory_key, s->lobby.m.factory_key, 33)) m++;
     if (m == n || r->me != m + 1) return GZ_SG_EXIT_NOT_OURS;
     /* The tree the proposal names, rebuilt as C1 rebuilt it to sign. */
-    if (!c->sg_tree || !sg_held_tree(c, &s->lobby.m.terms, p, c->sg_tree) ||
+    if (!c->sg_tree) return GZ_SG_EXIT_TREE;
+    if ((got = sg_held_tree(c, &s->lobby.m.terms, p, c->sg_tree)) == GZ_CT_HELD_TERMS) return GZ_SG_EXIT_TERMS;   /* RULE-NODE:EXIT_SOLO_TERMS */
+    if (got != 1 ||
         (size_t)c->sg_tree->n_nodes + (p->has_distribution ? c->sg_d2->ps.n : 0u) != r->def.n_items)   /* B9-2: G1's payouts after */
         return GZ_SG_EXIT_TREE;
     if ((leaf = sg_last(c->sg_tree, m)) < 0) return GZ_SG_EXIT_TREE;

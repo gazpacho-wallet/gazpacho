@@ -660,8 +660,9 @@ static gz_status_t xs_plan_scope(gz_node_t *c, const uint8_t scope[32], gz_actio
     int why = gz_sg_exit_input(c, scope, funding, &c->xs_tin, &c->xs_member, c->xs_key);
     if (why == 0) return gz_c_exit_live(c, &c->xs_tin, c->xs_member, c->xs_key, out);
     c->xs_failed++;
-    return xs_note(c, scope, "exit-no-tree: no completed round with the path's finals, lobby or rebuilt tree", (uint64_t)why,
-                   out);
+    return xs_note(c, scope, why == GZ_SG_EXIT_TERMS ? "exit-refused-terms: the saved tree's rate, levels or funding are not the lobby's terms'"
+                                                     : "exit-no-tree: no completed round with the path's finals, lobby or rebuilt tree",
+                   (uint64_t)why, out);
 }
 
 gz_status_t gz_xs_plan_at_ack(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out)
