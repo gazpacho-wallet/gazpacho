@@ -1753,12 +1753,13 @@ int gz_chp_owed(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t
 int gz_chp_close_held(gz_node_t *c, const uint8_t scope[32], uint64_t *sat);
 #ifdef GZ_TEST_KINDS
 #include "gazpacho/exit_hostrec.h"
-/* The host's recovery (recslot.c) reads its channel with the member of `key` in the factory `scope`, and stops it: 1 and
- * *out (its commitment's bytes in `tx`; `h` and `sc` are work space), or 0 for none. The stop saves the channel first; one already stopped, or one
+/* The host's recovery (recslot.c) reads its channel with the member of `key` in the factory `scope` whose
+ * output is `op`, and stops it: 1 and *out (its commitment's bytes in `tx`; `h` and `sc` are work space), or 0 for none. The stop saves the channel first; one already stopped, or one
  * there is none of, changes nothing. gz_chp_rec_peer: does this member hold a channel of `scope` with the link's host? */
-int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const uint8_t script[34],
+int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op, const uint8_t script[34],
                     gz_chhp_t *h, gz_chhp_scratch_t *sc, gz_xhr_chan_t *out, uint8_t *tx, size_t cap);
-gz_status_t gz_chp_rec_stop(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], gz_action_list_t *out);
+gz_status_t gz_chp_rec_stop(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op,
+                            gz_action_list_t *out);
 int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t *link);
 #endif
 /* Design 2 (G2), the signing engine's commit0 hook (signing.h; docs/notes/d2-open.md 3.2 R6, SL2-B9 B9-5): has

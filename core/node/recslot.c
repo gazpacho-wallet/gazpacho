@@ -98,6 +98,7 @@ struct rec_mem {
     const gz_rec_def_t *armed;
     /* a step's work space */
     const uint8_t *stop_scope, *stop_key;
+    gz_outpoint_t stop_op;
     size_t from_count, from_used;
     gz_xhr_view_t view;
     gz_xhr_chan_t chan[GZ_REC_MAX_MEMBERS];
@@ -530,15 +531,25 @@ static void chain_fact(gz_node_t *c, rec_t *f, const gz_chain_event_t *ev)
 
 /* ---- the channels ------------------------------------------------------------------ */
 
+/* The output member i's channel is: the plan's own, so the channel of the attempt this plan is for. */
+static gz_outpoint_t seat_op(const rec_t *f, uint32_t i)
+{
+    gz_outpoint_t op;
+    memcpy(op.txid, f->plan.node[f->plan.seat[i].node].txid, 32);
+    op.vout = f->plan.seat[i].vout;
+    return op;
+}
+
 static void read_chan(gz_node_t *c, rec_t *f, uint32_t i)
 {
     struct rec_mem *m = c->rec;
     gz_xhr_chan_t *d = &m->chan[i];
+    const gz_outpoint_t op = seat_op(f, i);
     int ok;
     memset(d, 0, sizeof *d);
     ok = m->port.read ? m->port.read(m->port.ctx, f->plan.scope, i, f->script[i], d, m->chan_tx[i], sizeof m->chan_tx[i])
-                      : gz_chp_rec_read(c, f->plan.scope, f->key[i], f->script[i], &m->held, &m->held_work, d, m->chan_tx[i],
-                                        sizeof m->chan_tx[i]);
+                      : gz_chp_rec_read(c, f->plan.scope, f->key[i], &op, f->script[i], &m->held, &m->held_work, d,
+                                        m->chan_tx[i], sizeof m->chan_tx[i]);
     if (!ok) memset(d, 0, sizeof *d);
     /* stopped by something other than this recovery: it failed, or its close request is saved (H6) */
     d->now = (uint8_t)(d->stopped && f->x.m[i].started_at == 0);
@@ -549,7 +560,7 @@ static void read_chan(gz_node_t *c, rec_t *f, uint32_t i)
 static gz_status_t stop_inline(gz_node_t *c, int eng, gz_action_list_t *out)
 {
     (void)eng;
-    return gz_chp_rec_stop(c, c->rec->stop_scope, c->rec->stop_key, out);
+    return gz_chp_rec_stop(c, c->rec->stop_scope, c->rec->stop_key, &c->rec->stop_op, out);
 }
 
 static gz_status_t stop_chan(gz_node_t *c, rec_t *f, uint32_t i, gz_action_list_t *out)
@@ -564,6 +575,7 @@ static gz_status_t stop_chan(gz_node_t *c, rec_t *f, uint32_t i, gz_action_list_
     if (!c->chp_on) return GZ_OK;
     m->stop_scope = f->plan.scope;
     m->stop_key = f->key[i];
+    m->stop_op = seat_op(f, i);
     st = gz_c_slot_inline(c, ENG_CHAN, stop_inline, out);
     c->nested_bytes += out->used - used;                      /* the channel part's own bytes: no engine's bound, but
                                                                * this step's room all the same (act_room) */
