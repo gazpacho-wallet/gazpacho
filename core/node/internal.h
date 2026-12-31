@@ -486,8 +486,9 @@ typedef struct {
     int from_backup;                /* at this start: it existed before a restore, so its state may be an old one */
     /* channel.md 12.2, 12.3; exit.md CH-21: why the channel is stopped, saved with the stop (field 29), 0 none said
      * here: CHP_STOP_RESTORED or CHP_STOP_OTHER. stop_due: stopped in memory and not yet on record, so nothing of it is
-     * said; stop_told: the host's word went out on the present connection (a member's is its close request) */
-    uint8_t stop_why, stop_due, stop_told;
+     * said; stop_told: the host's word went out on the present connection (a member's is its close request);
+     * stop_early: the other side's came while the channel was not bound (not on record: it is said again once a connection) */
+    uint8_t stop_why, stop_due, stop_told, stop_early;
     uint8_t att_code, att_why;      /* the attention item shown for this channel, 0 none (chan_notice) */
 } chp_chan_t;
 

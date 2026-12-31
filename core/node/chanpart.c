@@ -5345,6 +5345,10 @@ static gz_status_t op_early(gz_node_t *c, chp_chan_t *k, const gz_event_t *ev, g
         else reest_keep(k, m);                                                               /* RULE-NODE:OP_REEST_KEPT */
         return log_line(out, kind == 1032 ? "chan-ready-kept" : "chan-reest-kept", k, NULL);
     }
+    if (kind == 1052 && k->in_round && !k->active) {   /* not bound yet: nothing to stop, and it is stopped as it is bound */
+        k->stop_early = 1;                                                                   /* RULE-NODE:STOP_EARLY_KEPT */
+        return log_line(out, "chan-stop-kept", k, NULL);
+    }
     k->dropped++;
     return log_line(out, "chan-drop", k, "why=not-live");                                    /* RULE-NODE:OP_NOT_LIVE */
 }
@@ -5475,6 +5479,7 @@ static gz_status_t chan_notice(gz_node_t *c, gz_action_list_t *out)
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
         chp_chan_t *k = &p->ch[i];
         uint8_t why, name[32], code = chan_notice_of(c, k, &why);
+        if (k->stop_due) continue;   /* channel.md 12.3: on record first; its save is a later step's: RULE-NODE:STOP_SHOWN_SAVED */
         if (code == k->att_code && why == k->att_why) continue;
         chp_name(k, name);
         if (k->att_code && k->att_code != code)
@@ -5606,6 +5611,8 @@ static gz_status_t reestablish(gz_node_t *c, chp_chan_t *k, gz_action_list_t *ou
 {
     chp_t *p = P(c);
     k->reest_wait = 0;
+    /* what came with a backup says nothing of its state, whatever stopped it or did not: stop_restored comes first */
+    if (k->in_round && k->from_backup) return log_line(out, "chan-reest-held", k, "why=restored");   /* RULE-NODE:REEST_NOT_RESTORED */
     /* B9b: a channel opened in its round, once its factory is Live */
     if (op_waits(c, k) || !k->active || k->e.p.own_n == GZ_CHE_NONE || k->e.p.other_n == GZ_CHE_NONE || k->e.p.failed || k->e.p.stopped)
         return GZ_OK;
@@ -5714,7 +5721,8 @@ static gz_status_t op_live_go(gz_node_t *c, int eng, gz_action_list_t *out)
         if (!k->active) st = op_bind_live(c, k, out);                                        /* RULE-NODE:OP_LIVE_BINDS */
         k->live.unbound = (uint8_t)!k->active;
         if (st != GZ_OK || !k->active) continue;
-        stop_restored(k);
+        stop_restored(k);                                                                    /* RULE-NODE:LIVE_RESTORED_STOPS */
+        if (k->stop_early) chan_stop(k, CHP_STOP_OTHER);                                     /* RULE-NODE:STOP_EARLY_TAKEN */
         if (p->pay_on && !p->pay_held && !paid_slot(p, k)) {                                 /* RULE-NODE:OP_LIVE_PAYS */
             if (!p->pay_ready) st = pay_resume(c, out);
             else if (!pay_setup(c, k)) st = log_line(out, "pay-not-set-up", k, NULL);

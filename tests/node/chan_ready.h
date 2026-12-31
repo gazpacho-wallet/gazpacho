@@ -1099,6 +1099,24 @@ static void rd_append(int n, uint32_t type, const uint8_t *b, size_t len)   /* o
     N[n].n_batches++;
 }
 
+/* Node n's journal goes on with what SCRATCH, started from it, saved since. */
+static void rd_adopt(int n)
+{
+    for (size_t b = N[n].n_batches; b < N[SCRATCH].n_batches; b++) {
+        const h_batch_t *s = &N[SCRATCH].batches[b];
+        h_batch_t *d = &N[n].batches[N[n].n_batches++];
+        *d = *s;
+        d->recs = calloc(s->n ? s->n : 1, sizeof *d->recs);
+        for (size_t i = 0; i < s->n; i++) {
+            uint8_t *c = malloc(s->recs[i].bytes.len + 1);
+            if (s->recs[i].bytes.len) memcpy(c, s->recs[i].bytes.data, s->recs[i].bytes.len);
+            d->recs[i] = s->recs[i];
+            d->recs[i].bytes.data = c;
+        }
+    }
+    N[n].incarnation = N[SCRATCH].incarnation;
+}
+
 /* The stop's reason (field 29) in node n's newest record of the channel, when that record says it is stopped by one. */
 static int rd_saved_why(int n)
 {
@@ -1229,6 +1247,28 @@ static void rd_backup(const ct_world_t *w)
     w_peer(SCRATCH, &CT_LINK[other], 1, other, 0, 0);
     CHECK(op_channel_sends(SCRATCH, s0) == 0);
     rd_end();
+    /* and the told side comes back from a backup itself, taken after it was told: restored is its reason from now on */
+    rd_append(other, GZ_RECORD_RESTORED, mark, sizeof mark);
+    if (!rd_kill(other, upto + 1)) return;
+    CHECK(ct_chan(SCRATCH) && ct_chan(SCRATCH)->e.p.stopped && rd_saved_why(SCRATCH) == 1);   /* kills op2-told-then-restored */
+    CHECK(rd_notice(SCRATCH, other ? "rc" : "cu", &why) == (other ? ATT_RESTORED_AT_RISK : ATT_NOT_USABLE) && why == (other ? 0 : 1));
+    s0 = NSENT;
+    w_tip(SCRATCH, 1011);
+    w_peer(SCRATCH, &CT_LINK[other], 1, other, 0, 0);
+    w_tip(SCRATCH, 1012);
+    CHECK(sent_count(SCRATCH, s0, 1052) == 1 && op_channel_sends(SCRATCH, s0) == 1);
+    /* the restored side's own next start: stopped for the same reason, nothing saved again, said once a connection */
+    rd_adopt(other);
+    rd_end();
+    if (!rd_kill(other, N[other].n_batches)) return;
+    CHECK(ct_chan(SCRATCH) && ct_chan(SCRATCH)->e.p.stopped && rd_saved_why(SCRATCH) == 1 && !h_said(&N[SCRATCH], 0, "chan-stopped"));
+    CHECK(rd_notice(SCRATCH, other ? "rc" : "cu", &why) == (other ? ATT_RESTORED_AT_RISK : ATT_NOT_USABLE) && why == (other ? 0 : 1));
+    s0 = NSENT;
+    w_tip(SCRATCH, 1013);
+    w_peer(SCRATCH, &CT_LINK[other], 1, other, 0, 0);
+    w_tip(SCRATCH, 1014);
+    CHECK(sent_count(SCRATCH, s0, 1052) == 1 && op_channel_sends(SCRATCH, s0) == 1);
+    rd_end();
 }
 
 /* An earlier attempt's channel goes Live while the signer refuses its tree: the person is told, and it is tried again at
@@ -1275,6 +1315,79 @@ static void rd_rebind(const ct_world_t *w)
     rd_end();
 }
 
+/* A channel no start binds (its attempt was not the newest), bound only when its funding turns out Live. RD_MODE 0 and 1:
+ * the member came back from a backup in between, its connection made before the Live report (0) or after it (1): stopped
+ * as it is bound, before anything is said. 2: the host said close_request before the member knew of the Live: it is
+ * kept, and the channel is stopped as it is bound. */
+static void rd_loaded_all(int n)                                       /* every attempt's round, as its journal gives it back */
+{
+    memcpy(N[n].n->sign->rounds, N[1].n->sign->rounds, sizeof N[n].n->sign->rounds);
+}
+static void rd_late_stopped(const ct_world_t *w)
+{
+    static const uint8_t mark[3] = {3, 1, 0};
+    const int from = RD_MODE != 2;
+    uint8_t first[32], why;
+    size_t s0, m0;
+    int at = 1;
+    chp_chan_t *k;
+    op_world(w);
+    memcpy(first, CT_ID, 32);
+    for (int a = 0; a < 2; a++) {
+        if (a) {
+            op_next(w, 0x71);
+            CHECK(op_reserve() == 1);
+        }
+        op_start();
+        for (int i = 0; i < 8; i++) w_turn();
+        op_withheld();
+    }
+    op_flush();
+    memcpy(CT_ID, first, 32);
+    if (from) {
+        rd_append(1, GZ_RECORD_RESTORED, mark, sizeof mark);
+        rd_down();
+        W_LOADED = rd_loaded_all;
+        at = rd_kill(1, N[1].n_batches) ? SCRATCH : -1;
+        W_LOADED = NULL;
+        if (at < 0) return;
+    }
+    k = rd_chan_of(at, first);
+    CHECK(k && !k->active && k->from_backup == from);
+    if (!k) return;
+    s0 = NSENT;
+    m0 = h_mark(&N[at]);
+    if (RD_MODE == 0) w_peer(at, &CT_LINK[1], 1, 1, 0, 0);
+    if (!from) {
+        uint8_t b[34] = {2, 32};
+        memcpy(b + 2, first, 32);
+        w_msg(at, &CT_LINK[1], 1052, w->scope, b, sizeof b);
+        CHECK(!k->active && op_channel_sends(at, s0) == 0);
+    }
+    rd_guard(at, w, 0x3d, GZ_FUND_G_LIVE);
+    if (RD_MODE == 0) N[at].n->chp->lv_saves = CHP_LV_SAVES;       /* another channel's stop took this step's save */
+    rd_report(at, w, GZ_FUND_R_FUNDED_LATE, 0x3d);
+    if (RD_MODE == 0)                                              /* stopped at once, and neither said nor shown before it is on record */
+        CHECK(k->e.p.stopped && k->stop_due && rd_saved_why(at) == 0 && !rd_notice(at, "rc", &why) && op_channel_sends(at, s0) == 0);   /* kills op2-stop-shown-unsaved */
+    if (RD_MODE == 1) w_peer(at, &CT_LINK[1], 1, 1, 0, 0);
+    w_tip(at, 1002);
+    CHECK(k->active && k->e.p.stopped && rd_saved_why(at) == (from ? 1 : 2) && h_said(&N[at], m0, "chan-stopped"));   /* kills op2-late-restored-runs, op2-stop-early-lost, op2-stop-early-unused */
+    CHECK(sent_count(at, s0, 1048) == 0 && sent_count(at, s0, 1032) == 0 && sent_count(at, s0, 1052) == from);
+    CHECK(rd_notice(at, from ? "rc" : "cu", &why) == (from ? ATT_RESTORED_AT_RISK : ATT_NOT_USABLE) && why == (from ? 0 : 2));
+    if (from) {   /* the second lock alone, the stop taken away by hand: still no channel_reestablish on a new connection */
+        k->e.p.stopped = 0;
+        s0 = NSENT;
+        w_peer(at, &CT_LINK[1], 0, 1, 0, 0);
+        w_peer(at, &CT_LINK[1], 1, 1, 0, 0);
+        w_tip(at, 1003);
+        CHECK(sent_count(at, s0, 1048) == 0 && !k->reest_sent);    /* kills op2-restored-reest */
+    }
+    CHECK(gz_node_error_status(N[at].n) == GZ_OK);
+    RD_H = 0;
+    RD_M = at;
+    rd_end();
+}
+
 static void rd_run(void (*body)(const ct_world_t *w), uint32_t seat)
 {
     CT_BODY = body;
@@ -1304,6 +1417,7 @@ static void test_chan_ready(void)
     for (RD_WHO = 0; RD_WHO <= 1; RD_WHO++)
         for (RD_MODE = 0; RD_MODE <= 3; RD_MODE++) rd_run(rd_backup, 1);
     for (RD_MODE = 0; RD_MODE <= 1; RD_MODE++) rd_run(rd_rebind, 2);
+    for (RD_MODE = 0; RD_MODE <= 2; RD_MODE++) rd_run(rd_late_stopped, 2);
     rd_run(rd_repair, 3);
     memset(CT_K_SPK, 0, sizeof CT_K_SPK);
 }

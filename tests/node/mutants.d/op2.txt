@@ -66,3 +66,9 @@ op2-notice-forever	core/node/chanpart.c	(k->role == GZ_CH_SIDE_MEMBER && k->on_c
 op2-stop-any-why	core/node/chanpart.c	v.len != 1 || v.data[0] < CHP_STOP_RESTORED || v.data[0] > CHP_STOP_OTHER ||	v.len != 1 ||
 op2-stop-why-running	core/node/chanpart.c	v.data[0] > CHP_STOP_OTHER || !k->snap.stopped))	v.data[0] > CHP_STOP_OTHER))
 op2-restored-asks-none	core/node/chanpart.c	            accepted = gz_lv_ask(&k->lv, &f, GZ_XQ_RESTORED) == GZ_LV_ASK_ACCEPT;	
+op2-late-restored-runs	core/node/chanpart.c	        stop_restored(k);                                                                    /* RULE-NODE:LIVE_RESTORED_STOPS */	
+op2-restored-reest	core/node/chanpart.c	    if (k->in_round && k->from_backup) return log_line(out, "chan-reest-held"	    if (0) return log_line(out, "chan-reest-held"
+op2-stop-early-lost	core/node/chanpart.c	        k->stop_early = 1; 	        
+op2-stop-early-unused	core/node/chanpart.c	        if (k->stop_early) chan_stop(k, CHP_STOP_OTHER); 	
+op2-told-then-restored	core/node/chanpart.c	    if (k->e.p.stopped) k->stop_why = CHP_STOP_RESTORED, k->stop_due = 1; 	
+op2-stop-shown-unsaved	core/node/chanpart.c	        if (k->stop_due) continue;   /* channel.md 12.3	        /* channel.md 12.3
