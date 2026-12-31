@@ -1352,8 +1352,6 @@ enum {   /* a channel record's fields (0x00050006 .. 0x00050014) */
                           * exit_request.h's gz_xq_encode), in every record of the channel from the request's
                           * save on (S3-4, docs/SLICE-3-PLAN.md 7.2 rule 1). 24 is left free: the tests of
                           * "an even field no build knows" use it (journal_sparse.py, version_watch.py) */
-    CHF_STOP = 29,       /* why the channel is stopped (channel.md 12.2, 12.3): u8, CHP_STOP_*, in every record from
-                          * the stop's save on. Odd: a reader that does not know it still finds the channel stopped */
     CHF_OUTPUT = 28      /* S3 with penalties, a solo tree's channel only (channel.md CN-1a): the channel's output
                           * index on its last tree transaction, u32, so that the penalty file and the locked
                           * watcher, which read the S3 alone, watch that output and not output 0 (D-solo4b-26).
@@ -1524,6 +1522,10 @@ static int even_known(gz_bytes_t b, const uint8_t *known, size_t nk, uint64_t *u
  * every field 10 (always AX-1, the penalties). Kept out of the field enum above, whose members are all even
  * (tools/check-field-numbers.py reads only all-even enums). */
 #define CHF_AX 11u
+
+/* Field 29, why the channel is stopped (channel.md 12.2, 12.3): u8, CHP_STOP_*, in every record from the stop's save
+ * on. Odd: a reader that does not know it still finds the channel stopped. Outside the field enum, as CHF_AX. */
+#define CHF_STOP 29u
 
 /* The family of an S3's penalties (safety-rule.md 3b, AX-R1; a journal carrying an unknown label is not acted
  * on): 1 when it is the penalty family AX-1 and the register admits it, or when field 11 is absent (a record
