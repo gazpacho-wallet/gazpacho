@@ -16,6 +16,9 @@
 #include <unistd.h>
 
 #include "gzp.h"
+#ifdef GZP_TEST_BUILD
+#include "runclock.h"
+#endif
 #include "gazpacho/funding.h"
 #include "gazpacho/chain_source.h"
 
@@ -58,7 +61,11 @@ uint64_t gzp_wall_ms(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
+#ifdef GZP_TEST_BUILD
+    return gzp_run_clock_ms((uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u);
+#else
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+#endif
 }
 
 void gzp_os_random(uint8_t *out, size_t len)
@@ -173,6 +180,8 @@ void gzp_usage(void)
         "  --test-layout-skew tag|smaller|larger|base|chantag  write and expect snapshots as another build would\n"
         "  --test-sweep HEIGHT           host: print the factory's timeout sweep at HEIGHT, then stop\n"
         "  --test-sweep-force            with --test-sweep: build the spends below their heights too\n"
+        "  --test-host-recovery          host: run the recovery of a design-2 factory (two of the four exit places are its:\n"
+        "                                a folder with three or more exits under way does not start with it)\n"
         "  --test-owed N                 member N (tree order) is owed: the sweep tool refuses and the host holds its outputs\n"
         "  --test-close-amount M=X       host: a close whose records say member M is owed X sat, paying it nothing\n"
         "  --test-close-force-propose    host: the close's check sent past its own refusals (recovering, too late)\n"
@@ -195,6 +204,7 @@ void gzp_usage(void)
         "  --test-manual-clock           --test-delay-boundary on an injected clock it moves itself\n"
         "  --test-plan-once SAT          host: one plan of SAT to the first address, printed, then stop\n"
         "  --test-cut-after-mark         a power cut once a change mark is kept\n"
+        "  --test-clock-ahead S          regtest: the wall clock S seconds ahead (then \"clock-ahead S\" with --test-commands)\n"
         "  --test-no-block-poll          the wallet's coins re-read only when asked\n"
         "  --test-start-as-restore       files behind at the unlock: start as a restore\n"
         "  --test-cut-after-derive       a power cut when the derivation says wrong\n"
@@ -484,6 +494,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-diag-leak")) o->test_diag_leak = val;
         else if (!strcmp(a, "--test-diag-limit-ms")) { ok = num(val, 1, 86400000, &v); o->test_diag_limit_ms = (int)v; }
         else if (!strcmp(a, "--test-hold-request")) o->test_hold_request = val;
+        else if (!strcmp(a, "--test-clock-ahead")) { ok = num(val, 0, GZP_RUN_CLOCK_MAX_S, &v); o->test_clock_ahead = v + 1; }
         else if (!strcmp(a, "--test-ping-ms")) { ok = num(val, 1, 600000, &v); o->test_ping_ms = (int)v; }
         else if (!strcmp(a, "--test-crash-at-ping")) { ok = num(val, 1, 1000000, &v); o->test_crash_at_ping = (int)v; }
         else if (!strcmp(a, "--test-storage-fail-at")) { ok = num(val, 1, 1000000, &v); o->test_storage_fail_at = (int)v; }
@@ -495,6 +506,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-key-store")) o->test_key_store = val;
         else if (!strcmp(a, "--test-append-batch")) o->test_append_batch = val;
         else if (!strcmp(a, "--test-sweep")) { ok = num(val, 1, 100000000, &v); o->test_sweep = v; }
+        else if (!strcmp(a, "--test-host-recovery")) { o->test_host_recovery = 1; takes = 0; }
         else if (!strcmp(a, "--test-owed")) { ok = num(val, 1, 256, &v); o->test_owed = (int)v; }
         else if (!strcmp(a, "--test-close-amount")) {
             char *end = NULL;
@@ -585,7 +597,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-layout-skew")) {
             o->test_layout_skew = !val ? 0 : !strcmp(val, "tag") ? 1 : !strcmp(val, "smaller") ? 2
                                 : !strcmp(val, "larger") ? 3 : !strcmp(val, "base") ? 4
-                                : !strcmp(val, "chantag") ? 5 : 0;
+                                : !strcmp(val, "chantag") ? 5 : !strcmp(val, "held") ? 6 : 0;
             ok = o->test_layout_skew != 0;
         }
         else if (!strcmp(a, "--test-gate-failed")) { o->test_gate_failed = 1; takes = 0; }
@@ -632,6 +644,14 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
             fprintf(stderr, "gazpacho: --test-secrets-out takes a pipe only\n");
             return GZP_EXIT_USAGE;
         }
+    }
+    /* The run's clock (runclock.h): a clock ahead of the chain's would have the program believe any height. */
+    if (o->test_clock_ahead) {
+        if (strcmp(o->network, "regtest") != 0) {   /* which --test-regtest alone allows, above */
+            fprintf(stderr, "gazpacho: --test-clock-ahead is accepted on regtest only\n");
+            return GZP_EXIT_USAGE;
+        }
+        gzp_run_clock_open((uint64_t)o->test_clock_ahead - 1u);
     }
     if (o->test_diag_leak && !o->test_secrets_fd) {
         fprintf(stderr, "gazpacho: --test-diag-leak needs --test-secrets-out\n");

@@ -54,9 +54,13 @@ static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-com
 #endif
 #include "store_unlock.h"
 #ifdef GZP_TEST_BUILD
+#include "gazpacho/node_rec.h"
 #include "gazpacho/test_engine.h"
 #include "chan_signer.h"
 #include "faults.h"
+#ifdef GZP_TEST_BUILD
+#include "runclock.h"
+#endif
 #endif
 #include "chanport.h"
 #include "disc.h"
@@ -1494,6 +1498,9 @@ static void test_line(gzp_exec_t *ex, char *line)
         int ok = port_secret(ex, (uint32_t)strtoul(a1, NULL, 10), (uint32_t)strtoul(a2, NULL, 10), sk);
         gzw_wipe(sk, sizeof sk);
         gzp_log("test-key-secret epoch=%s index=%s ok=%d", a1, a2, ok);
+    } else if (!strcmp(w, "clock-ahead") && a1) {
+        /* clock-ahead S: the run's clock (runclock.h), S seconds ahead from the next event on */
+        gzp_log("test-clock ahead=%s ok=%d", a1, gzp_run_clock_word(a1));
     } else if (!strcmp(w, "il-holds")) {
         test_il_holds(ex);
     } else if (!strcmp(w, "sync-fail-ping")) {
@@ -2633,6 +2640,13 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_close_answers = (uint32_t)ex->opt->test_close_answers;   /* S14e(2) */
     cfg.test_close_answer_member = (uint32_t)ex->opt->test_close_answer_member;
     cfg.test_close_answer_balance = (uint64_t)ex->opt->test_close_answer_balance;
+    if (ex->opt->test_host_recovery && cfg.host && cfg.exit_slots) {   /* --test-host-recovery (HOST-RECOVERY.md part 2) */
+        if (!ex->rec_mem) ex->rec_mem = zero_block(gz_node_rec_size());
+        else memset(ex->rec_mem, 0, gz_node_rec_size());
+        cfg.rec_mem = ex->rec_mem;
+        cfg.rec_mem_size = gz_node_rec_size();
+        cfg.exit_slots = GZ_NODE_EXIT_SLOTS - GZ_REC_MAX;     /* its watches and steps are the other places' */
+    }
     if (ex->opt->test_owed && cfg.exit_mem) {   /* --test-owed N: member N owed (S4's H15 run) */
         TEST_OWED = ex->opt->test_owed;
         cfg.exit_owed = port_test_owed;

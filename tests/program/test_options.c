@@ -6,6 +6,9 @@
 #include <string.h>
 
 #include "gzp.h"
+#ifdef GZP_TEST_BUILD
+#include "runclock.h"
+#endif
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
@@ -130,6 +133,29 @@ int main(void)
             const char *a[] = {"--data-dir", "d", "--role", "host", "--no-chain", "--test-kill-after-send", bad[i], NULL};
             CHECK(parse(&o, a) == GZP_EXIT_USAGE);
         }
+    }
+    /* The run's clock (runclock.h): regtest only, and never back */
+    {
+        static const char *const nets[] = {"signet", "testnet4", "mainnet"};
+        const char *bare[] = {"--data-dir", "d", "--role", "host", "--no-chain", "--test-clock-ahead", "600", NULL};
+        const char *a[] = {"--data-dir", "d", "--role", "host", "--no-chain", "--test-regtest", "--test-clock-ahead", "7200", NULL};
+        uint64_t before = gzp_wall_ms(), now;
+        CHECK(!gzp_run_clock_set(600));
+        CHECK(parse(&o, bare) == GZP_EXIT_USAGE);
+        for (size_t i = 0; i < 3; i++) {
+            const char *b[] = {"--data-dir", "d", "--role", "host", "--no-chain", "--test-regtest", "--network", nets[i],
+                               "--test-clock-ahead", "600", NULL};
+            CHECK(parse(&o, b) == GZP_EXIT_USAGE);
+        }
+        CHECK(!gzp_run_clock_set(600) && gzp_wall_ms() - before < 600000u);         /* a refused start moved nothing */
+        CHECK(parse(&o, a) == 0);
+        now = gzp_wall_ms();
+        CHECK(now - before >= 7200000u && now - before < 7800000u);
+        CHECK(!gzp_run_clock_set(7199) && gzp_wall_ms() >= now);
+        CHECK(gzp_run_clock_set(7200) && gzp_run_clock_set(7500));
+        CHECK(gzp_wall_ms() - now >= 300000u);
+        CHECK(!gzp_run_clock_set((uint64_t)GZP_RUN_CLOCK_MAX_S + 1u));
+        CHECK(gzp_mono_ms() < before);                                              /* the monotonic clock is the computer's */
     }
 #endif
     if (failures) {
