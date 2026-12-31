@@ -1,0 +1,22 @@
+# The run's clock (program/runclock.h, test builds on regtest only): each guard of the option and of the command, and
+# the lobby draft read by the same clock; a locked program's answer to the command; and the regtest helper's own guards
+# (regtest_kit.py, RunClock). tests/program/run_clock.py names each beside the assertion that ends it.
+# tests: ^program_run_clock$
+rclk-any-network	program/options.c	if (strcmp(o->network, "regtest") != 0) {   /* which	if (0) {   /* which
+rclk-restart	program/options.c	gzp_run_clock_open((uint64_t)o->test_clock_ahead - 1u);	gzp_run_clock_open(0);
+rclk-unmoved	program/options.c	return gzp_run_clock_ms((uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u);	return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+rclk-unopened	program/runclock.c	if (!opened) return 0;	(void)opened;
+rclk-back	program/runclock.c	if (ahead_s < __atomic_load_n(&ahead, __ATOMIC_ACQUIRE)) return 0;	(void)0;
+rclk-no-bound	program/runclock.c	if (ahead_s > GZP_RUN_CLOCK_MAX_S) return 0;	(void)0;
+rclk-junk	program/runclock.c	&& !*end && gzp_run_clock_set(v)	&& gzp_run_clock_set(v)
+rclk-draft-clock	program/api_calls.c	if (o->deadline <= gzp_wall_ms() / 1000u)	if (o->deadline <= (uint64_t)time(NULL))
+rclk-locked	program/lwatch.c	if (word && !strcmp(word, "clock-ahead") && a1) {	if (0) {
+rclk-locked-watch	program/lwatch.c	if (w->test_commands && !w->in_eof && cap > n) {	if (w->running && w->test_commands && !w->in_eof && cap > n) {
+rclk-locked-any	program/lwatch.c	gzp_log("test-clock ahead=%s ok=%d", a1, gzp_run_clock_word(a1));	gzp_log("test-clock ahead=%s ok=%d", a1, gzp_run_clock_word(a1) | 1);
+rclk-locked-others	program/lwatch.c	if (!w->running) {\n        if (word) gzp_log(	if (0) {\n        if (word) gzp_log(
+rclk-locked-eof	program/lwatch.c	else if (r == 0) w->in_eof = 1;	else if (r == 0) w->in_eof = 0;
+rclk-helper-restart	tests/program/regtest_kit.py	"--test-clock-ahead", str(self.ahead)]	"--test-clock-ahead", "0"]
+rclk-helper-add	tests/program/regtest_kit.py	if given != str(self.ahead) or "--test-commands" not in a:	if False:
+rclk-unseen	tests/program/regtest_kit.py	if not wait_for(lambda: self.seen(p) == self.net.tip(), self.SEEN_S):	if False:
+rclk-unseen-first	tests/program/regtest_kit.py	self.check_seen()\n        self.ahead += seconds	self.ahead += seconds
+rclk-unseen-last	tests/program/regtest_kit.py	self.check_seen()\n        return hashes	return hashes

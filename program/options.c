@@ -16,6 +16,9 @@
 #include <unistd.h>
 
 #include "gzp.h"
+#ifdef GZP_TEST_BUILD
+#include "runclock.h"
+#endif
 #include "gazpacho/funding.h"
 #include "gazpacho/chain_source.h"
 
@@ -58,7 +61,11 @@ uint64_t gzp_wall_ms(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
+#ifdef GZP_TEST_BUILD
+    return gzp_run_clock_ms((uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u);
+#else
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+#endif
 }
 
 void gzp_os_random(uint8_t *out, size_t len)
@@ -197,6 +204,7 @@ void gzp_usage(void)
         "  --test-manual-clock           --test-delay-boundary on an injected clock it moves itself\n"
         "  --test-plan-once SAT          host: one plan of SAT to the first address, printed, then stop\n"
         "  --test-cut-after-mark         a power cut once a change mark is kept\n"
+        "  --test-clock-ahead S          regtest: the wall clock S seconds ahead (then \"clock-ahead S\" with --test-commands)\n"
         "  --test-no-block-poll          the wallet's coins re-read only when asked\n"
         "  --test-start-as-restore       files behind at the unlock: start as a restore\n"
         "  --test-cut-after-derive       a power cut when the derivation says wrong\n"
@@ -486,6 +494,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-diag-leak")) o->test_diag_leak = val;
         else if (!strcmp(a, "--test-diag-limit-ms")) { ok = num(val, 1, 86400000, &v); o->test_diag_limit_ms = (int)v; }
         else if (!strcmp(a, "--test-hold-request")) o->test_hold_request = val;
+        else if (!strcmp(a, "--test-clock-ahead")) { ok = num(val, 0, GZP_RUN_CLOCK_MAX_S, &v); o->test_clock_ahead = v + 1; }
         else if (!strcmp(a, "--test-ping-ms")) { ok = num(val, 1, 600000, &v); o->test_ping_ms = (int)v; }
         else if (!strcmp(a, "--test-crash-at-ping")) { ok = num(val, 1, 1000000, &v); o->test_crash_at_ping = (int)v; }
         else if (!strcmp(a, "--test-storage-fail-at")) { ok = num(val, 1, 1000000, &v); o->test_storage_fail_at = (int)v; }
@@ -635,6 +644,14 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
             fprintf(stderr, "gazpacho: --test-secrets-out takes a pipe only\n");
             return GZP_EXIT_USAGE;
         }
+    }
+    /* The run's clock (runclock.h): a clock ahead of the chain's would have the program believe any height. */
+    if (o->test_clock_ahead) {
+        if (strcmp(o->network, "regtest") != 0) {   /* which --test-regtest alone allows, above */
+            fprintf(stderr, "gazpacho: --test-clock-ahead is accepted on regtest only\n");
+            return GZP_EXIT_USAGE;
+        }
+        gzp_run_clock_open((uint64_t)o->test_clock_ahead - 1u);
     }
     if (o->test_diag_leak && !o->test_secrets_fd) {
         fprintf(stderr, "gazpacho: --test-diag-leak needs --test-secrets-out\n");
