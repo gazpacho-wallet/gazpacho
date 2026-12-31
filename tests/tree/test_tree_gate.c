@@ -666,6 +666,9 @@ static void bounds(void)
     CHECK(gz_tree_profile(&in) == GZ_PROFILE_UNKNOWN);
 }
 
+/* P4: the gate on a solo tree (safety-rule.md 3a) */
+#include "solo_gate.h"
+
 int main(void)
 {
     gz_tree_secp_crypto(test_ctx(), &CR);
@@ -677,5 +680,11 @@ int main(void)
     design2_conditions();
     restart_and_hints();
     bounds();
+    RUN_COUNTED(solo_gate_every_depth);
+    RUN_COUNTED(solo_gate_foreign_signatures);
+    RUN_COUNTED(solo_gate_held_set);
+    RUN_COUNTED(solo_gate_restart);
+    RUN_COUNTED(solo_gate_path_alone);
+    RUN_COUNTED(solo_gate_decision);
     return check_done();
 }
