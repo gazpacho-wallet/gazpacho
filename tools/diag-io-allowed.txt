@@ -121,7 +121,6 @@ ports/storage/journal.c	pwrite	B18
 ports/storage/journal.c	read	pending-6.3
 ports/storage/journal.c	rename	B18
 ports/storage/journal.c	unlink	B18
-program/api_calls.c	time	pending-6.3
 program/csrc.c	clock_gettime	B20
 program/csrc.c	fdopen	pending-6.3
 program/csrc.c	fsync	pending-6.3

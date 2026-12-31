@@ -73,6 +73,7 @@ typedef struct {
     uint32_t watch_refused;        /* watches the chain worker refused (rev207b L-2): said at the stop */
     char in[8192];
     size_t in_len;
+    int in_eof;                    /* test build: standard input has ended and is not polled again */
 } gzp_lwatch_t;
 
 /* Starts watching from the penalty file, when there is one to read. Sets

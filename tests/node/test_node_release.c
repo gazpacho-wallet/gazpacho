@@ -4,6 +4,8 @@
  * A lobby is refused without the signing engine and taken with it (P4.3). */
 #include "node_test.h"
 #include "../lobby/lobby_test.h"   /* T1 and T2 (terms.md 11) */
+#include "gazpacho/node_rec.h"
+#include "gazpacho/exit_force.h"
 #include "internal.h"                /* the slots and the discovery query, read back */
 #include "../../signer/tests/node_keys.h"   /* a member slot's signing hook: test signing lives under signer/ */
 #include <secp256k1.h>
@@ -51,6 +53,7 @@ static void r_terms(r_terms_t *t, int d2, uint32_t plus)
     CHECK(lt_current(t2, n2, &o, d1, &c));
     r_host_pub(NULL, o.host_key);
     o.tree_design = d2 ? 2 : 0;
+    o.claim_delay = d2 ? 144 : 0;
     o.deadline += plus;
     t->on = gz_terms_encode_outer(&o, t->outer, sizeof t->outer);
     CHECK(t->on > 0);
@@ -152,6 +155,45 @@ static void test_release_member(secp256k1_context *ctx, void *mem)
     h_free(&h);
 }
 
+/* The host's recovery is not in a release: no memory for it, no start over one's records (each of the five numbers),
+ * and its notice is a kind like any unknown one. */
+static void test_no_recovery(void)
+{
+    static const uint32_t types[5] = {GZ_REC_INPUTS, GZ_REC_STATE, GZ_REC_TIP, GZ_REC_LOSS_VOID, GZ_REC_LOSS};
+    static uint8_t some[4096];
+    h_t h;
+    gz_ports_t ports;
+    size_t m;
+    CHECK(gz_node_rec_size() == 0);
+    for (size_t i = 0; i < 5; i++) {
+        h_init(&h, 1, 0);
+        CHECK(h_start(&h) == GZ_OK);
+        h_add_batch(&h, h.incarnation, 1000, types[i], some, 64);
+        CHECK(h_restart(&h) == GZ_ERR_VERSION);                /* kills rec-old-program */
+        h_free(&h);
+    }
+    h_init(&h, 0, 0);
+    memset(&ports, 0, sizeof ports);
+    ports.random.fill = h_fill;
+    ports.clock.now_ms = h_now;
+    ports.random.ctx = ports.clock.ctx = &h;
+    ports.clock.mono_ms = h_mono;
+    CHECK(gz_node_init(h.n, &ports, &h.cfg, 1) == GZ_OK);
+    h.cfg.rec_mem = some;
+    h.cfg.rec_mem_size = sizeof some;
+    CHECK(gz_node_init(h.n, &ports, &h.cfg, 1) == GZ_ERR_ARGUMENT);   /* kills rec-not-released */
+    h.cfg.rec_mem = NULL;
+    h.cfg.rec_mem_size = 0;
+    h_new_node(&h);
+    CHECK(h_start(&h) == GZ_OK);
+    gz_link_t l = h_host_link(1);
+    h_peer(&h, &l, 1, 0);
+    m = h_mark(&h);
+    h_msg(&h, &l, GZ_XF_NOTICE_KIND, some, some, 13);
+    CHECK(h_said(&h, m, "drop why=kind kind=257") && !h_said(&h, m, "rec-notice"));   /* kills rec-notice-released */
+    h_free(&h);
+}
+
 int main(void)
 {
     h_t h;
@@ -159,6 +201,7 @@ int main(void)
     gz_ports_t ports;
     memset(&cfg, 0, sizeof cfg);
     memset(&ports, 0, sizeof ports);
+    test_no_recovery();
     h_init(&h, 1, 0);
     ports.random.fill = h_fill;
     ports.clock.now_ms = h_now;
@@ -223,6 +266,7 @@ int main(void)
         CHECK(lt_current(t2, n2, &o, d1, &c));
         r_host_pub(NULL, o.host_key);
         o.tree_design = d2 ? 2 : 0;
+        o.claim_delay = d2 ? 144 : 0;
         on = gz_terms_encode_outer(&o, outer, sizeof outer);
         CHECK(on > 0);
         gz_terms_outer_digest(outer, on, c.outer_digest);

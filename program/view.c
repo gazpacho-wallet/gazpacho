@@ -124,10 +124,12 @@ static const char *att_code(uint8_t code)
     case GZ_ATT_WATCH_BUDGET_FULL: return "watch_budget_full";
     case GZ_ATT_FUNDED_NOT_LIVE: return "funded_not_live";
     case GZ_ATT_GATE_FAILED: return "gate_failed";
+    case GZ_ATT_EXIT_NOT_STARTED: return "exit_not_started";
 
     case GZ_ATT_FUNDING_REORGANISED: return "funding_reorganised";
     case GZ_ATT_FUNDING_DOUBLE_SPENT: return "funding_double_spent";
     case GZ_ATT_FUNDING_UNGUARDED: return "funding_unguarded";
+    case GZ_ATT_HOST_RECOVERY_UNSWEPT: return "host_recovery_unswept";
     default: return NULL;
     }
 }
@@ -138,7 +140,7 @@ static int att_lobby_optional(uint8_t code)
 {
     return code == GZ_ATT_FUNDING_UNWATCHED || code == GZ_ATT_WATCH_DROPPED || code == GZ_ATT_FUNDED_NOT_LIVE ||
            code == GZ_ATT_FUNDING_REORGANISED || code == GZ_ATT_FUNDING_DOUBLE_SPENT || code == GZ_ATT_FUNDING_UNGUARDED ||
-           code == GZ_ATT_GATE_FAILED;
+           code == GZ_ATT_GATE_FAILED || code == GZ_ATT_EXIT_NOT_STARTED || code == GZ_ATT_HOST_RECOVERY_UNSWEPT;
 }
 
 /* The lobby's role: its own view says it (kind 2 joined, kind 3 hosted);
@@ -150,7 +152,7 @@ static const char *att_role(const gzp_view_t *v, gz_bytes_t all, const char *lob
         return f.data[0] == GZ_ROLE_HOSTED ? "hosted" : "joined";   /* the core's own word */
     if (gzp_view_find(v, GZ_VIEW_HOST_LOBBY, lobby)) return "hosted";
     if (gzp_view_find(v, GZ_VIEW_LOBBY, lobby)) return "joined";
-    if (code == GZ_ATT_MEMBER_REFUSED || code == GZ_ATT_HOST_FUNDS_SHORT) return "hosted";
+    if (code == GZ_ATT_MEMBER_REFUSED || code == GZ_ATT_HOST_FUNDS_SHORT || code == GZ_ATT_HOST_RECOVERY_UNSWEPT) return "hosted";
     if (code == GZ_ATT_UNLOCK_TO_TAKE_PART) return "joined";
     return NULL;
 }
@@ -251,17 +253,20 @@ static int att_build(const gzp_view_t *v, const gzp_view_obj_t *o, gzp_attention
         ap(params, cap, &w, "%s\"funding_txid\":\"%s\",\"why\":\"%s\"", w > 1 ? "," : "", txid, whys[y.data[0]]);
     }
     /* gate_failed (11.4): the factory's id when the core kept one */
-    if (code == GZ_ATT_GATE_FAILED && gz_rec_find(all, GZ_VAT_FACTORY_ID, &f) == 1 && printable_id(f.data, f.len))
+    if ((code == GZ_ATT_GATE_FAILED || code == GZ_ATT_EXIT_NOT_STARTED) && gz_rec_find(all, GZ_VAT_FACTORY_ID, &f) == 1 &&
+        printable_id(f.data, f.len))
         ap(params, cap, &w, "%s\"factory_id\":\"%.*s\"", w > 1 ? "," : "", (int)f.len, (const char *)f.data);
 
-    /* funding_reorganised and funding_double_spent (11.4; spec/exit.md C-9): the funding txid (display order), and
-     * for the second amount_lost_sat; an item without them is left out */
-    if (code == GZ_ATT_FUNDING_REORGANISED || code == GZ_ATT_FUNDING_DOUBLE_SPENT || code == GZ_ATT_FUNDING_UNGUARDED) {
+    /* funding_reorganised, funding_double_spent and host_recovery_unswept (11.4): the funding txid (display order), and
+     * for the last two the amount; an item without them is left out */
+    if (code == GZ_ATT_FUNDING_REORGANISED || code == GZ_ATT_FUNDING_DOUBLE_SPENT || code == GZ_ATT_FUNDING_UNGUARDED ||
+        code == GZ_ATT_HOST_RECOVERY_UNSWEPT) {
         static const char HX[] = "0123456789abcdef";
         char txid[65];
         gz_bytes_t y;
         if (gz_rec_find(all, GZ_VAT_FUNDING_TXID, &f) != 1 || f.len != 32 ||
-            (code == GZ_ATT_FUNDING_DOUBLE_SPENT && (gz_rec_find(all, GZ_VAT_AMOUNT_LOST, &y) != 1 || y.len != 8))) {
+            (code == GZ_ATT_FUNDING_DOUBLE_SPENT && (gz_rec_find(all, GZ_VAT_AMOUNT_LOST, &y) != 1 || y.len != 8)) ||
+            (code == GZ_ATT_HOST_RECOVERY_UNSWEPT && (gz_rec_find(all, GZ_VAT_AMOUNT, &y) != 1 || y.len != 8))) {
             *why = "no_funding";
             return 0;
         }
@@ -270,6 +275,7 @@ static int att_build(const gzp_view_t *v, const gzp_view_obj_t *o, gzp_attention
         ap(params, cap, &w, "%s\"funding_txid\":\"%s\"", w > 1 ? "," : "", txid);
         if (code == GZ_ATT_FUNDING_DOUBLE_SPENT)
             ap(params, cap, &w, ",\"amount_lost_sat\":%llu", (unsigned long long)gz_get_u64(y.data));
+        if (code == GZ_ATT_HOST_RECOVERY_UNSWEPT) ap(params, cap, &w, ",\"amount_sat\":%llu", (unsigned long long)gz_get_u64(y.data));
     }
     /* watch_dropped, one item for every lobby dropped (round 6, ruling 50): how many, and the newest */
     if (code == GZ_ATT_WATCH_DROPPED && gz_rec_find(all, GZ_VAT_DROPS, &f) == 1 && f.len == 4)

@@ -41,6 +41,7 @@ int gz_lobby_classify(const gz_terms_outer_t *o, const gz_terms_current_t *c,
     uint8_t k;
     /* The join rule comes before the person's own conditions, and none of them loosens it. */
     if (!gz_join_rate_ok(o->chain, o->tree_feerate)) { *term = GZ_TT_FIT_JOIN_RATE; return GZ_FIT_NO; }   /* RULE-LOBBY:JOIN_MIN_RATE */
+    if (!gz_claim_delay_ok(o)) { *term = GZ_TT_FIT_CLAIM_DELAY; return GZ_FIT_NO; }   /* RULE-LOBBY:CLAIM_DELAY */
     all = gz_terms_classify(o, c, &cond->limits);
     *term = 0;
     if (all == GZ_TERMS_FITS) return GZ_FIT_YES;

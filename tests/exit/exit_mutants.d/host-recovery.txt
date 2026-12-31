@@ -11,8 +11,9 @@ hr-plan-payout-count ## exit_hostrec.c ## if (ps->n_members != out->n || ps->n !
 hr-plan-payout-twice ## exit_hostrec.c ## if (!slot || memcmp(slot, none, 32) != 0 || ## if (!slot || none[0] != 0 ||
 hr-plan-payout-input ## exit_hostrec.c ## memcmp(spent, p->spent_txid, 32) != 0 || ## spent == NULL ||
 hr-steps-missing ## exit_hostrec.c ## (uint8_t)(x->p->seat[m].depth - steps_done(x, v, m)) ## x->p->seat[m].depth
-hr-final-early ## exit_hostrec.c ## v->tip - height + 1u >= GZ_XHR_FINAL_DEPTH ## v->tip - height + 2u >= GZ_XHR_FINAL_DEPTH
-hr-deep-wrap ## exit_hostrec.c ## height != 0 && height <= v->tip && ## height != 0 &&
+hr-final-early ## exit_hostrec.c ## s->conf >= GZ_XHR_FINAL_DEPTH; ## s->conf + 1u >= GZ_XHR_FINAL_DEPTH;
+hr-deep-by-tip ## exit_hostrec.c ## s->conf >= GZ_XHR_FINAL_DEPTH; ## v->tip >= s->height && v->tip - s->height + 1u >= GZ_XHR_FINAL_DEPTH;
+hr-deep-unsynced ## exit_hostrec.c ## return v->synced && s->height != 0 && s->conf >= ## return s->height != 0 && s->conf >=
 hr-local-delay ## exit_hostrec.c ## out->spend_from = s->height + c->local_delay; ## out->spend_from = s->height + 1u;
 hr-same-bytes ## exit_hostrec.c ## && out->place != GZ_XHR_AT_REMOTE) { ## && out->place == GZ_XHR_AT_TREE) {
 hr-old-state ## exit_hostrec.c ## out->place = c->theirs[k].revoked ? GZ_XHR_AT_OLD : GZ_XHR_AT_REMOTE; ## out->place = GZ_XHR_AT_REMOTE;
@@ -83,3 +84,5 @@ hr-record-low ## exit_hostrec.c ## (s->noticed_low && s->noticed_low >= s->notic
 hr-record-void ## exit_hostrec.c ## (s->loss_void && s->loss_at) || ## 
 hr-record-told ## exit_hostrec.c ## (s->told && !s->noticed_at) || ## 
 hr-record-flags ## exit_hostrec.c ## s->told > 1 || s->loss_void > 1 ||  ## 
+# rev443g M-1: every version of a taken-back member commitment the channel lists is looked at, not the first three
+hr-theirs-three ## exit_hostrec.c ## for (uint32_t k = 0; k < c->n_theirs && k < GZ_XHR_MAX_THEIRS; k++) ## for (uint32_t k = 0; k < c->n_theirs && k < 3u; k++)

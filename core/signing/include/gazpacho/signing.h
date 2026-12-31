@@ -302,7 +302,9 @@ typedef enum {
                                      * commitment 0 was stored (exit.md 3.3): no ack, Abandoned at the deadline */
     GZ_SIGN_WHY_D2_NOT_HELD,        /* member, design 2 (G2): not every payout of its path, its distribution and its leaf
                                      * transaction held, journaled and in the bundle: no ack */
-    GZ_SIGN_WHY_SIGNER              /* the signer port refused to open the round (its own checks): reason 1 */
+    GZ_SIGN_WHY_SIGNER,             /* the signer port refused to open the round (its own checks): reason 1 */
+    GZ_SIGN_WHY_OPENING             /* design 2 (d2-open.md 6, OF-1, OF-2, OF-5): a first channel's opening failed: the
+                                     * host's attempt for every member, a member's own part in it (no ack): reason 131 */
 } gz_sign_why_t;
 /* The messages.md 7.9 reason a party sends for `why` (`built` is the
  * builder's own reason, used for GZ_SIGN_WHY_BUILD). */
@@ -978,6 +980,18 @@ gz_status_t gz_sign_resolve(gz_sign_t *e, const uint8_t round_id[32], uint8_t ou
  * the host combines and releases the tier (its results, then round_complete). Otherwise nothing; also
  * checked at every tick. GZ_ERR_ARGUMENT only for a missing argument or a member engine. */
 gz_status_t gz_sign_commit0_stored(gz_sign_t *e, const uint8_t scope[32], gz_action_list_t *out);
+/* Host, design 2 (d2-open.md 3.2 R5; D-sl2b9spec-11 (a)): an opening message of round `round_id` was sent or taken
+ * while the round waits to release: its step timeout counts from now. Each opening has four messages, so the wait
+ * is bounded by the round's members. Nothing in any other state. */
+void gz_sign_opening_step(gz_sign_t *e, const uint8_t round_id[32]);
+/* Host: 1 if r holds every partial signature, verified, and waits for its members' commitments 0. */
+int gz_sign_waits_opening(const gz_sign_t *e, const gz_sign_round_t *r);
+/* Design 2 (d2-open.md 6): an opening of round `round_id` failed. Host: while the round waits to release, the
+ * attempt fails for every member (OF-1), `j` blamed (0: nobody), and no final signature was ever made; in any other
+ * state nothing. Member (`j` unused): round_abort 131 to the host (OF-2), Unfinished, and never acked, whatever
+ * comes later; only a round Active or Unfinished with its partial signatures out. GZ_ERR_ARGUMENT only for a
+ * missing argument. */
+gz_status_t gz_sign_opening_failed(gz_sign_t *e, const uint8_t round_id[32], uint8_t j, gz_action_list_t *out);
 
 /* The exposure records held (C7), for the embedding's checks. */
 size_t gz_sign_exposures(const gz_sign_t *e, const gz_tree_exposure_t **out);

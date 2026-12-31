@@ -20,6 +20,9 @@
 #include "bunset.h"
 #include "gzp.h"
 #include "pchain.h"
+#ifdef GZP_TEST_BUILD
+#include "runclock.h"
+#endif
 
 #define S3_TYPE 0x0005000cu
 
@@ -753,22 +756,21 @@ static void on_event(gzp_lwatch_t *w, const gz_event_t *ev)
 size_t gzp_lwatch_pollfds(gzp_lwatch_t *w, struct pollfd *fds, size_t cap, int *timeout)
 {
     size_t n = 0;
-    if (!w->running) return 0;
-    if (cap > n && gzp_chain_fd(w->chain) >= 0) {
+    if (w->running && cap > n && gzp_chain_fd(w->chain) >= 0) {
         fds[n].fd = gzp_chain_fd(w->chain);
         fds[n].events = POLLIN;
         fds[n].revents = 0;
         n++;
     }
 #ifdef GZP_TEST_BUILD
-    if (w->test_commands && cap > n) {
+    if (w->test_commands && !w->in_eof && cap > n) {   /* also while nobody watches: the run's clock moves (test_line) */
         fds[n].fd = 0;
         fds[n].events = POLLIN;
         fds[n].revents = 0;
         n++;
     }
 #endif
-    {
+    if (w->running) {
         int t = gzp_chain_timeout(w->chain, 0);
         if (t >= 0 && (*timeout < 0 || t < *timeout)) *timeout = t;
     }
@@ -789,12 +791,22 @@ static int txid_disp(const char *s, uint8_t out[32])
  * and "tip H", as the executor's test commands give them (display order);
  * and for the design-2 engines "tip H HASH", "synced H HASH", "wsynced TXID
  * V", "txconf TXID HEIGHT CONF", "spent TXID V SPENDER HEIGHT CONF", "result
- * TXID ok". */
+ * TXID ok". "clock-ahead S", the run's clock (runclock.h), is answered as the
+ * executor answers it, by every locked program: a host, or a member nobody
+ * watches for, has no running watcher and takes no other command. */
 static void test_line(gzp_lwatch_t *w, char *line)
 {
     gz_event_t ev;
     char *sv = NULL, *word = strtok_r(line, " ", &sv), *a1 = strtok_r(NULL, " ", &sv), *a2 = strtok_r(NULL, " ", &sv),
          *a3 = strtok_r(NULL, " ", &sv), *a4 = strtok_r(NULL, " ", &sv);
+    if (word && !strcmp(word, "clock-ahead") && a1) {
+        gzp_log("test-clock ahead=%s ok=%d", a1, gzp_run_clock_word(a1));
+        return;
+    }
+    if (!w->running) {
+        if (word) gzp_log("lwatch-test-command refused why=nobody_watches command=%s", word);
+        return;
+    }
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_CHAIN;
     if (word && !strcmp(word, "chain-spend") && a1 && a2 && a3 && strlen(a1) == 64 && strlen(a3) == 64 &&
@@ -866,6 +878,7 @@ static void read_lines(gzp_lwatch_t *w)
     if (w->in_len < sizeof w->in - 1) {
         ssize_t r = read(0, w->in + w->in_len, sizeof w->in - 1 - w->in_len);
         if (r > 0) w->in_len += (size_t)r;
+        else if (r == 0) w->in_eof = 1;
     }
     while ((nl = memchr(w->in, '\n', w->in_len)) != NULL) {
         size_t n = (size_t)(nl - w->in) + 1;
@@ -881,7 +894,6 @@ static void read_lines(gzp_lwatch_t *w)
 void gzp_lwatch_dispatch(gzp_lwatch_t *w, const struct pollfd *fds, size_t n)
 {
     size_t i;
-    if (!w->running) return;
     for (i = 0; i < n; i++) {
         if (!fds[i].revents) continue;
 #ifdef GZP_TEST_BUILD
@@ -891,6 +903,7 @@ void gzp_lwatch_dispatch(gzp_lwatch_t *w, const struct pollfd *fds, size_t n)
         }
 #endif
     }
+    if (!w->running) return;
     (void)gzp_chain_retry(w->chain);
     for (;;) {
         gz_event_t ev;

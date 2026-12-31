@@ -628,7 +628,7 @@ static void ce1_restore(void)
     saved->prev_state.claim_delay = 0xA5A5;   /* a D too (42405) */
     saved->held_state.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;   /* a legacy state carried forward */
     cfg = S.host.cfg;
-    CHECK(cfg.base.claim_delay == 0 && cfg.saved_pre_ce1 == 0);
+    CHECK(cfg.base.claim_delay == 144 && cfg.saved_pre_ce1 == 0);
     CHECK(gz_che_restore(e, &cfg, saved) == GZ_CHE_OK);   /* Kills ce1-restore-legacy-refused */
     CHECK(e->p.own_state.claim_delay == 288 && e->p.other_state.claim_delay == 288 &&
           e->p.prev_state.claim_delay == 0xA5A5 && e->p.held_state.claim_delay == GZ_CH_CLAIM_DELAY_LEGACY);
@@ -686,8 +686,19 @@ static void ce1_default_change(void)
     if (!e || !hsv || !msv || !bad) return;
     hash_of(pre, hs, 10);
     CHECK(sim_init(&S, ctx, 1, 1));
-    CHECK(S.host.cfg.base.claim_delay == 0 && S.member.cfg.base.claim_delay == 0);   /* configured: the default */
-    CHECK(S.host.e->cfg.base.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT);   /* resolved once, at the init */
+    CHECK(S.host.cfg.base.claim_delay == 144 && S.member.cfg.base.claim_delay == 144);   /* named, as a factory's is */
+    CHECK(S.host.e->cfg.base.claim_delay == 144);
+    /* rev447a N-2: a factory's channel (the gate passed) that names no D is no channel; over no factory (the gate
+     * not passed, nothing credited) 0 is the default, resolved once, at the init, into every state */
+    cfg = S.host.cfg;
+    cfg.base.claim_delay = 0;
+    CHECK(cfg.gate_passed == 1 && gz_che_init(e, &cfg) == GZ_CHE_E_ARG);   /* Kills ce1-init-factory-zero */
+    cfg.gate_passed = 0;
+    CHECK(gz_che_init(e, &cfg) == GZ_CHE_OK && e->cfg.base.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT);
+    CHECK(e->p.own_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
+          e->p.other_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
+          e->p.prev_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
+          e->p.held_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT);   /* Kills ce1-init-resolved */
     CHECK(sim_open(&S));
     CHECK(sim_call_add(&S, &S.host, 50000, hs, 700) == GZ_CHE_OK);   /* a payment to the member, pending */
     CHECK(sim_sync(&S) == 0);
@@ -701,7 +712,7 @@ static void ce1_default_change(void)
     CHECK(hsv->own_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
           hsv->other_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
           hsv->prev_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
-          hsv->held_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT);   /* Kills ce1-init-resolved */
+          hsv->held_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT);
     CHECK(msv->own_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
           msv->other_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
           msv->prev_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&

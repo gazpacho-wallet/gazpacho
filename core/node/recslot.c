@@ -1,0 +1,950 @@
+/* The host's design-2 recovery in the composite (docs/design-2026-12/HOST-RECOVERY.md section 5, part 2; spec/exit.md
+ * 4.4a, 4.6, 6.8), beside the exit engines in the exit area (ENG_EXIT). Its state is in the caller's memory (node.h
+ * rec_mem). Every line of the engine is under GZ_TEST_KINDS: a release node refuses the memory and refuses to start over
+ * the records (gz_rec_load_other).
+ *
+ *   BEFORE FUNDING. The definition is written as recovery_inputs, READ BACK from those very bytes, the tree and the
+ *   payouts are built again from what was read, and the plan is made of that (every signature checked). So a plan the
+ *   next start could not make is refused now, while nothing is funded.
+ *
+ *   A ROUND. At every synced tip, and by the clock when no source answers (a date waits for no source): what the chain
+ *   said, T_dl (exit_tdl.h) held by gz_tdl_cap, and every member's channel read again go to gz_xhr_next, and its acts
+ *   are carried out in order. A SAVE stands in the list before everything it covers, so nothing leaves before it is
+ *   durable (action.h).
+ *
+ *   WHOSE COMMITMENT. The channel is read and stopped through a port: the node's own channel part, or a test's.
+ *   After a restore the node's key epoch is another than the one the factory was planned under, and then no commitment
+ *   of it is published, ever (D-hostrec2-5): the journal cannot show that it is the latest.
+ *
+ *   THE NOTICE (force_notice, kind 257) goes out on the member's live connection, and again on every new one.
+ *
+ * THE ENGINE RULE. Nothing a peer, the chain, a source or the clock can cause is an error here. */
+#include "internal.h"
+#include "gazpacho/node_rec.h"
+#include <secp256k1.h>
+#include <secp256k1_extrakeys.h>
+#include <secp256k1_schnorrsig.h>
+#include <string.h>
+
+int gz_rec_owns(uint32_t type)
+{
+    return type == GZ_REC_INPUTS || type == GZ_REC_STATE || type == GZ_REC_TIP || type == GZ_REC_LOSS_VOID ||
+           type == GZ_REC_LOSS;
+}
+
+#ifndef GZ_TEST_KINDS
+
+/* A release node: no engine, and no start over a recovery it cannot run. */
+size_t gz_node_rec_size(void) { return 0; }
+
+gz_status_t gz_rec_init(gz_node_t *c) { return c->cfg.rec_mem ? GZ_ERR_ARGUMENT : GZ_OK; }   /* RULE-NODE:REC_NOT_RELEASED */
+
+gz_status_t gz_rec_load(gz_node_t *c, const gz_record_t *rec)
+{
+    (void)c;
+    (void)rec;
+    return GZ_ERR_VERSION;                                                              /* RULE-NODE:REC_OLD_PROGRAM */
+}
+
+#else
+
+#define REC_TICK_MS 240000u              /* T_dl is to be asked every wake_s / 2 at least (exit_tdl.h) */
+#define REC_SOON_MS 1000u                /* more to do than one step holds */
+#define REC_RESEND_MS 600000u            /* the clock's own rounds: what was sent is sent again this often */
+#define REC_INPUTS_MAX (512u + 67u * GZ_REC_MAX_MEMBERS + 64u * GZ_REC_MAX_NODES)
+/* What one act may add: a package with its child, or a record; a step that has less room goes on in the next. */
+#define REC_ACT_BYTES (GZ_XHR_MAX_COMMIT + 1024u)
+#define REC_ACT_ACTIONS 4u
+/* A stop is the channel part's save in this step's list, a whole record at most, and it counts in the step: while a
+ * channel of the factory is not stopped, a step keeps that much room (rev449a L-2). */
+#define REC_STOP_BYTES (CHP_REC_MAX + 512u)
+_Static_assert(REC_STOP_BYTES + 8192u <= XS_STEP_BYTES, "a step holds its watches and one stop");
+_Static_assert(GZ_REC_MAX <= GZ_NODE_EXIT_SLOTS, "each factory's step is one exit place's (XS_ENGINE_STEP_BYTES)");
+
+enum { W_NONE = 0, W_ASKED, W_ANSWERED, W_FAILED };
+
+typedef struct {
+    int used;
+    uint32_t epoch;                      /* the node's key epoch when the plan was saved */
+    uint8_t host_key[33], key[GZ_REC_MAX_MEMBERS][33], script[GZ_REC_MAX_MEMBERS][34];   /* script: the channel output's */
+    uint8_t fund_txid[32];
+    uint32_t fund_vout;
+    /* what the chain said, this run */
+    uint32_t fund_height;
+    uint8_t all;                         /* every watch the facts call for has had its answer */
+    uint8_t w_fund, w_in[GZ_REC_MAX_NODES], w_out[GZ_REC_MAX_MEMBERS];
+    gz_xhr_spend_t in[GZ_REC_MAX_NODES], out[GZ_REC_MAX_MEMBERS];
+    /* what was done, this run */
+    struct { uint8_t have, why, sent; uint32_t from, by; } note[GZ_REC_MAX_MEMBERS];
+    gz_xhr_why_t why[GZ_REC_MAX_MEMBERS];
+    uint8_t place[GZ_REC_MAX_MEMBERS];   /* the gz_xhr_place_t last said on a line, plus 1 */
+    uint64_t unswept;                    /* the amount the person's item last named */
+    gz_xhr_t x;
+    gz_xhr_plan_t plan;
+} rec_t;
+
+struct rec_mem {
+    int started, have_rules, timer_soon;
+    uint32_t tip;                        /* the counted tip, last given */
+    uint64_t round_ms;                   /* the monotonic time of the last round */
+    uint64_t start_ms;                   /* and of the start */
+    int synced;                          /* the chain view has answered for `tip` */
+    gz_tdl_t tdl;
+    gz_tdl_rules_t rules;
+    gz_rec_channels_t port;
+    const gz_rec_def_t *armed;
+    /* a step's work space */
+    const uint8_t *stop_scope, *stop_key;
+    size_t from_count, from_used;
+    gz_xhr_view_t view;
+    gz_xhr_chan_t chan[GZ_REC_MAX_MEMBERS];
+    uint8_t chan_tx[GZ_REC_MAX_MEMBERS][GZ_XHR_MAX_COMMIT];
+    gz_chhp_t held;
+    gz_chhp_scratch_t held_work;
+    gz_xhr_act_t act;
+    uint8_t rec[REC_INPUTS_MAX > GZ_XHR_RECORD_MAX ? REC_INPUTS_MAX : GZ_XHR_RECORD_MAX];
+    uint8_t txs[GZ_XHR_MAX_COMMIT + GZ_XE_CHILD_LEN];
+    uint8_t bare[GZ_XE_MAX_SIGNED];
+    uint8_t payout[GZ_PAYOUT_TX_MAX];
+    uint8_t scripts[GZ_REC_MAX_MEMBERS][34], sigs[GZ_REC_MAX_NODES][64], keys[GZ_REC_MAX_MEMBERS][33], levels[GZ_TREE_MAX_DEPTH];
+    rec_t f[GZ_REC_MAX];
+    gz_payouts_t ps;
+    gz_tree_t tree;
+};
+
+size_t gz_node_rec_size(void) { return sizeof(struct rec_mem); }
+
+int gz_rec_on(const gz_node_t *c) { return c->rec != NULL; }
+
+static uint64_t now_s(const gz_node_t *c) { return c->ports.clock.now_ms(c->ports.clock.ctx) / 1000u; }
+static uint64_t mono(const gz_node_t *c) { return c->ports.clock.mono_ms(c->ports.clock.ctx); }
+static uint32_t epoch_now(const gz_node_t *c) { return c->np.have_epoch ? c->np.epoch : 0; }
+static int same(const uint8_t *a, const uint8_t *b) { return memcmp(a, b, 32) == 0; }
+
+gz_status_t gz_rec_init(gz_node_t *c)
+{
+    c->rec = NULL;
+    if (!c->cfg.rec_mem) return GZ_OK;
+    if (!c->cfg.host || !gz_xs_on(c) || !c->cfg.secp || !c->cfg.tree_crypto || !c->cfg.keys.host_pub ||
+        c->cfg.rec_mem_size < sizeof(struct rec_mem) || (uintptr_t)c->cfg.rec_mem % _Alignof(struct rec_mem) != 0 ||
+        c->n_exit + GZ_REC_MAX > GZ_NODE_EXIT_SLOTS)          /* its watches and steps are those slots' (watches.c) */
+        return GZ_ERR_ARGUMENT;
+    c->rec = c->cfg.rec_mem;
+    memset(c->rec, 0, sizeof *c->rec);
+    gz_tdl_rules(&c->rec->rules);
+    gz_tdl_init(&c->rec->tdl, now_s(c));
+    c->rec->start_ms = mono(c);
+    return GZ_OK;
+}
+
+/* ---- small parts ------------------------------------------------------------ */
+
+typedef struct { size_t n; char s[161]; } line_t;
+
+static void l_str(line_t *t, const char *s)
+{
+    for (; *s && t->n < sizeof t->s - 1u; s++) t->s[t->n++] = *s;
+    t->s[t->n] = 0;
+}
+static void l_u64(line_t *t, uint64_t v)
+{
+    char d[21];
+    size_t i = sizeof d - 1u;
+    d[i] = 0;
+    do d[--i] = (char)('0' + v % 10u); while (v /= 10u);
+    l_str(t, d + i);
+}
+static void l_hex(line_t *t, const uint8_t *b, size_t n)
+{
+    static const char H[] = "0123456789abcdef";
+    char two[3] = { 0, 0, 0 };
+    for (size_t i = 0; i < n; i++) {
+        two[0] = H[b[i] >> 4];
+        two[1] = H[b[i] & 15];
+        l_str(t, two);
+    }
+}
+static void l_head(line_t *t, const char *what, const uint8_t scope[32], int32_t member)
+{
+    t->n = 0;
+    t->s[0] = 0;
+    l_str(t, what);
+    l_str(t, " scope=");
+    l_hex(t, scope, 4);
+    if (member >= 0) {
+        l_str(t, " member=");
+        l_u64(t, (uint64_t)member);
+    }
+}
+
+static gz_status_t save(gz_action_list_t *out, uint32_t type, const uint8_t *b, size_t n)
+{
+    gz_record_t r;
+    gz_action_t a;
+    memset(&a, 0, sizeof a);
+    r.type = type;
+    r.bytes.data = b;
+    r.bytes.len = n;
+    a.kind = GZ_ACTION_SAVE;
+    a.u.save.records = &r;
+    a.u.save.n_records = 1;
+    return gz_action_list_add(out, &a);
+}
+
+static rec_t *find(gz_node_t *c, const uint8_t scope[32])
+{
+    if (c->rec)
+        for (size_t i = 0; i < GZ_REC_MAX; i++)
+            if (c->rec->f[i].used && same(c->rec->f[i].plan.scope, scope)) return &c->rec->f[i];
+    return NULL;
+}
+
+static int any(const gz_node_t *c)
+{
+    for (size_t i = 0; i < GZ_REC_MAX; i++)
+        if (c->rec->f[i].used) return 1;
+    return 0;
+}
+
+static gz_status_t timer(gz_node_t *c, uint64_t delay, gz_action_list_t *out)
+{
+    gz_action_t a = { .kind = GZ_ACTION_SET_TIMER };
+    (void)c;
+    a.u.set_timer.timer_id = GZ_REC_TIMER;
+    a.u.set_timer.delay_ms = delay;
+    return gz_action_list_add(out, &a);
+}
+
+static gz_status_t save_tip(gz_node_t *c, gz_action_list_t *out)
+{
+    uint8_t b[GZ_TDL_LEN];
+    gz_status_t st;
+    if (!c->rec->tdl.dirty || !any(c)) return GZ_OK;
+    gz_tdl_encode(&c->rec->tdl, b);
+    if ((st = save(out, GZ_REC_TIP, b, sizeof b)) == GZ_OK) c->rec->tdl.dirty = 0;     /* RULE-NODE:REC_TIP_SAVED */
+    return st;
+}
+
+/* ---- the plan, from the bytes that are saved ---------------------------------- */
+
+/* BIP 340 over the signed bytes, for a transaction with one input and one 64-byte witness item. */
+static int verify(void *ctx, const uint8_t *tx, size_t len, uint64_t amount, const uint8_t script[34])
+{
+    gz_node_t *c = ctx;
+    const secp256k1_context *s = c->cfg.secp;
+    secp256k1_xonly_pubkey pk;
+    uint8_t msg[32];
+    size_t ul = 0;
+    int had = 0;
+    if (c->xs_test_verify) return c->xs_test_verify(ctx, tx, len, amount, script);
+    if (script[0] != 0x51 || script[1] != 0x20 || len < 4u + 66u || tx[len - 70u] != 1 || tx[len - 69u] != 0x40) return 0;
+    if (!gz_xe_strip_witness(tx, len, c->rec->bare, sizeof c->rec->bare, &ul, &had) || !had) return 0;
+    if (!gz_tx_sighash1(c->rec->bare, ul, amount, script, 34, msg)) return 0;
+    return secp256k1_xonly_pubkey_parse(s, &pk, script + 2) &&
+           secp256k1_schnorrsig_verify(s, tx + len - 68u, msg, 32, &pk);                /* RULE-NODE:REC_VERIFY */
+}
+
+/* recovery_inputs. Fields (TLV, big-endian): 0 scope (32); 2 the node's key epoch (u32); 4 E, 6 E_wd (u32); 8 B, A,
+ * M_host, S_spare, PAY_STOP, the notice lead (6 x u32); 10 the funding txid and output (36); 12 its amount (u64); 14 the
+ * tree fee rate, 16 a channel's capacity, 18 the payouts' fee rate (u64); 20 the tree's levels (bytes); 22 how many of
+ * them are fixed (u8); 24 the host's key (33); 26 the members' keys (33 each); 28 their payout scripts (34 each); 30 the
+ * tree's signatures (64 each); 32 the spare delay the tree was built with (u32). */
+static size_t inputs_encode(const gz_rec_def_t *d, uint32_t epoch, uint8_t *b, size_t cap)
+{
+    const gz_tree_build_in_t *in = d->in;
+    uint8_t v[36];
+    size_t at = 0;
+    gz_status_t st = GZ_OK;
+#define PUT(t, p, n) if (st == GZ_OK) st = gz_rec_put(b, cap, &at, (t), (p), (n))
+#define PUT32(t, x) do { gz_put_u32(v, (x)); PUT(t, v, 4); } while (0)
+#define PUT64(t, x) do { gz_put_u64(v, (x)); PUT(t, v, 8); } while (0)
+    PUT(0, d->scope, 32);
+    PUT32(2, epoch);
+    PUT32(4, d->end_height);
+    PUT32(6, d->wind_down);
+    gz_put_u32(v, d->k.B); gz_put_u32(v + 4, d->k.A); gz_put_u32(v + 8, d->k.M_host); gz_put_u32(v + 12, d->k.S_spare);
+    gz_put_u32(v + 16, d->k.pay_stop); gz_put_u32(v + 20, d->k.notice_lead);
+    PUT(8, v, 24);
+    memcpy(v, in->funding_txid, 32);
+    gz_put_u32(v + 32, in->funding_vout);
+    PUT(10, v, 36);
+    PUT64(12, in->funding_amount);
+    PUT64(14, in->tree_feerate);
+    PUT64(16, in->capacity);
+    PUT64(18, d->payout_rate);
+    PUT(20, in->levels, in->n_levels);
+    PUT(22, &in->fixed_levels, 1);
+    PUT(24, in->host_key, 33);
+    PUT(26, &in->member_keys[0][0], 33u * in->n_members);
+    PUT(28, &d->scripts[0][0], 34u * in->n_members);
+    PUT(30, &d->sigs[0][0], 64u * d->n_nodes);
+    PUT32(32, in->lstock_csv);
+#undef PUT64
+#undef PUT32
+#undef PUT
+    return st == GZ_OK ? at : 0;
+}
+
+static int fix(gz_bytes_t r, uint64_t type, size_t len, gz_bytes_t *v) { return gz_rec_find(r, type, v) == 1 && v->len == len; }
+
+/* The entry `f` from a recovery_inputs record: NULL, or why not. `f` is written; the caller marks it used. */
+static const char *rebuild(gz_node_t *c, gz_bytes_t r, rec_t *f)
+{
+    struct rec_mem *m = c->rec;
+    gz_tree_build_in_t in;
+    gz_xf_consts_t k;
+    gz_bytes_t v;
+    uint8_t scope[32];
+    uint32_t E, Ewd, i;
+    uint64_t rate;
+    size_t n_sigs;
+    memset(f, 0, sizeof *f);
+    memset(&in, 0, sizeof in);
+    if (!gz_rec_valid(r) || !fix(r, 0, 32, &v)) return "bad-record";
+    memcpy(scope, v.data, 32);
+    if (!fix(r, 2, 4, &v)) return "bad-record";
+    f->epoch = gz_get_u32(v.data);
+    if (!fix(r, 4, 4, &v)) return "bad-record";
+    E = gz_get_u32(v.data);
+    if (!fix(r, 6, 4, &v)) return "bad-record";
+    Ewd = gz_get_u32(v.data);
+    if (!fix(r, 8, 24, &v)) return "bad-record";
+    k.B = gz_get_u32(v.data); k.A = gz_get_u32(v.data + 4); k.M_host = gz_get_u32(v.data + 8);
+    k.S_spare = gz_get_u32(v.data + 12); k.pay_stop = gz_get_u32(v.data + 16); k.notice_lead = gz_get_u32(v.data + 20);
+    if (!fix(r, 10, 36, &v)) return "bad-record";
+    memcpy(in.funding_txid, v.data, 32);
+    in.funding_vout = gz_get_u32(v.data + 32);
+    if (!fix(r, 12, 8, &v)) return "bad-record";
+    in.funding_amount = gz_get_u64(v.data);
+    if (!fix(r, 14, 8, &v)) return "bad-record";
+    in.tree_feerate = gz_get_u64(v.data);
+    if (!fix(r, 16, 8, &v)) return "bad-record";
+    in.capacity = gz_get_u64(v.data);
+    if (!fix(r, 18, 8, &v)) return "bad-record";
+    rate = gz_get_u64(v.data);
+    if (gz_rec_find(r, 20, &v) != 1 || v.len == 0 || v.len > sizeof m->levels) return "bad-record";
+    memcpy(m->levels, v.data, v.len);
+    in.levels = m->levels;
+    in.n_levels = v.len;
+    if (!fix(r, 22, 1, &v)) return "bad-record";
+    in.fixed_levels = v.data[0];
+    if (!fix(r, 24, 33, &v)) return "bad-record";
+    memcpy(f->host_key, v.data, 33);
+    if (gz_rec_find(r, 26, &v) != 1 || v.len == 0 || v.len % 33u || v.len > sizeof m->keys) return "too-large";
+    in.n_members = (uint32_t)(v.len / 33u);
+    memcpy(m->keys, v.data, v.len);
+    if (!fix(r, 28, 34u * in.n_members, &v)) return "bad-record";
+    memcpy(m->scripts, v.data, v.len);
+    if (gz_rec_find(r, 30, &v) != 1 || v.len == 0 || v.len % 64u || v.len > sizeof m->sigs) return "too-large";
+    n_sigs = v.len / 64u;
+    memcpy(m->sigs, v.data, v.len);
+    if (!fix(r, 32, 4, &v)) return "bad-record";
+    in.lstock_csv = gz_get_u32(v.data);
+    in.host_key = f->host_key;
+    in.member_keys = (const uint8_t(*)[33])m->keys;
+    in.end_height = E;
+    in.profile = GZ_TREE_PROFILE_D2;
+    in.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    in.spare_rule = GZ_TREE_SPARE_RULE_0;
+    if (gz_tree_build(&in, c->cfg.tree_crypto, &m->tree) != GZ_TREE_B_OK) return "tree";
+    if (m->tree.n_nodes != n_sigs) return "signatures";                               /* RULE-NODE:REC_ALL_SIGNED */
+    if (gz_tree_payouts(&m->tree, E, rate, &m->ps) != GZ_PAYOUT_OK) return "payouts";
+    switch (gz_xhr_plan(scope, &m->tree, (const uint8_t(*)[64])m->sigs, &m->ps, (const uint8_t(*)[34])m->scripts, m->payout,
+                        sizeof m->payout, Ewd, &k, verify, c, &f->plan)) {
+    case GZ_XHR_OK: break;
+    case GZ_XHR_E_SIGNATURE: return "signature";
+    case GZ_XHR_E_DATES: return "dates";
+    case GZ_XHR_E_PAYOUTS: return "payouts";
+    default: return "tree";
+    }
+    if (gz_xhr_init(&f->x, &f->plan) != GZ_XHR_OK) return "tree";
+    memcpy(f->fund_txid, in.funding_txid, 32);
+    f->fund_vout = in.funding_vout;
+    for (i = 0; i < in.n_members; i++) {
+        const gz_tree_node_t *nd = &m->tree.node[m->tree.leaf_state[i]];
+        memcpy(f->key[i], m->keys[i], 33);
+        memcpy(f->script[i], nd->out_script[m->tree.chan_vout[i]], 34);
+    }
+    return NULL;
+}
+
+/* ---- load --------------------------------------------------------------------- */
+
+gz_status_t gz_rec_load(gz_node_t *c, const gz_record_t *rec)
+{
+    gz_bytes_t v, r = rec->bytes;
+    rec_t *f = NULL;
+    if (!c->rec) return GZ_ERR_VERSION;                       /* a host started without the engine: not this recovery's program */
+    if (rec->type == GZ_REC_TIP) return gz_tdl_decode(&c->rec->tdl, r.data, r.len, now_s(c)) ? GZ_OK : GZ_ERR_CORRUPT;
+    if (!gz_rec_valid(r) || !fix(r, 0, 32, &v)) return GZ_ERR_CORRUPT;
+    f = find(c, v.data);
+    if (rec->type == GZ_REC_INPUTS) {
+        if (f) return GZ_ERR_CORRUPT;                         /* one plan a factory: it is never made again */
+        for (size_t i = 0; i < GZ_REC_MAX && !f; i++)
+            if (!c->rec->f[i].used) f = &c->rec->f[i];
+        if (!f || rebuild(c, r, f)) return GZ_ERR_CORRUPT;
+        f->used = 1;
+        return GZ_OK;
+    }
+    if (!f) return GZ_ERR_CORRUPT;
+    if (rec->type == GZ_REC_STATE) return gz_xhr_restore(&f->x, &f->plan, r.data, r.len) == GZ_XHR_OK ? GZ_OK : GZ_ERR_CORRUPT;
+    /* the operator's records: the state above says which stand */
+    if (rec->type == GZ_REC_LOSS) {
+        uint8_t scope[32];
+        uint32_t member, h;
+        uint64_t cap, bal, spare;
+        return gz_xf_end_loss_decode(r.data, r.len, scope, &member, &cap, &bal, &spare, &h) && member < f->plan.n
+                   ? GZ_OK : GZ_ERR_CORRUPT;
+    }
+    return fix(r, 2, 4, &v) && gz_get_u32(v.data) < f->plan.n && fix(r, 4, 4, &v) ? GZ_OK : GZ_ERR_CORRUPT;
+}
+
+/* ---- the chain ------------------------------------------------------------------ */
+
+/* Every watch runs to the depth at which a channel's recovery is settled (D-hostrec-6), not to B: the view then
+ * carries the source's own count of each spend up to that depth (rev443g L-1), one word a block for each watch. */
+static gz_status_t ask_tx(const uint8_t txid[32], uint8_t *w, gz_action_list_t *out)
+{
+    gz_action_t a = { .kind = GZ_ACTION_WATCH_TX };
+    memcpy(a.u.watch_tx.txid, txid, 32);
+    a.u.watch_tx.depth = GZ_XHR_FINAL_DEPTH;
+    *w = W_ASKED;
+    return gz_action_list_add(out, &a);
+}
+
+static gz_status_t ask_op(const uint8_t txid[32], uint32_t vout, uint8_t *w, gz_action_list_t *out)
+{
+    gz_action_t a = { .kind = GZ_ACTION_WATCH_OUTPOINT };
+    memcpy(a.u.watch_outpoint.outpoint.txid, txid, 32);
+    a.u.watch_outpoint.outpoint.vout = vout;
+    a.u.watch_outpoint.depth = GZ_XHR_FINAL_DEPTH;
+    *w = W_ASKED;
+    return gz_action_list_add(out, &a);
+}
+
+/* The output that tree transaction i spends. */
+static const uint8_t *input_of(const rec_t *f, uint32_t i, uint32_t *vout)
+{
+    const gz_xhr_node_t *d = &f->plan.node[i];
+    *vout = d->in_vout;
+    return d->parent < 0 ? f->fund_txid : f->plan.node[d->parent].txid;
+}
+
+static int is_tree(const rec_t *f, uint32_t i) { return f->in[i].height != 0 && same(f->in[i].txid, f->plan.node[i].txid); }
+
+/* Every watch the facts so far call for: the funding, the root's input, and what a confirmed tree transaction pays. One
+ * the view could not answer is asked again at a new tip. */
+static gz_status_t watch(rec_t *f, int again, gz_action_list_t *out)
+{
+    gz_status_t st = GZ_OK;
+    uint32_t vout;
+    f->all = 1;
+#define ASK(w, call)                                                         \
+    do {                                                                     \
+        if (st == GZ_OK && ((w) == W_NONE || (again && (w) == W_FAILED))) st = (call); \
+        if ((w) != W_ANSWERED) f->all = 0;                                   \
+    } while (0)
+    ASK(f->w_fund, ask_tx(f->fund_txid, &f->w_fund, out));
+    for (uint32_t i = 0; i < f->plan.n_nodes; i++) {
+        const uint8_t *id = input_of(f, i, &vout);
+        if (f->plan.node[i].parent >= 0 && !is_tree(f, (uint32_t)f->plan.node[i].parent)) continue;
+        ASK(f->w_in[i], ask_op(id, vout, &f->w_in[i], out));
+    }
+    for (uint32_t i = 0; i < f->plan.n; i++) {
+        const gz_xhr_seat_t *s = &f->plan.seat[i];
+        if (!is_tree(f, s->node)) continue;
+        ASK(f->w_out[i], ask_op(f->plan.node[s->node].txid, s->vout, &f->w_out[i], out));
+    }
+#undef ASK
+    return st;
+}
+
+/* The place a report about an outpoint goes: its spend, and its watch. */
+static gz_xhr_spend_t *spend_at(rec_t *f, const gz_outpoint_t *op, uint8_t **w)
+{
+    uint32_t vout;
+    for (uint32_t i = 0; i < f->plan.n_nodes; i++)
+        if (same(input_of(f, i, &vout), op->txid) && vout == op->vout) {
+            *w = &f->w_in[i];
+            return &f->in[i];
+        }
+    for (uint32_t i = 0; i < f->plan.n; i++)
+        if (same(f->plan.node[f->plan.seat[i].node].txid, op->txid) && f->plan.seat[i].vout == op->vout) {
+            *w = &f->w_out[i];
+            return &f->out[i];
+        }
+    return NULL;
+}
+
+/* The height of a confirmed spend, for the dates that count from it. Without the source's word it is counted back
+ * from the tip: for the height alone, never for a depth, which is the count told (chain_fact). */
+static uint32_t height_of(const gz_node_t *c, const gz_chain_event_t *ev)
+{
+    if (ev->confirmations == 0) return 0;                                             /* RULE-NODE:REC_CONFIRMED_ONLY */
+    if (ev->height) return ev->height;
+    return c->rec->tip >= ev->confirmations ? c->rec->tip - ev->confirmations + 1u : 1u;
+}
+
+static void chain_fact(gz_node_t *c, rec_t *f, const gz_chain_event_t *ev)
+{
+    uint8_t *w = NULL;
+    gz_xhr_spend_t *s;
+    int word = ev->kind == GZ_CHAIN_WATCH_SYNCED || ev->kind == GZ_CHAIN_WATCH_FAILED || ev->kind == GZ_CHAIN_WATCH_PENDING;
+    if (ev->kind == GZ_CHAIN_TX_CONFIRMED || ev->kind == GZ_CHAIN_TX_UNCONFIRMED || (word && ev->is_tx)) {
+        if (!same(ev->txid, f->fund_txid)) return;
+        if (word) f->w_fund = ev->kind == GZ_CHAIN_WATCH_SYNCED ? W_ANSWERED : ev->kind == GZ_CHAIN_WATCH_FAILED ? W_FAILED : W_ASKED;
+        else f->fund_height = ev->kind == GZ_CHAIN_TX_CONFIRMED ? height_of(c, ev) : 0;
+        return;
+    }
+    if (!(s = spend_at(f, &ev->outpoint, &w))) return;
+    if (word) {
+        *w = ev->kind == GZ_CHAIN_WATCH_SYNCED ? W_ANSWERED : ev->kind == GZ_CHAIN_WATCH_FAILED ? W_FAILED : W_ASKED;
+        return;
+    }
+    memset(s, 0, sizeof *s);
+    if (ev->kind == GZ_CHAIN_OUTPOINT_SPENT && (s->height = height_of(c, ev)) != 0) {
+        memcpy(s->txid, ev->txid, 32);
+        s->conf = ev->confirmations;                                                  /* RULE-NODE:REC_DEPTH_TOLD */
+    }
+}
+
+/* ---- the channels ------------------------------------------------------------------ */
+
+static void read_chan(gz_node_t *c, rec_t *f, uint32_t i)
+{
+    struct rec_mem *m = c->rec;
+    gz_xhr_chan_t *d = &m->chan[i];
+    int ok;
+    memset(d, 0, sizeof *d);
+    ok = m->port.read ? m->port.read(m->port.ctx, f->plan.scope, i, f->script[i], d, m->chan_tx[i], sizeof m->chan_tx[i])
+                      : gz_chp_rec_read(c, f->plan.scope, f->key[i], f->script[i], &m->held, &m->held_work, d, m->chan_tx[i],
+                                        sizeof m->chan_tx[i]);
+    if (!ok) memset(d, 0, sizeof *d);
+    /* stopped by something other than this recovery: it failed, or its close request is saved (H6) */
+    d->now = (uint8_t)(d->stopped && f->x.m[i].started_at == 0);
+    if (f->epoch != epoch_now(c) || c->restored) d->may_publish = 0;                  /* RULE-NODE:REC_RESTORED_NEVER */
+}
+
+/* The channel part's step of a stop, in this bracket: its save stands in the list before anything sent after it. */
+static gz_status_t stop_inline(gz_node_t *c, int eng, gz_action_list_t *out)
+{
+    (void)eng;
+    return gz_chp_rec_stop(c, c->rec->stop_scope, c->rec->stop_key, out);
+}
+
+static gz_status_t stop_chan(gz_node_t *c, rec_t *f, uint32_t i, gz_action_list_t *out)
+{
+    struct rec_mem *m = c->rec;
+    size_t used = out->used;
+    gz_status_t st;
+    if (m->port.stop) {
+        m->port.stop(m->port.ctx, f->plan.scope, i);
+        return GZ_OK;
+    }
+    if (!c->chp_on) return GZ_OK;
+    m->stop_scope = f->plan.scope;
+    m->stop_key = f->key[i];
+    st = gz_c_slot_inline(c, ENG_CHAN, stop_inline, out);
+    c->nested_bytes += out->used - used;                      /* the channel part's own bytes: no engine's bound, but
+                                                               * this step's room all the same (act_room) */
+    return st;
+}
+
+/* ---- the notice ------------------------------------------------------------------------ */
+
+static gz_status_t send_note(gz_node_t *c, rec_t *f, uint32_t i, gz_action_list_t *out)
+{
+    gz_action_t a = { .kind = GZ_ACTION_SEND };
+    uint8_t b[GZ_XF_NOTICE_MSG_LEN];
+    gz_link_t l;
+    int k;
+    memset(&l, 0, sizeof l);
+    if (!f->note[i].have || f->note[i].sent || !c->cfg.keys.host_pub(c->cfg.keys.ctx, l.local.key)) return GZ_OK;
+    memcpy(l.remote.key, f->key[i], 33);
+    k = np_conn_find(c, &l);
+    if (k < 0 || !c->np.conns[k].connected || c->np.conns[k].closing) return GZ_OK;
+    if (gz_xf_notice_msg_encode(f->note[i].from, f->note[i].by, f->note[i].why, b, sizeof b) != sizeof b)
+        return gz_c_bug(c, ENG_EXIT);
+    a.u.send.link = l;
+    a.u.send.kind = (uint16_t)GZ_XF_NOTICE_KIND;
+    memcpy(a.u.send.scope, f->plan.scope, 32);
+    a.u.send.records.data = b;
+    a.u.send.records.len = sizeof b;
+    f->note[i].sent = 1;
+    return gz_action_list_add(out, &a);
+}
+
+gz_status_t gz_rec_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out)
+{
+    gz_status_t st = GZ_OK;
+    if (!c->rec) return GZ_OK;
+    for (size_t j = 0; j < GZ_REC_MAX; j++) {
+        rec_t *f = &c->rec->f[j];
+        for (uint32_t i = 0; f->used && i < f->plan.n && st == GZ_OK; i++) {
+            if (memcmp(f->key[i], ev->u.peer.link.remote.key, 33) != 0) continue;
+            f->note[i].sent = 0;                                                      /* RULE-NODE:REC_NOTICE_AGAIN */
+            if (ev->kind == GZ_EVENT_PEER_CONNECTED) st = send_note(c, f, i, out);
+        }
+    }
+    return st;
+}
+
+/* The member: a hint, on its own link with the host of a channel it holds there; a line and nothing else. */
+gz_status_t gz_rec_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out)
+{
+    uint32_t from, by;
+    uint8_t why;
+    line_t t;
+    if (c->cfg.host || !gz_chp_rec_peer(c, ev->u.message.scope, &ev->u.message.link)) return np_log(c, out, "rec-notice-dropped");
+    if (!gz_xf_notice_msg_decode(ev->u.message.records.data, ev->u.message.records.len, &from, &by, &why))
+        return np_log(c, out, "rec-notice-bad");
+    l_head(&t, "rec-notice", ev->u.message.scope, -1);
+    l_str(&t, " from=");
+    l_u64(&t, from);
+    l_str(&t, " by=");
+    l_u64(&t, by);
+    l_str(&t, why == GZ_XF_WHY_CHANNEL_FAILED ? " why=channel_failed" : " why=end_of_life");
+    return np_log(c, out, t.s);
+}
+
+/* ---- a round ------------------------------------------------------------------------------ */
+
+/* The earliest last start the chain has not passed, of the members not started and still under the tree: past it, the
+ * clock alone never goes (gz_tdl_cap). One the chain has passed is missed, whatever the clock says of the others. */
+static uint32_t last_start(const gz_node_t *c, const rec_t *f)
+{
+    uint32_t last = 0, h, seen = gz_tdl_view(&c->rec->tdl);
+    for (uint32_t i = 0; i < f->plan.n; i++) {
+        gz_xhr_where_t w;
+        if (f->x.m[i].started_at || !gz_xhr_where(&f->x, &c->rec->view, i, &w) || w.place != GZ_XHR_AT_TREE) continue;
+        h = gz_xhr_force_by(&f->x, &c->rec->view, i);
+        if (h >= seen && h != 0 && (last == 0 || h < last)) last = h;                 /* RULE-NODE:REC_CAP */
+    }
+    return last;
+}
+
+static void make_view(gz_node_t *c, rec_t *f)
+{
+    gz_xhr_view_t *v = &c->rec->view;
+    uint32_t t_dl = gz_tdl_now(&c->rec->tdl, &c->rec->rules, now_s(c));
+    memset(v, 0, sizeof *v);
+    v->synced = (uint8_t)(c->rec->synced && f->all);                                  /* RULE-NODE:REC_ANSWERED */
+    v->tip = c->rec->tip;
+    v->funding_height = f->fund_height;
+    v->in = f->in;
+    v->out = f->out;
+    v->chan = c->rec->chan;
+    for (uint32_t i = 0; i < f->plan.n; i++) read_chan(c, f, i);
+    v->t_dl = t_dl ? gz_tdl_cap(&c->rec->tdl, t_dl, last_start(c, f)) : 0;
+}
+
+static const char *place_word(gz_xhr_place_t p)
+{
+    switch (p) {
+    case GZ_XHR_AT_LOCAL: return "own_commitment";
+    case GZ_XHR_AT_REMOTE: return "member_commitment";
+    case GZ_XHR_AT_OLD: return "old_commitment";
+    case GZ_XHR_AT_CLOSED: return "closed";
+    case GZ_XHR_AT_PAYOUT: return "payout";
+    case GZ_XHR_AT_UNKNOWN: return "unknown";
+    default: return "tree";
+    }
+}
+
+const char *gz_rec_why_word(gz_xhr_why_t w)
+{
+    switch (w) {
+    case GZ_XHR_WHY_NO_COMMIT: return "no_commitment";
+    case GZ_XHR_WHY_BEHIND: return "restored_or_behind";
+    case GZ_XHR_WHY_REVOKED: return "revoked";
+    case GZ_XHR_WHY_ROLLED_BACK: return "rolled_back";
+    case GZ_XHR_WHY_OLD_STATE: return "member_published_old_state";
+    case GZ_XHR_WHY_UNKNOWN_SPEND: return "unknown_spend";
+    case GZ_XHR_WHY_NO_DATE: return "no_date";
+    default: return "none";
+    }
+}
+
+/* The person's item on the host's screen (GET /status): the sum of those outputs, while there are any. */
+static gz_status_t say_unswept(gz_node_t *c, rec_t *f, uint64_t sat, gz_action_list_t *out)
+{
+    static const char H[] = "0123456789abcdef";
+    char id[24] = "att_hr_";
+    if (sat == f->unswept) return GZ_OK;
+    f->unswept = sat;
+    for (size_t i = 0; i < 8; i++) {
+        id[7 + 2 * i] = H[f->fund_txid[i] >> 4];
+        id[8 + 2 * i] = H[f->fund_txid[i] & 15];
+    }
+    id[23] = 0;
+    return gz_view_attention_unswept(c, id, f->fund_txid, sat, out);
+}
+
+/* Where each member's part of the host's coins came to, once each time it changes. In an output only the host can spend
+ * the recovery stops: no signer purpose sweeps it yet (0x0615, D-hostrec-1), and the line says so. */
+static gz_status_t say_places(gz_node_t *c, rec_t *f, gz_action_list_t *out)
+{
+    gz_status_t st = GZ_OK;
+    uint64_t sat = 0;
+    for (uint32_t i = 0; i < f->plan.n && st == GZ_OK; i++) {
+        gz_xhr_where_t w;
+        line_t t;
+        if (!gz_xhr_where(&f->x, &c->rec->view, i, &w)) continue;
+        if (w.place == GZ_XHR_AT_LOCAL || w.place == GZ_XHR_AT_REMOTE || w.place == GZ_XHR_AT_OLD) sat += w.value;
+        if (f->place[i] == (uint8_t)(w.place + 1)) continue;
+        if (f->place[i] == 0 && w.place == GZ_XHR_AT_TREE) continue;
+        f->place[i] = (uint8_t)(w.place + 1);
+        l_head(&t, "rec-coins", f->plan.scope, (int32_t)i);
+        l_str(&t, " at=");
+        l_str(&t, place_word(w.place));
+        if (w.place == GZ_XHR_AT_LOCAL || w.place == GZ_XHR_AT_REMOTE || w.place == GZ_XHR_AT_OLD) {
+            l_str(&t, " sat=");
+            l_u64(&t, w.value);
+            l_str(&t, " from=");
+            l_u64(&t, w.spend_from);
+            l_str(&t, " sweep=not_built_yet");                                        /* RULE-NODE:REC_NO_SWEEP_SAID */
+        }
+        st = np_log(c, out, t.s);
+    }
+    return st == GZ_OK ? say_unswept(c, f, sat, out) : st;                            /* RULE-NODE:REC_UNSWEPT_TOLD */
+}
+
+/* What is confirmed FINAL_DEPTH deep is not sent again, by a round of the clock or at a new tip either: the engine, which
+ * decides a depth at a synced tip only, asks for it in every other round. Deep by the source's own last count of that
+ * spend, which the watch takes back when the spend leaves the chain: no tip of the view's is used, so one T_dl doubts
+ * (exit_tdl.c) ends no resending (rev449a L-4). */
+static int deep(const gz_node_t *c, const rec_t *f, const gz_xhr_act_t *a)
+{
+    const gz_xhr_spend_t *s = a->node < 0 ? &f->out[a->member] : &f->in[a->node];
+    (void)c;
+    return s->height != 0 && same(s->txid, a->txid) && s->conf >= GZ_XHR_FINAL_DEPTH;
+}
+
+static gz_status_t do_send(gz_node_t *c, const gz_xhr_act_t *a, gz_action_list_t *out)
+{
+    gz_action_t b;
+    memset(&b, 0, sizeof b);
+    if (a->len > GZ_XHR_MAX_COMMIT) return gz_c_bug(c, ENG_EXIT);
+    if (!a->child_len) {
+        b.kind = GZ_ACTION_BROADCAST;
+        b.u.broadcast.tx.data = a->tx;
+        b.u.broadcast.tx.len = a->len;
+        return gz_action_list_add(out, &b);
+    }
+    memcpy(c->rec->txs, a->tx, a->len);
+    memcpy(c->rec->txs + a->len, a->child, a->child_len);
+    b.kind = GZ_ACTION_BROADCAST_PACKAGE;
+    b.u.broadcast_package.txs.data = c->rec->txs;
+    b.u.broadcast_package.txs.len = a->len + a->child_len;
+    b.u.broadcast_package.parent_len = (uint32_t)a->len;
+    return gz_action_list_add(out, &b);
+}
+
+static gz_status_t do_act(gz_node_t *c, rec_t *f, const gz_xhr_act_t *a, gz_action_list_t *out)
+{
+    struct rec_mem *m = c->rec;
+    uint32_t i = a->member;
+    gz_status_t st;
+    line_t t;
+    size_t n = 0;
+    switch (a->kind) {
+    case GZ_XHR_SAVE:
+        if ((n = gz_xhr_encode(&f->x, m->rec, sizeof m->rec)) == 0) return gz_c_bug(c, ENG_EXIT);
+        if ((st = save(out, GZ_REC_STATE, m->rec, n)) != GZ_OK) return st;            /* RULE-NODE:REC_SAVE_FIRST */
+        gz_xhr_saved(&f->x);
+        return GZ_OK;
+    case GZ_XHR_NOTICE:
+        f->note[i].have = 1;
+        f->note[i].sent = 0;
+        f->note[i].why = a->why_notice;
+        f->note[i].from = a->force_from;
+        f->note[i].by = a->force_by;
+        l_head(&t, "rec-notice-due", f->plan.scope, (int32_t)i);
+        l_str(&t, " from=");
+        l_u64(&t, a->force_from);
+        l_str(&t, " by=");
+        l_u64(&t, a->force_by);
+        if ((st = np_log(c, out, t.s)) != GZ_OK) return st;
+        return send_note(c, f, i, out);
+    case GZ_XHR_STOP:
+        if ((st = stop_chan(c, f, i, out)) != GZ_OK) return st;
+        read_chan(c, f, i);                                    /* the engine goes on once it reads the stop */
+        return GZ_OK;
+    case GZ_XHR_SEND: return deep(c, f, a) ? GZ_OK : do_send(c, a, out);
+    case GZ_XHR_LOSS:
+        n = gz_xf_end_loss_encode(f->plan.scope, i, a->capacity, a->balance, 0, a->height, m->rec, sizeof m->rec);
+        if (!n) return gz_c_bug(c, ENG_EXIT);
+        if ((st = save(out, GZ_REC_LOSS, m->rec, n)) != GZ_OK) return st;
+        l_head(&t, "rec-end-loss", f->plan.scope, (int32_t)i);
+        l_str(&t, " sat=");
+        l_u64(&t, a->capacity - a->balance);
+        return np_log(c, out, t.s);
+    case GZ_XHR_LOSS_VOID: {
+        uint8_t v[4];
+        gz_put_u32(v, i);
+        if (gz_rec_put(m->rec, sizeof m->rec, &n, 0, f->plan.scope, 32) != GZ_OK || gz_rec_put(m->rec, sizeof m->rec, &n, 2, v, 4) != GZ_OK)
+            return gz_c_bug(c, ENG_EXIT);
+        gz_put_u32(v, m->tip);
+        if (gz_rec_put(m->rec, sizeof m->rec, &n, 4, v, 4) != GZ_OK) return gz_c_bug(c, ENG_EXIT);
+        if ((st = save(out, GZ_REC_LOSS_VOID, m->rec, n)) != GZ_OK) return st;
+        l_head(&t, "rec-end-loss-withdrawn", f->plan.scope, (int32_t)i);
+        return np_log(c, out, t.s);
+    }
+    case GZ_XHR_ALERT:
+        if (f->why[i] == a->why) return GZ_OK;                 /* said once, until it changes */
+        /* after a start T_dl waits for the view, or for the clock's leave: not a fault yet */
+        if (a->why == GZ_XHR_WHY_NO_DATE && mono(c) - m->start_ms < (uint64_t)m->rules.grace_s * 1000u + REC_TICK_MS) return GZ_OK;
+        f->why[i] = a->why;
+        l_head(&t, "rec-alert", f->plan.scope, (int32_t)i);
+        l_str(&t, " why=");
+        l_str(&t, gz_rec_why_word(a->why));
+        return np_log(c, out, t.s);
+    default: return GZ_OK;
+    }
+}
+
+/* What the next act may add: a stop while any channel of the factory may still be stopped. */
+static size_t act_room(const gz_node_t *c, const rec_t *f)
+{
+    for (uint32_t i = 0; i < f->plan.n; i++)
+        if (!c->rec->chan[i].stopped) return REC_STOP_BYTES > REC_ACT_BYTES ? REC_STOP_BYTES : REC_ACT_BYTES;   /* RULE-NODE:REC_STOP_ROOM */
+    return REC_ACT_BYTES;
+}
+
+/* One factory: its watches, then the engine's acts while the step has room for one more. *more: it had not. */
+static gz_status_t run_one(gz_node_t *c, rec_t *f, int fresh, int again, int *more, gz_action_list_t *out)
+{
+    struct rec_mem *m = c->rec;
+    gz_status_t st;
+    size_t from = out->count;
+    m->from_used = out->used;
+    if ((st = watch(f, again, out)) != GZ_OK) return st;
+    make_view(c, f);
+    if (fresh) gz_xhr_round(&f->x);
+    for (;;) {
+        if (out->used - m->from_used + act_room(c, f) > XS_STEP_BYTES || out->count - from + REC_ACT_ACTIONS + 2u * GZ_REC_MAX_MEMBERS > XS_STEP_ACTIONS) {
+            *more = 1;
+            break;
+        }
+        if (gz_xhr_next(&f->x, &m->view, &m->act) == GZ_XHR_NONE) break;
+        if ((st = do_act(c, f, &m->act, out)) != GZ_OK) return st;
+    }
+    return say_places(c, f, out);
+}
+
+static gz_status_t run(gz_node_t *c, int fresh, int again, gz_action_list_t *out)
+{
+    struct rec_mem *m = c->rec;
+    gz_status_t st = GZ_OK;
+    int more = 0;
+    if (!any(c)) return GZ_OK;
+    for (size_t j = 0; j < GZ_REC_MAX && st == GZ_OK; j++)
+        if (m->f[j].used) st = run_one(c, &m->f[j], fresh, again, &more, out);
+    if (st == GZ_OK) st = save_tip(c, out);
+    if (fresh) m->round_ms = mono(c);
+    if (st == GZ_OK) st = timer(c, more ? REC_SOON_MS : REC_TICK_MS, out);
+    return st;
+}
+
+gz_status_t gz_rec_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out)
+{
+    const gz_chain_event_t *e = &ev->u.chain;
+    gz_status_t st;
+    if (!c->rec) return GZ_OK;
+    if (e->kind == GZ_CHAIN_NEW_TIP) {
+        c->rec->tip = e->height;
+        c->rec->synced = 0;
+        gz_tdl_tip(&c->rec->tdl, &c->rec->rules, e->height, e->block_time, now_s(c));
+        if ((st = save_tip(c, out)) != GZ_OK) return st;
+        return run(c, 0, 1, out);
+    }
+    if (e->kind == GZ_CHAIN_TIP_SYNCED) {
+        c->rec->synced = e->height == c->rec->tip;
+        return run(c, 1, 0, out);
+    }
+    st = GZ_OK;
+    for (size_t j = 0; j < GZ_REC_MAX && st == GZ_OK; j++)
+        if (c->rec->f[j].used) {
+            chain_fact(c, &c->rec->f[j], e);
+            st = watch(&c->rec->f[j], 0, out);                /* a step confirmed: what it pays, at once */
+        }
+    return st;
+}
+
+gz_status_t gz_rec_timer(gz_node_t *c, gz_action_list_t *out)
+{
+    if (!c->rec) return GZ_OK;
+    return run(c, mono(c) - c->rec->round_ms >= REC_RESEND_MS, 0, out);            /* RULE-NODE:REC_CLOCK_ROUND */
+}
+
+/* A start: the watches, and the first look soon after, when the channels are bound again. */
+gz_status_t gz_rec_start(gz_node_t *c, gz_action_list_t *out)
+{
+    gz_status_t st = GZ_OK;
+    if (!c->rec || !any(c)) return GZ_OK;
+    c->rec->tip = gz_tdl_view(&c->rec->tdl);
+    for (size_t j = 0; j < GZ_REC_MAX && st == GZ_OK; j++)
+        if (c->rec->f[j].used) st = watch(&c->rec->f[j], 0, out);
+    c->rec->round_ms = mono(c) - REC_RESEND_MS;               /* the first tick is a round */
+    return st == GZ_OK ? timer(c, REC_SOON_MS, out) : st;
+}
+
+/* ---- before funding (exit.md 6.8) ------------------------------------------------------------ */
+
+gz_status_t gz_rec_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    struct rec_mem *m = c->rec;
+    const gz_rec_def_t *d;
+    rec_t *f = NULL;
+    const char *why;
+    gz_bytes_t r;
+    gz_status_t st;
+    size_t n;
+    if (!m) return np_command_result(out, cmd, 503, "recovery_unavailable");
+    d = m->armed;
+    m->armed = NULL;
+    if (!d) return np_command_result(out, cmd, 409, "not_armed");
+    if (find(c, d->scope)) return np_command_result(out, cmd, 409, "already_planned");
+    for (size_t i = 0; i < GZ_REC_MAX && !f; i++)
+        if (!m->f[i].used) f = &m->f[i];
+    if (!f) return np_command_result(out, cmd, 409, "recovery_full");
+    if (d->in->n_members > GZ_REC_MAX_MEMBERS || d->n_nodes > GZ_REC_MAX_NODES || d->n_nodes == 0 || d->in->n_members == 0)
+        return np_command_result(out, cmd, 409, "too_large");
+    if ((n = inputs_encode(d, epoch_now(c), m->rec, sizeof m->rec)) == 0) return np_command_result(out, cmd, 409, "too_large");
+    r.data = m->rec;
+    r.len = n;
+    if ((why = rebuild(c, r, f)) != NULL) {                                           /* RULE-NODE:REC_PLAN_BEFORE_FUNDING */
+        memset(f, 0, sizeof *f);
+        return np_command_result(out, cmd, 409, why);
+    }
+    st = save(out, GZ_REC_INPUTS, m->rec, n);
+    if (st != GZ_OK) { memset(f, 0, sizeof *f); return st; }                          /* no record: no plan in memory either */
+    f->used = 1;
+    if ((st = run(c, 1, 0, out)) != GZ_OK) return st;
+    return np_command_result(out, cmd, 200, NULL);
+}
+
+void gz_node_rec_arm(gz_node_t *c, const gz_rec_def_t *d) { if (c && c->rec) c->rec->armed = d; }
+void gz_node_rec_channels(gz_node_t *c, const gz_rec_channels_t *p) { if (c && c->rec && p) c->rec->port = *p; }
+void gz_node_rec_rules(gz_node_t *c, const gz_tdl_rules_t *r) { if (c && c->rec && r) c->rec->rules = *r; }
+uint32_t gz_node_rec_t_dl(gz_node_t *c) { return c && c->rec ? gz_tdl_now(&c->rec->tdl, &c->rec->rules, now_s(c)) : 0; }
+
+int gz_node_rec_status(gz_node_t *c, const uint8_t scope[32], uint32_t i, gz_rec_status_t *o)
+{
+    rec_t *f = c ? find(c, scope) : NULL;
+    if (!o) return 0;
+    memset(o, 0, sizeof *o);
+    if (!f || i >= f->plan.n) return 0;
+    make_view(c, f);
+    o->noticed_at = f->x.m[i].noticed_at;
+    o->started_at = f->x.m[i].started_at;
+    o->loss_at = f->x.m[i].loss_at;
+    o->notice_from = f->note[i].have ? f->note[i].from : 0;
+    o->notice_by = f->note[i].have ? f->note[i].by : 0;
+    o->notice_sent = f->note[i].sent;
+    o->force_by = gz_xhr_force_by(&f->x, &c->rec->view, i);
+    o->why = f->why[i];
+    return gz_xhr_where(&f->x, &c->rec->view, i, &o->where);
+}
+
+#endif

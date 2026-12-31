@@ -309,9 +309,11 @@ typedef struct {
  *     leaf form not the factory's (CN-1b, solo-3)                 GZ_SG_E_OUTPOINT
  *   - st's basepoints of this signer's side not its own (B2)    GZ_SG_E_KIND
  *   - the member's, signing the host's commitment (SG-1,
- *     CLAIM-SAFETY 1.4): st's claim_delay is not this signer's D
- *     (gz_sg_config_t.claim_delay), or a host HTLC-timeout of a
- *     payment to the member built with another nSequence         GZ_SG_E_CLAIM
+ *     CLAIM-SAFETY 1.4): st's claim_delay is not the D of the
+ *     host-signed terms this signer holds for the channel's
+ *     factory (terms.md type 44; gz_sg_tree_hold), or a host
+ *     HTLC-timeout of a payment to the member built with another
+ *     nSequence                                                  GZ_SG_E_CLAIM
  *   - n below the highest signed, equal with another txid, or
  *     (A5) not the next one                                     GZ_SG_E_NUMBER
  *   - a state that does not build                               GZ_SG_E_ARG
@@ -398,7 +400,7 @@ typedef struct {
  *     compiled in (safety-rule.md 3b, RULE-SG:AX_REGISTERED)  GZ_SG_E_AX_FAMILY
  *   - CH-1 or the member's own basepoints, as sign_other   GZ_SG_E_OUTPOINT, GZ_SG_E_KIND
  *   - no payout_script bound                                GZ_SG_E_ARG
- *   - SG-2: st->claim_delay other than this signer's D (SG-1); `n` and the
+ *   - SG-2: st->claim_delay other than the held terms' D (SG-1); `n` and the
  *     commitment built from `st` not the host commitment this signer last
  *     signed (sign_other); `htlc` not a payment the host offered, or
  *     `secret` not its preimage; a ladder that does not build (a trimmed

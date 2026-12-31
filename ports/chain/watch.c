@@ -111,6 +111,7 @@ struct gz_watch {
   size_t next_watch; /* where the next pass starts, after one that ended early */
   bool network_ok;
   bool tell_tip;
+  uint32_t top_time;    /* the time in the header of the highest hash held */
   bool tip_synced_told; /* GZ_CHAINW_TIP_SYNCED told for the tip last told */
   uint64_t next_sync;  /* when the tip is next due */
   uint64_t tip_read;   /* when it was last read with success; 0: never */
@@ -380,6 +381,12 @@ bool gz_watch_tx_input(const uint8_t *raw, size_t len, uint32_t vin, uint8_t txi
 
 /* ---- the header chain ---------------------------------------------------- */
 
+static uint32_t header_time(const uint8_t raw[GZ_HEADER_LEN]) {
+  gz_block_header h;
+  gz_header_parse(raw, &h);
+  return h.time;
+}
+
 static void event_init(gz_chainw_event *ev, gz_chainw_kind kind) {
   memset(ev, 0, sizeof *ev);
   ev->kind = kind;
@@ -390,6 +397,7 @@ static void emit_tip(gz_watch *e) {
   event_init(&ev, GZ_CHAINW_TIP);
   ev.height = top_height(e);
   memcpy(ev.block_hash, hash_at(e, ev.height), GZ_HASH_LEN);
+  ev.block_time = e->top_time;
   e->tell_tip = false;
   e->tip_synced_told = false;
   emit(e, &ev);
@@ -475,6 +483,7 @@ static gz_chain_result chain_start(gz_watch *e, const gz_chain_tip *tip, uint32_
   e->hbase = tip->height;
   memcpy(e->hash[0], id, GZ_HASH_LEN);
   memcpy(e->base_prev, hdr + 4, GZ_HASH_LEN);
+  e->top_time = header_time(hdr);
   e->catching_up = false;
   e->descending = false;
   if (gone != 0) emit_reorg(e, from, gone);
@@ -563,6 +572,7 @@ static gz_chain_result sync_headers(gz_watch *e) {
     gz_header_hash(e->incoming + (size_t)i * GZ_HEADER_LEN, id);
     push_hash(e, id);
   }
+  e->top_time = header_time(e->incoming + (size_t)(take - 1u) * GZ_HEADER_LEN);
   e->catching_up = take < count;
   emit_tip(e);
   return GZ_CHAIN_OK;
