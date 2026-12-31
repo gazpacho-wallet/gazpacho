@@ -602,6 +602,7 @@ static void test_restore_batch_alone(void)
     CHECK(r[0].type == GZ_RECORD_KEY_EPOCH && r[1].type == GZ_RECORD_RESTORED && r[2].type == GZ_RECORD_GUARD);
     CHECK(gz_rec_find(r[1].bytes, 4, &v) == 1 && v.len == 8 && gz_get_u64(v.data) == 3);
     CHECK(gz_rec_find(r[1].bytes, 2, &v) == 1 && v.len == 8 && gz_get_u64(v.data) == h.clock);
+    CHECK(h.n->np.restored_ms == h.clock);   /* payment.md PM-4a. Kills payonce-restore-now */
     h_execute(&h, &h.list);
     h_confirm_all(&h);
     /* The next step: the view, not in the restore batch's list. */
@@ -611,6 +612,13 @@ static void test_restore_batch_alone(void)
           h.list.slots[0].u.notify.code == GZ_NOTIFY_VIEW(GZ_VIEW_STATUS)); /* the status object (rule 7, P6a) */
     h_execute(&h, &h.list);
     CHECK(start_step(&h, &more) == GZ_OK && more == 0);
+    /* A later start, not a restore, still knows when the restore was. Kills payonce-restore-load */
+    {
+        uint64_t was = h.clock;
+        h.restored = 0;
+        h.clock += 5000u;
+        CHECK(h_restart(&h) == GZ_OK && h.n->np.restored_ms == was);
+    }
     /* An empty journal restored: the newest batch's incarnation is 0. */
     CHECK_NO_NODE_ERROR(&h);
     h_free(&h);

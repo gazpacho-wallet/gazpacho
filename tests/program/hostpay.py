@@ -85,6 +85,21 @@ def host_send(f, member, inv, proc=None):
     return r, why
 
 
+def signed_invoice(f, member, amount):
+    """A new invoice of `member`: (its string, as a person is given it; its decoded form)."""
+    p = f.members[member].proc
+    im, inv = p.mark(), f.invoice(member, amount)
+    s = p.wait_for(r"node-log pay-test-invoice signed=(ln[0-9a-z]+)", start=im, timeout=5)
+    check(inv is not None and s is not None, "%s's invoice of %d sat, as signed" % (member, amount))
+    return (s.group(1).encode() if s else b""), (inv or b"")
+
+
+def by_string(f, p, code, *args):
+    """A payment command given the invoice as signed (field 20): (result, refusal reason)."""
+    _, r, why = f._call(p, code, *args)
+    return r, why
+
+
 def host_state(f, inv, want, timeout=30):
     """The payment's state in the host's journal, once it is `want` or the time is up."""
     end, state = time.time() + timeout, None
@@ -212,6 +227,25 @@ def run(f):
         refused(f, "m2", inv2, None, "a member's own process given the host's command", proc=f.members["m2"].proc)
     above_cap(f, "m1", H.CAP - 600 + 1, "m1 holds 600: one satoshi more than the cap leaves")
 
+    # 3b. the invoice as a person has it: its signature is checked by the program itself (payment.md PM-4)
+    s, dec = signed_invoice(f, "m1", 110)
+    chan, limits = (12, bytes.fromhex(f.members["m1"].chan)), ((14, u64(10000)), (16, u64(110)), (18, u64(120)))
+    i = len(s) - 60   # inside the signature
+    bad = s[:i] + (b"q" if s[i:i + 1] != b"q" else b"p") + s[i + 1:]
+    before = host_records(f)
+    for what, p, code, args in (("the host's payment", f.host.proc, HOSTPAY, (chan,)),
+                                ("a member's payment", f.members["m2"].proc, C.PAY_SEND, limits),
+                                ("a member's question", f.members["m2"].proc, C.PAY_CHECK, limits[:1])):
+        r, why = by_string(f, p, code, *args, (20, bad))
+        check(r is not None and r[0] == 409 and why == "not_an_invoice",
+              "%s of an invoice with one character changed: 409 not_an_invoice (%s, %s)" % (what, r, why))
+    check(host_records(f) == before, "a changed invoice: nothing saved")
+    r, why = by_string(f, f.host.proc, HOSTPAY, chan, (20, s))
+    check(r is not None and r[0] == 202 and host_state(f, dec, "done") == "done",
+          "the host pays m1's invoice from its string (%s, %s)" % (r, why))
+    credit(f, "m1", 110)
+    f.check_money("host payment by the invoice's string (m1, 110 sat)")
+
     # 4. the same invoice twice pays once
     if first:   # Kills hostpay-glue-already
         refused(f, "m1", first, "already_paid", "the paid invoice again")
@@ -334,7 +368,13 @@ def run(f):
     inv = f.invoice("m1", 300)
     if inv and first:
         for when in ("", " after the host's restart"):   # Kills hostpay-glue-full
+            hm = f.host.proc.mark()
             refused(f, "m1", inv, "records_full", "records full: a 17th payment%s" % when)
+            # what to wait for (PM-4a): no payment is pending; a time and a block
+            told = f.host.proc.wait_for(r'"reason":"records_full","pending":0,"free_at":(\d+),"free_block":(\d+)}',
+                                        start=hm, timeout=5)
+            check(told is not None and int(told.group(1)) > time.time(),
+                  "records full%s: the answer says when a record is free (%s)" % (when, told and told.groups()))
             refused(f, "m1", first, "already_paid", "records full: the first invoice again%s" % when)
             if not when:
                 f.restart_host()

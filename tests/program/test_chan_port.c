@@ -8,6 +8,8 @@
  *     secret is written once to the secrets pipe as onion_shared_secret;
  *   - an ECDH with a point that is not on the curve gives -1, a zeroed
  *     secret, and writes nothing to the pipe.
+ * And read_invoice (payment.md PM-4, D-payonce-3): an invoice's fields as
+ * signed; one changed character, or another network's invoice, refused.
  * The scan itself (tests/program/diag_secrets.py, the channel leg) checks
  * that every channel kind is reported in a real run and found when leaked.
  *
@@ -23,6 +25,7 @@
 
 #include "chanport.h"
 #include "gzp.h"
+#include "fake_node_keys.h"   /* an invoice signed by a test key */
 
 static uint8_t SEED[64];
 static int seed_fn(void *ctx, uint8_t out[64])
@@ -36,6 +39,38 @@ static void fill(void *ctx, gz_random_purpose_t purpose, uint8_t *out, size_t le
     (void)ctx;
     (void)purpose;
     for (size_t i = 0; i < len; i++) out[i] = (uint8_t)(i * 5 + 3);
+}
+
+/* An invoice string read by the port, and its signature checked there. */
+static void read_invoice(const gz_chan_port_t *port)
+{
+    static const char B32[] = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    uint8_t sec[32], hash[32], pub[33], secret[32];
+    gz_pay_invoice_t v;
+    char s[GZ_PAY_INV_STR], t[GZ_PAY_INV_STR];
+    size_t n, i, taken = 0;
+    memset(sec, 0x21, sizeof sec);
+    memset(hash, 0x31, sizeof hash);
+    memset(secret, 0x5a, sizeof secret);
+    CHECK(gzst_fn_pub(test_ctx(), sec, pub));
+    CHECK(gzst_fn_invoice(test_ctx(), sec, "tbs", hash, 700000u, 94, 1800000000u, 7200u, NULL, s, sizeof s));
+    CHECK(port->read_invoice(port->ctx, s, &v) == 0);
+    CHECK(memcmp(v.hash, hash, 32) == 0 && memcmp(v.payee_id, pub, 33) == 0 && v.has_secret == 1 &&
+          memcmp(v.secret, secret, 32) == 0 && v.amount_msat == 700000u && v.c == 94 && v.expires_at == 1800007200u);
+    /* no route hint: no channel of the host's is named, so it is paid over none */
+    CHECK(v.host_id[0] == 0 && v.scid == 0);
+    /* every character changed in turn, its checksum not made again: never taken. Kills payonce-read-unsigned */
+    n = strlen(s);
+    for (i = 0; i < n; i++) {
+        memcpy(t, s, n + 1u);
+        t[i] = B32[(strchr(B32, s[i]) ? (size_t)(strchr(B32, s[i]) - B32) + 1u : 0u) % 32u];
+        if (t[i] != s[i] && port->read_invoice(port->ctx, t, &v) == 0) taken++;
+    }
+    CHECK(taken == 0);
+    CHECK(port->read_invoice(port->ctx, "", &v) == -1 && port->read_invoice(port->ctx, "lntbs1", &v) == -1);
+    /* another network's, signed. Kills payonce-read-network */
+    CHECK(gzst_fn_invoice(test_ctx(), sec, "tb", hash, 700000u, 94, 1800000000u, 7200u, NULL, s, sizeof s));
+    CHECK(port->read_invoice(port->ctx, s, &v) == -2);
 }
 
 /* Everything on the pipe now (non-blocking), as text. */
@@ -112,6 +147,8 @@ int main(void)
     CHECK(port->onion_ecdh(port->ctx, scope, 1, bad, ss) == -1);
     for (int i = 0; i < 32; i++) CHECK(ss[i] == 0);
     CHECK(drain(fds[0], buf, sizeof buf) == 0);
+
+    read_invoice(port);
 
     gzp_secrets_open(-1);
     gz_signer_wipe(peer);

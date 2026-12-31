@@ -47,6 +47,9 @@ endfunction()
 
 gz_pay_test(test_payment_payee test_payment_payee.c 1 2 3 4)
 gz_pay_test(test_payment_payer test_payment_payer.c 5 9)
+# HH-45 (THREAT-MODEL-2 5.2; payment.md PM-4a): a host and a payee that know an invoice's secret hand it out again
+add_test(NAME hostile_hh45_paid_twice COMMAND test_payment_payer hh45)
+set_tests_properties(hostile_hh45_paid_twice PROPERTIES LABELS hostile)
 gz_pay_test(test_payment_forward test_payment_forward.c 6 7 10)
 gz_pay_test(test_payment_back test_payment_back.c 8)
 gz_pay_test(test_payment_guard test_payment_guard.c 11)
