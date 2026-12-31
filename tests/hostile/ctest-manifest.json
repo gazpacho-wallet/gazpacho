@@ -169,6 +169,18 @@
     "WORKING_DIRECTORY": "${BUILD}/core/exit"
    }
   },
+  "hostile_fee_squeeze": {
+   "command": [
+    "${BUILD}/core/channel/test_channel_feechange",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/channel"
+   }
+  },
   "hostile_feemarket": {
    "command": [
     "${PYTHON}",
@@ -545,6 +557,30 @@
      "hostile"
     ],
     "WORKING_DIRECTORY": "${BUILD}/signer"
+   }
+  },
+  "hostile_solo_channel": {
+   "command": [
+    "${BUILD}/test_node_solo",
+    "solo"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "hostile_solo_gate": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "solo-gate"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
    }
   },
   "hostile_solo_leave": {

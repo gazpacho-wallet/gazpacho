@@ -19,13 +19,13 @@ static void ct_rec_name(chp_chan_t *k)
 }
 
 /* The host's own, named, and signed by a test key for the output of that key. */
-static void ct_rec_sign(chp_chan_t *k, uint8_t script[34])
+static void ct_rec_sign(chp_chan_t *k, const char *label, uint8_t script[34])
 {
     static gz_ch_commit_t cm;
     static lt_signer_t signer;
     gz_ch_out_t spent;
     uint8_t msg[32];
-    lt_key(&signer.key[1], "hostrec channel output");
+    lt_key(&signer.key[1], label);
     script[0] = 0x51;
     script[1] = 0x20;
     memcpy(script + 2, signer.key[1].pub + 1, 32);
@@ -64,6 +64,15 @@ static int ct_rec_told(const gz_xhr_chan_t *d, const uint8_t txid[32])
     return -1;
 }
 
+/* The host's update_fee by the test builds' command 0x7e92, on the scratch node: its answer. */
+static int ct_rec_fee(uint64_t rate)
+{
+    uint8_t r[4];
+    gz_put_u32(r, (uint32_t)rate);
+    h_arg_t a[2] = {{12, CT_ID, 32}, {14, r, 4}};
+    return w_cmd(SCRATCH, 0x7e92, a, 2);
+}
+
 /* The scratch node again from its own journal, as another build wrote its last record (`skew`) or as this one. */
 static gz_node_t *ct_rec_restart(void)
 {
@@ -80,13 +89,15 @@ static void ct_rec_host(const ct_world_t *w)
     static gz_xhr_chan_t d;
     static gz_chhp_t hp;
     static gz_chhp_scratch_t hw;
-    static uint8_t tx[GZ_CHHP_MAX_TX];
+    static uint8_t tx[GZ_CHHP_MAX_TX], tx0[GZ_CHHP_MAX_TX];
     static gz_ch_state_t vs;
+    static gz_che_out_t fee_out;
     static gz_che_persist_t was;
     gz_che_ver_t first, mid;
     chp_chan_t *k = NULL;
     uint8_t key[33], scope[32], script[34];
-    size_t b0;
+    size_t b0, len0, s0;
+    uint64_t rate0;
     int at;
     CHECK(ct_replay(0, N[0].n_batches, &k) == GZ_OK && k != NULL);
     if (!k) { ct_replay_end(); return; }
@@ -101,7 +112,7 @@ static void ct_rec_host(const ct_world_t *w)
     CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && !d.present && !d.may_publish && !d.stopped);
     CHECK(d.n_theirs >= 1 && !memcmp(d.theirs[0].txid, k->e.p.other_txid, 32) && !d.theirs[0].revoked);
     CHECK(d.theirs[0].value > 0);
-    ct_rec_sign(k, script);
+    ct_rec_sign(k, "hostrec channel output", script);
     CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present && d.tx == tx && d.len > 0);
     CHECK(!memcmp(d.own_txid, k->e.p.own_txid, 32) && d.own_n == k->e.p.own_n && d.local_delay == 144);
     /* the commitment the recovery would publish holds the factory's own claim delay (term 44; this body runs at
@@ -146,6 +157,14 @@ static void ct_rec_host(const ct_world_t *w)
     scope[5] ^= 1;
     CHECK(!k->e.p.stopped && N[SCRATCH].n_batches == b0);
 
+    /* a fee change on its way when the recovery starts: in the host's log, signed by nobody. The commitment to
+     * publish is the last one both signed, at its own rate, and stays that, byte for byte */
+    rate0 = k->e.p.own_state.commit_feerate;
+    CHECK(gz_che_update_fee(&k->e, rate0 + 50, &fee_out) == GZ_CHE_OK && gz_che_pending(&k->e));
+    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present);
+    len0 = d.len;
+    memcpy(tx0, tx, len0);
+
     /* the stop: saved, once, and still there after a start */
     CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &N[SCRATCH].list));
     CHECK(k->e.p.stopped && N[SCRATCH].n_batches == b0 + 1);                                                 /* kills rec-stop-unsaved */
@@ -153,9 +172,19 @@ static void ct_rec_host(const ct_world_t *w)
     CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.stopped);                      /* kills rec-stop-unsaid */
     CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &N[SCRATCH].list));
     CHECK(N[SCRATCH].n_batches == b0 + 1);                                                                   /* kills rec-stop-again */
+    /* no fee change after it, and the one on its way is never signed: nothing saved, nothing sent */
+    s0 = NSENT;
+    CHECK(ct_rec_fee(rate0 + 100) == 409 && ct_rec_fee(rate0) == 409);
+    CHECK(gz_che_pending(&k->e) && N[SCRATCH].n_batches == b0 + 1 && NSENT == s0);
+    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present);
+    CHECK(k->e.p.own_state.commit_feerate == rate0 && d.len == len0 && !memcmp(tx, tx0, len0));
     c = ct_rec_restart();
     k = &c->chp->ch[ch];
     CHECK(k->used && k->e.p.stopped);
+    b0 = N[SCRATCH].n_batches;
+    CHECK(ct_rec_fee(rate0 + 100) == 409 && N[SCRATCH].n_batches == b0 && NSENT == s0);
+    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present);
+    CHECK(d.len == len0 && !memcmp(tx, tx0, len0));
     /* and the middle version with it, across the restart: before the member revokes that number, and after, when
      * it is an old state (old_commitment) */
     CHECK(k->e.p.n_held_more == 1 && !memcmp(&k->e.p.held_more[0], &mid, sizeof mid));

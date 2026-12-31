@@ -61,6 +61,19 @@ target_link_libraries(gazpacho_node_test_off28 PUBLIC gazpacho_core gazpacho_lob
 target_compile_options(gazpacho_node_test_off28 PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 target_compile_definitions(gazpacho_node_test_off28 PRIVATE GZ_TEST_KINDS GZ_CH_RULE_OFF=28 GZ_CH_TEST_RULE_OFF_BUILD)
 
+# The solo tree's channel (channel.md CN-1a; chanterms.c GZ_CT_SOLO), for the test test_node_solo alone: the test
+# library with the solo rebuild switched on. No program links it: until the switch (SOLO-TREE.md 6) every product
+# and test program refuses a solo-tree factory's channel ("solo_not_loaded").
+add_library(gazpacho_node_test_solo STATIC ${GZ_NODE_SOURCES_HERE})
+set_target_properties(gazpacho_node_test_solo PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_node_test_solo PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+                                                  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(gazpacho_node_test_solo PUBLIC gazpacho_core gazpacho_lobby gazpacho_signing gazpacho_funding
+                                                     gazpacho_tree gazpacho_exit gazpacho_close gazpacho_channel
+                                                     gazpacho_payment gazpacho_lock)
+target_compile_options(gazpacho_node_test_solo PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
+target_compile_definitions(gazpacho_node_test_solo PRIVATE GZ_TEST_KINDS GZ_CT_SOLO=1)
+
 # For the isolation check: the core and the node in one archive each, so that
 # the node's calls into the core are calls inside the library.
 foreach(variant release test)
@@ -77,6 +90,7 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/tree/checks.c ${CMAKE_SOURCE_DIR}/core/tree/exit.c
               ${CMAKE_SOURCE_DIR}/core/tree/payout.c ${CMAKE_SOURCE_DIR}/core/tree/propose.c
               ${CMAKE_SOURCE_DIR}/core/tree/gate.c ${CMAKE_SOURCE_DIR}/core/tree/crosscheck.c
+              ${CMAKE_SOURCE_DIR}/core/tree/solo.c
               ${CMAKE_SOURCE_DIR}/core/funding/setaside.c ${CMAKE_SOURCE_DIR}/core/funding/txsize.c
               ${CMAKE_SOURCE_DIR}/core/funding/funding.c
               ${CMAKE_SOURCE_DIR}/core/signing/signing.c ${CMAKE_SOURCE_DIR}/core/signing/sign_tx.c
