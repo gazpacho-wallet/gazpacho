@@ -57,3 +57,13 @@ xr-again-ended ## exit_engine.c ## return x->started && !x->ended && end_started
 xr-again-plan ## exit_engine.c ## if (plan || !x->tip_known || !may_begin_again(x, reason, x->tip)) ## if (!x->tip_known || !may_begin_again(x, reason, x->tip))
 xr-load-any ## exit_engine.c ## if (x->started && !(field(s, SR_TIP, 4, &tp) && may_begin_again(x, v.data[0], gz_get_u32(tp.data)))) ## if (0)
 xr-load-tip ## exit_engine.c ## may_begin_again(x, v.data[0], gz_get_u32(tp.data)) ## may_begin_again(x, v.data[0], 0)
+# No begin near E but the person's confirm (exit.md 6.3 step 0; rev460a L-2, L-3): rg_near_end.
+xr-near-off ## exit_engine.c ## if (near_end(x, use, reason)) { *refused = GZ_XE_REFUSED_NEAR_END; return GZ_OK; } ## (void)0;
+xr-near-may ## exit_engine.c ## return !near_end(x, &x->plan, reason); ## return 1;
+xr-near-person ## exit_engine.c ## if (reason == PERSON_NOW || !x->have_held || x->tip >= p->end_height) return 0; ## if (!x->have_held || x->tip >= p->end_height) return 0;
+xr-near-unheld ## exit_engine.c ## if (reason == PERSON_NOW || !x->have_held || x->tip >= p->end_height) return 0; ## if (reason == PERSON_NOW || x->tip >= p->end_height) return 0;
+xr-near-at-e ## exit_engine.c ## if (reason == PERSON_NOW || !x->have_held || x->tip >= p->end_height) return 0; ## if (reason == PERSON_NOW || !x->have_held || x->tip > p->end_height) return 0;
+xr-near-one-block ## exit_engine.c ## return (uint64_t)x->tip + (uint64_t)p->n_steps * p->c.A >= p->end_height; ## return x->tip + 1u >= p->end_height;
+xr-near-far ## exit_engine.c ## return (uint64_t)x->tip + (uint64_t)p->n_steps * p->c.A >= p->end_height; ## return (uint64_t)x->tip + (uint64_t)p->n_steps * p->c.A + 1u >= p->end_height;
+xr-near-confirm-any ## exit_engine.c ## if ((reason & GZ_XE_WHY_CONFIRMED) && reason != PERSON_NOW) return GZ_ERR_ARGUMENT; ## (void)0;
+xr-near-confirm-saved ## exit_engine.c ## return start(x, plan, reason & (uint8_t)~GZ_XE_WHY_CONFIRMED, rate, out); ## return start(x, plan, reason, rate, out);

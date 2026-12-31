@@ -111,6 +111,9 @@
 #define GZ_XE_WHY_PAYOUT       5   /* member, design 2: T_dl >= E (exit.md 6.1 `payout`, 6.4; piece W1) */
 #define GZ_XE_WHY_GATE_FAILED  6   /* member: the factory holds a balance and failed the zero-balance gate
                                       (channel.md CN-18; safety-rule.md 12): left alone by the held path */
+/* With GZ_XE_WHY_USER only, in a call of gz_xe_begin and gz_xe_may_begin, never saved: the person confirms this path now
+ * (or did, below E, for another attempt's). It alone may begin near E; tests/exit/check_begin_callers.py names its users. */
+#define GZ_XE_WHY_CONFIRMED 0x80u
 
 /* ended_how. */
 #define GZ_XE_END_TREE_PATH_DONE   1
@@ -638,6 +641,7 @@ void gz_xe_set_fee_cap(gz_xe_t *x, uint64_t cap);
 #define GZ_XE_REFUSED_NOT_HELD  6   /* release: not started, ended, or an outpoint not held */
 #define GZ_XE_REFUSED_PAYOUTS   7   /* payouts: not the member plan's path, or already held; a new plan (set_plan, begin) not the held payouts' path */
 #define GZ_XE_REFUSED_FAMILY    8   /* payouts: the register this build compiled does not admit AX-9, the distribution the set holds (spec/safety-rule.md 3b) */
+#define GZ_XE_REFUSED_NEAR_END 10   /* begin: nobody confirms it now, and E is within the path's length: the payouts go at E */
 
 /* Save the plan when the factory goes live, and again whenever it changes
  * before the exit starts (journal.md 9.1): appends the save of exit_plan;
@@ -654,14 +658,19 @@ gz_status_t gz_xe_set_plan(gz_xe_t *x, const gz_xe_plan_t *plan, gz_action_list_
  * member's). *refused: 0 started, or a refusal. An exit begun at or after E
  * whose tip is back below it may be begun again, with the plan held (NULL)
  * and any reason but GZ_XE_WHY_PAYOUT (exit.md 6.4, "A tip that goes back"):
- * the person's way out, as its exit then waits for E however far below. A solo
+ * the person's way out, as its exit then waits for E however far below.
+ * GZ_XE_REFUSED_NEAR_END: with the payouts held, below E but within the
+ * path's length of it (n x A blocks; exit.md 6.3 step 0), for EVERY reason but
+ * GZ_XE_WHY_USER | GZ_XE_WHY_CONFIRMED, so that no caller can forget it: a
+ * root kickoff there voids the distribution for every member. A solo
  * tree's plan (part 2c): GZ_XE_REFUSED_SOLO without gz_xe_solo_on,
  * GZ_XE_REFUSED_PAYOUTS while its payouts are not held. */
 gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out,
                         int *refused);
-/* 1 when an exit may be begun with `reason`: never started, or started at or after E with the tip below it now. A
- * deadline and the gate, which nobody confirms, ask this first: theirs begins again only at a synced tip farther below E
- * than the path is long (exit.md 6.4, "A tip that goes back"); nearer, the payouts at E are the way. */
+/* 1 when gz_xe_begin with `reason` would not be refused for what has begun or for how near E is: never started, or
+ * started at or after E with the tip below it now, and, unless the person confirms it now, at a tip farther below E than
+ * the path is long, answered whole when the exit begins again (exit.md 6.3 step 0; 6.4, "A tip that goes back"); nearer,
+ * the payouts at E are the way. */
 int gz_xe_may_begin(const gz_xe_t *x, uint8_t reason);
 /* 1 while an exit started at or after E runs: its payouts, not the path (exit.md 6.4). */
 int gz_xe_at_end(const gz_xe_t *x);

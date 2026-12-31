@@ -65,7 +65,9 @@ typedef struct {
 } gz_node_exit_port_t;
 
 /* What a member's end-date walk of a solo-tree factory asks of the program (gz_node_config_t.exit_solo), each part
- * optional; as built nothing in program/ gives one yet (D-enddatewalk-2). */
+ * optional; as built nothing in program/ gives one yet (D-enddatewalk-2). `wallet` goes to every member's engine of a
+ * build that loads a solo tree, a leaf pair's too (its own bump, exit.md 5.3). Read when an engine's place is made:
+ * a setting changed later counts from the next start (D-fix460-4). */
 typedef struct {
     gz_xe_port_t wallet;               /* bump: a child on the member's own output, from the unlocked wallet (0: locked);
                                         * verify: its signature. The rest is not used by a member. */

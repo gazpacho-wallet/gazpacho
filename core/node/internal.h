@@ -1711,9 +1711,10 @@ gz_status_t gz_fd_guard_view(gz_node_t *c, gz_action_list_t *out);
 /* What the member holds in factory `scope`'s channels, sat (chanpart.c): the guard's amount lost. */
 uint64_t gz_chp_member_held(gz_node_t *c, const uint8_t scope[32]);
 /* b, for the member's exit (exit.md 6.4a; chanpart.c): the member's channels of factory `scope` in any saved state, or,
- * with `op`, the one that spends that output; their number. *sat: the most either side's latest commitment pays the
- * member, with every payment in flight counted as its own, so a bid against the host's commitment never leaves the
- * member less than that commitment does; UINT64_MAX when a record cannot be read. */
+ * with `op`, the one that spends that output; their number. *sat: the most any commitment that can still reach the chain
+ * pays the member (either side's latest, and the host's one before it until it is revoked), with every payment in
+ * flight counted as its own, so a bid against the host's commitment never leaves the member less than that commitment
+ * does; UINT64_MAX when a record cannot be read. */
 int gz_chp_owed(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op, uint64_t *sat);
 /* What stands against a cooperative close of factory `scope` in this member's channels (chanpart.c): in *sat the
  * amount (0: nothing stands against it), and returned, which of the close's lines says it, the gravest last.

@@ -762,7 +762,7 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-45e, a journal that takes no save**: nothing goes that is not on record; what is on record goes on; paid once there is room.
 - **HH-45f, a wallet locked at E**: the payout with its anchor-only child; unlocked later, its own child.
 - **HH-45g, two creations of the lobby**, the chain holding either, and a source that first says the other: the funded one's payouts, and b of its own channel only. Defence off: `node-owed-vout-only`, `solo-over-output-zero`.
-- **HH-45h, the host's latest state on chain by E**: ended as forced by the host, at exactly b. A start with b risen and that commitment in the mempools: b is known at the first block, and no child leaves the member less than b. Defence off: `node-owed-not-told`.
+- **HH-45h, the host's latest state on chain by E**: ended as forced by the host, at exactly b. A start with b risen and that commitment in the mempools: b is known at the first block, and no child leaves the member less than b. Defence off: `node-owed-not-told`, `node-owed-told-after`. The same race with a channel the signer did not bind, its balance in the saved snapshot alone: the commitment is never bid away. Defence off: `node-owed-inactive-reads-engine`.
 
 ### 5.3 Harness
 
@@ -1057,7 +1057,7 @@ Added 2026-12-28, fix round 2026-12-29 (job exitreorg, HH-36):
 `[OPTIONS] D-exitreorg-5 A source quiet for ever about a reorganisation — options: also send again when the count told lags the tip; wait — choice: wait, as D-solo4b-11, except for a count the new tip makes impossible (row 8): the exit never ends on a count nobody told, and the payout is sent again once the source tells, or is asked again — revisit with the comparison of servers.`
 
 `[UNCLEAR] D-exitreorg-6 The node answers already_exiting for any started exit, and the gate's own start counts it as done — found: test builds journal end-date payouts (core/node/signslot.c), load them into the engine (core/node/exitslot.c) and give them to the locked watcher, so there this happens today; release builds hold none, because switch S-A refuses a design-2 lobby — choice: not changed here — the node must use the new begin rule, for the person and for the gate, before switch S-A is turned on — revisit then.`
-**Closed 2026-12-30** (`SOLO-TREE.md` D-enddatewalk-7): the node asks the engine's begin rule for both; tests in `tests/node/chan_exit_choice.h` `ea_leaves_early`.
+**Closed 2026-12-30** (`SOLO-TREE.md` D-enddatewalk-7): the node asks the engine's begin rule for both; tests in `tests/node/chan_exit_choice.h` `ea_leaves_early`. Since 2026-12-31 the engine refuses every begin near E that the person does not confirm (D-fix460-1; `ea_near_end`, `rg_near_end`).
 
 `[OPTIONS] D-exitreorg-7 How the journal says that this engine sent a step itself — options: a new field in exit_step; the exit_spend of what 1 (a tree step), saved with every first send since 2026-12-12 — choice: the exit_spend, so no new record or field, and a program from before this change reads the journal as before. A journal without it loads, and its steps are read as not sent by this engine. That is the safe way for the member: a step held back wrongly only waits for E, a few blocks, and is sent there if it is still needed; a step sent wrongly cannot be taken back, helps a late host put its leaf on chain, and can cost the member its kickoff payout — revisit at the journal freeze.`
 

@@ -8,24 +8,51 @@ node-exit-solo-unsaid	core/node/signslot.c	    in->solo = sg_solo(c->sg_tree);	 
 node-owed-any-output	core/node/chanpart.c	        if (op && (k->chan_vout != op->vout || memcmp(k->chan_txid, op->txid, 32) != 0)) continue;   /* RULE-NODE:OWED_OWN_OUTPUT */	        (void)op;
 node-owed-vout-only	core/node/chanpart.c	        if (op && (k->chan_vout != op->vout || memcmp(k->chan_txid, op->txid, 32) != 0)) continue;   /* RULE-NODE:OWED_OWN_OUTPUT */	        if (op && k->chan_vout != op->vout) continue;
 node-owed-unread-zero	core/node/chanpart.c	        if (!k->active && !k->have_snap) { *sat = UINT64_MAX; continue; }	        if (!k->active && !k->have_snap) continue;
-node-owed-own-only	core/node/chanpart.c	        *sat = sat_add(*sat, own > other ? own : other);	        *sat = sat_add(*sat, own);
-node-owed-other-only	core/node/chanpart.c	        *sat = sat_add(*sat, own > other ? own : other);	        *sat = sat_add(*sat, other);
+node-owed-own-only	core/node/chanpart.c	        if ((v = state_owed(&s->other_state)) > most) most = v; 	        (void)v; 
+node-owed-other-only	core/node/chanpart.c	        most = state_owed(&s->own_state);	        most = 0;
 node-owed-not-told	core/node/exitslot.c	            xs_tell_owed(c, xs_at(c, i));                                               /* RULE-NODE:OWED_BEFORE_ACTING */\n            if ((st = gz_xe_handle(xs_at(c, i), ev, out)) != GZ_OK) return st;	            if ((st = gz_xe_handle(xs_at(c, i), ev, out)) != GZ_OK) return st;
 node-owed-uncapped	core/node/exitslot.c	    if (b > p->node[p->n_nodes - 1u].chan_amount) b = p->node[p->n_nodes - 1u].chan_amount;   /* RULE-NODE:OWED_CAPPED */	    (void)0;
 node-state-constant	core/node/exitslot.c	    *has_channel = gz_chp_owed(c, scope, NULL, balance_sat) > 0;	    *has_channel = 0; *balance_sat = 0; (void)c; (void)scope;
 node-solo-leaves	core/node/exitslot.c	    if (x->plan.solo) return np_command_result(out, cmd, 409, "not_tree_half");         /* RULE-NODE:SOLO_NO_LEAVE */	    (void)0;
 node-solo-gate-leaves	core/node/exitslot.c	        if (x->plan.solo) {\n            /* D-solo4c-1	        if (0) {\n            /* D-solo4c-1
-node-leave-after-false-tip	core/node/exitslot.c	    if (!gz_xe_may_begin(x, GZ_XE_WHY_USER)) return np_command_result(	    if (x->started || x->ended) return np_command_result(
+node-leave-after-false-tip	core/node/exitslot.c	    if (!gz_xe_may_begin(x, GZ_XE_WHY_USER | GZ_XE_WHY_CONFIRMED)) return np_command_result(	    if (x->started || x->ended) return np_command_result(
 node-gate-after-false-tip	core/node/exitslot.c	        if (!gz_xe_may_begin(x, GZ_XE_WHY_GATE_FAILED)) {	        if (x->started || x->ended) {
 node-gate-lost	core/node/exitslot.c	            if (!gz_xe_at_end(x) || (x->reason != GZ_XE_WHY_PAYOUT && x->reason != GZ_XE_WHY_USER))   /* RULE-NODE:GATE_NOT_LOST */	
 node-gate-lost-person	core/node/exitslot.c	(x->reason != GZ_XE_WHY_PAYOUT && x->reason != GZ_XE_WHY_USER))	(x->reason != GZ_XE_WHY_PAYOUT))
-node-gate-near-end	core/exit/exit_engine.c	    return x->tip_synced && (uint64_t)x->tip + (uint64_t)x->plan.n_steps * x->plan.c.A < x->plan.end_height;   /* RULE-EXIT:AGAIN_NOT_NEAR_E */	    return x->tip_synced;
-node-gate-unsynced	core/exit/exit_engine.c	    return x->tip_synced && (uint64_t)x->tip + 	    return (uint64_t)x->tip + 
-node-owed-no-flight-own	core/node/chanpart.c	        own = sat_add(s->own_state.member_balance, state_flight(&s->own_state));	        own = s->own_state.member_balance;
-node-owed-no-flight-other	core/node/chanpart.c	        other = sat_add(s->other_state.member_balance, state_flight(&s->other_state));	        other = s->other_state.member_balance;
+node-gate-near-end	core/exit/exit_engine.c	    return within_path(x, p);                                                               /* RULE-EXIT:NEAR_END_WAITS */	    return 0;
+node-gate-unsynced	core/exit/exit_engine.c	    if (x->started && !x->tip_synced) return 1;  	    (void)0;  
+node-owed-no-flight-own	core/node/chanpart.c	        most = state_owed(&s->own_state);	        most = s->own_state.member_balance;
+node-owed-no-flight-other	core/node/chanpart.c	        if ((v = state_owed(&s->other_state)) > most) most = v; 	        if ((v = s->other_state.member_balance) > most) most = v; 
 node-solo-no-walk	core/node/exitslot.c	    if (gz_xs_on(c) && !c->xs_att_cap && h->leaf_len == 0) return 0;                    /* RULE-NODE:SOLO_NEEDS_WALK */	    (void)0;
 node-hold-refused	core/node/exitslot.c	    case GZ_XSO_REC_HOLD:                         /* payout_hold: the solo walk's, a member's */   /* RULE-NODE:PAYOUT_HOLD_LOADED */\n        if (gz_xs_host_on(c)) return GZ_ERR_CORRUPT;\n        break;	    case GZ_XSO_REC_HOLD: return GZ_ERR_CORRUPT;
 node-hold-at-host	core/node/exitslot.c	        if (gz_xs_host_on(c)) return GZ_ERR_CORRUPT;\n        break;\n#endif	        break;\n#endif
 node-sign-tip-kept	core/exit/exit_solo.c	    if (st->sign_tip > obs->tip) st->sign_tip = obs->tip;                               /* RULE:SOLO_SIGN_TIP_GONE */	    (void)0;
 node-solo-state-kept	core/exit/exit_engine.c	    memset(s, 0, sizeof *s);\n    s->params = params;	    s->params = params;
 node-solo-owed-kept	core/exit/exit_engine.c	    x->owed_known = 0;                                                          /* RULE-EXIT:SOLO_OWED_ONE_CHANNEL */	    (void)0;
+# rev460a, rev460b: b from the snapshot of a channel not bound, and of the host's commitment before its latest while it is
+# not revoked; the payout's own bytes; the person's setting; b told first. And no begin near E but by the person's confirm
+# (exit.md 6.3 step 0), each caller of the node: the gate, and the exit moved to another attempt (chan_exit_choice.h ea_near_end).
+node-owed-inactive-reads-engine	core/node/chanpart.c	        const gz_che_persist_t *s = k->active ? &k->e.p : &k->snap;                         /* RULE-NODE:OWED_FROM_SNAPSHOT */	        const gz_che_persist_t *s = &k->e.p;
+node-owed-no-prev	core/node/chanpart.c	        if (prev_live(s) && (v = state_owed(&s->prev_state)) > most) most = v; 	        (void)prev_live; 
+node-owed-no-flight-prev	core/node/chanpart.c	        if (prev_live(s) && (v = state_owed(&s->prev_state)) > most) most = v; 	        if (prev_live(s) && (v = s->prev_state.member_balance) > most) most = v; 
+node-owed-prev-revoked	core/node/chanpart.c	s->other_revoked + 1u < s->other_n;	s->other_revoked < s->other_n;
+node-owed-prev-first	core/node/chanpart.c	    return s->other_revoked == GZ_CHE_NONE || s->other_revoked + 1u	    return s->other_revoked + 1u
+node-owed-prev-none	core/node/chanpart.c	    if (s->other_n == GZ_CHE_NONE || s->other_n == 0) return 0;	    (void)0;
+node-payout-sig-flip	core/exit/exit_engine.c	    memcpy(x->work, h->tx, h->len);\n    memcpy(x->work + h->len, child, child_len);	    memcpy(x->work, h->tx, h->len);\n    x->work[h->len - 6u] ^= 1u;\n    memcpy(x->work + h->len, child, child_len);
+node-setting-dropped	core/node/exitslot.c	s ? s->setting : NULL, s ? &s->servers	NULL, s ? &s->servers
+node-owed-told-after	core/node/exitslot.c	            xs_tell_owed(c, xs_at(c, i));                                               /* RULE-NODE:OWED_BEFORE_ACTING */\n            if ((st = gz_xe_handle(xs_at(c, i), ev, out)) != GZ_OK) return st;	            if ((st = gz_xe_handle(xs_at(c, i), ev, out)) != GZ_OK) return st;\n            xs_tell_owed(c, xs_at(c, i));
+node-near-end-far	core/exit/exit_engine.c	    return (uint64_t)x->tip + (uint64_t)p->n_steps * p->c.A >= p->end_height;	    return (uint64_t)x->tip + (uint64_t)p->n_steps * p->c.A + 1u >= p->end_height;
+node-gate-near-forgotten	core/node/exitslot.c	            if (!x->started && !x->ended) {        /* E is near	            if (0) {        /* E is near
+node-aside-gate-lost	core/node/exitslot.c	        if (refused == GZ_XE_REFUSED_NEAR_END && why == GZ_XE_WHY_GATE_FAILED) xs_gf_due(c, x->scope); 	        (void)xs_gf_due; 
+node-aside-person-refused	core/node/exitslot.c	        if (why == GZ_XE_WHY_USER && !at_end && begun < x->plan.end_height) why |= GZ_XE_WHY_CONFIRMED; 	        (void)at_end; (void)begun; 
+node-aside-always-confirmed	core/node/exitslot.c	        if (why == GZ_XE_WHY_USER && !at_end && begun < x->plan.end_height) why |= GZ_XE_WHY_CONFIRMED; 	        (void)at_end; (void)begun; if (why == GZ_XE_WHY_USER) why |= GZ_XE_WHY_CONFIRMED; 
+node-aside-end-confirmed	core/node/exitslot.c	        if (why == GZ_XE_WHY_USER && !at_end && begun < x->plan.end_height) why |= GZ_XE_WHY_CONFIRMED; 	        (void)at_end; if (why == GZ_XE_WHY_USER && begun < x->plan.end_height) why |= GZ_XE_WHY_CONFIRMED; 
+node-aside-old-end	core/node/exitslot.c	        if (why == GZ_XE_WHY_USER && !at_end && begun < x->plan.end_height) why |= GZ_XE_WHY_CONFIRMED; 	        (void)begun; if (why == GZ_XE_WHY_USER && !at_end) why |= GZ_XE_WHY_CONFIRMED; 
+node-leave-unconfirmed	core/node/exitslot.c	gz_xe_begin(x, NULL, GZ_XE_WHY_USER | GZ_XE_WHY_CONFIRMED, 0, out, &refused)	gz_xe_begin(x, NULL, GZ_XE_WHY_USER, 0, out, &refused)
+node-gate-counts-itself	core/node/exitslot.c	            if (c->xs_used[j] && (int)j != i && xs_at(c, j)->started	            if (c->xs_used[j] && xs_at(c, j)->started
+node-leave-counts-itself	core/node/exitslot.c	            if (c->xs_used[k] && (int)k != i && xs_at(c, k)->started	            if (c->xs_used[k] && xs_at(c, k)->started
+node-at-end-any	core/exit/exit_engine.c	    return x && x->started && !x->ended && end_started(x);	    return x && x->started && !x->ended;
+node-may-begin-no-tip	core/exit/exit_engine.c	    if (x->started && (!x->tip_known || !may_begin_again(	    if (x->started && (!may_begin_again(
+node-owed-any-role	core/node/chanpart.c	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;\n        if (op &&	        if (!k->used || memcmp(k->scope, scope, 32) != 0) continue;\n        if (op &&
+# equivalent node-may-begin-no-tip: gz_xe_begin refuses the same begin with the same answer (already_exiting) while no tip is known
+# equivalent node-owed-any-role: a member's node holds no channel of the host's side, and a host's never asks

@@ -29,6 +29,8 @@ static struct {
     uint8_t fake[32];                 /* the source says this one spends the funding output */
     uint32_t fake_conf;
     int faked, mute;                  /* mute: the source has no word of any funding */
+    int unbound;                      /* the signer did not bind the channel at the start: its snapshot alone is right */
+    uint64_t turn, asked_b;           /* turn: b from just before the next "synced" on; asked_b: b known at the last question about fees */
 } SW;
 static const ct_world_t *SWC;
 static size_t SW_UPTO[3];             /* the journal with one attempt, and with two */
@@ -36,6 +38,7 @@ static uint8_t SW_CHAN[2][32];        /* each attempt's channel transaction */
 static uint8_t SW_ID[32];             /* the id of the channel opened, the first attempt's */
 static const uint8_t SW_TAG[2] = {0x3d, 0x71};
 static gz_tree_t SW_TREE[2];
+static gz_xe_held_t SW_HELD[2];       /* each attempt's payouts as the running node held them at the round's end */
 
 static void sw_op36(const uint8_t txid[32], uint32_t vout, uint8_t b[36])
 {
@@ -126,6 +129,13 @@ static int sw_offer(const uint8_t *p, size_t pl, const uint8_t *c, size_t cl, ui
     CHECK(a >= 0 && b >= 0 && SW.n_push < sizeof SW.push / sizeof SW.push[0]);
     if (a < 0 || b < 0) abort();
     CHECK(!memcmp(SWT[b].in, SWT[a].txid, 32) && SWT[b].in[32] < SWT[a].n_out);   /* the child is the payout's */
+    {   /* byte for byte a payout of the round, its signature included: a node takes no other */
+        int same = 0;
+        for (int t = 0; t < 2; t++)
+            for (uint16_t j = 0; j < SW_HELD[t].n; j++)
+                same |= SW_HELD[t].p[j].len == pl && !memcmp(SW_HELD[t].p[j].tx, p, pl);
+        CHECK(same);                                      /* kills node-payout-sig-flip */
+    }
     memcpy(u->par, SWT[a].txid, 32);
     memcpy(u->child, SWT[b].txid, 32);
     u->tip = SW.tip;
@@ -238,6 +248,7 @@ static int sw_observe(void *c, const uint8_t scope[32], const gz_outpoint_t *spe
     uint8_t op[36];
     int s;
     (void)c; (void)scope; (void)tip;
+    SW.asked_b = gz_xs_find(N[SCRATCH].n, SWC->scope)->owed_sat;
     sw_op36(spent->txid, spent->vout, op);
     s = sw_spender(op);
     for (int i = 0; i < 3; i++) {
@@ -308,13 +319,16 @@ static void sw_action(void *vh, const gz_action_t *a)
 
 static gz_xe_t *sw_x(void) { return gz_xs_find(N[SCRATCH].n, SWC->scope); }
 
-static void sw_owe(void)   /* b in the channel's state, as a payment would have left it on both commitments */
+/* b in the channel's state, as a payment would have left it on both commitments: in the record that counts, the engine's
+ * of an active channel, else the snapshot; the other one says 0 (rev460a M-1). */
+static void sw_owe(void)
 {
     for (int i = 0; SW.owed != UINT64_MAX && i < GZ_NODE_MAX_CHANNELS; i++) {
         chp_chan_t *k = &N[SCRATCH].n->chp->ch[i];
         if (!k->used) continue;
-        k->e.p.own_state.member_balance = k->snap.own_state.member_balance = SW.owed;
-        k->e.p.other_state.member_balance = k->snap.other_state.member_balance = SW.owed;
+        if (SW.unbound) k->active = 0;
+        k->e.p.own_state.member_balance = k->e.p.other_state.member_balance = k->active ? SW.owed : 0;
+        k->snap.own_state.member_balance = k->snap.other_state.member_balance = k->active ? 0 : SW.owed;
     }
 }
 
@@ -379,6 +393,7 @@ static void sw_hear(void)
     c.block_hash[31] = SW.said ? 2 : 1;
     sw_feed(c);
     for (size_t i = 0; i < SWW_N; i++) if (SWW[i].used && !SWW[i].fresh && !SW.dead) sw_report(i);
+    if (SW.turn) { SW.owed = SW.turn; SW.turn = 0; sw_owe(); }
     c.kind = GZ_CHAIN_TIP_SYNCED;
     sw_feed(c);
     for (int again = 1; again && !SW.dead;) {
@@ -881,6 +896,74 @@ static void sw_told_first(void)
     sw_end();
 }
 
+/* The same race with a channel the signer did not bind at the start (or parked for a later attempt): b stands in its
+ * snapshot alone, and the wallet bids no more than the output less b against the commitment that pays b (rev460a M-1,
+ * rev460b L2). */
+static void sw_race_unbound(void)
+{
+    const uint64_t b = SW_SAT - 1000;
+    int c;
+    sw_begin(1, 0, SW_E - 6);
+    SW.unbound = 1;
+    SW.owed = b;
+    sw_owe();
+    sw_hear();
+    sw_path(0);
+    SW.rate = 80000;
+    sw_until(SW_E - 1);
+    CHECK((c = sw_commitment(0, b, 700)) >= 0);
+    SW.least = UINT64_MAX;
+    sw_hear();
+    for (int i = 0; i < 5; i++) {
+        sw_next();
+        if (c >= 0 && SWT[c].live && SWT[c].height) break;
+    }
+    CHECK(sw_x()->owed_known && sw_x()->owed_sat == b);                /* kills node-owed-inactive-reads-engine */
+    for (size_t i = 0; i < SW.n_push; i++) CHECK(SW_SAT - SW.push[i].fee >= b);
+    CHECK(c >= 0 && SWT[c].live && SWT[c].height);                     /* never bid away: it pays the member all it has; kills node-owed-inactive-reads-engine */
+    sw_end();
+}
+
+/* The person's fee help setting reaches the walk: in a dear market Low stays under its own limits (5,000 sat, 20 sat/vB)
+ * where the default bids more (rev460b L3). */
+static void sw_setting(void)
+{
+    static const gz_xso_setting_t low = {.preset = GZ_XSO_LOW};
+    static gz_node_exit_solo_t port;
+    uint64_t fee[2];
+    for (int i = 0; i < 2; i++) {
+        port = SW_PORT;
+        port.setting = i ? &low : NULL;
+        CT_XSOLO = &port;
+        sw_begin(1, 0, SW_E - 1);
+        SW.rate = 45000;
+        sw_hear();
+        sw_next();
+        CHECK(SW.n_push == 1 && SW.push[0].own);
+        fee[i] = SW.push[0].fee;
+        sw_until(SW_E + 2 + sw_x()->plan.c.B);
+        (void)sw_paid(GZ_PAYOUT_DISTRIBUTION, GZ_XE_END_DISTRIBUTION);
+        sw_end();
+        CT_XSOLO = &SW_PORT;
+    }
+    CHECK(fee[1] > 0 && fee[1] <= 5000 && fee[1] < fee[0]);            /* kills node-setting-dropped */
+}
+
+/* b as it is when the walk decides, not as it was at the event before: it changes between a tip and its answers. */
+static void sw_told_before(void)
+{
+    sw_begin(1, 0, SW_E - 6);
+    SW.owed = 41000;
+    sw_owe();
+    sw_hear();
+    sw_path(0);
+    sw_until(SW_E - 1);
+    SW.turn = 52000;
+    sw_next();
+    CHECK(SW.n_push > 0 && SW.asked_b == 52000);                       /* kills node-owed-told-after */
+    sw_end();
+}
+
 /* A channel whose record cannot be read counts as the whole output, never as unknown or more; both sides' states and
  * what is in flight count, the higher. */
 static void sw_owed_number(void)
@@ -919,6 +1002,46 @@ static void sw_owed_number(void)
     s->other_state.htlcs[0].amount = 600;
     CHECK(gz_chp_owed(n, scope, &op, &sat) == 1 && sat == 1100);       /* kills node-owed-no-flight-other */
     s->other_state.n_htlcs = 0;
+    s->other_state.member_balance = 500;
+    s->own_state.member_balance = 300;
+    s->prev_state.member_balance = 1500;                               /* the host's commitment before its latest */
+    s->prev_state.n_htlcs = 1;
+    s->prev_state.htlcs[0].amount = 60;
+    {
+        const uint64_t was_n = s->other_n, was_r = s->other_revoked;
+        static const struct { uint64_t n, revoked, want; } t[] = {
+            {1, GZ_CHE_NONE, 1560}, {2, 0, 1560}, {9, 7, 1560},        /* not revoked: the host can still send it; kills node-owed-no-prev, node-owed-no-flight-prev,
+                                                                        * node-owed-prev-first */
+            {2, 1, 500}, {9, 8, 500}, {1, 0, 500},                     /* revoked: it costs the host everything; kills node-owed-prev-revoked */
+            {0, GZ_CHE_NONE, 500}, {GZ_CHE_NONE, GZ_CHE_NONE, 500},    /* there is none before the first; kills node-owed-prev-none */
+        };
+        for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+            s->other_n = t[i].n;
+            s->other_revoked = t[i].revoked;
+            CHECK(gz_chp_owed(n, scope, &op, &sat) == 1 && sat == t[i].want);
+        }
+        s->other_n = was_n;
+        s->other_revoked = was_r;
+    }
+    s->prev_state.member_balance = 0;
+    s->prev_state.n_htlcs = 0;
+    {   /* not active: the snapshot, whatever the engine's memory holds */
+        const uint8_t was = (uint8_t)k->active, had = (uint8_t)k->have_snap;
+        const uint64_t a = k->snap.own_state.member_balance, b = k->snap.other_state.member_balance;
+        const uint64_t ea = k->e.p.own_state.member_balance, eb = k->e.p.other_state.member_balance;
+        k->snap.own_state.member_balance = 600;
+        k->snap.other_state.member_balance = 700;
+        k->e.p.own_state.member_balance = k->e.p.other_state.member_balance = 0;
+        k->active = 0;
+        k->have_snap = 1;
+        CHECK(gz_chp_owed(n, scope, &op, &sat) == 1 && sat == 700);    /* kills node-owed-inactive-reads-engine */
+        k->active = was;
+        k->have_snap = had;
+        k->snap.own_state.member_balance = a;
+        k->snap.other_state.member_balance = b;
+        k->e.p.own_state.member_balance = ea;
+        k->e.p.other_state.member_balance = eb;
+    }
     op.vout ^= 1;                                                      /* the neighbour's output */
     CHECK(gz_chp_owed(n, scope, &op, &sat) == 0 && sat == 0);          /* kills node-owed-any-output */
     op.vout ^= 1;
@@ -1042,6 +1165,8 @@ static void sw_body(const ct_world_t *w)
         CHECK(gz_tree_solo_channel(&ZD_T, w->seat - 1u, SW_CHAN[a], &vout, &amount) == 1);
         CHECK(op_complete(w, 1) == 1);
         SW_UPTO[a + 1] = N[1].n_batches;
+        CHECK(op_att(1, SW_TAG[a]) != NULL);
+        if (op_att(1, SW_TAG[a])) SW_HELD[a] = op_att(1, SW_TAG[a])->held;
     }
     sw_quiet(1);
     sw_quiet(0);
@@ -1050,6 +1175,8 @@ static void sw_body(const ct_world_t *w)
     sw_owed_number();
     sw_forced(41000);
     sw_told_first();
+    sw_race_unbound();
+    sw_told_before();
     sw_no_leave();
     sw_dead_attempt();
     if (w->seat == 2) {                                 /* the rest does not depend on the seat: once */
@@ -1060,6 +1187,7 @@ static void sw_body(const ct_world_t *w)
         for (int i = 0; i < 4; i++) sw_across_e(i & 1, i >> 1);
         sw_full();
         for (int i = 0; i < 2; i++) sw_locked(i);
+        sw_setting();
         for (int i = 0; i < 2; i++) sw_attempts(i, 0, 0);
         for (int i = 0; i < 4; i++) sw_attempts(i & 1, 1, i >> 1);
     }
