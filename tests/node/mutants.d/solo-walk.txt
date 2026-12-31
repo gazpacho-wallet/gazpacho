@@ -48,6 +48,9 @@ node-aside-person-refused	core/node/exitslot.c	        if (why == GZ_XE_WHY_USER
 node-aside-always-confirmed	core/node/exitslot.c	        if (why == GZ_XE_WHY_USER && !at_end && begun < x->plan.end_height) why |= GZ_XE_WHY_CONFIRMED; 	        (void)at_end; (void)begun; if (why == GZ_XE_WHY_USER) why |= GZ_XE_WHY_CONFIRMED; 
 node-aside-end-confirmed	core/node/exitslot.c	        if (why == GZ_XE_WHY_USER && !at_end && begun < x->plan.end_height) why |= GZ_XE_WHY_CONFIRMED; 	        (void)at_end; if (why == GZ_XE_WHY_USER && begun < x->plan.end_height) why |= GZ_XE_WHY_CONFIRMED; 
 node-aside-old-end	core/node/exitslot.c	        if (why == GZ_XE_WHY_USER && !at_end && begun < x->plan.end_height) why |= GZ_XE_WHY_CONFIRMED; 	        (void)begun; if (why == GZ_XE_WHY_USER && !at_end) why |= GZ_XE_WHY_CONFIRMED; 
+node-aside-at-end-confirmed	core/node/exitslot.c	!at_end && begun < x->plan.end_height) why |=	!at_end && begun <= x->plan.end_height) why |=
+node-aside-end-begins	core/node/exitslot.c	        if (why == GZ_XE_WHY_USER) return xs_line(c, out, "exit-attempt-waits-end-date", x->scope, " begun=", begun);	        (void)0;
+node-owed-not-summed	core/node/chanpart.c	        *sat = sat_add(*sat, most);	        *sat = most;
 node-leave-unconfirmed	core/node/exitslot.c	gz_xe_begin(x, NULL, GZ_XE_WHY_USER | GZ_XE_WHY_CONFIRMED, 0, out, &refused)	gz_xe_begin(x, NULL, GZ_XE_WHY_USER, 0, out, &refused)
 node-gate-counts-itself	core/node/exitslot.c	            if (c->xs_used[j] && (int)j != i && xs_at(c, j)->started	            if (c->xs_used[j] && xs_at(c, j)->started
 node-leave-counts-itself	core/node/exitslot.c	            if (c->xs_used[k] && (int)k != i && xs_at(c, k)->started	            if (c->xs_used[k] && xs_at(c, k)->started

@@ -907,6 +907,7 @@ static void ea_near_end(const ct_world_t *w)
                 ea_tip(t + 1);
                 ea_answered(t + 1);
                 CHECK(ea_started(w) == -1 && ea_kickoffs(mark) == 0);  /* nor from the journal, nor at a later tip */
+                ea_report(w, GZ_FUND_R_LIVE, 0);                       /* the command asks for a live factory */
                 CHECK(ea_leave_cmd(w) == 202);                         /* asked now: at once */
                 CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_USER && x->started_tip == t + 1);
                 CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
