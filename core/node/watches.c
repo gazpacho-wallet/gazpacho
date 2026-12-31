@@ -75,7 +75,11 @@ static size_t budget(const gz_node_t *c, int eng)
     /* The exit engines: a host's, GZ_NODE_EXIT_HOST_WATCHES a slot (P5); a member's, GZ_NODE_EXIT_WATCHES (P4). */
     if (eng == ENG_EXIT)   /* the exit engines', and the cooperative close's own (closeslot.c) */
         return (gz_xs_host_on(c) ? (size_t)c->n_exit * GZ_NODE_EXIT_HOST_WATCHES : GZ_NODE_EXIT_WATCHES) +
-               (gz_cl_on(c) ? GZ_NODE_CLOSE_WATCHES : 0);
+               gz_xs_attempt_watches(c) +   /* a member's completed attempts (docs/notes/d2-open.md 6.5) */
+               (gz_cl_on(c) ? GZ_NODE_CLOSE_WATCHES : 0) +
+               /* the host's recovery: a slot's share a factory, of the slots it takes (gz_rec_init). A host with
+                * exit slots holds no attempt (gz_xs_init), so the two shares never add up in one node. */
+               (gz_rec_on(c) && gz_xs_host_on(c) ? (size_t)(GZ_NODE_EXIT_SLOTS - c->n_exit) * GZ_NODE_EXIT_HOST_WATCHES : 0);
     if (eng >= ENG_SLOT0 && eng < ENG_N) return TS_MAX_WATCHES;
     return 0;
 }

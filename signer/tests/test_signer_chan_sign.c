@@ -263,6 +263,7 @@ static void hold_pair(const uint8_t *kick, const uint8_t *leaf)
     memcpy(h->member_f[0], W.member.factory, 33);
     memcpy(h->kickoff[0], kick, 32);
     memcpy(h->leaf[0], leaf, 32);
+    h->claim_delay = 144;   /* D, as a hold takes it from the signed terms */
 }
 
 /* The host binds the world's channel naming member `member`, with no stand-in hold. */
@@ -295,6 +296,7 @@ static void held_tree_bind(void)
     before = bound_channels(W.host.sg);
     /* a hold with the channel's kickoff -> leaf pair: bound, the outpoint and amount the leaf's */
     hold_pair(W.kick_txid, W.funding_txid);
+    CHECK(sg_hold_names(W.host.sg, &W.host.slot, 1, W.member.factory, W.kick_txid, W.funding_txid));
     CHECK(host_bind(1) == GZ_SG_OK && W.host.h != 0);
     CHECK(bound_channels(W.host.sg) == before + 1);
     gz_sg_ch_unbind(W.host.sg, W.host.h);
@@ -302,6 +304,9 @@ static void held_tree_bind(void)
     /* no hold at all: refused (C569 (c), "no hold binds unchecked", is gone), nothing to sign with */
     sg_hold_forget(W.host.sg, W.host.slot.scope);
     CHECK(host_bind(1) == GZ_SG_E_HOLD && W.host.h == 0);
+    /* and by the names check itself: the bind above would also refuse for the missing D (RULE-SG:CLAIM_DELAY_TERM),
+     * so it alone cannot show this lock is there. Kills hold-none-binds */
+    CHECK(!sg_hold_names(W.host.sg, &W.host.slot, 1, W.member.factory, W.kick_txid, W.funding_txid));
     CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, pub) == GZ_SG_E_ARG);
     CHECK(gz_sg_ch_vnonce(W.host.sg, old, 0, pub) == GZ_SG_E_ARG);
     /* the hold has the kickoff but another leaf: refused */
@@ -320,6 +325,10 @@ static void held_tree_bind(void)
     /* a hold for another scope does not answer for this one: refused (no hold for it) */
     hold_pair(W.kick_txid, W.funding_txid);
     W.host.sg->holds[0].slot.scope[0] ^= 1;
+    CHECK(host_bind(1) == GZ_SG_E_HOLD && W.host.h == 0);
+    /* a hold that says no D (none is made so: sg_hold_claim_delay's 0): refused. Kills cdelay-sg-bind-none */
+    hold_pair(W.kick_txid, W.funding_txid);
+    W.host.sg->holds[0].claim_delay = 0;
     CHECK(host_bind(1) == GZ_SG_E_HOLD && W.host.h == 0);
     /* the host naming no member, or one the hold does not have: refused */
     hold_pair(W.kick_txid, W.funding_txid);
@@ -732,7 +741,7 @@ static void sg1_claim_delay(void)
      * rev354d-a H1): the member signs nothing new for it */
     static const uint32_t bad[] = {GZ_CH_CLAIM_DELAY_LEGACY, 2, GZ_CH_CLAIM_DELAY_MIN - 1, 143, 145, 288};
     fresh_world();
-    CHECK(W.member.sg->cfg.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT);   /* the configuration's 0: the default */
+    CHECK(W.member.sg->chans[W.member.h - 1].claim_delay == 144);   /* the bind's, from the hold */
     chw_state(&W, &st, 200000);
     st.n_htlcs = 2;
     st.htlcs[0].amount = 50000;   /* to the member: the host's HTLC-timeout on its commitment */
@@ -782,42 +791,15 @@ static void sg1_claim_delay(void)
     var = st;
     var.claim_delay = 288;
     CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &var, 0, NULL, 0, vn, &s) == GZ_SG_OK);
-    /* a member signer configured with D = 288 signs only 288 */
+    /* a member signer whose held terms say D = 288 signs only 288 (the terms' way there: test_signer_hold) */
     fresh_world();
-    W.member.sg->cfg.claim_delay = 288;
+    W.member.sg->chans[W.member.h - 1].claim_delay = 288;
     points(&st, 0, 0);
     CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, vn) == GZ_SG_OK);
     CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, NULL, 0, vn, &s) == GZ_SG_E_CLAIM);   /* 0: the default, 144 */
     var = st;
     var.claim_delay = 288;
     CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &var, 0, NULL, 0, vn, &s) == GZ_SG_OK);
-    /* the configuration: 0 the default, MIN to MAX, nothing else; never from a caller */
-    {
-        gz_signer_t *x = malloc(gz_signer_size());
-        gz_sg_config_t cf;
-        CHECK(x != NULL);
-        if (!x) return;
-        memset(&cf, 0, sizeof cf);
-        cf.secp = ctx;
-        cf.role = GZ_SG_ROLE_MEMBER;
-        cf.network = GZW_NET_REGTEST;
-        cf.max_feerate = 1000;
-        cf.seed.seed = chw_seed_fn;
-        cf.seed.ctx = &W.member.seed;
-        cf.random.fill = chw_fill;
-        cf.random.ctx = &W.member.rnd;
-        cf.claim_delay = GZ_CH_CLAIM_DELAY_MIN - 1;
-        CHECK(gz_signer_init(x, gz_signer_size(), &cf) == GZ_SG_E_ARG);   /* Kills sg1-config */
-        cf.claim_delay = GZ_CH_CLAIM_DELAY_MAX + 1;
-        CHECK(gz_signer_init(x, gz_signer_size(), &cf) == GZ_SG_E_ARG);
-        cf.claim_delay = GZ_CH_CLAIM_DELAY_MIN;
-        CHECK(gz_signer_init(x, gz_signer_size(), &cf) == GZ_SG_OK && x->cfg.claim_delay == GZ_CH_CLAIM_DELAY_MIN);
-        gz_signer_wipe(x);
-        cf.claim_delay = 0;
-        CHECK(gz_signer_init(x, gz_signer_size(), &cf) == GZ_SG_OK && x->cfg.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT);
-        gz_signer_wipe(x);
-        free(x);
-    }
 }
 
 /* ---- CE-4, SG-2 (CLAIM-SAFETY 5.1, 9.7; RULE-SG:CLAIM_LADDER): the member's
@@ -1377,7 +1359,7 @@ static void sg1_claim_delay_tx(void)
     points(&st, 0, 0);
     points(&none, 0, 0);
     memset(&zero, 0, sizeof zero);
-    CHECK(gz_ch_claim_delay(st.claim_delay) == W.member.sg->cfg.claim_delay);   /* RULE-SG:CLAIM_DELAY passes */
+    CHECK(gz_ch_claim_delay(st.claim_delay) == W.member.sg->chans[W.member.h - 1].claim_delay);   /* RULE-SG:CLAIM_DELAY passes */
     CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
     CHECK(gz_ch_build_htlc_txs(ctx, &st, &c, ht, GZ_CH_MAX_HTLC, &nh) == GZ_CH_OK && nh == 2);
     for (i = 0; i < nh; i++) {

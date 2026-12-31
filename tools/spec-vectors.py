@@ -376,6 +376,19 @@ print("current_sig v2    =", cur2_sig.hex())
 
 # Hostile variants: each must be refused.
 bad_nonmin = outer.replace(bytes([10, 2]) + u16(8), bytes([10, 0xfd, 0x00, 0x02]) + u16(8), 1)
+# T9: T1 for design 2 with the claim delay (terms.md 9 "The claim delay"), at signet's floor.
+def t1_cd(delay):
+    at = next(i for i, r in enumerate(outer_records) if r[0] == 64)
+    return tlv(outer_records[:at] + [(40, u8(2)), (44, u16(delay))] + outer_records[at:])
+cd_outer = t1_cd(144)
+cd_digest = tagged_hash("gazpacho/terms/outer", cd_outer)
+print("\n== vector T9, T1 with tree_design 2 and claim_delay 144")
+show("outer record", cd_outer)
+print("outer_digest =", cd_digest.hex())
+print("outer_sig    =", schnorr_sign(cd_digest, host_sk, AUX).hex())
+print("T9 at claim_delay 145, another lobby: outer_digest =", tagged_hash("gazpacho/terms/outer", t1_cd(145)).hex())
+print("T9 at claim_delay 0 (refuse): the record is malformed")
+
 print("\n== vector T4 (refuse): T1 with the length of record 10 written as fd0002 (not minimal)")
 print("first differing offset:", next(i for i in range(len(outer)) if outer[i] != bad_nonmin[i]))
 print("digest if a careless parser hashed it anyway:", tagged_hash("gazpacho/terms/outer", bad_nonmin).hex())

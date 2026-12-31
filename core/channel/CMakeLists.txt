@@ -344,6 +344,11 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/claim_regtest.py
             ${CMAKE_CURRENT_BINARY_DIR}/claim_regtest_work)
   set_tests_properties(channel_claim_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # HH-38 (terms.md 9 "The claim delay"): the host's HTLC-timeout confirms after exactly D blocks, never one earlier
+  add_test(NAME channel_claim_delay_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/claim_delay_regtest.py
+            ${CMAKE_CURRENT_BINARY_DIR}/claim_delay_regtest_work)
+  set_tests_properties(channel_claim_delay_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
 endif()
 
 # SOLO-TREE.md 6 (solo-3), RS-2, RS-2b and RS-2c on a real Bitcoin Core

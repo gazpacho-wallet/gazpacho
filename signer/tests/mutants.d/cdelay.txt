@@ -1,0 +1,13 @@
+# HH-38, SG-1's D from the host-signed terms the signer holds (terms.md 9; channel.md CN-14a; signer-process.md 5.1).
+# Killed by test_signer_hold (claim_delay_from_terms; cdelay-sg-hold-scope by two_factories_two_delays, rev447a M-1),
+# cdelay-sg-bind-none by test_signer_chan_sign and cdelay-sg-round by test_signer_round (claim_delay_round).
+cdelay-sg-bind	signer/chan_sign.c	    t.claim_delay = sg_hold_claim_delay(sg, slot->scope);	    t.claim_delay = GZ_CH_CLAIM_DELAY_DEFAULT;
+cdelay-sg-bind-none	signer/chan_sign.c	    if (t.claim_delay == 0) return GZ_SG_E_HOLD;	    (void)0;
+cdelay-sg-hold-old	signer/hold.c	r->o.claim_delay ? r->o.claim_delay : GZ_CLAIM_DELAY_BEFORE_TERM;	r->o.claim_delay;
+cdelay-sg-hold-range	signer/hold.c	    if (least == 0 || t->claim_delay < least || t->claim_delay > SG_HOLD_CLAIM_CAP) return GZ_SG_E_HOLD;	    (void)0;
+cdelay-sg-hold-floor	signer/hold.c	    if (least == 0 || t->claim_delay < least || t->claim_delay > SG_HOLD_CLAIM_CAP) return GZ_SG_E_HOLD;	    if (least == 0 || t->claim_delay > SG_HOLD_CLAIM_CAP) return GZ_SG_E_HOLD;
+cdelay-sg-hold-cap	signer/hold.c	    if (least == 0 || t->claim_delay < least || t->claim_delay > SG_HOLD_CLAIM_CAP) return GZ_SG_E_HOLD;	    if (least == 0 || t->claim_delay < least) return GZ_SG_E_HOLD;
+cdelay-sg-round	signer/round.c	if (e == GZ_SG_OK && !gz_claim_delay_ok(&r->o)) e = GZ_SG_E_CLAIM;	(void)0;
+cdelay-sg-hold-scope	signer/hold.c	        if (sg->holds[i].used && memcmp(sg->holds[i].slot.scope, scope, 32) == 0) return sg->holds[i].claim_delay;	        if (sg->holds[i].used) return sg->holds[i].claim_delay;
+# rev447a N-2: a factory's channel names its D. Killed by test_channel_engine.
+ce1-init-factory-zero	core/channel/chan_engine.c	    if (cfg->gate_passed && cfg->base.claim_delay == 0) return GZ_CHE_E_ARG;	    (void)0;

@@ -136,7 +136,7 @@
               ["On chain and free now", u.sats(p.wallet_free_sat)]
             ]), ui.dates((p.dates || []).concat(p.host_deadlines || []))),
             (p.warnings || []).length ? h("div", { id: "host-warnings" }, p.warnings.map(function (w) {
-              return ui.notice("warn", w.code === "host_rate_too_low" ? "Nobody could join this lobby." : "Before you open it", W.hostWarningText(w));
+              return ui.notice("warn", w.code === "host_rate_too_low" || w.code === "claim_delay_out_of_bounds" ? "Nobody could join this lobby." : "Before you open it", W.hostWarningText(w));
             })) : null,
             p.as_members_see_it ? ui.terms(p.as_members_see_it, "As members will see it") : null,
             p.can_open ? ui.notice("ok", "These terms can be opened.") : h("div", { class: "notice warn", id: "cannot-open" }, h("b", {}, "This lobby cannot be opened yet."), cannot)]);

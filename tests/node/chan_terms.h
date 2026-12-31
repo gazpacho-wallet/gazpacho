@@ -7,10 +7,12 @@
  * HH-29 (docs/design-2026-12/THREAT-MODEL-2.md 5.2): ct_hostile_open, ct_hostile_place, ct_ack_depth and
  * ct_restarts; each case states the member's outcome. */
 
-static struct { uint32_t signed_other, completed, bound; uint64_t owed; gz_ch_state_t last; } CT_SG[2];   /* by side: 0 host, 1 member */
+static struct { uint32_t signed_other, completed, bound, unbound; uint64_t owed; gz_ch_state_t last; } CT_SG[2];   /* by side: 0 host, 1 member */
 static int CT_SIDE[2] = {0, 1};
+static int CT_BAD_PSIG;   /* the other side's partial signature does not complete commitment 0 (chan_opening.h) */
 static const gz_che_t *CT_WATCH;      /* the member's engine: how it marked the payment its commitment first holds */
 static int CT_MARK = -1;
+static int CT_NOW[2];           /* channels bound now, by side */
 static uint64_t CT_BIND_MORE;   /* the signer's leaf holds this much more than the leaf does */
 
 static int ct_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c, uint8_t factory[33],
@@ -28,10 +30,19 @@ static int ct_vnonce(void *ctx, uint64_t n, uint8_t v[66]) { (void)ctx; memset(v
 #define CT_PAID
 #define CT_PAID_UNUSED
 #endif
+/* The member's real signer signs no state that pays another key than its payout script's (signer/chan_sign.c, CH-16);
+ * the script, once a test sets it (chan_opening.h). */
+static uint8_t CT_K_SPK[34];
+static int ct_k_ok(int side, const gz_ch_state_t *st)
+{
+    uint8_t spk[34];
+    return side != 1 || !CT_K_SPK[0] || (gz_ch_bip86_script(w_ctx(), st->member_K, spk) == GZ_CH_OK && !memcmp(spk, CT_K_SPK, 34));
+}
 static int ct_sign_other(void *ctx, const gz_ch_state_t *st, uint64_t n, CT_PAID const uint8_t v[66], gz_che_signed_t *o)
 {
     int s = *(int *)ctx;
     (void)v; CT_PAID_UNUSED
+    if (!ct_k_ok(s, st)) return 1;
     CT_SG[s].signed_other++;
     CT_SG[s].last = *st;
     CT_SG[s].owed += st->member_balance;
@@ -47,6 +58,7 @@ static int ct_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, CT_PAID c
     int s = *(int *)ctx;
     CT_PAID_UNUSED
     if (psig[0] != (uint8_t)st->n_htlcs) return 1;
+    if (CT_BAD_PSIG || !ct_k_ok(s, st)) return 1;
     CT_SG[s].completed++;
     if (s == 1 && CT_WATCH && CT_MARK < 0)
         for (uint32_t i = 0; i < CT_WATCH->p.n_upd; i++)
@@ -106,6 +118,7 @@ static int ct_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint
     if (!gz_tx_parse(b->leaf, b->leaf_len, &in) || !gz_tx_output(b->leaf, b->leaf_len, &in, 0, amount, &spk, &sl)) return 1;
     *amount += CT_BIND_MORE;
     CT_SG[*(int *)ctx].bound++;
+    CT_NOW[*(int *)ctx]++;
     sg->ctx = ctx;
     sg->vnonce = ct_vnonce;
     sg->sign_other = ct_sign_other;
@@ -118,18 +131,39 @@ static int ct_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint
     sg->claims = ct_claims;
     return 0;
 }
+static void ct_unbind(void *ctx, gz_che_signer_t *sg)
+{
+    if (!sg || !sg->ctx) return;
+    CT_SG[*(int *)ctx].unbound++;
+    CT_NOW[*(int *)ctx]--;
+    memset(sg, 0, sizeof *sg);
+}
+/* The real signer's rule (signer/hold.c): one tree a lobby, another attempt's only while no channel of it is bound. */
+static int CT_HOLD_REFUSE;   /* the signer refuses the round's tree (chan_opening.h) */
+static uint8_t CT_HELD[2][32];
+static int ct_hold(void *ctx, const gz_chan_hold_t *h)
+{
+    int s = *(int *)ctx;
+    if (CT_HOLD_REFUSE || (CT_NOW[s] > 0 && memcmp(CT_HELD[s], h->signed_round_id, 32) != 0)) return 1;
+    memcpy(CT_HELD[s], h->signed_round_id, 32);
+    return fc_hold(ctx, h);
+}
 static const gz_chan_port_t CT_PORTS[2] = {
-    {.ctx = &CT_SIDE[0], .keys = ct_keys, .bind = ct_bind, .unbind = fc_unbind, .index = fc_index, .hold = fc_hold,
+    {.ctx = &CT_SIDE[0], .keys = ct_keys, .bind = ct_bind, .unbind = ct_unbind, .index = fc_index, .hold = ct_hold,
      .node_id = fc_node_id, .onion_ecdh = fc_ecdh, .invoice = fc_invoice},
-    {.ctx = &CT_SIDE[1], .keys = ct_keys, .bind = ct_bind, .unbind = fc_unbind, .index = fc_index, .hold = fc_hold,
+    {.ctx = &CT_SIDE[1], .keys = ct_keys, .bind = ct_bind, .unbind = ct_unbind, .index = fc_index, .hold = ct_hold,
      .node_id = fc_node_id, .onion_ecdh = fc_ecdh, .invoice = fc_invoice}};
 static const gz_chan_port_t *ct_port(int n) { return &CT_PORTS[n == 0 ? 0 : 1]; }
 
 /* ---- the pure part --------------------------------------------------------------------------------------------- */
 
+static uint16_t CT_D = 144;   /* the D of this world's host-signed terms (term 44) */
+
 static void ct_ok(gz_ct_t *t)   /* E 10,000, a member 2 deep in a factory whose deepest leaf is 3 deep, R 100 */
 {
     gz_ct_constants(t);
+    CHECK(t->claim_delay == 0);                                /* D is no constant of the build */
+    t->claim_delay = 144;
     t->d = 2;
     t->D = 3;
     t->path_seq1 = 1;
@@ -169,6 +203,33 @@ static void ct_pure(void)
     u = t;
     u.D = 4;
     CHECK(!gz_ct_same_factory(&t, &u));                        /* kills b9c-same-deepest */
+    u = t;
+    u.claim_delay = 145;
+    CHECK(!gz_ct_same_factory(&t, &u));                        /* kills cdelay-same-factory */
+    {   /* the latest expiry the largest D leaves a payer: H18 at the deepest leaf, far under CLTV_MAX */
+        u = t;
+        u.D = GZ_NODE_EXIT_MAX_DEPTH;
+        u.claim_delay = 1008;
+        CHECK(gz_ct_finish(&u) && u.fwd_delta == (GZ_NODE_EXIT_MAX_DEPTH + 5u) * 6u + 2u + 8u + 1008u);
+        CHECK(u.fwd_delta + (GZ_NODE_EXIT_MAX_DEPTH + 4u) * 6u + 2u + 14u < GZ_PAY_CLTV_MAX);
+        /* and D moves no date of the factory's: the stop dates are the same at every D */
+        CHECK(u.force_by == t.force_by && u.stop_credit == t.stop_credit && u.stop_bound == t.stop_bound);
+    }
+    {   /* D by the terms and by what is saved (chanterms.h) */
+        static gz_terms_outer_t o;
+        memcpy(o.chain, gz_terms_signet(), 32);
+        o.tree_design = 2;
+        o.lifetime_blocks = 144;
+        o.winddown_blocks = 36;
+        for (uint32_t d = 0; d <= 65535; d++) {
+            const uint32_t opened = d >= 144 && d <= 180 ? d : 0, kept = d ? d : 144;
+            o.claim_delay = (uint16_t)d;
+            if (gz_ct_claim_delay(&o, 0) == opened && gz_ct_claim_delay(&o, 144) == kept) continue;
+            CHECK(gz_ct_claim_delay(&o, 0) == opened);         /* kills cdelay-open-unjudged, cdelay-open-old */
+            CHECK(gz_ct_claim_delay(&o, 144) == kept);         /* kills cdelay-saved-judged, cdelay-old-value */
+            break;
+        }
+    }
     /* any byte changed: not read, or read as other terms, never as these */
     for (size_t i = 0; i < sizeof b; i++) {
         memcpy(c, b, sizeof b);
@@ -297,7 +358,7 @@ static void ct_expect(const ct_world_t *w, gz_ct_t *e, uint8_t *d_out)
     e->n = d + 3u;
     e->min_expiry_delta = (d + 4u) * 6u + 2u + 14u;
     e->accept_delta = (d + 4u) * 6u + 2u + 8u + 6u;
-    e->fwd_delta = (w->prm->D + 5u) * 6u + 2u + 8u + 144u;
+    e->fwd_delta = (w->prm->D + 5u) * 6u + 2u + 8u + CT_D;
     e->force_by = E - 2u - (d + 3u) * 6u - 8u;
     e->stop_credit = e->force_by - 6u;
     e->stop_bound = E - 2u - (d + 3u) * 6u - 14u - 6u;
@@ -387,6 +448,17 @@ static void ct_hostile_place(int n, const ct_world_t *w, const gz_outpoint_t *f)
     g = *f;
     g.vout ^= 1;
     ct_refused_open(n, w, &g, "why=funding");
+    {   /* HH-38: signed terms without a D this member may open under: no channel, on either side */
+        static const uint16_t no[] = {0, 1, 36, 143, 181, 1008, 65535};
+        slot_t *s = &c->slots[gz_route_slot_by_scope(c, w->scope)];
+        gz_terms_outer_t *o = s->host ? &s->lobby.h.terms : &s->lobby.m.terms;
+        CHECK(o->claim_delay == CT_D);
+        for (size_t i = 0; i < sizeof no / sizeof no[0]; i++) {
+            o->claim_delay = no[i];
+            ct_refused_open(n, w, f, "why=claim_delay");      /* kills cdelay-constant */
+        }
+        o->claim_delay = CT_D;
+    }
     /* the place in the tree: another member's (the host's reservation), or another depth (the member's own) */
     if (n == 0) {
         uint16_t was = x->pos;
@@ -623,6 +695,7 @@ static void ct_offer(const ct_world_t *w, const gz_ct_t *e)
 /* ---- saved and restored ---------------------------------------------------------------------------------------- */
 
 /* Node 6 as node n on the first `upto` batches of its journal; *chan its channel, or NULL when none was saved. */
+static void *CT_XMEM;   /* the restarted node's exit memory; NULL: none, as chan_opening.h's other cases */
 static gz_status_t ct_replay(int n, size_t upto, chp_chan_t **chan)
 {
     gz_status_t st;
@@ -648,9 +721,15 @@ static gz_status_t ct_replay(int n, size_t upto, chp_chan_t **chan)
         }
     }
     LG_AT[SCRATCH] = 0;
+    if (CT_XMEM) {
+        memset(CT_XMEM, 0, gz_node_exit_size());
+        N[SCRATCH].cfg.exit_mem = CT_XMEM;
+        N[SCRATCH].cfg.exit_mem_size = gz_node_exit_size();
+    }
     N[SCRATCH].incarnation = N[n].incarnation + 1;
     h_new_node(&N[SCRATCH]);
     N[SCRATCH].n->cfg.tree_crypto = N[n].n->cfg.tree_crypto;
+    if (CT_XMEM) N[SCRATCH].n->xs_att_cap = GZ_NODE_MAX_CHANNELS;   /* full with four, as the running node's in op_saves */
     memset(VW[SCRATCH], 0, sizeof VW[SCRATCH]);   /* another node each time */
     N[SCRATCH].n->api.have_cond = 1;   /* the person's saved update_fee ceiling (C463), as ix_start */
     N[SCRATCH].n->api.cond.max_channel_feerate = 5000;
@@ -1260,7 +1339,7 @@ static void ct_restarts(int n, const ct_world_t *w, const gz_ct_t *e)
         if (k) {
             CHECK(k->active && !memcmp(&k->ct, &live->ct, sizeof k->ct) && k->funding_amount == e->capacity);
             CHECK(k->e.cfg.base.payout_reserve == 253 && k->e.cfg.base.funding_amount == e->capacity &&
-                  k->e.cfg.base.W == 144 && k->e.cfg.base.W_host == 144 && k->e.cfg.base.claim_delay == 144);
+                  k->e.cfg.base.W == 144 && k->e.cfg.base.W_host == 144 && k->e.cfg.base.claim_delay == CT_D);
             if (n == 1) CHECK(k->e.cfg.min_expiry_delta == e->min_expiry_delta && k->e.cfg.accept_delta == e->accept_delta);
             CHECK(h_said(&N[SCRATCH], 0, "chan-terms channel=") && !h_said(&N[SCRATCH], 0, "chan-terms-refused"));
             full |= k->have_snap && k->snap.own_n == 0;
@@ -1287,6 +1366,23 @@ static void ct_restarts(int n, const ct_world_t *w, const gz_ct_t *e)
         DIFFERS(k->ct.capacity--, "why=terms");
         DIFFERS(k->ct.rate++, "why=terms");
         DIFFERS(k->fund_op.vout ^= 1, "why=funding");
+        {   /* HH-38: D is the signed terms', at every start: a channel saved with another is not set up */
+            slot_t *s = &c->slots[gz_route_slot_by_scope(c, w->scope)];
+            gz_terms_outer_t *o = s->host ? &s->lobby.h.terms : &s->lobby.m.terms;
+            CHECK(o->claim_delay == CT_D);
+            DIFFERS(k->ct.claim_delay++, "why=terms");
+            DIFFERS(o->claim_delay++, "why=terms");
+            /* a D under today's floor is no reason by itself to leave a channel unwatched: the terms and the saved D
+             * agree, so it is only the commitments, signed under another, that refuse here */
+            DIFFERS(k->ct.claim_delay = 36; o->claim_delay = 36, "why=state");
+            /* saved before the term: those terms mean 144, whatever a later build chooses */
+            o->claim_delay = 0;
+            k->ct = was;
+            k->active = 0;
+            CHECK(zd_start(c) == GZ_OK);
+            CHECK(zd_line("chan-resumed", "") == (CT_D == 144) && zd_line("chan-terms-refused", "why=terms") == (CT_D != 144));
+            o->claim_delay = CT_D;
+        }
         DIFFERS(k->leaf[k->leaf_len - 1] ^= 1, "why=leaf");   /* kills b9c-start-leaf */
         k->leaf[k->leaf_len - 1] ^= 1;
         /* the reservation of another member's place (the host), or of another depth (the member): wrong for the round */
@@ -1361,6 +1457,8 @@ static void ct_restarts(int n, const ct_world_t *w, const gz_ct_t *e)
 }
 
 /* ---- the whole opening ----------------------------------------------------------------------------------------- */
+
+#include "hostrec_chan.h"   /* the host's recovery reads and stops the node's own channel */
 
 static void ct_open_both(const ct_world_t *w)
 {
@@ -1459,7 +1557,7 @@ static void ct_open_both(const ct_world_t *w)
         CHECK(!k->e.p.failed && k->e.p.own_n == 0 && k->e.p.other_n == 0);
         CHECK(CT_SG[n].signed_other == 1 && CT_SG[n].last.funding_amount == e.capacity &&
               CT_SG[n].last.payout_reserve == 253 && CT_SG[n].last.member_balance == 0 && CT_SG[n].last.W == 144 &&
-              CT_SG[n].last.W_host == 144 && CT_SG[n].last.claim_delay == 144 && CT_SG[n].last.commit_feerate == 100);
+              CT_SG[n].last.W_host == 144 && CT_SG[n].last.claim_delay == CT_D && CT_SG[n].last.commit_feerate == 100);
         CHECK(gz_che_member_balance(&k->e) == 0);
     }
     if (ct_chan(1)->e.p.own_n != 0 || ct_chan(0)->e.p.own_n != 0) return;
@@ -1473,6 +1571,7 @@ static void ct_open_both(const ct_world_t *w)
     ct_in_flight(&e);
     ct_offer(w, &e);
     CT_CN = cn;
+    ct_rec(w);
     ct_no_tip();
     ct_no_tip_restart((int)(2u * w->seat));   /* last: the member's node is gone after it */
     memcpy(hr, &dead, sizeof *hr);
@@ -1491,10 +1590,14 @@ static void ct_tree(const ct_world_t *w)
     p.end_height = w->r->def.end_height;
     p.tree_feerate = prm.tree_feerate;
     gz_ct_constants(&t);
+    CHECK(gz_ct_of_tree(&ZD_T, &p, &prm, m, &t, &leaf, &kick) != NULL);   /* no D: no terms */
+    gz_ct_constants(&t);
+    t.claim_delay = 144;
     CHECK(gz_ct_of_tree(&ZD_T, &p, &prm, m, &t, &leaf, &kick) == NULL && leaf == w->leaf && t.path_seq1 == 1);
     for (int i = w->leaf; i >= 0; i = ZD_T.node[i].parent) {   /* each step's own: input 0's sequence, bytes 42 to 45 */
         ZD_T.node[i].tx[42] ^= 2;
         gz_ct_constants(&t);
+        t.claim_delay = 144;
         CHECK(gz_ct_of_tree(&ZD_T, &p, &prm, m, &t, &leaf, &kick) != NULL && t.path_seq1 == 0);   /* kills b9c-path-constant */
         ZD_T.node[i].tx[42] ^= 2;
     }
@@ -1509,6 +1612,7 @@ static void ct_tree(const ct_world_t *w)
         tx[4] = 2;
         ZD_T.node[w->leaf].tx_len += 41;
         gz_ct_constants(&t);
+        t.claim_delay = 144;
         CHECK(gz_ct_of_tree(&ZD_T, &p, &prm, m, &t, &leaf, &kick) != NULL && t.path_seq1 == 0);   /* kills b9c-path-inputs */
         memcpy(tx, keep, sizeof keep);
         ZD_T.node[w->leaf].tx_len -= 41;
@@ -1536,5 +1640,8 @@ static void test_chan_terms(void)
     ct_pure();
     CT_BODY = ct_body;
     for (uint32_t seat = 1; seat <= 3; seat++) zd_gate_at(seat);
+    CT_D = W_CLAIM_DELAY = 180;   /* the longest D T1's life allows: the whole channel again under it */
+    zd_gate_at(2);
+    CT_D = W_CLAIM_DELAY = 144;
     CT_BODY = NULL;
 }

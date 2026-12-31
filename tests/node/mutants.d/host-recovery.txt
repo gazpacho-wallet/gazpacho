@@ -13,3 +13,25 @@ chhp-prev-unrevoked	core/channel/chan_hostpub.c	p->other_revoked != GZ_CHE_NONE 
 chhp-prev-revoked	core/channel/chan_hostpub.c	p->other_revoked != GZ_CHE_NONE && p->other_revoked >= p->other_n - 1u, out, sc);	1, out, sc);
 chhp-held	core/channel/chan_hostpub.c	if (p->held_n != GZ_CHE_NONE)	if (0)
 chhp-theirs-payments	core/channel/chan_hostpub.c	            t->n_payments = sc->c.n_untrimmed;	            t->n_payments = 0;
+# Every version of a member commitment the host signed and took back is kept and told, with the host's output on it
+# (rev443g M-1; HH-35c; core/channel/chan_engine.c take_back, ver_keep and gz_che_restore; chan_hostpub.c). Killed by
+# core/channel/channel_hostpub too.
+chhp-ver-unkept	core/channel/chan_engine.c	    if (again && !ver_keep(e)) return 0;	    (void)ver_keep;
+chhp-ver-uncounted	core/channel/chan_engine.c	        e->p.n_held_more++;	        (void)0;
+chhp-ver-output	core/channel/chan_engine.c	        v->value = i < e->commit.tx.n_out ? e->commit.tx.out[i].value : 0;	        v->value = 0;
+chhp-ver-payments	core/channel/chan_engine.c	        v->n_payments = e->commit.n_untrimmed;	        v->n_payments = 0;
+chhp-ver-bound-low	core/channel/chan_engine.c	    if (e->p.n_held_more >= GZ_CHE_MAX_HELD_MORE) return 0;	    if (e->p.n_held_more >= GZ_CHE_MAX_HELD_MORE - 1u) return 0;
+chhp-ver-unbounded	core/channel/chan_engine.c	    if (e->p.n_held_more >= GZ_CHE_MAX_HELD_MORE) return 0;	    (void)0;
+# rev449c L-1: the list holds every version two honest sides can make. With room for four, an honest history with two
+# refusals lost at reconnections closes the channel: channel_hostpub's test_histories.
+chhp-ver-bound-four	core/channel/chan_engine.c	    if (e->p.n_held_more >= GZ_CHE_MAX_HELD_MORE) return 0;	    if (e->p.n_held_more >= GZ_CHE_MAX_EACH_WAY) return 0;
+chhp-ver-unchecked	core/channel/chan_engine.c	         memcmp(e->commit.txid, e->p.other_txid, 32) == 0;\n    if (ok) {	         1;\n    if (ok) {
+chhp-ver-not-begun	core/channel/chan_engine.c	        e->p.n_held_more = 0;   /* those of the number held before: revoked long since */	        (void)0;
+chhp-ver-not-wiped	core/channel/chan_engine.c	        memset(e->p.held_more, 0, sizeof e->p.held_more);	        (void)0;
+chhp-ver-count-low	core/channel/chan_engine.c	    if (e->p.n_held_more > GZ_CHE_MAX_HELD_MORE || (e->p.n_held_more &&	    if (e->p.n_held_more >= GZ_CHE_MAX_HELD_MORE || (e->p.n_held_more &&
+chhp-ver-pre-ce1	core/channel/chan_engine.c	(e->p.n_held_more && (cfg->saved_pre_ce1 || e->p.held_n == GZ_CHE_NONE)))	(e->p.n_held_more && (e->p.held_n == GZ_CHE_NONE)))
+chhp-ver-no-number	core/channel/chan_engine.c	(e->p.n_held_more && (cfg->saved_pre_ce1 || e->p.held_n == GZ_CHE_NONE)))	(e->p.n_held_more && (cfg->saved_pre_ce1)))
+chhp-ver-unlisted	core/channel/chan_hostpub.c	            for (uint32_t i = 0; i < p->n_held_more && i < GZ_CHE_MAX_HELD_MORE; i++) {	            for (uint32_t i = 0; 0; i++) {
+chhp-ver-no-output	core/channel/chan_hostpub.c	                if (v->vout == GZ_CHE_VER_NO_OUTPUT) continue;	                (void)0;
+chhp-ver-old-early	core/channel/chan_hostpub.c	                t->revoked = (uint8_t)old;	                t->revoked = 1;
+chhp-ver-old-never	core/channel/chan_hostpub.c	                t->revoked = (uint8_t)old;	                t->revoked = 0;

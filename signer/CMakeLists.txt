@@ -310,6 +310,10 @@ target_link_libraries(test_signer_hold PRIVATE gazpacho_signing gazpacho_wallet_
                       gazpacho_tree_import gazpacho_channel gazpacho_onion gazpacho_superscalar gazpacho_lobby secp256k1)
 target_compile_options(test_signer_hold PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME signer_hold COMMAND test_signer_hold)
+# HH-38 (THREAT-MODEL-2 5.2; terms.md 9 "The claim delay"): a hacked member program hands the signer another D than the
+# host-signed terms', and who can spend the payment at each height, by amounts, against a model of its own.
+add_test(NAME hostile_hh38_claim_signer COMMAND test_signer_hold claim-delay)
+set_tests_properties(hostile_hh38_claim_signer PROPERTIES LABELS "hostile")
 # solo-3 (SOLO-TREE.md 6, RS-6): the same test with the solo tree's hold
 # switched on (GZ_SG_SOLO_HOLD). The product build above holds no solo
 # factory before the exit piece (solo-4: GZ_TREE_BUILDER_VERSION_MAX 3), the

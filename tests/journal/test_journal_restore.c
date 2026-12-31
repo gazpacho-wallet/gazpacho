@@ -253,9 +253,10 @@ static void nd_exec(void *ctx, const gz_action_t *a)
 static void nd_confirmed(void *ctx, gz_batch_id_t id)
 {
     nd_t *n = ctx;
-    /* A list of the node's size (node.h), on this call's own stack. */
-    gz_action_t slots[GZ_NODE_LIST_ACTIONS];
-    uint8_t bytes[GZ_NODE_LIST_BYTES];
+    /* A list of the node's size (node.h): static, as it would take most of the stack. Confirmations come from
+     * gz_journal_flush, one after the other and never from inside a submit, so one list is enough. */
+    static gz_action_t slots[GZ_NODE_LIST_ACTIONS];
+    static uint8_t bytes[GZ_NODE_LIST_BYTES];
     gz_action_list_t list;
     gz_action_list_init(&list, slots, GZ_NODE_LIST_ACTIONS, bytes, sizeof bytes);
     gz_event_t ev = {.kind = GZ_EVENT_STORAGE_CONFIRMED};

@@ -90,7 +90,8 @@ def main():
     guard = re.compile(gm.group(1)) if gm else re.compile(r"(?!)")
     regs = []
     for d, _, files in os.walk(ROOT):
-        if any(x in d for x in ("/build", "/.git", "/_deps")):
+        # the folder inside the tree: a checkout under a path that itself has /build in it skips nothing by that
+        if any(x in "/" + os.path.relpath(d, ROOT) for x in ("/build", "/.git", "/_deps")):
             continue
         if "CMakeLists.txt" in files:
             t = open(os.path.join(d, "CMakeLists.txt"), encoding="utf-8").read()
