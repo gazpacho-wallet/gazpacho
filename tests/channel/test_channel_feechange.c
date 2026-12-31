@@ -18,6 +18,8 @@
  *              updates, one message at a time, connections lost, programs stopped at any action and started again from
  *              their journals): none fails or stops, and each offer is taken or refused as the rule, worked out here by
  *              arithmetic from the specification, says
+ *   stopped    the host's recovery stops its channel (HOST-RECOVERY.md part 2) at every point of a fee change: nothing
+ *              more is proposed or signed, and the commitment it publishes is its last fully signed one
  *   hostile    HH-43: a host that uses fee changes to push a member out (docs/design-2026-12/THREAT-MODEL-2.md 5.2)
  *
  * Built again as test_channel_feechange_off39 with the rule off: the same histories then show the loss. And as
@@ -25,6 +27,7 @@
  * check covers every commitment by itself; only a host that breaks the rule (hostile) then gets the member out.
  * Built on tentative owner decisions (2026-12-07). */
 #include "gazpacho/channel_engine.h"
+#include "gazpacho/channel_hostpub.h"
 #include "gazpacho/channel_rules.h"
 #include "../check.h"
 #include "sim_channel.h"
@@ -1191,6 +1194,109 @@ static void hostile(void)
     sim_free(&S);
 }
 
+/* ---- the host's recovery with a fee change on its way (HOST-RECOVERY.md part 2; gz_che_host_stop) ---- */
+
+/* One step of two honest sides, always in the same order: a message at the host, one at the member, else a signature
+ * that is due. 0: nothing is left to do. */
+static int one_step(void)
+{
+    if (S.host.in.head != S.host.in.tail) return sim_deliver(&S, &S.host) == GZ_CHE_OK;
+    if (S.member.in.head != S.member.in.tail) return sim_deliver(&S, &S.member) == GZ_CHE_OK;
+    if (due(&S.host)) return sim_call_commit(&S, &S.host) == GZ_CHE_OK;
+    if (due(&S.member)) return sim_call_commit(&S, &S.member) == GZ_CHE_OK;
+    return 0;
+}
+
+/* The commitment the recovery publishes, as it reads it from the host's channel. */
+static int published(gz_chhp_t *h)
+{
+    static gz_chhp_scratch_t w;
+    return gz_chhp_read(S.host.e, S.w.spk, GZ_CHE_NONE, h, &w) == GZ_CHHP_OK && h->present;
+}
+
+/* The host refuses every new rate and every signature. */
+static void host_is_still(uint64_t rate)
+{
+    CHECK(sim_call_fee(&S, &S.host, rate + 1000) == GZ_CHE_E_STATE);   /* no fee change, up ... */
+    CHECK(sim_call_fee(&S, &S.host, 100) == GZ_CHE_E_STATE);           /* ... or down */
+    CHECK(sim_call_commit(&S, &S.host) == GZ_CHE_E_STATE);             /* and none on its way is signed */
+}
+
+/* The host sets a rate with a payment of its own in flight (its HTLC-timeout carries the claim delay D), alone or
+ * crossing a payment of the member's, and its recovery stops the channel after 0, 1, 2, ... steps, up to the end. */
+static void stopped(void)
+{
+    static gz_chhp_t pub, again;
+    static gz_che_persist_t was;
+    const uint64_t rate = 5000;
+    int crossing, cut, at_old = 0, at_new = 0, half = 0;
+    for (crossing = 0; crossing <= 1; crossing++) {
+        int ended = 0;
+        for (cut = 0; !ended && cut < 64; cut++) {
+            const gz_che_persist_t *h, *m;
+            uint8_t pre[32], hs[32];
+            uint64_t before;
+            uint32_t t, told = 0;
+            int i;
+            start();
+            fund(400000);
+            hash_of(pre, hs, ++seq);
+            CHECK(sim_call_add(&S, &S.host, 50000, hs, 700) == GZ_CHE_OK && run(0) == 0 && healthy());
+            h = &S.host.e->p;
+            m = &S.member.e->p;
+            before = h->own_state.commit_feerate;
+            hash_of(pre, hs, ++seq);
+            if (crossing) CHECK(sim_call_add(&S, &S.member, 5000, hs, 700) == GZ_CHE_OK);
+            CHECK(before != rate && sim_call_fee(&S, &S.host, rate) == GZ_CHE_OK);
+            for (i = 0; i < cut && one_step(); i++) { }
+            ended = i < cut;
+            CHECK(!h->failed && !m->failed);
+
+            /* the stop, saved as the node saves it (gz_chp_rec_stop) */
+            CHECK(gz_che_host_stop(S.host.e) == GZ_CHE_OK && S.host.n_saves < SIM_MAX_SAVES);
+            memset(&S.host.saves[S.host.n_saves], 0, sizeof S.host.saves[0]);
+            memcpy(&S.host.saves[S.host.n_saves++].snap, h, sizeof *h);
+            memcpy(&was, h, sizeof was);
+
+            /* what is published: the last state both signed, at the rate it was signed with, never a revoked one */
+            CHECK(published(&pub) && can_close(&S.host));
+            CHECK(pub.own_n == was.own_n && memcmp(pub.own_txid, was.own_txid, 32) == 0);
+            CHECK(m->other_revoked == GZ_CHE_NONE || m->other_revoked < pub.own_n);
+            CHECK(h->own_state.commit_feerate == before || h->own_state.commit_feerate == rate);
+            CHECK(h->own_state.claim_delay == 144 && pub.n_payments >= 1);
+            if (h->own_state.commit_feerate == before) at_old++;
+            else at_new++;
+            half += h->own_state.commit_feerate != h->other_state.commit_feerate;
+
+            /* the host is still, whatever the member goes on to send */
+            host_is_still(rate);
+            CHECK(gz_che_reconnect(S.host.e, &S.out) == GZ_CHE_E_STATE);
+            for (i = 0; i < 64; i++) {
+                if (S.host.in.head != S.host.in.tail) CHECK(sim_deliver(&S, &S.host) == GZ_CHE_E_STATE);
+                else if (S.member.in.head != S.member.in.tail) CHECK(sim_deliver(&S, &S.member) == GZ_CHE_OK);
+                else if (due(&S.member)) CHECK(sim_call_commit(&S, &S.member) == GZ_CHE_OK);
+                else break;
+            }
+            CHECK(i < 64 && !m->failed && can_close(&S.member));
+            CHECK(memcmp(h, &was, sizeof was) == 0);
+            CHECK(published(&again) && again.len == pub.len && memcmp(again.tx, pub.tx, pub.len) == 0);
+            /* the member's own latest commitment, with the new rate or without, is one the recovery knows as live */
+            for (t = 0; t < again.n_theirs; t++)
+                told += memcmp(again.theirs[t].txid, m->own_txid, 32) == 0 && !again.theirs[t].revoked;
+            CHECK(told == 1);
+
+            /* and after a start from the journal */
+            CHECK(sim_restart(&S, &S.host) && S.host.e->p.stopped);
+            CHECK(published(&again) && again.len == pub.len && memcmp(again.tx, pub.tx, pub.len) == 0);
+            host_is_still(rate);
+            sim_free(&S);
+        }
+        CHECK(ended);
+    }
+    /* the stop fell before the host's commitment had the new rate, after, and while only one side's had it */
+    CHECK(at_old > 0 && at_new > 0 && half > 0);
+}
+
 /* Everything but the random histories. */
 static void fixed(void)
 {
@@ -1202,11 +1308,12 @@ static void fixed(void)
         RUN_COUNTED(lowered);
         RUN_COUNTED(window);
     }
+    RUN_COUNTED(stopped);
     RUN_COUNTED(hostile);
 }
 
 /* No argument: the fixed parts. histories [RUNS [FIRST [STEPS]]]: that many random histories from that seed on.
- * hostile, shortest, slots: that part alone. */
+ * hostile, shortest, slots, stopped: that part alone. */
 int main(int argc, char **argv)
 {
     const char *part = argc > 1 ? argv[1] : "";
@@ -1219,6 +1326,8 @@ int main(int argc, char **argv)
         RUN_COUNTED(shortest);
     } else if (!strcmp(part, "slots")) {
         RUN_COUNTED(slots);
+    } else if (!strcmp(part, "stopped")) {
+        RUN_COUNTED(stopped);
     } else {
         CHECK(!*part);   /* no other part: a wrong name runs nothing by mistake */
         fixed();
