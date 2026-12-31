@@ -28,7 +28,8 @@ Exits 77 (skipped) when BITCOIN_BIN_DIR holds no bitcoind. Every fee here is
      fail closed): each refuses its opening, spends no receive index on it and
      retires its reservation (state 3), and the first refusal the host hears
      (round_abort 131) fails the attempt for all, one member named. No
-     member acks, the host saves no tier result, nothing is broadcast, and
+     member acks, the host releases no tier result (it saves its one, R4 of
+     d2-open.md 3.2), nothing is broadcast, and
      the host's funded coin is still unspent on the chain (gettxout). The
      openings that succeed are program_d2_open_regtest's.
   2. A member stopped and started again on its folder takes no new index:
@@ -55,6 +56,7 @@ from slice1 import FUNDED_SAT, ChainWorld, Regtest, Terms, has  # noqa: E402
 
 check = slice1.check
 REC_SEAT, REC_READY_SENT, REC_PAYOUT_INDEX = 0x00010006, 0x00010010, 0x0001001e
+REC_ROUND_STARTED = 0x00020002
 REC_EXPOSURE, REC_ROUND_SIGNED, REC_ROUND_COMPLETED = 0x00020006, 0x00020008, 0x0002000a
 REC_CHAN_INDEX = 0x0005001c
 REC_PAYOUTS_HELD = 0x0007001a   # one per completed attempt, field 2 its funding outpoint
@@ -212,7 +214,7 @@ def run(exe, work, rt):
         check(held == set(scripts.values()), "%s: the host's seat records hold exactly the members' scripts" % name)
         # B9-2: each member saved, in one batch, its exposure record (the partial signatures it released) and
         # the channel_index reservation of its channel (d2-open.md 3.2 R3, 4.1): state 1, the member's own
-        # round, d its leaf depth; no member saved round_completed (no ack); the host no tier result
+        # round, d its leaf depth; no member saved round_completed (no ack); the host its one tier result, released to nobody
         for n in ms:
             bs = batches(w, n)
             exp = [i for i, b in enumerate(bs) for r in b if r[0] == REC_EXPOSURE]
@@ -228,9 +230,17 @@ def run(exe, work, rt):
                       "%s: %s's reservation: its lobby, role member, state reserved, a leaf depth" % (name, n))
             check(not any(r[0] == REC_ROUND_COMPLETED for b in bs for r in b),
                   "%s: %s saved no round_completed: it never acked" % (name, n))
+        # d2-open.md 3.2 R4: the host saves the round's one result before the first opening, and releases nothing
         hb = batches(w, "host")
-        check(not any(r[0] in (REC_ROUND_SIGNED, REC_ROUND_COMPLETED) for b in hb for r in b),
-              "%s: the host saved no tier result and no round_completed: nothing combined or released" % name)
+        sg = [(i, fields(r[1])) for i, b in enumerate(hb) for r in b if r[0] == REC_ROUND_SIGNED]
+        ci = [i for i, b in enumerate(hb) for r in b if r[0] == REC_CHAN_INDEX]
+        rid = [fields(r[1]).get(2) for b in hb for r in b if r[0] == REC_ROUND_STARTED]
+        check(len(sg) == 1 and rid == [sg[0][1].get(2)] and sg[0][1].get(4) == b"\x00",
+              "%s: the host saved its one round's result, once" % name)
+        check(len(sg) == 1 and ci and sg[0][0] < ci[0], "%s: it saved it before any channel's record" % name)
+        check(not any(r[0] == REC_ROUND_COMPLETED for b in hb for r in b) and
+              not any(r[0] == REC_ROUND_SIGNED for n in ms for b in batches(w, n) for r in b),
+              "%s: the host saved no round_completed and no member holds a result: nothing released" % name)
         w.clean(name)
 
         # 2: a restart keeps the index and the script. rev286a M-1: m1's receive mark is lost (an import or a
