@@ -940,13 +940,22 @@ static void sw_owed_number(void)
         }
         free(h);
     }
-    {   /* payout_hold is a member's record: at a host it is no record of this node */
-        gz_record_t r = {GZ_XSO_REC_HOLD, {NULL, 0}};
+    {   /* payout_hold is a member's record: at a host, whose engine has no walk and would pass it over, it is damage */
+        uint8_t buf[64];
+        size_t len = 0;
+        gz_record_t r = {GZ_XSO_REC_HOLD, {buf, 0}};
         gz_batch_id_t at = {1, 1};
         void *was = N[SCRATCH].n->xh;
+        gz_xe_t *x = sw_x();
+        gz_xe_solo_t *walk = x->solo;
+        CHECK(gz_rec_put(buf, sizeof buf, &len, 0, scope, 32) == GZ_OK);
+        r.bytes.len = len;
+        x->solo = NULL;
+        CHECK(gz_xe_load(x, &r, at) == GZ_OK);
         N[SCRATCH].n->xh = (void *)N[SCRATCH].n->xs_mem;
         CHECK(gz_xs_load(N[SCRATCH].n, &r, at) == GZ_ERR_CORRUPT);     /* kills node-hold-at-host */
         N[SCRATCH].n->xh = was;
+        x->solo = walk;
     }
     {
         uint8_t was = (uint8_t)k->active;

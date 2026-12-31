@@ -13365,6 +13365,7 @@ int main(int argc, char **argv)
     RUN_COUNTED(test_chan_terms);
     RUN_COUNTED(test_chan_opening);
     RUN_COUNTED(test_chan_solo);
+    RUN_COUNTED(test_solo_walk);   /* here over the library every program links: its locked half, sw_shut */
     test_chan_open_reserved();
     test_unguarded_node();
     test_hostile(events, seed);
