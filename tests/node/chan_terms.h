@@ -946,6 +946,26 @@ static void ct_restore(const np_t *was, uint64_t ms)
     CHECK(np_restore_batch(N[CT_M].n, &l) == GZ_OK && l.count == 1);
 }
 
+/* The word a person is told when the member's own command (0x0603, then 0x0602) for an invoice that expires at `at` is
+ * refused: `word`, 409, both times (local-api.md 17; rev463b L-1). */
+static void ct_told(uint64_t at, const char *word)
+{
+    uint8_t b[GZ_PAY_CMD_INVOICE_LEN] = {0}, n8[8], amt[8];
+    char want[64];
+    size_t m = h_mark(&N[CT_M]);
+    memset(b, 0x73, 32);
+    b[64] = 1;
+    gz_put_u64(b + 65, 1000);
+    gz_put_u64(b + 77, at);
+    gz_put_u64(n8, 10000);
+    gz_put_u64(amt, 1);
+    h_arg_t a[4] = {{12, b, sizeof b}, {14, n8, 8}, {16, amt, 8}, {18, n8, 8}};
+    snprintf(want, sizeof want, "pay-refused reason=%s", word);
+    CHECK(w_cmd(CT_M, GZ_CMD_PAY_CHECK, a, 2) == 409 && h_said(&N[CT_M], m, want));
+    m = h_mark(&N[CT_M]);
+    CHECK(w_cmd(CT_M, GZ_CMD_PAY_SEND, a, 4) == 409 && h_said(&N[CT_M], m, want));
+}
+
 /* payment.md PM-4a: what a restored wallet may have paid rests on when the restore was, and on more than one clock
  * reading (rev463a M1). The invoice is the longest one, paid an hour before the restore. */
 static void ct_restore_told(gz_pay_t *pay, uint32_t ch)
@@ -980,6 +1000,8 @@ static void ct_restore_told(gz_pay_t *pay, uint32_t ch)
     CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID && ct_why(pay, ch, t, t + 60u) == GZ_PAY_WHY_MAYBE_PAID);
     ct_tip_time((uint32_t)t);
     CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID);
+    ct_told(paid, "maybe_paid");                               /* Kills payonce-name-maybe */
+    ct_told(t + GZ_PAY_EXPIRY_MAX_S + 60u, "expires_too_late");  /* Kills payonce-name-late */
     /* once the week, the hour and the slack are over, an invoice of a day is paid like any other */
     CHECK(ct_why(pay, ch, t + GZ_PAY_EXPIRY_MAX_S, t + GZ_PAY_EXPIRY_MAX_S + DAY) != GZ_PAY_WHY_MAYBE_PAID);
     N[CT_M].n->np = was;

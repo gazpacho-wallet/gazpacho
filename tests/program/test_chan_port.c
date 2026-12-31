@@ -42,6 +42,28 @@ static void fill(void *ctx, gz_random_purpose_t purpose, uint8_t *out, size_t le
     for (size_t i = 0; i < len; i++) out[i] = (uint8_t)(i * 5 + 3);
 }
 
+/* The checksum of an invoice string made again (BIP 173, bech32: BOLT 11), as whoever changes one does: without it
+ * a changed string is refused for its checksum, and says nothing about its signature. */
+static void checksum_again(char *s)
+{
+    static const char B32[] = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    static const uint32_t G[5] = {0x3b6a57b2u, 0x26508e6du, 0x1ea119fau, 0x3d4233ddu, 0x2a1462b3u};
+    size_t n = strlen(s), sep = (size_t)(strrchr(s, '1') - s), i, k;
+    uint32_t c = 1;
+    for (i = 0; i < 2 * sep + 1 + (n - sep - 1); i++) {   /* the prefix's high bits, 0, its low bits, the data */
+        uint32_t v, top = c >> 25;
+        if (i < sep) v = (uint32_t)(uint8_t)s[i] >> 5;
+        else if (i == sep) v = 0;
+        else if (i <= 2 * sep) v = (uint32_t)(uint8_t)s[i - sep - 1] & 31u;
+        else if (i - sep < n - 6) v = (uint32_t)(strchr(B32, s[i - sep]) - B32);
+        else v = 0;
+        c = (c & 0x1ffffffu) << 5 ^ v;
+        for (k = 0; k < 5; k++) c ^= (top >> k & 1u) ? G[k] : 0;
+    }
+    c ^= 1u;
+    for (i = 0; i < 6; i++) s[n - 6 + i] = B32[c >> 5 * (5 - i) & 31u];
+}
+
 /* An invoice string read by the port, and its signature checked there. */
 static void read_invoice(const gz_chan_port_t *port)
 {
@@ -49,7 +71,7 @@ static void read_invoice(const gz_chan_port_t *port)
     uint8_t sec[32], hash[32], pub[33], secret[32];
     gz_pay_invoice_t v;
     char s[GZ_PAY_INV_STR], t[GZ_PAY_INV_STR];
-    size_t n, i, taken = 0;
+    size_t n, i, taken = 0, sep, other = 0;
     memset(sec, 0x21, sizeof sec);
     memset(hash, 0x31, sizeof hash);
     memset(secret, 0x5a, sizeof secret);
@@ -66,6 +88,25 @@ static void read_invoice(const gz_chan_port_t *port)
         memcpy(t, s, n + 1u);
         t[i] = B32[(strchr(B32, s[i]) ? (size_t)(strchr(B32, s[i]) - B32) + 1u : 0u) % 32u];
         if (t[i] != s[i] && port->read_invoice(port->ctx, t, &v) == 0) taken++;
+    }
+    CHECK(taken == 0);
+    /* the same, its checksum made again: only the signature stands between a changed invoice and a payment (PM-4,
+     * HP-D5). Refused, or another payee's (the payee's field hidden: the key is then the one the signature gives);
+     * the last character of the signature, which only helps to find a key not named, changes nothing */
+    checksum_again(memcpy(t, s, n + 1u));
+    CHECK(strcmp(t, s) == 0);
+    sep = (size_t)(strrchr(s, '1') - s);
+    for (i = 0; i < n - 6u; i++) {
+        if (i == sep) continue;
+        memcpy(t, s, n + 1u);
+        for (size_t k = 1; k < 32; k += 5) {
+            t[i] = B32[((strchr(B32, s[i]) ? (size_t)(strchr(B32, s[i]) - B32) : 0u) + k) % 32u];
+            if (t[i] == s[i]) continue;
+            checksum_again(t);
+            if (port->read_invoice(port->ctx, t, &v) != 0) continue;
+            if (memcmp(v.payee_id, pub, 33) != 0 && s[i] == 'n' && (!other || other == i)) other = i;   /* one place */
+            else if (memcmp(v.payee_id, pub, 33) != 0 || i != n - 7u) taken++;
+        }
     }
     CHECK(taken == 0);
     /* payment metadata, of one byte or as much as the encoder writes: signed and sound, and refused, in capitals too

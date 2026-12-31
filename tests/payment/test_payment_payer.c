@@ -396,6 +396,14 @@ static void waits_for(uint32_t pending, uint64_t expires_at, uint32_t block)
     CHECK(w.pending == pending && w.expires_at == expires_at && w.block == block);
 }
 
+/* An onion port that fails */
+static int no_onion(void *ctx, const uint8_t host_id[33], const gz_pay_hop_t *h1, const uint8_t payee_id[33],
+                    const gz_pay_hop_t *h2, const uint8_t hash[32], uint8_t onion[GZ_PAY_ONION_LEN])
+{
+    (void)ctx; (void)host_id; (void)h1; (void)payee_id; (void)h2; (void)hash; (void)onion;
+    return -1;
+}
+
 /* What may be forgotten, when, and what stays (PM-4a) */
 static void records(void)
 {
@@ -478,6 +486,14 @@ static void records(void)
     CHECK(sp_pay(&S, 100, &x, 1000000, &why) == GZ_PAY_E_STATE && why == GZ_PAY_WHY_HOST_OFFLINE);
     S.payer.e[0]->p.reest = 0;
     all_kept();
+    /* nor does one whose onion cannot be built. Kills payonce-onion-back (rev463b L-3) */
+    {
+        gz_pay_onion_t *n = &S.payer.pay->cfg.onion, works = *n;
+        n->build = no_onion;
+        CHECK(sp_pay(&S, 100, &x, 1000000, &why) == GZ_PAY_E_STATE);
+        *n = works;
+        all_kept();
+    }
     paid_now(100, &x);
     CHECK(state_of(90) == 0 && state_of(1) == GZ_PAY_OUT_DONE);
     sp_free(&S);
@@ -626,7 +642,7 @@ static void backup(void)
 
 /* ---- HH-46 (ctest hostile_hh46_paid_twice): a host and a payee that know an invoice's secret hand it out again and
  * again, to be paid twice. The member's wallet through long use: new invoices, the clock moving both ways, blocks,
- * the wallet killed at any action. An independent list says what was paid ---- */
+ * the wallet killed at any action. The payee's own record, and the balances, say what was paid ---- */
 static uint64_t rs;
 static uint32_t rnd(uint32_t n)
 {

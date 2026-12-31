@@ -32,6 +32,8 @@ the same; each host payment's end is in the host's journal.
   8. A host payment beside a member's payment through the host, sent at
      once: both complete; then payments member to member with the balances
      the host's payments gave.
+  8b. A member pays from the invoice's signed string; its own 16 records
+     used, one more is refused (records_full) with what to wait for.
   9. The host's 16 payment records used (GZ_PAY_MAX_OUTP): one more is
      refused (records_full) with nothing saved, and the first invoice paid
      is still already_paid, then and after a restart of the host (HP-7).
@@ -92,6 +94,22 @@ def signed_invoice(f, member, amount):
     s = p.wait_for(r"node-log pay-test-invoice signed=(ln[0-9a-z]+)", start=im, timeout=5)
     check(inv is not None and s is not None, "%s's invoice of %d sat, as signed" % (member, amount))
     return (s.group(1).encode() if s else b""), (inv or b"")
+
+
+def changed(s, i):
+    """The invoice string with character `i` of its data changed and its checksum made again (BIP 173), as whoever
+    changes one does: only its signature is then wrong."""
+    b32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+    s = s.decode()
+    hrp, data = s[:s.rindex("1")], [b32.index(x) for x in s[s.rindex("1") + 1:-6]]
+    data[i] ^= 1
+    c = 1
+    for v in [ord(x) >> 5 for x in hrp] + [0] + [ord(x) & 31 for x in hrp] + data + [0] * 6:
+        top, c = c >> 25, (c & 0x1ffffff) << 5 ^ v
+        for k, g in enumerate((0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3)):
+            c ^= g if top >> k & 1 else 0
+    data += [(c ^ 1) >> 5 * (5 - k) & 31 for k in range(6)]
+    return (hrp + "1" + "".join(b32[v] for v in data)).encode()
 
 
 def by_string(f, p, code, *args):
@@ -230,15 +248,14 @@ def run(f):
     # 3b. the invoice as a person has it: its signature is checked by the program itself (payment.md PM-4)
     s, dec = signed_invoice(f, "m1", 110)
     chan, limits = (12, bytes.fromhex(f.members["m1"].chan)), ((14, u64(10000)), (16, u64(110)), (18, u64(120)))
-    i = len(s) - 60   # inside the signature
-    bad = s[:i] + (b"q" if s[i:i + 1] != b"q" else b"p") + s[i + 1:]
+    bad = changed(s, 5)   # the time it was made, by 2 seconds: the expiry PM-4a rests on. Kills hostpay-glue-signature
     before = host_records(f)
     for what, p, code, args in (("the host's payment", f.host.proc, HOSTPAY, (chan,)),
                                 ("a member's payment", f.members["m2"].proc, C.PAY_SEND, limits),
                                 ("a member's question", f.members["m2"].proc, C.PAY_CHECK, limits[:1])):
         r, why = by_string(f, p, code, *args, (20, bad))
         check(r is not None and r[0] == 409 and why == "not_an_invoice",
-              "%s of an invoice with one character changed: 409 not_an_invoice (%s, %s)" % (what, r, why))
+              "%s of an invoice changed after it was signed: 409 not_an_invoice (%s, %s)" % (what, r, why))
     check(host_records(f) == before, "a changed invoice: nothing saved")
     r, why = by_string(f, f.host.proc, HOSTPAY, chan, (20, s))
     check(r is not None and r[0] == 202 and host_state(f, dec, "done") == "done",
@@ -350,6 +367,38 @@ def run(f):
     f.check_money("after the host's crash and restart")
     wait_linked(f, ["m1", "m2", "m3"], first)
     host_pay(f, "m1", 150, "host payment after the host's crash (m1, 150 sat)")
+
+    # 8b. a member pays from the string, as in a release build (payment.md PM-4), and is told why it may not (PM-4a)
+    s, dec = signed_invoice(f, "m3", 110)
+    m1 = f.members["m1"].proc
+    r, why = by_string(f, m1, C.PAY_SEND, (14, u64(10000)), (16, u64(110)), (18, u64(120)), (20, s))
+    check(r is not None and r[0] == 202 and f.pay_state("m1", dec, "done") == "done",
+          "m1 pays m3's invoice from its string (%s, %s)" % (r, why))
+    f.ledger["m1"] -= 110
+    f.ledger["m3"] += 110
+    f.check_money("a member's payment by the invoice's string (110 sat)")
+    r, why = f.send("m1", forged(dec, expires_at=int(time.time()) + 8 * 86400), 110)
+    check(r is not None and r[0] == 409 and why == "already_paid", "the same hash again: already_paid (%s, %s)" % (r, why))
+    # its own records full: 409 with the reason and what to wait for, not "try again". Kills hostpay-glue-member-full
+    _, pays = f.journal_money(f.members["m1"])
+    left = RECORDS - len(pays or {})
+    check(pays is not None and 0 < left < RECORDS, "m1's journal holds %d payments" % len(pays or {}))
+    for i in range(left):
+        inv = f.invoice("m3", 100 + i)
+        r, why = f.send("m1", inv, 100 + i) if inv else (None, "no invoice")
+        if check(r is not None and r[0] == 202, "m1's records: filling, %d of %d (%s, %s)" % (i + 1, left, r, why)):
+            check(f.pay_state("m1", inv, "done") == "done", "m1's records: payment %d is done" % (i + 1))
+            f.ledger["m1"] -= 100 + i
+            f.ledger["m3"] += 100 + i
+    f.check_money("m1's records: 16 payments on record")
+    inv = f.invoice("m3", 100)
+    if inv:
+        mark = m1.mark()
+        r, why = f.send("m1", inv, 100)
+        told = m1.wait_for(r'"reason":"records_full","pending":0,"free_at":(\d+),"free_block":(\d+)}', start=mark, timeout=5)
+        check(r is not None and r[0] == 409 and why == "records_full" and told is not None and int(told.group(1)) > time.time(),
+              "m1's 17th payment: 409 records_full, with a time and a block (%s, %s, %s)" % (r, why, told and told.groups()))
+        f.check_money("m1's 17th payment refused")
 
     # 9. the host's records full: refused with the reason, and no paid invoice forgotten
     _, pays = f.journal_money(f.host)

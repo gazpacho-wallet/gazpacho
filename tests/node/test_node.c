@@ -724,6 +724,15 @@ static void test_restore_dated(void)
     h.clock = T * 1000ull;
     CHECK(dated_by(&h, T) == 1 && np_restored_at(h.n) == T + 5000u);
     h_free(&h);
+    /* two restores, the second with the clock behind: the latest clock stands, in this run and at every start.
+     * Kills payonce-latest-load, payonce-latest-now (rev463b L-2) */
+    restored_at(&h, T + 5000u);
+    h.clock = T * 1000ull;
+    h.restored = 1;
+    CHECK(h_restart(&h) == GZ_OK && h.n->np.restored_ms == (T + 5000u) * 1000ull);
+    h.restored = 0;
+    CHECK(h_restart(&h) == GZ_OK && h.n->np.restored_ms == (T + 5000u) * 1000ull);
+    h_free(&h);
     /* a host pays nothing after a restore (H22): nothing is saved for it. Kills payonce-dated-host */
     h_init(&h, 1, 1);
     h.clock = T * 1000ull;

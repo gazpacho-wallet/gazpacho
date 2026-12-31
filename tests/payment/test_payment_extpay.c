@@ -623,6 +623,14 @@ static gz_pay_err_t ext_give(uint8_t req, gz_pay_invoice_t *inv, const gz_pw_quo
     return r;
 }
 
+/* An onion port that fails */
+static int no_onion1(void *ctx, const uint8_t id[33], const gz_pay_hop_t *h, const uint8_t hash[32],
+                     uint8_t onion[GZ_PAY_ONION_LEN])
+{
+    (void)ctx; (void)id; (void)h; (void)hash; (void)onion;
+    return -1;
+}
+
 static void ext_once(void)
 {
     gz_pw_quote_t qa, qb;
@@ -664,6 +672,12 @@ static void ext_once(void)
     X->S.payer.e[0]->p.reest = 1;
     CHECK(ext_give(100, &b, &qb, &why) != GZ_PAY_OK && memcmp(&was, &p[0], sizeof was) == 0);   /* Kills payonce-ext-slot-back */
     X->S.payer.e[0]->p.reest = 0;
+    {   /* nor when its onion cannot be built. Kills payonce-ext-onion-back (rev463b L-3) */
+        gz_pay_onion_t *n = &X->S.payer.pay->cfg.onion, works = *n;
+        n->build1 = no_onion1;
+        CHECK(ext_give(100, &b, &qb, &why) == GZ_PAY_E_STATE && memcmp(&was, &p[0], sizeof was) == 0);
+        *n = works;
+    }
     CHECK(ext_give(100, &b, &qb, &why) == GZ_PAY_OK && sp_sync(&X->S) == 0);   /* Kills payonce-ext-expiry */
     CHECK(payment(1) == NULL && payment(100) && payment(100)->state == GZ_PAY_OUT_DONE);
     /* the clock back before A's expiry, a restart: A is refused. Kills payonce-ext-note, payonce-ext-mark */

@@ -3,8 +3,9 @@
 # the node tells it (chanpart.c, nodepart.c). Killed by core/payment/test_payment_payer (once_after_sixteen, records,
 # withheld, expiry_bound, backup), test_payment_extpay (ext_once), test_node, test_node_release and test_node_lobby,
 # each named beside the assertion that kills it. The rule's other mutants are the host's, in hostpay.txt; hostpay-glue-wait
-# (what a refusal tells to wait for) is killed by program_hostpay. The string's reading (program/chan_port.c
-# p_read_invoice) is outside this runner: program_chan_port and program_hostpay hold it.
+# (what a refusal tells to wait for), hostpay-glue-member-full (the same for a member's payment) and hostpay-glue-signature
+# (an invoice's signature, HP-D5) are killed by program_hostpay. The string's reading (program/chan_port.c p_read_invoice)
+# is outside this runner: program_chan_port changes every character of a signed invoice, its checksum made again.
 payonce-check-full	core/payment/pay_payer.c	if (!w && pay_once_place(p) < 0) w = GZ_PAY_WHY_RECORDS_FULL;	if (0) w = GZ_PAY_WHY_RECORDS_FULL;
 payonce-full-why	core/payment/pay_payer.c	if (why) *why = GZ_PAY_WHY_RECORDS_FULL;	if (0) *why = GZ_PAY_WHY_RECORDS_FULL;
 payonce-note	core/payment/pay_payer.c	    pay_once_note(o, inv->expires_at, &was);\n	
@@ -14,6 +15,12 @@ payonce-ext-once-why	core/payment/pay_extpay.c	(w = pay_once_why(p, inv->expires
 payonce-ext-full	core/payment/pay_extpay.c	if (why) *why = GZ_PAY_WHY_RECORDS_FULL;	if (0) *why = GZ_PAY_WHY_RECORDS_FULL;
 payonce-ext-note	core/payment/pay_extpay.c	    pay_once_note(o, inv->expires_at, &was);\n	
 payonce-ext-slot-back	core/payment/pay_extpay.c	            *o = was;\n            if (why)	            memset(o, 0, sizeof *o);\n            if (why)
+payonce-onion-back	core/payment/pay_payer.c	    if (!build_onion(p, o, o->onion)) {\n        *o = was;	    if (!build_onion(p, o, o->onion)) {\n        memset(o, 0, sizeof *o);
+payonce-ext-onion-back	core/payment/pay_extpay.c	    if (!pay_ext_member_onion(p, o, o->onion)) {\n        *o = was;	    if (!pay_ext_member_onion(p, o, o->onion)) {\n        memset(o, 0, sizeof *o);
+payonce-name-late	core/node/chanpart.c	return "expires_too_late";	return "not_live";
+payonce-name-maybe	core/node/chanpart.c	return "maybe_paid";	return "not_live";
+payonce-latest-load	core/node/nodepart.c	if (gz_rec_find(rec->bytes, 2, &v) == 1 && v.len == 8 && gz_get_u64(v.data) > c->np.restored_ms)	if (gz_rec_find(rec->bytes, 2, &v) == 1 && v.len == 8)
+payonce-latest-now	core/node/nodepart.c	if (gz_get_u64(v) > c->np.restored_ms) c->np.restored_ms = gz_get_u64(v);	c->np.restored_ms = gz_get_u64(v);
 payonce-ext-mark	core/payment/pay_hostpay.c	    if (o->ext) memcpy(&m, o->secret, sizeof m);\n	
 payonce-ext-expiry	core/payment/pay_hostpay.c	return o->ext ? o->scid : o->q.quote_expiry;	return o->q.quote_expiry;
 payonce-bound	core/payment/pay_hostpay.c	if (expires_at - p->now > GZ_PAY_EXPIRY_MAX_S) return	if (0) return
@@ -54,3 +61,5 @@ payonce-dated-called	core/node/composite.c	st = np_restore_tip(c, ev->u.chain.bl
 payonce-decoded-release	core/node/chanpart.c	    (void)decoded_t;	    if (gz_rec_find(cmd, decoded_t, &v) == 1) return NULL;
 payonce-read-answer	core/node/chanpart.c	return r == 0 ? NULL : r == -2	return r != -2 ? NULL : r == -2
 hostpay-glue-wait	core/node/chanpart.c	t_u64(&t, w.expires_at);	t_u64(&t, 1);
+hostpay-glue-member-full	core/node/chanpart.c	if (r == GZ_PAY_E_REFUSED || r == GZ_PAY_E_FULL) return pay_refused(c, out, cmd, why, k);   /* PM-4a	if (r == GZ_PAY_E_REFUSED) return pay_refused(c, out, cmd, why, k);   /* PM-4a
+hostpay-glue-signature	core/superscalar/src/bolt11.c	if (!secp256k1_ecdsa_verify(ctx, &sig, sighash, &named)) return 0;	(void)!secp256k1_ecdsa_verify(ctx, &sig, sighash, &named);

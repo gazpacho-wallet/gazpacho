@@ -43,7 +43,7 @@ extpay-hold-readd-once	core/payment/pay_extpay.c	if (h->readded || gz_hn_held_st
 extpay-hold-cancel-committed	core/payment/pay_extpay.c	if (h->out_committed) {   /* failed or refused by the member	if (0) {   /* failed or refused by the member
 extpay-hold-cancel-due	core/payment/pay_extpay.c	if (h->cancel_due && gz_hn_cancel(p->cfg.node, h->hash) == GZ_HN_OK) {	if (0) {
 extpay-member-whole-sat	core/payment/pay_extpay.c	if (!w && pp.amt_in_msat % 1000u) w = GZ_PW_WHY_QUOTE_MISMATCH;	
-extpay-member-expired	core/payment/pay_extpay.c	else if ((w = pay_once_why(p, inv->expires_at)) == GZ_PAY_WHY_NONE)	else if ((w = GZ_PAY_WHY_NONE) == GZ_PAY_WHY_NONE)
+extpay-member-expired	core/payment/pay_extpay.c	else if ((w = pay_once_why(p, inv->expires_at)) == GZ_PAY_WHY_NONE)	else if ((w = pay_once_why(p, inv->expires_at)) == GZ_PAY_WHY_NONE || w == GZ_PAY_WHY_EXPIRED)
 extpay-member-reason	core/payment/pay_extpay.c	case GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE: return GZ_PW_WHY_NO_ROUTE_IN_QUOTE;	
 extpay-accept-amount	core/payment/pay_extpay.c	ok = ok && hi->d.amount_msat == r->amt_ext_msat && hi->d.has_description_hash == r->has_dh &&	ok = ok && hi->d.has_description_hash == r->has_dh &&
 extpay-accept-expiry	core/payment/pay_extpay.c	hi->d.timestamp + hi->d.expiry_s <= r->expires_at + GZ_HN_CLOCK_SLACK_S;	1;
