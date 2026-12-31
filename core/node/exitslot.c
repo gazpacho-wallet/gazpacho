@@ -2013,10 +2013,11 @@ static gz_status_t xs_att_at_end(gz_node_t *c, size_t i, uint32_t height, gz_act
         /* L-4: an exit begun before E for a reason of its own (the person's, a gate failure) begins again with it;
          * at E the engine starts by itself. The person's confirm stands when it was given below E, the old plan's and
          * this one's. Given at or above either, it chose the payouts and waits for E however far below it the tip is now
-         * (exit.md 6.4); the person may ask again. The gate's begin is refused near E (gz_xe_begin), and is then due again. */
+         * (exit.md 6.4); the person may ask again. With no payouts held nothing starts at E, so it begins.
+         * The gate's begin is refused near E (gz_xe_begin), and is then due again. */
         if (*wait || (why != GZ_XE_WHY_USER && why != GZ_XE_WHY_GATE_FAILED)) return GZ_OK;
         if (why == GZ_XE_WHY_USER && !at_end && begun < x->plan.end_height) why |= GZ_XE_WHY_CONFIRMED;   /* RULE-NODE:EA_CONFIRM_STANDS */
-        if (why == GZ_XE_WHY_USER) return xs_line(c, out, "exit-attempt-waits-end-date", x->scope, " begun=", begun);   /* RULE-NODE:EA_LEFT_TO_E */
+        if (why == GZ_XE_WHY_USER && x->have_held) return xs_line(c, out, "exit-attempt-waits-end-date", x->scope, " begun=", begun);   /* RULE-NODE:EA_LEFT_TO_E */
         if ((st = gz_xe_begin(x, NULL, why, 0, out, &refused)) != GZ_OK) return st;     /* RULE-NODE:EA_REASON_KEPT */
         if (refused == GZ_XE_REFUSED_NEAR_END && why == GZ_XE_WHY_GATE_FAILED) xs_gf_due(c, x->scope);   /* RULE-NODE:EA_GATE_DUE_AGAIN */
         return refused ? xs_line(c, out, "exit-attempt-begin-refused", x->scope, " why=", (uint64_t)refused) : GZ_OK;
