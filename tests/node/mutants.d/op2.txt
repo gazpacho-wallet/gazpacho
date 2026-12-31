@@ -1,5 +1,6 @@
 # channel_ready at Live and the host's resume at K-H3 (docs/notes/d2-open.md 3.2 R9, 6.1; HH-33). Format:
-# tests/node/mutants.txt. Killed by test_node_lobby (test_chan_ready, tests/node/chan_ready.h).
+# tests/node/mutants.txt. Killed by test_node_lobby (test_chan_ready, tests/node/chan_ready.h), but for op2-ready-before-reest,
+# op2-ready-own-any and op2-ready-other-any: tests/channel/test_channel_reconnect.c.
 op2-alias-derived	core/node/chanpart.c	    return k->in_round ? k->live.alias : gz_ct_alias(&k->ct, k->channel_id);	    return gz_ct_alias(&k->ct, k->channel_id);
 op2-alias-zero	core/node/chanpart.c	    if (alias == 0) return 0; 	    if (alias == 0) return 1; 
 op2-alias-shared	core/node/chanpart.c	&p->ch[i] != k && chan_alias(&p->ch[i]) == alias) return 0;	&p->ch[i] != k && chan_alias(&p->ch[i]) == alias) {}
@@ -27,11 +28,32 @@ op2-resume-any-member	core/node/chanpart.c	        if (!have) return 0; 	       
 op2-resume-other-round	core/node/chanpart.c	memcmp(r->id, x->round_id, 32) != 0 ||	
 op2-resume-old-snap	core/node/chanpart.c	            have = op_commit0(k) && k->snap_restores == c->np.restores_loaded;	            have = op_commit0(k);
 op2-resume-restored	core/node/chanpart.c	!c->cfg.host || c->restored || r->def.n_participants < 2	!c->cfg.host || r->def.n_participants < 2
-# equivalent op2-ready-before-reest: recv_ready itself refuses unless the state is REEST_READY (op2-ready-twice), and recv_reestablish unless it is REEST_SENT, with the same error and nothing changed
 op2-ready-before-reest	core/channel/chan_engine.c	(e->p.reest == GZ_CHE_REEST_READY ? GZ_CHE_MSG_READY : GZ_CHE_MSG_REESTABLISH)	GZ_CHE_MSG_REESTABLISH && m->type != GZ_CHE_MSG_READY
 op2-ready-twice	core/channel/chan_engine.c	        if (e->p.reest != GZ_CHE_REEST_READY) return GZ_CHE_E_STATE;	
 op2-ready-any-nonce	core/channel/chan_engine.c	        if (memcmp(m->vnonce, e->p.their_vnonce, 66) != 0) return GZ_CHE_E_STATE;	
 op2-ready-any-point	core/channel/chan_engine.c	 || memcmp(m->point, pt, 33) != 0) return GZ_CHE_E_STATE;	) return GZ_CHE_E_STATE;
 op2-pay-before-ready	core/channel/chan_engine.c	    e->p.reest = ready ? GZ_CHE_REEST_READY : 0; 	    e->p.reest = 0; 
-op2-backup-reest	core/node/chanpart.c	    if (k->in_round && k->from_backup) return	    if (0) return
 op2-backup-forgotten	core/node/chanpart.c	    if (!k->have_snap) k->snap_restores = c->np.restores_loaded; 	    k->snap_restores = c->np.restores_loaded; 
+op2-resume-unwired	core/node/signslot.c	    sc.commit0_saved = sg_commit0_saved;	
+op2-live-own-batch	core/node/chanpart.c	    if ((st = save_live(c, k, out)) != GZ_OK) return st;                                     /* RULE-NODE:OP_LIVE_SAVED	    if ((st = log_line(out, "chan-live", k, NULL)) != GZ_OK || (st = save_live(c, k, out)) != GZ_OK) return st;   /*
+op2-draw-any	core/node/chanpart.c	        if (op_alias_free(c, k, a)) return a;	        if (a) return a;
+op2-invoice-no-alias	core/node/chanpart.c	    if (k->in_round && !k->live.alias) return "not_live";	
+op2-fee-not-ready	core/node/chanpart.c	"pay_held");   /* L-1 */\n    if (k->in_round && !linked(k)) return result(out, cmd, 409, "not_ready");	"pay_held");
+op2-early-links	core/node/chanpart.c	        if (kind == 1032) ready_keep(k, m);	        k->link = ev->u.message.link; k->have_link = 1;\n        if (kind == 1032) ready_keep(k, m);
+op2-word-answered	core/node/fundslot.c	        return g->conf_known ? GZ_FD_W_LIVE : GZ_FD_W_UNSURE;	        return GZ_FD_W_LIVE;
+op2-word-stopped	core/node/fundslot.c	            return GZ_FD_W_STOPPED;                                                     /* RULE-NODE:FUNDING_WORD_STOPPED	            {}   /*
+op2-ready-own-any	core/channel/chan_engine.c	e->cfg.ready_at_reest && e->p.own_n == 0 && nc == 1;	e->cfg.ready_at_reest && nc == 1;
+op2-ready-other-any	core/channel/chan_engine.c	e->cfg.ready_at_reest && e->p.own_n == 0 && nc == 1;	e->cfg.ready_at_reest && e->p.own_n == 0;
+op2-refused-not-told	core/node/chanpart.c	            k->live.refused = GZ_UNUSABLE_UNGUARDED;\n            st = log_line	            st = log_line
+op2-backup-at-start	core/node/chanpart.c	(c->restored || k->snap_restores != c->np.restores_loaded)	(k->snap_restores != c->np.restores_loaded)
+op2-backup-runs	core/node/chanpart.c	    chan_stop(k, CHP_STOP_RESTORED);	
+op2-stop-unsaved	core/node/chanpart.c	            if ((st = stop_save(c, k, out)) != GZ_OK) break;	            k->stop_due = 0;
+op2-stop-no-why	core/node/chanpart.c	    if (st == GZ_OK && k->stop_why && snap->stopped) st = gz_rec_put(b, CHP_REC_MAX, &at, CHF_STOP, &k->stop_why, 1);	
+op2-stop-why-unread	core/node/chanpart.c	        if (has) k->stop_why = v.data[0];	
+op2-restored-not-told	core/node/chanpart.c	    else if (k->stop_why == CHP_STOP_RESTORED) {	    else if (0) {
+op2-other-not-told	core/node/chanpart.c	    } else if (k->stop_why == CHP_STOP_OTHER) *why	    } else if (0) *why
+op2-stop-not-sent	core/node/chanpart.c	if (k->stop_why != CHP_STOP_RESTORED || k->role != GZ_CH_SIDE_HOST || k->stop_told	if (1 || k->stop_told
+op2-stop-sent-twice	core/node/chanpart.c	        k->stop_told = 1;	
+op2-stop-not-heard	core/node/chanpart.c	    if (kind == 1052 && k->in_round && !k->opening && !held_bare(p, k)) return stop_heard(c, k, out);	    (void)stop_heard;
+op2-bind-not-told	core/node/chanpart.c	        k->live.unbound = (uint8_t)!k->active;	
+op2-bind-once	core/node/chanpart.c	                if (P(c)->ch[i].used && P(c)->ch[i].live.unbound) P(c)->ch[i].live.due = 1;	                {}

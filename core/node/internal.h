@@ -477,11 +477,18 @@ typedef struct {
      * due, this run's: it is to be re-established, which says channel_ready, once its funding stands (op_live_go) */
     struct {
         uint8_t have, due;
+        uint8_t refused;            /* this run: the funding was reported Live and the channel is not: GZ_UNUSABLE_* */
+        uint8_t unbound;            /* this run: Live, and its signer did not bind it; tried again at each new tip */
         uint64_t alias;
     } live;
     uint8_t live_now;               /* within op_live_go only: re-established in this step */
     uint32_t snap_restores;         /* the restored records loaded before its first snapshot (np.restores_loaded) */
     int from_backup;                /* at this start: it existed before a restore, so its state may be an old one */
+    /* channel.md 12.2, 12.3; exit.md CH-21: why the channel is stopped, saved with the stop (field 29), 0 none said
+     * here: CHP_STOP_RESTORED or CHP_STOP_OTHER. stop_due: stopped in memory and not yet on record, so nothing of it is
+     * said; stop_told: the host's word went out on the present connection (a member's is its close request) */
+    uint8_t stop_why, stop_due, stop_told;
+    uint8_t att_code, att_why;      /* the attention item shown for this channel, 0 none (chan_notice) */
 } chp_chan_t;
 
 /* ---- the payment part (chanpart.c; SL2-E2b): the payment engine over the
@@ -517,6 +524,8 @@ typedef struct {
  * request accepted on a live connection saves both its entries in one record;
  * another channel's waits for the next event, frozen meanwhile), and per
  * channel the close_request, three lines and the view again. */
+#define CHP_STOP_RESTORED 1u   /* chp_chan_t.stop_why: this side came back from a backup */
+#define CHP_STOP_OTHER    2u   /* the other side's close_request */
 #define CHP_LV_SAVES 1u
 #define CHP_LV_STEP_ACTIONS (8u * GZ_NODE_MAX_CHANNELS)
 #define CHP_LV_STEP_BYTES (CHP_LV_SAVES * CHP_REC_MAX + GZ_NODE_MAX_CHANNELS * 2048u)
@@ -528,10 +537,14 @@ typedef struct {
                                                       GZ_CHE_MAX_ACT * 1024u + GZ_CHE_MAX_EACH_WAY * GZ_PAY_ONION_LEN + 4096u))
 /* op_live_go: beside each channel's re-establishment, its hold and bind and its address, as lines and one save */
 #define CHP_LIVE_STEP_ACTIONS (8u * GZ_NODE_MAX_CHANNELS)
-#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + CHP_LIVE_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS + \
+/* stop_after and chan_notice, twice in a step with op_live_go: a line and a close_request a channel (the save is the
+ * budget's above), an attention item withdrawn and one raised */
+#define CHP_STOP_STEP_ACTIONS (8u * GZ_NODE_MAX_CHANNELS)
+#define CHP_STOP_STEP_BYTES (GZ_NODE_MAX_CHANNELS * 4096u)
+#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + CHP_LIVE_STEP_ACTIONS + CHP_STOP_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS + \
                                CHP_LV_STEP_ACTIONS + CHP_REEST_STEP_ACTIONS)
 #define CHP_PART_STEP_BYTES (CHP_MAX_STEP_BYTES + CHP_PAY_STEP_BYTES + GZ_NODE_MAX_CHANNELS * 3072u + \
-                             CHP_LV_STEP_BYTES + CHP_REEST_STEP_BYTES)
+                             CHP_LV_STEP_BYTES + CHP_REEST_STEP_BYTES + CHP_STOP_STEP_BYTES)
 
 /* B9-4 (docs/notes/d2-open.md 4.1; journal.md 9.2): a channel_index
  * reservation, loaded from the journal or put into a batch this run. The
@@ -1524,6 +1537,11 @@ int gz_chp_closing(const gz_node_t *c, const uint8_t scope[32]);
  * naming the factory by its view id (its lobby's local id) when one is kept; never the fingerprint. */
 gz_status_t gz_view_attention_gate_failed(gz_node_t *c, const uint8_t scope[32], const uint8_t channel_id[32],
                                          gz_action_list_t *out);
+/* A channel over a Live factory that carries no payment (local-api.md 11.4), by its name (chanpart.c chp_name):
+ * restored_channel_at_risk ("att_rc_") or channel_not_usable ("att_cu_", with `why`, GZ_UNUSABLE_*), and 16 hex digits
+ * of the name, with the factory's view id when one is kept. `gone`: withdrawn. */
+gz_status_t gz_view_attention_channel(gz_node_t *c, const uint8_t scope[32], const uint8_t name[32], uint8_t code, uint8_t why,
+                                      int gone, gz_action_list_t *out);
 /* A member's exit that is due and has not started (docs/notes/d2-open.md 6.5): the item exit_not_started (at_risk,
  * local-api.md 11.4), "att_xn_" and 16 hex digits of `id` (a funding txid of the lobby's; never the fingerprint),
  * naming the factory by its view id when one is kept. `gone`: withdrawn. */

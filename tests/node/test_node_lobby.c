@@ -782,13 +782,24 @@ static void w_run(uint64_t ms, uint64_t step)
 }
 
 /* The stepped start of node `n` on its storage. */
+/* Called when a start has read the whole journal, before any engine resumes: what an engine's own load would leave that
+ * a test's hand-made world cannot give it by records (chan_ready.h, the host at K-H3). */
+static void (*W_LOADED)(int n);
+static int w_next(void *ctx, gz_stored_batch_t *b)
+{
+    const int more = h_next(ctx, b);
+    /* not at a later step of the start, which reads the journal again for its fence alone */
+    if (!more && W_LOADED && !((h_t *)ctx)->n->loaded) W_LOADED((int)((h_t *)ctx - N));
+    return more;
+}
+
 static gz_status_t w_start(int n)
 {
     h_t *h = &N[n];
     gz_storage_reader_t rd;
     int more = 1, steps = 0;
     memset(&rd, 0, sizeof rd);
-    rd.next = h_next;
+    rd.next = w_next;
     rd.rewind = h_rewind;
     rd.ctx = h;
     rd.incarnation = h->incarnation;
