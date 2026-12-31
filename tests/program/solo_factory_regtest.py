@@ -88,6 +88,9 @@ class OneNode:
     def mine(self, n, address=None):
         return self.rt.cli("generatetoaddress", str(n), address or self.rt.miner)
 
+    def tip(self):
+        return self.rt.cli("getblockcount")
+
 
 def terms(hkey):
     t = Terms(hkey, 900, lifetime=LIFE)
@@ -142,15 +145,12 @@ class Run:
         return min(first)[1:] if first else None
 
     def to(self, height):
-        """Blocks up to `height`, each one seen by every running program before the next."""
-        while True:
-            tip = int(self.rt.cli("getblockcount"))
-            if tip >= height:
-                return True
-            self.clock.mine(1)
-            slow = [p.name for p in self.alive() if p.wait_for(r"chain-tip-synced height=%d\b" % (tip + 1), timeout=60) is None]
-            if slow:
-                return self.ok(False, "every program sees block %d (not %s)" % (tip + 1, ", ".join(slow)))
+        """Blocks up to `height`, each one seen by every running program before the next (RunClock.mine)."""
+        try:
+            self.clock.mine(max(0, height - self.clock.net.tip()))
+            return True
+        except RuntimeError as e:
+            return self.ok(False, "every program follows the clock and the blocks (%s)" % e)
 
     def spender(self, txid, vout):
         return json.loads(self.rt.esplora("/tx/%s/outspend/%d" % (txid, vout)))

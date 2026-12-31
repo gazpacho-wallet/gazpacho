@@ -8,8 +8,8 @@ The test that says when it is done: `tests/program/solo_factory_regtest.py` (cte
 
 | # | Where | What is wrong | What it could cost | Cured in |
 |---|---|---|---|---|
-| 1 | `core/node/signslot.c:843` `sg_build_in_solo` | **rev453a M1.** The tree's fee rate, fixed levels and funding amount come from the saved proposal and are compared with nothing. The gate then credits a tree built at another rate than the frozen terms' | A member credited on a channel payout that pays less than its channel | **P4's branch (#453), before P5b.** In that function, right after `gz_tree_params_solo`: refuse unless `tree_feerate`, `funding_amount` and `fixed_levels` equal `prm`'s. With it L1 and L2 in `gz_sg_d2_held` (`:876`): the key at the member's seat is its own factory key; the round's end height is the proposal's. A test and a mutant for each |
-| 2 | `core/node/signslot.c:791` `sg_build_in` | The same gap for the leaf pair, older than P4 | The same, for a leaf-pair factory | With row 1, or its own row in the register |
+| 1 | `core/node/signslot.c:846` `sg_build_in_solo`, `:890` `gz_sg_d2_held` | **rev453a M1, cured.** The tree's fee rate, fixed levels and funding amount came from the saved proposal and were compared with nothing, so the gate could credit a tree built at another rate than the frozen terms' | A member credited on a channel payout that pays less than its channel | **Done on #453** (f7dddaaa), at the place this map asked for: right after `gz_tree_params_solo` the three are compared with the terms' (`ZB_SOLO_TERMS_RATE`, `_LEVELS`, `_FUNDING`; refusal `GZ_ZBW_TERMS`). L1 and L2 with it: the key at the member's seat is its own (`ZB_SOLO_OWN_KEY`), the round's end height is the proposal's (`ZB_SOLO_END_HEIGHT`). **P5b must keep these comparisons** when row 7 gives other callers a solo branch |
+| 2 | `core/node/signslot.c:791` `sg_build_in` | The same gap for the leaf pair, older than P4, left on purpose (D-fix453-2) | The same, for a leaf-pair factory with a balance | **Open**: before the first such factory; the solo switch does not need it |
 
 ## 1. The switch proper: proposing, accepting, signing, loading
 
@@ -17,7 +17,7 @@ Rows 3 to 11 open in **one change** (SOLO-TREE.md 6). Any one alone fails closed
 
 | # | Lock, `file:line` | Protects | Must be true before it opens | Made true by |
 |---|---|---|---|---|
-| 3 | The host builds the leaf pair: `core/tree/propose.c:48`, `:67` (record 52); its funding amount at `core/node/signslot.c:1445` `R1_HOST_FUNDING` | A host never proposes a tree no member can leave | Every row of sections 1 to 3. The amount becomes R_S(root) (`gz_tree_params_solo`) in both places together | P5b |
+| 3 | The host builds the leaf pair: `core/tree/propose.c:48`, `:67` (record 52); its funding amount at `core/node/signslot.c:1477` `R1_HOST_FUNDING` | A host never proposes a tree no member can leave | Every row of sections 1 to 3. The amount becomes R_S(root) (`gz_tree_params_solo`) in both places together | P5b |
 | 4 | `SOLO_NOT_YET`, `core/tree/checks.c:1160` | A member signs no tree its wallet cannot take to the end | The walk at E runs in the node and in a locked wallet; then record 54 = 1 is **required** and record 52 refused for a new design-2 proposal | P2; P5b |
 | 5 | Two constants after it: `checks.c:1006` (cross-check) and `:1284` (rebuild) say `LEAF_FORM_PAIR` | Nothing alone: with row 4 open and these left, every solo proposal is refused | They follow record 54. The cross-check must run on the solo form, not be passed over | P5b |
 | 6 | `SOLO_NOT_LOADED`, `checks.c:523` (`gz_tree_proposal_rule`) | No start loads a factory whose exit this build cannot run | Exit records of a solo plan load after a restart (row 15) | P2; P5b, last |
@@ -46,7 +46,7 @@ Rows 3 to 11 open in **one change** (SOLO-TREE.md 6). Any one alone fails closed
 | # | Lock or hook | Protects | Must be true before it opens | Made true by |
 |---|---|---|---|---|
 | 19 | `SOLO_ON`, `core/exit/exit_engine.c:2298`: no solo plan in an engine without the walk; no caller of `gz_xe_solo_on` in the node (`tests/exit/check_solo_unreachable.py`) | No program starts a walk nobody wired | The node switches it on under the test profile, before the exit records load; hands it the servers' answers and the balance; saves what it says; one forcing window | **P2** |
-| 20 | `sg_exit_round`, `core/node/signslot.c:990`: the member's exit input wants a leaf transaction | No exit plan from a tree it does not understand. **It does not stop the ack**: it says `exit-no-tree` and tries again at every tip, so with row 8 open and this one shut a member would be Live with no plan | The solo plan (`solo = 1`, the channel's output index) made at the ack, in the ack's batch | **P2** |
+| 20 | `sg_exit_round`, `core/node/signslot.c:1022`: the member's exit input wants a leaf transaction | No exit plan from a tree it does not understand. **It does not stop the ack**: it says `exit-no-tree` and tries again at every tip, so with row 8 open and this one shut a member would be Live with no plan | The solo plan (`solo = 1`, the channel's output index) made at the ack, in the ack's batch | **P2** |
 | 21 | `gzp_bun_load`, `program/bunset.c:41` (MT-87) | A release's locked wallet does not claim to watch a solo factory | Stays. In a test build the locked wallet runs the walk already | #446, built |
 | 22 | The factory's profile: `core/node/fundslot.c:329` saves none for a solo tree; `core/funding/funding.c:1512` calls profile 3 corrupt; `:703` always writes builder version 1; `GZ_FUND_BUILDER_VERSION_MAX`, `funding.h:164` | An older program does not start over a tree it does not know | At Live the member saves profile 2 and version 3, as `spec/journal.md` 9.4 says, and `gz_tree_builder_version_check` is called at the start. Today's writer says 1 for a rule-1 factory too, so wiring the check first needs an answer for those (D-solocode-17) | **Nobody yet: P5b** |
 
@@ -62,7 +62,7 @@ Rows 3 to 11 open in **one change** (SOLO-TREE.md 6). Any one alone fails closed
 
 | # | Lock | Protects | Must be true before it opens | Made true by |
 |---|---|---|---|---|
-| 26 | The zero-balance gate, `core/node/zbgate.c:134` on, `gz_c_zb_credit_why` | A member is credited only on a tree it can leave alone | **Never lifted.** Rows 1 and 2; asked once on a real saved factory after a restart (D-sologate-4) | P4 built it; #453's fix round; P5b's run |
+| 26 | The zero-balance gate, `core/node/zbgate.c:143`, `gz_c_zb_credit_why` | A member is credited only on a tree it can leave alone | **Never lifted.** Row 1; asked once on a real saved factory after a restart (D-sologate-4) | P4 built it; #453's fix round; P5b's run |
 | 27 | **S-B**, `core/node/chanpart.c:3222` (`design2 = 0`) | No payment on a factory's channel | The gate's answer decides it; owner decision 3 | P6 |
 | 28 | **S-C / MT-58**, `chanpart.c:624` | The second lock of the same | Opens in the same change as S-B | P6 |
 | 29 | Balance 0 at commitment 0, `signer/chan_balance.c:119`; `UNPROTECTED_MAX`, `:124` | No money before Live; at most 1 % after | Stay | - |
@@ -77,7 +77,7 @@ Rows 3 to 11 open in **one change** (SOLO-TREE.md 6). Any one alone fails closed
 
 ## 7. The order
 
-1. Rows 1 and 2, on #453. 2. P2: rows 19, 20, and 8 if it takes it. 3. Row 22. 4. Rows 13 to 16, called for a solo tree only, still unreachable. 5. Rows 3 to 7, 9 to 12, 25 and 32 in one change, which also takes `--until-the-switch` out of `program/CMakeLists.txt`.
+1. Row 1: done on #453. 2. P2: rows 19, 20, and 8 if it takes it. 3. Row 22. 4. Rows 13 to 16, called for a solo tree only, still unreachable. 5. Rows 3 to 7, 9 to 12, 25 and 32 in one change, which also takes `--until-the-switch` out of `program/CMakeLists.txt`.
 
 ## 8. Decisions
 
