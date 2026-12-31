@@ -123,6 +123,7 @@
 #define GZ_TE_CMD_SLOT_SEAT      0x7e82u
 #define GZ_TE_CMD_SLOT_ROUND     0x7e83u
 #define GZ_TE_CMD_EXIT_LIVE      0x7e8au /* the Live hand-off a test armed (gz_c_test_exit_arm), in the exit engine's bracket */
+#define GZ_TE_CMD_REC_ARM        0x7e8cu /* the plan of a host's design-2 recovery, before funding (gz_node_rec_arm) */
 #define GZ_TE_CMD_SLOT_WATCH     0x7e84u
 #define GZ_TE_CMD_SLOT_SAVE      0x7e85u
 #define GZ_TE_CMD_FUND_ACKED     0x7e8bu /* a member's acked factory given to the funding engine (fundslot.c), in its bracket */

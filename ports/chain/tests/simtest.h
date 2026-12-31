@@ -55,7 +55,19 @@ static inline void st_format(const sim_world *w, const gz_chainw_event *ev, char
   char blk[16];
   size_t n = 0;
   switch (ev->kind) {
-    case GZ_CHAINW_TIP: snprintf(out, cap, "tip %u", ev->height); break;
+    case GZ_CHAINW_TIP: {
+      /* its time is the one in that block's own header. Kills w-tip-time-start, w-tip-time-next, w-tip-time-told */
+      bool right = false;
+      for (int br = 0; br < 3; br++) {
+        const sim_block *b = sim_block_of(w, br, ev->height);
+        gz_block_header h;
+        if (b == NULL || memcmp(b->id, ev->block_hash, GZ_HASH_LEN) != 0) continue;
+        gz_header_parse(b->header, &h);
+        right = right || h.time == ev->block_time;
+      }
+      snprintf(out, cap, "tip %u%s", ev->height, right ? "" : " with a wrong time");
+      break;
+    }
     case GZ_CHAINW_TX_MEMPOOL: snprintf(out, cap, "mempool %s", st_tx_name(w, ev->txid)); break;
     case GZ_CHAINW_TX_EVICTED: snprintf(out, cap, "evicted %s", st_tx_name(w, ev->txid)); break;
     case GZ_CHAINW_TX_CONFIRMED:

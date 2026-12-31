@@ -852,6 +852,14 @@ static void host_on(uint32_t wind_down, const uint64_t b[NM])
     }
 }
 
+/* The source's own count of a spend buried at `height`, cut where the host's watch ends (exit_hostrec.h,
+ * gz_xhr_spend_t.conf): the engine judges depth by it, never by the tip less a height. */
+static uint32_t host_conf(uint32_t height)
+{
+    uint32_t n = TIP >= height ? TIP - height + 1u : 0u;
+    return n > GZ_XHR_FINAL_DEPTH ? GZ_XHR_FINAL_DEPTH : n;
+}
+
 static void host_view(void)
 {
     uint8_t op[36];
@@ -866,12 +874,16 @@ static void host_view(void)
     HO.view.estimate = RATE;
     for (uint32_t i = 0; i < TREE.n_nodes; i++) {
         op36(TREE.node[i].spent_txid, TREE.node[i].spent_vout, op);
-        if ((s = spender(op)) != NULL && s->height) { HO.in[i].height = s->height; memcpy(HO.in[i].txid, s->txid, 32); }
+        if ((s = spender(op)) != NULL && s->height) {
+            HO.in[i].height = s->height; HO.in[i].conf = host_conf(s->height); memcpy(HO.in[i].txid, s->txid, 32);
+        }
     }
     for (uint32_t m = 0; m < NM; m++) {
         gz_xhr_chan_t *c = &HO.ch[m];
         host_chan_op(m, op);
-        if ((s = spender(op)) != NULL && s->height) { HO.out[m].height = s->height; memcpy(HO.out[m].txid, s->txid, 32); }
+        if ((s = spender(op)) != NULL && s->height) {
+            HO.out[m].height = s->height; HO.out[m].conf = host_conf(s->height); memcpy(HO.out[m].txid, s->txid, 32);
+        }
         c->present = c->may_publish = 1;
         c->stopped = HO.stopped[m];
         memcpy(c->own_txid, HO.txid[m], 32);
@@ -970,6 +982,8 @@ static void forced_end(unsigned forced, const uint64_t b[NM], uint64_t rest01, u
             CHECK_EQ(has((int)m), b[m]); CHECK_EQ(how_ended((int)m), GZ_XE_END_FORCED_BY_HOST);
             CHECK_EQ(w.place, GZ_XHR_AT_LOCAL); CHECK_EQ(w.value, HPLAN.seat[m].capacity - b[m] - 253u);
             CHECK_EQ(HO.lost[m], 0);
+            /* by the source's own count, as the engine reads depth: buried, and not yet settled (144 deep) */
+            CHECK(c && HO.out[m].conf == TIP - c->height + 1u && HO.out[m].conf < GZ_XHR_FINAL_DEPTH); CHECK_EQ(w.final, 0);
         } else {
             CHECK(!c || !c->height); CHECK_EQ(HO.sends[m], 0);
             uint64_t rest = m < 2 ? rest01 : rest23, h = has((int)m);

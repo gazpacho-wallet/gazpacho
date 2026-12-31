@@ -1345,6 +1345,8 @@ static void ct_restarts(int n, const ct_world_t *w, const gz_ct_t *e)
 
 /* ---- the whole opening ----------------------------------------------------------------------------------------- */
 
+#include "hostrec_chan.h"   /* the host's recovery reads and stops the node's own channel */
+
 static void ct_open_both(const ct_world_t *w)
 {
     static gz_sign_round_t dead;
@@ -1456,6 +1458,7 @@ static void ct_open_both(const ct_world_t *w)
     ct_in_flight(&e);
     ct_offer(w, &e);
     CT_CN = cn;
+    ct_rec(w);
     ct_no_tip();
     ct_no_tip_restart((int)(2u * w->seat));   /* last: the member's node is gone after it */
     memcpy(hr, &dead, sizeof *hr);
