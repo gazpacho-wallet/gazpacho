@@ -16,9 +16,13 @@ output 0 of the transaction its id names; a line that does so again fails here (
 asks whether a channel is over by its transaction alone (OVER, core/node/exitslot.c). The solo rebuild's switch
 (GZ_CT_SOLO) and the test library that sets it stay where they are: any other build file that names either fails (BUILD).
 The outcome test program_solo_factory_regtest needs bitcoind and is skipped without one, so no required check runs it.
-Its option --until-the-switch says that no build forms a solo factory; this check holds the option to the switch: with the
-builder's version above 2, or a build file under program/ naming the switch, the option must be gone, and until then it is
-there (UNTIL). Whichever of the two moves alone fails here, whatever VERSION and SWITCH_LINES are changed to.
+Its option --until-the-switch says that no build forms a solo factory; this check holds the option to the switch: the
+option is there exactly while every lock is (until_findings, by routes; SOLO-SWITCHES.md 7, D-switch1-3). The switch counts
+as opened when (a) the builder's version is not one plain `#define ... 2` of its header, outside every condition; (b) a
+build file names that version, or the solo switch outside the test library's own two files, or the signer's outside its
+own test, or a second definition stands in any source file; (c) a line of LOCKS is gone or altered, as a run-time word
+would alter it, or stands inside a condition. The self-test opens the switch by each route. What it cannot see: a name put together from parts in a build
+file, and a lock whose line stands while its caller is cut away; the outcome test's run on that head is asked for those.
 """
 import os
 import re
@@ -62,6 +66,26 @@ SELF = "tests/exit/check_solo_unreachable.py"
 ANY_VERSION = re.compile(r"^[ \t]*#[ \t]*define[ \t]+GZ_TREE_BUILDER_VERSION_MAX[ \t]+(.*?)[ \t]*$", re.M)
 CLOSED = re.compile(r"^2[uU]?$")
 VERSION_FILE = "core/tree/include/gazpacho/tree.h"
+NAMES_VERSION = re.compile(r"GZ_TREE_BUILDER_VERSION_MAX")
+SETS_SWITCH = re.compile(r"^[ \t]*#[ \t]*(?:define|undef)[ \t]+(GZ_TREE_BUILDER_VERSION_MAX|GZ_CT_SOLO|GZ_SG_SOLO_HOLD)\b", re.M)
+SETS_IN = {"GZ_TREE_BUILDER_VERSION_MAX": "core/tree/include/gazpacho/tree.h", "GZ_CT_SOLO": SWITCH_FILE,
+           "GZ_SG_SOLO_HOLD": "signer/hold.c"}
+HOLD = re.compile(r"GZ_SG_SOLO_HOLD")
+HOLD_LINES = {"signer/CMakeLists.txt": ("target_compile_definitions(test_signer_hold_solo PRIVATE GZ_SG_SOLO_HOLD=1)",)}
+# the locks of SOLO-SWITCHES.md section 1, each as it stands while the switch is shut: once in its file, blanks aside
+LOCKS = (
+    ("row 3", "core/tree/propose.c", "p->has_spare_rule = 1;"),
+    ("row 4", "core/tree/checks.c",
+     "if (p->has_leaf_form || p->has_slot_kinds) { fail(v, GZ_CHK_C8_TREE_FORM, -1); return; }"),
+    ("row 6", "core/tree/checks.c", "if (p->has_leaf_form || p->has_slot_kinds) return 0;"),
+    ("row 6, the version", "core/tree/checks.c",
+     "if (saved > GZ_TREE_BUILDER_VERSION_MAX || from_records > GZ_TREE_BUILDER_VERSION_MAX) return GZ_TREE_V_NEWER;"),
+    ("row 10", "signer/round.c",
+     "return p->has_spare_rule && p->spare_rule == GZ_TREE_SPARE_RULE_1 ? SG_SHAPE_LEAF_PAIR : SG_SHAPE_NONE;"),
+    ("row 11", "signer/hold.c", "#ifndef GZ_SG_SOLO_HOLD #define GZ_SG_SOLO_HOLD (GZ_TREE_BUILDER_VERSION_MAX >= 3u) #endif"),
+    ("row 12", "core/node/chanterms.h", "#ifndef GZ_CT_SOLO #define GZ_CT_SOLO (GZ_TREE_BUILDER_VERSION_MAX >= 3u) #endif"),
+)
+C_FILE = re.compile(r"\.(?:c|h|cc|cpp|inc)(?:\.in)?$")
 UNTIL, UNTIL_FILE, UNTIL_TEST = "--until-the-switch", "program/CMakeLists.txt", "solo_factory_regtest.py"
 SKIP = (".git", "node_modules", "target")
 REFUSAL = re.compile(r"if\s*\(\s*p->has_leaf_form\s*\|\|\s*p->has_slot_kinds\s*\)\s*return\s+0\s*;")
@@ -98,42 +122,156 @@ def switch_findings(root):
     return out
 
 
+def plain(text):
+    """`text` (no comments) without the lines inside any condition but the guard that opens a header."""
+    out, depth, first = [], [], True
+    for line in text.split("\n"):
+        m = re.match(r"[ \t]*#[ \t]*(\w+)[ \t]*(\w*)", line)
+        word = m.group(1) if m else ""
+        if word in ("if", "ifdef", "ifndef"):
+            depth.append(first and word == "ifndef" and re.match(r"(?:GAZPACHO|GZ)_\w+_H$", m.group(2)) is not None)
+        elif word in ("else", "elif", "elifdef", "elifndef") and depth:
+            depth[-1] = False
+        elif word == "endif" and depth:
+            depth.pop()
+        elif all(depth):
+            out.append(line)
+        first = first and not line.strip()
+    return "\n".join(out)
+
+
+def stands(text, line):
+    """1 if the lock `line` is in `text` (no comments) once, blanks aside, and no condition can take it out."""
+    pattern = re.compile(r"\s+".join(re.escape(word) for word in line.split()))
+    return len(pattern.findall(text)) == 1 and plain(pattern.sub("\n a_lock_stands \n", text)).count("a_lock_stands") == 1
+
+
+def opened(root):
+    """What of the switch is not shut, by the routes of D-switch1-3; empty while every lock stands."""
+    out, sources = [], {}
+    for d, sub, names in os.walk(root):
+        rel = os.path.relpath(d, root).replace(os.sep, "/")
+        sub[:] = [s for s in sub if s not in SKIP and not os.path.exists(os.path.join(d, s, "CMakeCache.txt"))]
+        for n in sorted(names):
+            name = n if rel == "." else rel + "/" + n
+            if name == SELF or not (BUILD.search(n) or C_FILE.search(n)):
+                continue
+            with open(os.path.join(d, n), encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            if C_FILE.search(n):
+                text = code(text)
+                for m in SETS_SWITCH.finditer(text):
+                    if name != SETS_IN[m.group(1)]:
+                        out.append("%s sets %s" % (name, m.group(1)))
+                if name == VERSION_FILE or any(name == lock[1] for lock in LOCKS):
+                    sources[name] = text
+                continue
+            for line in text.split("\n"):
+                line = line.strip()
+                if line.startswith("#"):
+                    continue
+                if NAMES_VERSION.search(line):
+                    out.append("%s names GZ_TREE_BUILDER_VERSION_MAX" % name)
+                if SWITCH.search(line) and name not in SWITCH_LINES:
+                    out.append("%s names the solo rebuild's switch" % name)
+                if HOLD.search(line) and line not in HOLD_LINES.get(name, ()):
+                    out.append("%s names the signer's switch" % name)
+    header = sources.get(VERSION_FILE, "")
+    found = ANY_VERSION.findall(header)
+    if len(found) != 1 or not CLOSED.match(found[0]) or ANY_VERSION.findall(plain(header)) != found:
+        out.append("%s: GZ_TREE_BUILDER_VERSION_MAX is not plainly 2" % VERSION_FILE)
+    for row, name, line in LOCKS:
+        if not stands(sources.get(name, ""), line):
+            out.append("%s: %s is not as it stands while the switch is shut" % (name, row))
+    return out
+
+
 def until_findings(root):
     """The outcome test's --until-the-switch against the switch itself: there while it is shut, gone once it is open."""
-    def read(name):
-        try:
-            with open(os.path.join(root, *name.split("/")), encoding="utf-8", errors="replace") as f:
-                return f.read()
-        except OSError:
-            return ""
-    cmake = "\n".join(line.split("#")[0] for line in read(UNTIL_FILE).split("\n"))
+    try:
+        with open(os.path.join(root, *UNTIL_FILE.split("/")), encoding="utf-8", errors="replace") as f:
+            cmake = "\n".join(line.split("#")[0] for line in f)
+    except OSError:
+        cmake = ""
     if cmake.count(UNTIL_TEST) != 1:
         return ["%s: %s is not run by exactly one test" % (UNTIL_FILE, UNTIL_TEST)]
-    versions = ANY_VERSION.findall(code(read(VERSION_FILE)))
-    shut = len(versions) == 1 and CLOSED.match(versions[0]) is not None and SWITCH.search(cmake) is None
-    if not shut and UNTIL in cmake:
-        return ["%s: the switch is not shut and %s still has %s: the outcome test would pass at the old refusal"
-                % (UNTIL_FILE, UNTIL_TEST, UNTIL)]
-    if shut and UNTIL not in cmake:
+    how = opened(root)
+    if how and UNTIL in cmake:
+        return ["%s: the switch is not shut and %s still has %s: the outcome test would pass at the old refusal (%s)"
+                % (UNTIL_FILE, UNTIL_TEST, UNTIL, "; ".join(how))]
+    if not how and UNTIL not in cmake:
         return ["%s: %s runs without %s while no build forms a solo factory" % (UNTIL_FILE, UNTIL_TEST, UNTIL)]
     return []
 
 
 def self_test():
-    """until_findings over small trees: each of the two moved alone fails, both together pass."""
+    """until_findings over small trees: the switch opened by each route of D-switch1-3 with the option left there fails,
+    and with the option gone passes; the option gone while the switch is shut fails."""
     on = "add_test(NAME x\n  COMMAND py solo_factory_regtest.py exe\n          %s)\n"
     noted = "# the change that opens the switch takes --until-the-switch out here\n" + on % ""
-    cases = (("shut, the option there", "2u", on % UNTIL, 0), ("the version moved alone", "3u", on % UNTIL, 1),
-             ("moved to an expression", "(GZ_SOLO_ON ? 3u : 2u)", on % UNTIL, 1), ("both moved", "3u", on % "", 0),
-             ("the option gone alone", "2u", on % "", 1), ("the option in a comment only", "2u", noted, 1),
-             ("moved, and a comment names the option", "3u", noted, 0), ("the define gone", None, on % UNTIL, 1),
-             ("a program with the switch on", "2u", on % UNTIL + "target_compile_definitions(p PRIVATE GZ_CT_SOLO=1)\n", 1),
-             ("the test gone", "2u", "", 1))
+    head = "/* a header */\n#ifndef GAZPACHO_TREE_H\n#define GAZPACHO_TREE_H\n%s#endif\n"
+    version = "#define GZ_TREE_BUILDER_VERSION_MAX %s\n"
+    shut = {VERSION_FILE: head % version % "2u", "signer/CMakeLists.txt": HOLD_LINES["signer/CMakeLists.txt"][0] + "\n"}
+    for name, lines in SWITCH_LINES.items():
+        shut[name] = "\n".join(lines) + "\n"
+
+    def lines_of(line):
+        return line.replace(" #", "\n#") + "\n"
+
+    for _, name, line in LOCKS:
+        shut[name] = shut.get(name, "") + lines_of(line)
+    three = "target_compile_definitions(gazpacho_tree_solo PUBLIC GZ_TREE_BUILDER_VERSION_MAX=3u)\n"
+
+    def lock(row, old, new):
+        name, line = [(l[1], l[2]) for l in LOCKS if l[0] == row][0]
+        assert old in line and lines_of(line) in shut[name]
+        return {name: shut[name].replace(lines_of(line), lines_of(line.replace(old, new)))}
+
+    def cut(row):
+        name, line = [(l[1], l[2]) for l in LOCKS if l[0] == row][0]
+        return {name: shut[name].replace(lines_of(line), "#if !GZ_SOLO_BUILD\n" + lines_of(line) + "#endif\n")}
+
+    opens = [   # what opens the switch: with the option left there one finding, with it gone none
+        ("(a) the version raised", {VERSION_FILE: head % version % "3u"}),
+        ("(a) raised to an expression", {VERSION_FILE: head % version % "(GZ_SOLO_ON ? 3u : 2u)"}),
+        ("the define gone", {VERSION_FILE: head % ""}),
+        ("(b) a build file's own version", {"core/tree/CMakeLists.txt": three}),
+        ("(b) the define yields to a build's",
+         {VERSION_FILE: head % ("#ifndef GZ_TREE_BUILDER_VERSION_MAX\n" + version % "2u" + "#endif\n")}),
+        ("(b) both, as the review did it", {"core/tree/CMakeLists.txt": three, VERSION_FILE:
+         head % ("#ifndef GZ_TREE_BUILDER_VERSION_MAX\n" + version % "2u" + "#endif\n")}),
+        ("(b) the define for one variant only", {VERSION_FILE: head % ("#ifdef GZP_RELEASE\n" + version % "2u" + "#endif\n")}),
+        ("(b) a preset's", {"CMakePresets.json": '{"CMAKE_C_FLAGS": "-DGZ_TREE_BUILDER_VERSION_MAX=3u"}\n'}),
+        ("(b) a second definition", {"program/solo.h": "#undef GZ_TREE_BUILDER_VERSION_MAX\n" + version % "3u"}),
+        ("(b) a template's", {"core/tree/version.h.in": version % "@V@"}),
+        ("(b) the node's switch in a program", {UNTIL_FILE: "target_compile_definitions(p PRIVATE GZ_CT_SOLO=1)\n"}),
+        ("(b) the node's switch in a source", {"program/solo.c": "#define GZ_CT_SOLO 1\n"}),
+        ("(b) the test library in a program", {UNTIL_FILE: "target_link_libraries(p PRIVATE gazpacho_node_test_solo)\n"}),
+        ("(b) the signer's switch in its library",
+         {"signer/CMakeLists.txt": shut["signer/CMakeLists.txt"] + "target_compile_definitions(s PRIVATE GZ_SG_SOLO_HOLD=1)\n"}),
+        ("(c) a word lifts the proposal", lock("row 3", "= 1", "= !solo_word")),
+        ("(c) a word lifts the check", lock("row 4", "if (", "if (!v->solo_word && (")),
+        ("(c) a word lifts the load", lock("row 6", "if (", "if (!solo_word && ")),
+        ("(c) a word lifts the version", lock("row 6, the version", "saved > GZ_TREE_BUILDER_VERSION_MAX", "saved > max")),
+        ("(c) a word lifts the signer's shape", lock("row 10", ": SG_SHAPE_NONE", ": solo_word ? SG_SHAPE_SOLO : SG_SHAPE_NONE")),
+        ("(c) a word lifts the signer's hold", lock("row 11", "(GZ_TREE_BUILDER_VERSION_MAX >= 3u)", "(sg->solo_word)")),
+        ("(c) a word lifts the node's rebuild", lock("row 12", "(GZ_TREE_BUILDER_VERSION_MAX >= 3u)", "(c->solo_word)")),
+        ("(c) a refusal left in a comment only",
+         {"core/tree/propose.c": "/* p->has_spare_rule = 1; */\n"}),
+    ]
+    opens += [("(b) %s compiled out of one variant" % row, cut(row)) for row, _, _ in LOCKS]
+    cases = [("shut, the option there", {}, on % UNTIL, 0), ("the option gone alone", {}, on % "", 1),
+             ("the option in a comment only", {}, noted, 1), ("the test gone", {}, "", 1),
+             ("opened, and a comment names the option", {VERSION_FILE: head % version % "3u"}, noted, 0),
+             ("a comment names the version", {"core/tree/CMakeLists.txt": "# GZ_TREE_BUILDER_VERSION_MAX is 2\n"}, on % UNTIL, 0)]
+    for name, change in opens:
+        cases += [(name + ", the option left", change, on % UNTIL, 1), (name + ", the option gone", change, on % "", 0)]
     bad = 0
-    for name, version, cmake, want in cases:
+    for name, change, test, want in cases:
         with tempfile.TemporaryDirectory() as d:
-            for path, text in ((VERSION_FILE, "" if version is None else "#define GZ_TREE_BUILDER_VERSION_MAX %s\n" % version),
-                               (UNTIL_FILE, cmake)):
+            files = dict(shut, **change)
+            files[UNTIL_FILE] = test + change.get(UNTIL_FILE, "")
+            for path, text in files.items():
                 os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
                 with open(os.path.join(d, path), "w", encoding="utf-8") as f:
                     f.write(text)
