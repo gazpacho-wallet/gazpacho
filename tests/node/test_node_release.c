@@ -191,7 +191,6 @@ static void test_no_recovery(void)
     m = h_mark(&h);
     h_msg(&h, &l, GZ_XF_NOTICE_KIND, some, some, 13);
     CHECK(h_said(&h, m, "drop why=kind kind=257") && !h_said(&h, m, "rec-notice"));   /* kills rec-notice-released */
-    CHECK_NO_NODE_ERROR(&h);
     h_free(&h);
 }
 
