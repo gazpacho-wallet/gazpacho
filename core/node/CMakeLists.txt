@@ -77,6 +77,7 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/tree/checks.c ${CMAKE_SOURCE_DIR}/core/tree/exit.c
               ${CMAKE_SOURCE_DIR}/core/tree/payout.c ${CMAKE_SOURCE_DIR}/core/tree/propose.c
               ${CMAKE_SOURCE_DIR}/core/tree/gate.c ${CMAKE_SOURCE_DIR}/core/tree/crosscheck.c
+              ${CMAKE_SOURCE_DIR}/core/tree/solo.c
               ${CMAKE_SOURCE_DIR}/core/funding/setaside.c ${CMAKE_SOURCE_DIR}/core/funding/txsize.c
               ${CMAKE_SOURCE_DIR}/core/funding/funding.c
               ${CMAKE_SOURCE_DIR}/core/signing/signing.c ${CMAKE_SOURCE_DIR}/core/signing/sign_tx.c

@@ -6727,6 +6727,20 @@ static void zd_gate_at(uint32_t seat)
     r->have_final[kick] = 0;
     CHECK(gz_c_zb_credit(c, t.scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
     CHECK(gz_c_zb_credit(c, t.scope, &fo, 100000, 100000, &p) == GZ_ZB_GATE_FAILED);
+    {   /* P4: the same answers with their reason; a leaf-pair round is never read as a solo one. Kills
+         * zb-held-always-solo, zb-why-kickoff. */
+        gz_zb_reason_t why = {GZ_ZBW_OK, 0, 0};
+        CHECK(gz_c_zb_credit_why(c, t.scope, &fo, 0, 1, &p, &why) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN &&
+              why.why == GZ_ZBW_KICKOFF);
+        r->have_final[kick] = 1;
+        CHECK(gz_c_zb_credit_why(c, t.scope, &fo, 0, 1, &p, &why) == GZ_ZB_OK && p == GZ_PROFILE_DESIGN2 &&
+              why.why == GZ_ZBW_OK);
+        CHECK(gz_c_zb_credit_why(c, t.scope, &fo, 0, 1, &p, NULL) == GZ_ZB_OK && p == GZ_PROFILE_DESIGN2);
+        r->state = GZ_SIGN_ROUND_COMPLETE;                             /* a leaf-pair factory, acked: as before P4 */
+        CHECK(gz_c_zb_credit_why(c, t.scope, &fo, 0, 1, &p, &why) == GZ_ZB_OK && p == GZ_PROFILE_DESIGN2 &&
+              why.why == GZ_ZBW_OK);
+        r->state = GZ_SIGN_ROUND_LIVE;
+    }
     r->have_final[kick] = 1;
     CHECK(gz_c_zb_credit(c, t.scope, &fo, 0, 1, &p) == GZ_ZB_OK && p == GZ_PROFILE_DESIGN2);
     /* one byte of a payout (its last output's amount), of the distribution, or of a tree item changed */
@@ -10281,6 +10295,7 @@ static void test_chan_commit0_hook(void)
 
 #include "chan_terms.h"   /* B9c: the channel's terms and dates from its factory */
 #include "chan_opening.h" /* B9b: the openings O1 to O4 inside the creation round */
+#include "solo_gate.h"    /* P4: the zero-balance gate on a held solo round (HH-42) */
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
  * Live factory with a channel. While its guard has heard from the chain this start, a payment call passes the guard
@@ -14291,6 +14306,11 @@ int main(int argc, char **argv)
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
+    if (argc > 1 && !strcmp(argv[1], "solo-gate")) {   /* the ctest hostile_solo_gate (HH-42) */
+        RUN_COUNTED(test_solo_gate);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
     if (argc > 1 && !strcmp(argv[1], "terms")) {   /* the ctest hostile_channel_terms (HH-29) */
         RUN_COUNTED(test_chan_terms);
         CHECK(LG_ERRORS == 0);
@@ -14375,6 +14395,7 @@ int main(int argc, char **argv)
     test_sign_needs_secp();
     RUN_COUNTED(test_zero_balance_gate_composite);
     RUN_COUNTED(test_zero_balance_gate_design2);
+    RUN_COUNTED(test_solo_gate);                 /* P4: the gate on a held solo round */
     test_timer_of_ended_lobby();
     test_gate_refused_ready();
     test_gate_bound_to_terms();
