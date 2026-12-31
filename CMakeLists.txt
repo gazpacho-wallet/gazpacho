@@ -270,6 +270,11 @@ set_tests_properties(hostile_channel_terms PROPERTIES LABELS hostile)
 # HH-33 (SL2-B9 B9b): the first channel's opening inside its creation round, both roles attacked, alone
 add_test(NAME hostile_channel_opening COMMAND test_node_lobby opening)
 set_tests_properties(hostile_channel_opening PROPERTIES LABELS hostile)
+# HH-42 (P4; safety-rule.md 3a): the zero-balance gate on a held solo round: an item of the path withheld or damaged,
+# a signature of another attempt, member, lobby or amount, alone (node_lobby runs it with everything else; the deeper
+# trees are tree_zero_balance_gate's)
+add_test(NAME hostile_solo_gate COMMAND test_node_lobby solo-gate)
+set_tests_properties(hostile_solo_gate PROPERTIES LABELS hostile)
 # Whose exit starts at the end date, of several completed attempts of one lobby (docs/notes/d2-open.md 6.5): every line of
 # the rule's table and 400 random runs of a member over a late, silent, wrong or reorganised chain view.
 add_test(NAME node_exit_choice COMMAND test_node_lobby exit-choice)
@@ -684,7 +689,7 @@ set(GZ_LOBBY_TREE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/shape.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/model.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/checks.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/exit.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/payout.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/gate.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/crosscheck.c)
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/crosscheck.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/solo.c)
 add_library(gazpacho_lobby STATIC ${GZ_LOBBY_SOURCES})
 set_target_properties(gazpacho_lobby PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_lobby PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core/lobby/include)
