@@ -1906,6 +1906,8 @@ int gz_xs_void_pending(const gz_node_t *c, const uint8_t scope[32]);      /* an 
 /* 1 if lobby `scope` has a creation in progress the funding engine's table does not show: never dropped for room. */
 int gz_fd_scope_busy(void *ctx, const uint8_t scope[32]);
 int gz_fd_host_funding(const gz_node_t *c, const uint8_t scope[32], const uint8_t txid[32]);
+/* 1 if `op` is the lobby's funding planned now and no funding of the lobby was ever signed or sent, all of it shown. */
+int gz_fd_host_never_sent(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op);
 /* 1 if the signing engine still holds a round or an exposure entry of lobby `scope`: its drop stays in the cache. */
 int gz_fd_drop_needed(void *ctx, const uint8_t scope[32]);
 /* After a signing or funding call: the signing engine archives the Abandoned attempts of each lobby the call dropped

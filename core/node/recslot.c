@@ -112,6 +112,7 @@ struct rec_mem {
     uint8_t payout[GZ_PAYOUT_TX_MAX];
     uint8_t scripts[GZ_REC_MAX_MEMBERS][34], sigs[GZ_REC_MAX_NODES][64], keys[GZ_REC_MAX_MEMBERS][33], levels[GZ_TREE_MAX_DEPTH];
     rec_t f[GZ_REC_MAX];
+    rec_t was;                           /* the plan a new one takes the place of, until that is saved */
     gz_payouts_t ps;
     gz_tree_t tree;
 };
@@ -252,8 +253,16 @@ static int verify(void *ctx, const uint8_t *tx, size_t len, uint64_t amount, con
  * M_host, S_spare, PAY_STOP, the notice lead (6 x u32); 10 the funding txid and output (36); 12 its amount (u64); 14 the
  * tree fee rate, 16 a channel's capacity, 18 the payouts' fee rate (u64); 20 the tree's levels (bytes); 22 how many of
  * them are fixed (u8); 24 the host's key (33); 26 the members' keys (33 each); 28 their payout scripts (34 each); 30 the
- * tree's signatures (64 each); 32 the spare delay the tree was built with (u32). */
-static size_t inputs_encode(const gz_rec_def_t *d, uint32_t epoch, uint8_t *b, size_t cap)
+ * tree's signatures (64 each); 32 the spare delay the tree was built with (u32); 34, only in a plan that takes the place
+ * of the lobby's earlier one: that one's funding txid and output (36). One record says both, so a kill leaves the one plan
+ * or the other, never none and never two. */
+static void old_name(const rec_t *old, uint8_t v[36])
+{
+    memcpy(v, old->fund_txid, 32);
+    gz_put_u32(v + 32, old->fund_vout);
+}
+
+static size_t inputs_encode(const gz_rec_def_t *d, uint32_t epoch, const rec_t *old, uint8_t *b, size_t cap)
 {
     const gz_tree_build_in_t *in = d->in;
     uint8_t v[36];
@@ -283,6 +292,10 @@ static size_t inputs_encode(const gz_rec_def_t *d, uint32_t epoch, uint8_t *b, s
     PUT(28, &d->scripts[0][0], 34u * in->n_members);
     PUT(30, &d->sigs[0][0], 64u * d->n_nodes);
     PUT32(32, in->lstock_csv);
+    if (old) {
+        old_name(old, v);
+        PUT(34, v, 36);
+    }
 #undef PUT64
 #undef PUT32
 #undef PUT
@@ -400,7 +413,11 @@ gz_status_t gz_rec_load(gz_node_t *c, const gz_record_t *rec)
     if (!gz_rec_valid(r) || !fix(r, 0, 32, &v)) return GZ_ERR_CORRUPT;
     f = find(c, v.data);
     if (rec->type == GZ_REC_INPUTS) {
-        if (f) return GZ_ERR_CORRUPT;                         /* one plan a factory: it is never made again */
+        /* one plan a factory: a later one names the plan whose place it takes, and is of no use without it */
+        int has = gz_rec_find(r, 34, &v);
+        uint8_t old[36] = { 0 };
+        if (f) old_name(f, old);
+        if (has != (f != NULL) || (f && (v.len != 36 || memcmp(v.data, old, 36) != 0))) return GZ_ERR_CORRUPT;   /* RULE-NODE:REC_REPLACES_NAMED */
         for (size_t i = 0; i < GZ_REC_MAX && !f; i++)
             if (!c->rec->f[i].used) f = &c->rec->f[i];
         if (!f || rebuild(c, r, f)) return GZ_ERR_CORRUPT;
@@ -927,13 +944,49 @@ gz_status_t gz_rec_start(gz_node_t *c, gz_action_list_t *out)
     return st == GZ_OK ? timer(c, REC_SOON_MS, out) : st;
 }
 
+/* May the plan of `d` take the place of the lobby's earlier one (SOLO-SWITCHES.md row 15)? Only while the earlier one
+ * can never be needed: no funding of this lobby was ever signed or sent, the one planned now is d's own, and nothing of
+ * the earlier plan was seen on chain or begun. After a restore the journal may be older than a sending: never. */
+static int may_replace(const gz_node_t *c, const rec_t *old, const gz_rec_def_t *d)
+{
+    gz_outpoint_t op;
+    if (old->epoch != epoch_now(c) || c->restored) return 0;                          /* RULE-NODE:REC_REPLACE_RESTORED */
+    if (old->fund_height) return 0;                                                   /* RULE-NODE:REC_REPLACE_SEEN */
+    for (uint32_t i = 0; i < old->plan.n_nodes; i++)
+        if (old->in[i].height) return 0;
+    for (uint32_t i = 0; i < old->plan.n; i++)
+        if (old->x.m[i].noticed_at || old->x.m[i].started_at || old->x.m[i].loss_at) return 0;   /* RULE-NODE:REC_REPLACE_BEGUN */
+    memcpy(op.txid, d->in->funding_txid, 32);
+    op.vout = d->in->funding_vout;
+    return gz_fd_host_never_sent(c, d->scope, &op);                                   /* RULE-NODE:REC_REPLACE_UNSENT */
+}
+
+/* The watches of a plan whose place was taken, given back. */
+static gz_status_t unwatch(const rec_t *f, gz_action_list_t *out)
+{
+    gz_action_t a = { .kind = GZ_ACTION_UNWATCH };
+    gz_status_t st = GZ_OK;
+    uint32_t vout = 0;
+    a.u.unwatch.is_tx = 1;
+    memcpy(a.u.unwatch.what.txid, f->fund_txid, 32);
+    if (f->w_fund != W_NONE) st = gz_action_list_add(out, &a);
+    a.u.unwatch.is_tx = 0;
+    for (uint32_t i = 0; i < f->plan.n_nodes && st == GZ_OK; i++) {
+        if (f->w_in[i] == W_NONE) continue;
+        memcpy(a.u.unwatch.what.txid, input_of(f, i, &vout), 32);
+        a.u.unwatch.what.vout = vout;
+        st = gz_action_list_add(out, &a);
+    }
+    return st;                           /* no channel output: those are watched once a tree transaction confirmed */
+}
+
 /* ---- before funding (exit.md 6.8) ------------------------------------------------------------ */
 
 gz_status_t gz_rec_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
 {
     struct rec_mem *m = c->rec;
     const gz_rec_def_t *d;
-    rec_t *f = NULL;
+    rec_t *f = NULL, *old;
     const char *why;
     gz_bytes_t r;
     gz_status_t st;
@@ -942,22 +995,31 @@ gz_status_t gz_rec_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     d = m->armed;
     m->armed = NULL;
     if (!d) return np_command_result(out, cmd, 409, "not_armed");
-    if (find(c, d->scope)) return np_command_result(out, cmd, 409, "already_planned");
+    old = find(c, d->scope);
+    if (old && !may_replace(c, old, d)) return np_command_result(out, cmd, 409, "already_planned");
+    f = old;
     for (size_t i = 0; i < GZ_REC_MAX && !f; i++)
         if (!m->f[i].used) f = &m->f[i];
     if (!f) return np_command_result(out, cmd, 409, "recovery_full");
     if (d->in->n_members > GZ_REC_MAX_MEMBERS || d->n_nodes > GZ_REC_MAX_NODES || d->n_nodes == 0 || d->in->n_members == 0)
         return np_command_result(out, cmd, 409, "too_large");
-    if ((n = inputs_encode(d, epoch_now(c), m->rec, sizeof m->rec)) == 0) return np_command_result(out, cmd, 409, "too_large");
+    if ((n = inputs_encode(d, epoch_now(c), old, m->rec, sizeof m->rec)) == 0) return np_command_result(out, cmd, 409, "too_large");
     r.data = m->rec;
     r.len = n;
+    if (old) m->was = *old;
     if ((why = rebuild(c, r, f)) != NULL || (why = terms_differ(c, f)) != NULL) {   /* RULE-NODE:REC_PLAN_BEFORE_FUNDING */
-        memset(f, 0, sizeof *f);
+        if (old) *f = m->was;                                 /* the earlier plan stands */
+        else memset(f, 0, sizeof *f);
         return np_command_result(out, cmd, 409, why);
     }
     st = save(out, GZ_REC_INPUTS, m->rec, n);
-    if (st != GZ_OK) { memset(f, 0, sizeof *f); return st; }                          /* no record: no plan in memory either */
+    if (st != GZ_OK) {                                        /* no record: no plan in memory either, or the earlier one */
+        if (old) *f = m->was;
+        else memset(f, 0, sizeof *f);
+        return st;
+    }
     f->used = 1;
+    if (old && (st = unwatch(&m->was, out)) != GZ_OK) return st;                      /* RULE-NODE:REC_REPLACE_UNWATCH */
     if ((st = run(c, 1, 0, out)) != GZ_OK) return st;
     return np_command_result(out, cmd, 200, NULL);
 }

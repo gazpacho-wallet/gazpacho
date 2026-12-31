@@ -178,6 +178,12 @@ static void on_act(void *h, const gz_action_t *a)
         W[at].depth = tx ? a->u.watch_tx.depth : a->u.watch_outpoint.depth;
         break;
     }
+    case GZ_ACTION_UNWATCH:
+        for (int i = 0; i < 64; i++)
+            if (W[i].used && W[i].is_tx == a->u.unwatch.is_tx && memcmp(W[i].txid, a->u.unwatch.what.txid, 32) == 0 &&
+                (W[i].is_tx || W[i].vout == a->u.unwatch.what.vout))
+                memset(&W[i], 0, sizeof W[i]);
+        break;
     case GZ_ACTION_SET_TIMER:
         if (a->u.set_timer.timer_id == gz_timer_pack(GZ_AREA_EXIT, 0, GZ_REC_TIMER)) TIMER_AT = TRUE_S + a->u.set_timer.delay_ms / 1000u;
         break;
@@ -214,6 +220,14 @@ static void on_act(void *h, const gz_action_t *a)
     }
 }
 
+/* A later attempt of the lobby spends another funding, so the world's test signatures do not fit its tree: taken as they are. */
+static int ANY_SIG;
+static int any_verify(void *c, const uint8_t *tx, size_t len, uint64_t amount, const uint8_t script[34])
+{
+    (void)c; (void)tx; (void)len; (void)amount; (void)script;
+    return 1;
+}
+
 /* A start of the program over whatever its journal holds. */
 static gz_status_t boot(void)
 {
@@ -223,7 +237,7 @@ static gz_status_t boot(void)
     clock_now();
     h_new_node(&N);
     N.on_action = on_act;
-    gz_c_test_exit_verify(N.n, fake_verify);
+    gz_c_test_exit_verify(N.n, ANY_SIG ? any_verify : fake_verify);
     gz_node_rec_channels(N.n, &port);
     N.n_log = 0;
     return h_start(&N);
@@ -498,6 +512,210 @@ static void put_member(uint32_t m)
         }
 }
 
+static gz_status_t start_with(uint32_t type, const uint8_t *bytes, size_t len);
+
+/* The funding engine's table, put into the node by hand while a plan is handed over: the one entry of the lobby is the
+ * funding planned now, unsigned, and no other of the lobby ever ended. */
+static gz_fund_t FU;
+static void funding_planned(void)
+{
+    memset(&FU, 0, sizeof FU);
+    FU.fac[2].used = 1;
+    memcpy(FU.fac[2].scope, SCOPE, 32);
+    memcpy(FU.fac[2].funding.txid, IN.funding_txid, 32);
+    FU.fac[2].funding.vout = IN.funding_vout;
+}
+static void funding_ended(size_t i, const uint8_t scope[32], int state)
+{
+    memcpy(FU.ended[i].scope, scope, 32);
+    FU.ended[i].state = (uint8_t)state;
+    if (FU.n_ended <= i) FU.n_ended = i + 1u;
+}
+static const char *arm_funded(void)
+{
+    gz_fund_t *was = N.n->fund;
+    const int on = N.n->fund_on;
+    const char *a;
+    N.n->fund = &FU;
+    N.n->fund_on = 1;
+    a = arm();
+    N.n->fund = was;
+    N.n->fund_on = on;
+    return a;
+}
+#define HELD_BACK() do { CHECK(strcmp(arm_funded(), "409 already_planned") == 0); CHECK_EQ(records(GZ_REC_INPUTS), n0); } while (0)
+
+/* The funding transactions watched: the held plans'. */
+static uint32_t fundings_watched(uint8_t txid[32])
+{
+    uint32_t n = 0;
+    for (int i = 0; i < 64; i++) if (W[i].used && W[i].is_tx) { n++; memcpy(txid, W[i].txid, 32); }
+    return n;
+}
+
+/* An attempt planned, and then given up before its funding was signed; the lobby's next one, whose funding is the world's. */
+static void first_attempt(void)
+{
+    chain_at(E0 - 2000u);
+    host_new(FORCE_BY);
+    make_def(FORCE_BY);
+    ANY_SIG = 1;
+    machine();
+    IN.funding_txid[5] ^= 1;
+    CHECK(strcmp(arm(), "200 ") == 0);
+    IN.funding_txid[5] ^= 1;
+    funding_planned();
+}
+
+/* SOLO-SWITCHES.md row 15: a planned attempt that died before its funding was signed gives its place to the lobby's next;
+ * the twin: one whose funding may have been sent never does, however that is known, or not known. */
+static void test_next_attempt(void)
+{
+    static const uint8_t other[32] = { 7 };
+    static const int LEFT[] = { GZ_FUND_ST_AWAITING, GZ_FUND_ST_BROADCAST, GZ_FUND_ST_LIVE, GZ_FUND_ST_ABANDONED,
+                                GZ_FUND_ST_DEAD, GZ_FUND_ST_LIVE_LATE };
+    uint8_t id[32], first[32];
+    const uint8_t *second = NULL;
+    size_t n0, second_len = 0;
+    gz_event_t ev;
+    first_attempt();
+    n0 = records(GZ_REC_INPUTS);
+    CHECK_EQ(n0, 1);
+    CHECK(fundings_watched(first) == 1 && memcmp(first, IN.funding_txid, 32) != 0);
+    /* no funding engine to say so */
+    CHECK(strcmp(arm(), "409 already_planned") == 0);
+    /* the lobby's funding signed, waiting for a person, sent, or ended any way but Failed */
+    for (size_t i = 0; i < sizeof LEFT / sizeof *LEFT; i++) {
+        funding_planned();
+        FU.fac[2].state = LEFT[i];
+        HELD_BACK();                                       /* Kills unsent-state. */
+        funding_planned();
+        funding_ended(3, SCOPE, LEFT[i]);
+        HELD_BACK();                                       /* Kills unsent-ended. */
+    }
+    funding_planned();
+    FU.fac[2].signed_len = 200;
+    HELD_BACK();                                           /* Kills unsent-signed. */
+    /* a second entry of the lobby, sent */
+    funding_planned();
+    FU.fac[9] = FU.fac[2];
+    FU.fac[9].state = GZ_FUND_ST_BROADCAST;
+    HELD_BACK();
+    /* the funding planned now is not this plan's: that one would be signed with no plan */
+    funding_planned();
+    FU.fac[2].funding.txid[9] ^= 1;
+    HELD_BACK();                                           /* Kills unsent-any-txid. */
+    funding_planned();
+    FU.fac[2].funding.vout ^= 1u;
+    HELD_BACK();                                           /* Kills unsent-any-vout. */
+    /* no entry of the lobby, or another lobby's only */
+    funding_planned();
+    FU.fac[2].used = 0;
+    HELD_BACK();                                           /* Kills unsent-unshown. */
+    funding_planned();
+    memcpy(FU.fac[2].scope, other, 32);
+    HELD_BACK();
+    /* the list of ends is full: one may have been dropped from it */
+    funding_planned();
+    for (size_t i = 0; i < GZ_FUND_MAX_ENDED; i++) funding_ended(i, other, GZ_FUND_ST_FAILED);
+    HELD_BACK();                                           /* Kills unsent-list-full. */
+    funding_planned();
+    /* the journal came back from a backup: a sending after it is not in it */
+    N.n->restored = 1;
+    HELD_BACK();                                           /* Kills rec-replace-restored. */
+    N.n->restored = 0;
+    /* the first attempt's funding on chain, whatever the engine says */
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
+    memcpy(ev.u.chain.txid, first, 32);
+    ev.u.chain.height = CH.tip;
+    ev.u.chain.confirmations = 1;
+    give(&ev);
+    HELD_BACK();                                           /* Kills rec-replace-seen. */
+    ev.u.chain.kind = GZ_CHAIN_TX_UNCONFIRMED;
+    ev.u.chain.confirmations = 0;
+    give(&ev);
+    /* the new plan is refused: the first one stands, in memory too */
+    DEF.n_nodes = NN - 1u;
+    CHECK(strcmp(arm_funded(), "409 signatures") == 0);
+    DEF.n_nodes = NN;
+    CHECK_EQ(records(GZ_REC_INPUTS), n0);
+    CHECK_EQ(status(3).force_by, FORCE_BY);                /* Kills rec-replace-lost. */
+    CHECK(fundings_watched(id) == 1 && memcmp(id, first, 32) == 0);
+    /* never signed, and the lobby's earlier ends all Failed; another lobby's sent funding is nothing to it */
+    funding_ended(0, SCOPE, GZ_FUND_ST_FAILED);
+    funding_ended(1, other, GZ_FUND_ST_DEAD);
+    CHECK(strcmp(arm_funded(), "200 ") == 0);
+    CHECK_EQ(records(GZ_REC_INPUTS), n0 + 1u);
+    CHECK(fundings_watched(id) == 1 && memcmp(id, IN.funding_txid, 32) == 0);    /* Kills rec-replace-watched. */
+    CHECK_EQ(status(3).force_by, FORCE_BY);
+    /* that one is sent now: its plan stays, for good */
+    FU.fac[2].state = GZ_FUND_ST_BROADCAST;
+    n0++;
+    IN.funding_txid[5] ^= 1;
+    HELD_BACK();
+    IN.funding_txid[5] ^= 1;
+    /* a start holds the second plan alone; the record that says so is good only after the plan it names */
+    restart();
+    CHECK(fundings_watched(id) == 1 && memcmp(id, IN.funding_txid, 32) == 0);
+    for (size_t i = 0; i < N.n_batches; i++)
+        for (size_t k = 0; k < N.batches[i].n; k++)
+            if (N.batches[i].recs[k].type == GZ_REC_INPUTS) {
+                second = N.batches[i].recs[k].bytes.data;
+                second_len = N.batches[i].recs[k].bytes.len;
+            }
+    CHECK(second != NULL);
+    if (second) CHECK_EQ(start_with(GZ_REC_INPUTS, second, second_len), GZ_ERR_CORRUPT);   /* Kills rec-load-replaces-any. */
+    if (second) {
+        uint8_t *copy = malloc(second_len);
+        if (!copy) abort();
+        memcpy(copy, second, second_len);
+        machine();
+        DEF.scope = other;                                 /* a journal with another lobby's plan only */
+        CHECK(strcmp(arm(), "200 ") == 0);
+        DEF.scope = SCOPE;
+        CHECK_EQ(start_with(GZ_REC_INPUTS, copy, second_len), GZ_ERR_CORRUPT);             /* Kills rec-load-replaces-none. */
+        free(copy);
+    }
+    ANY_SIG = 0;
+    /* a recovery begun (the member was told of the forced close), its funding gone from the chain again */
+    world_new(FORCE_BY - 1000u, FORCE_BY);
+    fair(2);
+    CHECK(status(0).noticed_at != 0 && status(0).started_at == 0);
+    memcpy(ev.u.chain.txid, IN.funding_txid, 32);          /* ev: unconfirmed, as above */
+    give(&ev);
+    IN.funding_txid[5] ^= 1;
+    funding_planned();
+    n0 = records(GZ_REC_INPUTS);
+    HELD_BACK();                                           /* Kills rec-replace-begun. */
+    IN.funding_txid[5] ^= 1;
+}
+
+/* Killed at each action of the step that replaces: the next start holds one plan, the first until the second is saved. */
+static void test_next_attempt_killed(void)
+{
+    uint8_t id[32];
+    for (volatile int k = 1; k < 12; k++) {
+        first_attempt();
+        KILL_IN = k;
+        if (setjmp(DEAD)) {
+            N.n->fund = NULL;
+            N.n->fund_on = 0;
+            KILL_IN = 0;
+            CHECK_EQ(boot(), GZ_OK);
+        } else {
+            CHECK(strcmp(arm_funded(), "200 ") == 0);
+            KILL_IN = 0;
+            restart();
+        }
+        CHECK(fundings_watched(id) == 1);
+        CHECK((records(GZ_REC_INPUTS) == 2) == (memcmp(id, IN.funding_txid, 32) == 0));
+        CHECK_EQ(status(3).force_by, FORCE_BY);
+    }
+    ANY_SIG = 0;
+}
+
 static void test_before_funding(void)
 {
     chain_at(E0 - 2000u);
@@ -557,8 +775,9 @@ static void test_before_funding(void)
     CHECK_EQ(records(GZ_REC_INPUTS), 1);                   /* Kills rec-inputs-unsaved. */
     CHECK(strcmp(arm(), "409 already_planned") == 0);      /* Kills rec-planned-twice. */
     /* A later attempt of the same lobby (docs/notes/d2-open.md 6.4: the same scope, another funding outpoint) is
-     * not planned in place of the first, whichever of them is funded in the end: refused, so not to be funded
-     * (exit.md 6.8), nothing saved, and the plan stays the first attempt's (D-449-8). */
+     * not planned in place of the first when nothing shows that the first's funding was never signed (this node runs no
+     * funding engine; test_next_attempt has one): refused, so not to be funded (exit.md 6.8), nothing saved, and the
+     * plan stays the first attempt's (D-449-8, D-switch2-6). */
     IN.funding_txid[5] ^= 1;
     CHECK(strcmp(arm(), "409 already_planned") == 0);
     IN.funding_txid[5] ^= 1;
@@ -1113,6 +1332,8 @@ static void test_old_programs(void)
 static void rules(void)
 {
     test_before_funding();
+    test_next_attempt();
+    test_next_attempt_killed();
     test_life();
     test_depth();
     test_away();
