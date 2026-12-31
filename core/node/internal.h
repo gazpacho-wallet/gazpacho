@@ -440,7 +440,8 @@ typedef struct {
     uint32_t lv_n_out;
     gz_lv_saved_t lv_saved;         /* what the journal holds of lv's durable part (chan_spend field 10) */
     uint8_t lv_sync;                /* this run: the chain view has answered the channel output's watch (a spend
-                                     * report, or WATCH_SYNCED), and has not since put it off or failed it */
+                                     * report, or WATCH_SYNCED), and has not since put it off or failed it; in a
+                                     * test build a host's solo-tree channel too (host_watches) */
     uint8_t lv_reported;            /* this run: it reported the channel output spent (before its WATCH_SYNCED) */
     uint64_t lv_line;               /* the last chan-leave line's hash: logged again only when it changes */
     /* test builds only (CHP_CMD_LEAVE): the towers the channel's blobs were given to (the tower ledger comes
@@ -1772,6 +1773,13 @@ int gz_chp_commit0(gz_node_t *c, const gz_sign_round_t *r, gz_pset_t *missing);
 /* The host's start, before any channel is set up (d2-open.md OF-6, K-H3): 1 if this journal, and no backup, holds
  * commitment 0 of every member's channel of round r, signed on both sides. */
 int gz_chp_commit0_saved(const gz_node_t *c, const gz_sign_round_t *r);
+#ifdef GZ_TEST_KINDS
+/* The signing engine's `keep` (signing.h; ctx is the node): 1 for the round of a channel this node holds, one round a
+ * channel, so at most GZ_NODE_MAX_CHANNELS of the engine's places. The zero-balance gate reads a factory from its
+ * round (zbgate.c); pushed out by later rounds, the gate would say no and freeze a member's balance until E. */
+int gz_chp_keeps_round(void *ctx, const gz_sign_round_t *r);
+_Static_assert(GZ_NODE_MAX_CHANNELS < GZ_SIGN_MAX_ROUNDS, "rounds kept for channels leave places for new ones");
+#endif
 /* The watch_dropped notice (re-reviews of #137, round 6, ruling 50): `count` lobbies dropped; the newest `n`, each its
  * local id (NULL or empty: none) and host key (NULL: none), the first named as the item's lobby; since `since`. */
 gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,
@@ -1933,8 +1941,10 @@ enum { GZ_CT_OK = 0, GZ_CT_NOT_HELD, GZ_CT_WRONG };
 int gz_ct_from_round(gz_node_t *c, const chp_idx_t *x, gz_ct_t *out, gz_ct_leaf_t *lf, const char **why);
 /* The host's fee for a payment over a channel of round r's factory (terms.md 4.6, types 66 and 68; 0 where the terms
  * name none): from the current terms whose digest the round's signers froze, and from no other. 1; or 0 when this side
- * no longer has those very bytes, and then nobody can say what the fee is. */
+ * no longer has those very bytes, and then nobody can say what the fee is. Test builds only: a release takes none. */
+#ifdef GZ_TEST_KINDS
 int gz_ct_fee(const gz_node_t *c, const gz_sign_round_t *r, uint32_t *base_msat, uint32_t *ppm);
+#endif
 /* d2-open.md 8: at a design-2 round's ack, 1 only if the member's reservation of the round holds this depth. */
 int gz_ct_ack_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t depth);
 const gz_sign_round_t *gz_fd_round(const gz_node_t *c, const uint8_t *round_id, const uint8_t scope[32]);

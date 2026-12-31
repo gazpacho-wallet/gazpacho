@@ -5,7 +5,8 @@
 
 Payments are opened by the zero-balance gate in a test build (core/node/chanpart.c, pay_opens). In the release
 program every layer still refuses, each looked at where it is:
-  1. the program's symbols: the host's own gate answer (gz_c_zb_credit_host) is in gazpacho-test and not in gazpacho;
+  1. the program's symbols: the host's own gate answer (gz_c_zb_credit_host) and the frozen fee's reader (gz_ct_fee)
+     are in gazpacho-test and not in gazpacho;
   2. the channel part as the release compiler sees it: S-B (design2) and S-C (host_stop_credit) are each written once,
      with the value that pays nothing, and nothing names pay_open; the test build's text shows that the check would
      see it;
@@ -25,7 +26,7 @@ import api_program as A  # noqa: E402
 check = A.check
 B = re.compile(r"(?:->|\.)design2\s*=(?!=)\s*([^;,]+)[;,]")
 C = re.compile(r"\bcfg->host_stop_credit\s*=(?!=)\s*([^;]+);")
-ONLY_TEST = ("gz_c_zb_credit_host",)
+ONLY_TEST = ("gz_c_zb_credit_host", "gz_ct_fee")
 
 
 def symbols(path):
@@ -64,7 +65,7 @@ def main():
     rel, tst, src, cc = sys.argv[1:5]
     incs = [i for a in sys.argv[5:] for i in a.split(";") if i]
     rs, ts = symbols(rel), symbols(tst)
-    check(len(rs) > 100 and not [n for n in ONLY_TEST if n in rs], "the release program holds no host's gate answer")
+    check(len(rs) > 100 and not [n for n in ONLY_TEST if n in rs], "the release program holds no host's gate answer and no reader of the frozen fee")
     check(all(n in ts for n in ONLY_TEST), "the check would see it: the test build holds it")
 
     code, r = text(cc, src, incs, False)
@@ -92,7 +93,7 @@ def main():
                                                  "confirm_funding_sat": (pv or {}).get("funding_at_target_sat"), "passphrase": A.PASS})
         check(200 <= st < 300, "it opens a design-2 lobby", (st, op))
         for exe, extra, sees in ((tst, ["--test-kdf-floor"], True), (rel, [], False)):
-            m = A.Prog(exe, role="member", extra=extra, dump=False, connect=addr)
+            m = A.Prog(exe, role="member", extra=extra, dump=False)   # no standing link to that host: the look-up makes its own
             ps.append(m)
             check(A.set_up(m), "a %s member, set up" % ("test-build" if sees else "release"), m.lines[-5:])
             state, seen = looked_up(m, addr)

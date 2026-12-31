@@ -421,6 +421,7 @@ int gz_ct_ack_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t depth)
 
 /* ---- the host's fee ------------------------------------------------------- */
 
+#ifdef GZ_TEST_KINDS   /* a release opens no payment, so it charges none */
 int gz_ct_fee(const gz_node_t *c, const gz_sign_round_t *r, uint32_t *base_msat, uint32_t *ppm)
 {
     const gz_terms_outer_t *o;
@@ -448,3 +449,4 @@ int gz_ct_fee(const gz_node_t *c, const gz_sign_round_t *r, uint32_t *base_msat,
     }
     return 1;
 }
+#endif

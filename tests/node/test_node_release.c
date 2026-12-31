@@ -155,6 +155,39 @@ static void test_release_member(secp256k1_context *ctx, void *mem)
     h_free(&h);
 }
 
+/* The zero-balance gate is a member's question: a release host's node answers it from no round, whatever its engine
+ * holds (safety-rule.md 3a). The host's own answer (gz_c_zb_credit_host) is in test builds alone. `h` is a started host
+ * with a signing engine; the round put into it is a bare one of the first design, so that a gate that did look at it
+ * says so by its reason. */
+static void test_no_host_gate(h_t *h)
+{
+    static const gz_tree_crypto_t none;
+    gz_node_t *c = h->n;
+    gz_sign_round_t *r = &c->sign->rounds[0];
+    const void *was = c->cfg.tree_crypto;
+    gz_outpoint_t op;
+    uint8_t scope[32];
+    gz_tree_profile_t p;
+    gz_zb_reason_t why;
+    CHECK(c->cfg.host && c->sign_on && r->state == GZ_SIGN_ROUND_FREE);
+    memset(scope, 0x51, sizeof scope);
+    memset(&op, 0, sizeof op);
+    memset(op.txid, 0x52, 32);
+    memcpy(r->def.outer_digest, scope, 32);
+    memcpy(r->def.funding_txid, op.txid, 32);
+    r->def.n_participants = 2;
+    r->state = GZ_SIGN_ROUND_COMPLETE;
+    c->cfg.tree_crypto = &none;
+    CHECK(gz_c_zb_credit_why(c, scope, &op, 1, 1, &p, &why) == GZ_ZB_GATE_FAILED);
+    CHECK(p == GZ_PROFILE_UNKNOWN && why.why == GZ_ZBW_NOT_HELD);                          /* kills payon-release-host */
+    c->cfg.host = 0;                                               /* the check would see it: a member's node looks */
+    (void)gz_c_zb_credit_why(c, scope, &op, 1, 1, &p, &why);
+    CHECK(why.why == GZ_ZBW_NOT_DESIGN2);
+    c->cfg.host = 1;
+    c->cfg.tree_crypto = was;
+    memset(r, 0, sizeof *r);
+}
+
 /* The host's recovery is not in a release: no memory for it, no start over one's records (each of the five numbers),
  * and its notice is a kind like any unknown one. */
 static void test_no_recovery(void)
@@ -254,6 +287,7 @@ int main(void)
     h_cmd(&h, GZ_CMD_LOBBY_OPEN, NULL, 0);
     h_cmd(&h, GZ_CMD_LOBBY_JOIN, NULL, 0);
     CHECK(!h_said(&h, m, "signing_unavailable") && h_said(&h, m, "result 400"));
+    test_no_host_gate(&h);
     /* Switch S-A (docs/notes/d2-open.md 10; B9-1): the release host opens no design-2 lobby (term 40) until
      * B9b. The same terms without term 40 are not refused as bad terms (RULE-NODE:S_A_HOST). */
     for (int d2 = 0; d2 <= 1; d2++) {

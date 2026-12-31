@@ -70,7 +70,13 @@ static size_t budget(const gz_node_t *c, int eng)
     if (eng == ENG_TEST0 || eng == ENG_TEST1) return TE_MAX_WATCHES;
     if (eng == ENG_FUNDING) return GZ_FUND_MAX_WATCHES;
     /* The channel part: a member's penalties and funding outputs; a host's watches nothing (0: one asked for is
-     * refused, GZ_ERR_BUG), so a host's registry share is its exit engines' alone (node.h, GZ_NODE_ROLE_WATCHES). */
+     * refused, GZ_ERR_BUG), so a host's registry share is its exit engines' alone (node.h, GZ_NODE_ROLE_WATCHES).
+     * In a test build a host watches the output of each solo-tree channel (chanpart.c, host_watches). No factory of
+     * that form is funded without the host's recovery plan (SOLO-SWITCHES.md row 14), which counts that very outpoint
+     * among its own: the two share one entry, so the sum of the shares stands. */
+#ifdef GZ_TEST_KINDS
+    if (eng == ENG_CHAN && c->cfg.host) return GZ_NODE_MAX_CHANNELS;
+#endif
     if (eng == ENG_CHAN) return c->cfg.host ? 0 : CHP_MAX_WATCHES;
     /* The exit engines: a host's, GZ_NODE_EXIT_HOST_WATCHES a slot (P5); a member's, GZ_NODE_EXIT_WATCHES (P4). */
     if (eng == ENG_EXIT)   /* the exit engines', and the cooperative close's own (closeslot.c) */

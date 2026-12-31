@@ -1853,6 +1853,9 @@ gz_status_t gz_sg_init(gz_node_t *c)
     sc.commit0 = sg_commit0;        /* G2 (B9-5): the channel part's answer; design-2 rounds only */
     sc.held = sg_held;              /* G2 (B9-2): payouts_held in the ack's batch; design-2 rounds only */
     sc.reserve = sg_reserve;        /* R3 (B9-2): the channel's index in the first partial signatures' batch */
+#ifdef GZ_TEST_KINDS
+    sc.keep = gz_chp_keeps_round;   /* a channel's factory stays readable for the zero-balance gate (D-fix462-1) */
+#endif
     sc.hook_ctx = c;
     if (gz_sign_init(c->sign, &sc, &c->ports, c->incarnation) != GZ_OK) return GZ_ERR_ARGUMENT;
     c->sign_on = 1;

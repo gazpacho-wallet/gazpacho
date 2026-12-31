@@ -28,3 +28,21 @@ payon-host-key	core/node/signslot.c	s->host ? s->lobby.h.me.factory_key : s->lob
 payon-host-any-state	core/node/zbgate.c	if (r->state != GZ_SIGN_ROUND_DONE && r->state != GZ_SIGN_ROUND_COMPLETE) continue;	if (r->state == GZ_SIGN_ROUND_FREE) continue;
 payon-host-done-only	core/node/zbgate.c	if (r->state != GZ_SIGN_ROUND_DONE && r->state != GZ_SIGN_ROUND_COMPLETE) continue;	if (r->state != GZ_SIGN_ROUND_DONE) continue;
 payon-host-interim	core/node/zbgate.c	    if (r && !r->def.design2) r = NULL; 	    if (0) r = NULL; 
+# D-fix462-1 (a channel's factory keeps its round), D-fix462-2 (--test-pay-live opens no factory's channel) and
+# D-fix462-3 (the host stops a channel whose output is spent); payon-release-host is killed by node_release.
+payon-gate-passed	core/node/chanpart.c	    cfg->gate_passed = 1;\n	
+payon-live-too	core/node/chanpart.c	    if (c->cfg.test_pay_live) return 0;  	    if (0) return 0;  
+payon-live-factory	core/node/chanpart.c	return c->cfg.test_pay_live && !k->ct.factory; 	return c->cfg.test_pay_live && k; 
+payon-spent-any-channel	core/node/chanpart.c	if (!host_watches(k) || !is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) continue;\n        k->lv_sync = 1;	if (!host_watches(k)) continue;\n        k->lv_sync = 1;
+payon-spent-not-stopped	core/node/chanpart.c	if (!k->active || k->e.p.stopped || gz_che_host_stop(&k->e) != GZ_CHE_OK) continue;	if (k) continue;
+payon-spent-unsaved	core/node/chanpart.c	if ((st = save_batch(c, k, 0, &k->e.p, NULL, out)) != GZ_OK) break;                      /* RULE-NODE:HOST_SPENT_SAVED */\n	
+payon-reest-no-watch	core/node/chanpart.c	if (host_watches(k) && !k->lv_sync) {	if (0) {
+payon-watch-put-off	core/node/chanpart.c	k->lv_sync = ce->kind == GZ_CHAIN_WATCH_SYNCED;                                       /* RULE-NODE:HOST_WATCH_ANSWERED */	k->lv_sync = 1;
+payon-watch-at-live	core/node/chanpart.c	if (host_watches(k) && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) break;   /* RULE-NODE:HOST_WATCH_AT_LIVE */\n	
+payon-watch-at-start	core/node/chanpart.c	if (host_watches(k) && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) break;   /* RULE-NODE:HOST_WATCH_AT_START */\n	
+payon-keep-none	core/node/chanpart.c	if (x && memcmp(x->round_id, r->id, 32) == 0 && memcmp(x->scope, r->def.outer_digest, 32) == 0) return 1;	if (0) return 1;
+payon-keep-all	core/node/chanpart.c	if (x && memcmp(x->round_id, r->id, 32) == 0 && memcmp(x->scope, r->def.outer_digest, 32) == 0) return 1;	if (x) return 1;
+payon-keep-dead	core/node/chanpart.c	|| r->state == GZ_SIGN_ROUND_FAILED || r->state == GZ_SIGN_ROUND_DEAD) return 0;	|| r->state == GZ_SIGN_ROUND_FAILED) return 0;
+payon-keep-no-channel	core/node/chanpart.c	const chp_idx_t *x = p->ch[i].used ? idx_by_id(p, p->ch[i].channel_id) : NULL;	const chp_idx_t *x = idx_by_id(p, p->ch[i].channel_id);
+payon-keep-unwired	core/node/signslot.c	    sc.keep = gz_chp_keeps_round; 	    
+payon-release-host	core/node/zbgate.c	if (c && scope && funding && !c->cfg.host && c->sign_on	if (c && scope && funding && c->sign_on

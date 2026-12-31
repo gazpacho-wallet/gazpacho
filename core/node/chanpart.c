@@ -448,6 +448,16 @@ static void chp_factory(const gz_node_t *c, const chp_chan_t *k, gz_outpoint_t *
 
 static chp_idx_t *idx_by_id(chp_t *p, const uint8_t id[32]);
 
+#ifdef GZ_TEST_KINDS
+/* --test-pay-live fakes the gate, the caps and the chain for a STAND-IN channel, which is over no factory. It says
+ * nothing about a channel with a factory's terms: there the gate, the cap and the dates are the real ones, and with
+ * the flag set its payments are not opened at all (pay_opens). */
+static int stand_in_live(const gz_node_t *c, const chp_chan_t *k)
+{
+    return c->cfg.test_pay_live && !k->ct.factory;                                           /* RULE-NODE:PAY_LIVE_STANDIN */
+}
+#endif
+
 /* The gate's answer for channel k (gz_c_zb_credit: fails closed), and the profile it derived (*profile, when not
  * NULL; UNKNOWN when a test's stand-in answered). */
 static gz_zb_t chp_zb(gz_node_t *c, const chp_chan_t *k, uint64_t owed_held, uint64_t owed_new, gz_tree_profile_t *profile)
@@ -457,7 +467,7 @@ static gz_zb_t chp_zb(gz_node_t *c, const chp_chan_t *k, uint64_t owed_held, uin
 #ifdef GZ_TEST_KINDS
     /* CN-18 (tests only): the factory no longer passes the gate, as after a restore or a builder change */
     if (c->cfg.test_gate_failed) return owed_held > 0 ? GZ_ZB_GATE_FAILED : owed_new > 0 ? GZ_ZB_REFUSED : GZ_ZB_OK;
-    if (c->cfg.test_pay_live) return GZ_ZB_OK;   /* rev206b M-2: a design-2 factory past the gate (tests only) */
+    if (stand_in_live(c, k)) return GZ_ZB_OK;   /* rev206b M-2: a design-2 factory past the gate (tests only) */
 #endif
     chp_factory(c, k, &op);
 #ifdef GZ_TEST_KINDS
@@ -475,7 +485,8 @@ static gz_zb_t chp_zb(gz_node_t *c, const chp_chan_t *k, uint64_t owed_held, uin
  * D-payon-1. A payment over a real factory's channel is allowed when, and only when, the zero-balance gate, asked
  * here on the factory this side saved, says that the member may hold a balance: a solo tree, its whole path held and
  * signed, its funding buried. No option, saved word or message opens it, and a leaf-pair factory is never opened
- * (its fee rates are not settled: SOLO-SWITCHES.md row 2). The answer is asked:
+ * (its fee rates are not settled: SOLO-SWITCHES.md row 2). A program started with --test-pay-live opens none
+ * (D-fix462-2). The answer is asked:
  *   - when the channel is bound (config), when its funding is found Live (op_live_go) and, while it is no, at each
  *     tip: a yes opens S-B (design2) and S-C (the real stop dates) together, for this run;
  *   - again by the channel engine before every credit (chp_gate), and before every payment this side's person starts
@@ -497,6 +508,7 @@ static int pay_opens(gz_node_t *c, chp_chan_t *k, gz_che_config_t *cfg)
     const chp_idx_t *x = idx_by_id(c->chp, k->channel_id);
     uint32_t base, ppm;
     k->pay_open = 0;
+    if (c->cfg.test_pay_live) return 0;                                                      /* RULE-NODE:PAY_NOT_WITH_LIVE */
     if (!x || !pay_still(c, k)) return 0;
     if (!gz_ct_fee(c, gz_ct_round(c, x), &base, &ppm)) return 0;                             /* RULE-NODE:PAY_FEE_KNOWN */
     k->fee_base_msat = base;
@@ -511,6 +523,29 @@ static int pay_opens(gz_node_t *c, chp_chan_t *k, gz_che_config_t *cfg)
 static int pay_opens_now(gz_node_t *c, chp_chan_t *k)
 {
     return k->active && !k->pay_open && !gz_che_frozen(&k->e) && pay_opens(c, k, &k->e.cfg);   /* RULE-NODE:PAY_ASK_AGAIN */
+}
+
+int gz_chp_keeps_round(void *ctx, const gz_sign_round_t *r)
+{
+    const gz_node_t *c = ctx;
+    chp_t *p = c->chp;
+    /* one that ended without a factory is nothing the gate reads */
+    if (!p || r->state == GZ_SIGN_ROUND_ABORTED || r->state == GZ_SIGN_ROUND_FAILED || r->state == GZ_SIGN_ROUND_DEAD) return 0;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        const chp_idx_t *x = p->ch[i].used ? idx_by_id(p, p->ch[i].channel_id) : NULL;
+        if (x && memcmp(x->round_id, r->id, 32) == 0 && memcmp(x->scope, r->def.outer_digest, 32) == 0) return 1;   /* RULE-NODE:KEEPS_CHANNEL_ROUND */
+    }
+    return 0;
+}
+
+/* THE HOST'S OWN WATCH (D-fix462-3). A member that publishes its commitment has its balance on chain; one that still
+ * pays through the host then spends it twice, and the host is the one that loses. So a host watches the output of each
+ * solo-tree channel: from the start of a run or from Live on, it re-establishes the channel, without which nothing is
+ * taken or offered, only once its chain view has answered that watch (reestablish), and it stops the channel for good
+ * when the output is reported spent (host_spent). It answers no revoked commitment: that is not built. */
+static int host_watches(const chp_chan_t *k)
+{
+    return k->used && k->role == GZ_CH_SIDE_HOST && k->in_round && k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO;
 }
 #endif
 
@@ -679,8 +714,8 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
      * (k->ct), until pay_opens says otherwise, in a test build alone */
     cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;
 #ifdef GZ_TEST_KINDS
-    if (c->cfg.test_pay_live) cfg->host_stop_credit = gz_ct_stop(&k->ct, k->role == GZ_CH_SIDE_MEMBER);   /* rev206b M-2 */
-    if (c->cfg.test_pay_live) cfg->balance_cap = UINT64_MAX;           /* the stand-in's signer has no cap (MT-54) */
+    if (stand_in_live(c, k)) cfg->host_stop_credit = gz_ct_stop(&k->ct, k->role == GZ_CH_SIDE_MEMBER);   /* rev206b M-2 */
+    if (stand_in_live(c, k)) cfg->balance_cap = UINT64_MAX;           /* the stand-in's signer has no cap (MT-54) */
 #endif
     if (k->role == GZ_CH_SIDE_MEMBER) {
         cfg->min_expiry_delta = k->ct.min_expiry_delta;   /* the member's own depth (B9c) */
@@ -3282,8 +3317,9 @@ static void pay_chan(gz_node_t *c, chp_chan_t *k, gz_pay_chan_t *cc)
     cc->path_seq1 = k->ct.path_seq1;   /* the held path's own bytes (PM-2); a stand-in leaf's are not 1 */
     cc->connected = (uint8_t)(linked(k) ? 1 : 0);
 #ifdef GZ_TEST_KINDS
-    /* A member frozen with a balance (CN-18; also at a start whose gate said no) is still owed what it holds: with
-     * design2 0 the payment engine would fail such a payment back instead of keeping it for the claim (D-cn18-1).
+    /* A member frozen with a balance (CN-18; also at a start whose gate said no) may have released a payment's
+     * secret: with design2 0 the payment engine would fail that payment back instead of keeping it for the claim
+     * (D-cn18-1). One not released yet is failed back, and nobody loses by it.
      * gate_passed is 0 there, so nothing new is taken, invoiced or sent. */
     if (k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO && gz_che_frozen(&k->e)) cc->design2 = 1;  /* RULE-NODE:PAY_FROZEN_KEPT */
     if (k->pay_open) {   /* the gate's answer on the saved factory (pay_opens) */
@@ -3291,14 +3327,12 @@ static void pay_chan(gz_node_t *c, chp_chan_t *k, gz_pay_chan_t *cc)
         cc->fee_base_msat = k->fee_base_msat;                                                /* RULE-NODE:PAY_FEE */
         cc->fee_ppm = k->fee_ppm;
     }
-    if (c->cfg.test_pay_live) {
+    if (stand_in_live(c, k)) {
         /* rev206b M-2, tests only: a design-2 factory past the gate, its stop dates known */
         cc->design2 = 1;
         cc->path_seq1 = 1;
-        if (!k->ct.factory) {
-            cc->host_stop_credit = PAY_TEST_STOP;
-            cc->host_force_by = PAY_TEST_FORCE_BY;
-        }
+        cc->host_stop_credit = PAY_TEST_STOP;
+        cc->host_force_by = PAY_TEST_FORCE_BY;
     }
 #endif
     if (port->node_id(port->ctx, k->scope, k->c, own) != 0) memset(own, 0, 33);
@@ -3400,28 +3434,29 @@ static void pay_env(gz_node_t *c)
 {
     chp_t *p = P(c);
     gz_che_env_t env;
-    int known = c->tip != 0;
-    memset(&env, 0, sizeof env);
-    env.tip = c->tip;
-    env.fee_high = 1;
-    env.pkg_ok = 0;
-    env.copy_any = 0;
-    env.copy_through = GZ_CHE_NONE;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        int known = c->tip != 0;
+        memset(&env, 0, sizeof env);
+        env.tip = c->tip;
+        env.fee_high = 1;
+        env.pkg_ok = 0;
+        env.copy_any = 0;
+        env.copy_through = GZ_CHE_NONE;
 #ifdef GZ_TEST_KINDS
-    if (c->cfg.test_pay_live) {
-        /* rev206b M-2, tests only: the package check passed, every record entry copied */
-        env.fee_high = 0;
-        env.pkg_ok = 1;
-        env.copy_any = 1;
-        env.copy_through = GZ_CHE_NONE - 1u;
-        known = 1;   /* these programs run without a chain: the tip stays 0, far before PAY_TEST_STOP */
-    }
+        if (stand_in_live(c, &p->ch[i])) {
+            /* rev206b M-2, tests only: the package check passed, every record entry copied */
+            env.fee_high = 0;
+            env.pkg_ok = 1;
+            env.copy_any = 1;
+            env.copy_through = GZ_CHE_NONE - 1u;
+            known = 1;   /* these programs run without a chain: the tip stays 0, far before PAY_TEST_STOP */
+        }
 #endif
-    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
         if (paid_slot(p, &p->ch[i]) && known) {                                             /* RULE-NODE:PAY_ENV_TIP */
             env.hold = lv_hold(c, &p->ch[i]);   /* S3-4: the pre-freeze and the watch duty's return, per channel */
             gz_che_set_env(&p->ch[i].e, &env);
         }
+    }
     gz_pay_set_env(&p->pay, c->tip, c->ports.clock.now_ms(c->ports.clock.ctx) / 1000u);
     /* the idle lock's freeze (local-api.md 4.10 IL-5), again before every
      * step: an engine set up again since keeps it */
@@ -3656,7 +3691,7 @@ static int lv_answered(const gz_node_t *c, const chp_chan_t *k)
 #ifdef GZ_TEST_KINDS
     /* test_pay_live's stand-in channel has its funding output on no chain: it counts as answered unless the
      * test answers the watch itself (test_watch_hand), as the chain view does in a release build */
-    if (c->cfg.test_pay_live && !c->cfg.test_watch_hand) return 1;
+    if (stand_in_live(c, k) && !c->cfg.test_watch_hand) return 1;
 #else
     (void)c;
 #endif
@@ -3810,7 +3845,7 @@ static void lv_facts(gz_node_t *c, chp_chan_t *k, gz_lv_facts_t *f)
         f->factory_ended = (uint8_t)(x->ended ? 1 : 0);
     }
 #ifdef GZ_TEST_KINDS
-    if (!f->have_plan && c->cfg.test_pay_live) {
+    if (!f->have_plan && stand_in_live(c, k)) {
         /* test_pay_live's stand-in channel has no plan: one whose host_force_by is PAY_TEST_FORCE_BY, as the
          * payment engine's stop dates (pay_chan), at the deepest path the program accepts */
         f->have_plan = 1;
@@ -5598,6 +5633,13 @@ static gz_status_t reestablish(gz_node_t *c, chp_chan_t *k, gz_action_list_t *ou
         pay_link(p, k);
         return log_line(out, "chan-reest-wait", k, "why=no_tip");
     }
+#ifdef GZ_TEST_KINDS
+    if (host_watches(k) && !k->lv_sync) {                                               /* RULE-NODE:HOST_REEST_NEEDS_WATCH */
+        k->reest_wait = 1;
+        pay_link(p, k);
+        return log_line(out, "chan-reest-wait", k, "why=no_watch");
+    }
+#endif
     k->reest_sent = 1;
     pay_link(p, k);
     if (paid_slot(p, k))
@@ -5692,6 +5734,7 @@ static gz_status_t op_live_go(gz_node_t *c, int eng, gz_action_list_t *out)
         if (st != GZ_OK || !k->active) continue;
 #ifdef GZ_TEST_KINDS
         opened = pay_opens_now(c, k);                                                        /* RULE-NODE:PAY_AT_LIVE */
+        if (host_watches(k) && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) break;   /* RULE-NODE:HOST_WATCH_AT_LIVE */
 #endif
         if (p->pay_on && !p->pay_held && (opened || !paid_slot(p, k))) {                     /* RULE-NODE:OP_LIVE_PAYS */
             if (!p->pay_ready) st = pay_resume(c, out);
@@ -6258,6 +6301,46 @@ static gz_status_t lwc_seen(gz_node_t *c, chp_chan_t *k, const gz_chain_event_t 
     return st;
 }
 
+#ifdef GZ_TEST_KINDS
+/* The host's side of a channel output reported spent (host_watches): whoever spent it, and however deep, the channel is
+ * over. It is stopped as the host's recovery stops one, saved in this step, so a start finds it stopped: no payment is
+ * taken from this member or offered to it any more, and one waiting to be forwarded from it is not. */
+static gz_status_t host_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
+        chp_chan_t *k = &p->ch[i];
+        text_t t;
+        if (!host_watches(k) || !is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) continue;
+        k->lv_sync = 1;   /* the view's answer; one not bound yet is watched again when it is (op_live_go) */
+        if (!k->active || k->e.p.stopped || gz_che_host_stop(&k->e) != GZ_CHE_OK) continue;      /* RULE-NODE:HOST_SPENT_STOPS */
+        if ((st = save_batch(c, k, 0, &k->e.p, NULL, out)) != GZ_OK) break;                      /* RULE-NODE:HOST_SPENT_SAVED */
+        t_head(&t, "chan-stopped", k);
+        t_str(&t, " what=spent spender=");
+        t_txid(&t, ce->txid);
+        t_str(&t, " conf=");
+        t_u64(&t, ce->confirmations);
+        st = log_text(out, &t);
+    }
+    return st;
+}
+
+/* The view's word on that watch: its first answer lets a channel that waited for it be re-established. */
+static gz_status_t host_watch_word(gz_node_t *c, const gz_chain_event_t *ce, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    int mine = 0;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && !ce->is_tx; i++) {
+        chp_chan_t *k = &p->ch[i];
+        if (!host_watches(k) || !is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) continue;
+        k->lv_sync = ce->kind == GZ_CHAIN_WATCH_SYNCED;                                       /* RULE-NODE:HOST_WATCH_ANSWERED */
+        mine = k->lv_sync;
+    }
+    return mine ? reest_go(c, 0, out) : GZ_OK;
+}
+#endif
+
 static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_list_t *out)
 {
     chp_t *p = P(c);
@@ -6509,7 +6592,8 @@ static gz_status_t pay_ask_tip(gz_node_t *c, gz_action_list_t *out)
     gz_status_t st = GZ_OK;
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
         chp_chan_t *k = &p->ch[i];
-        if (!k->used || !pay_opens_now(c, k) || !p->pay_on || p->pay_held) continue;
+        if (!k->used || k->ct.leaf_form != GZ_TREE_LEAF_FORM_SOLO) continue;   /* no other form ever opens: not asked for ever */
+        if (!pay_opens_now(c, k) || !p->pay_on || p->pay_held) continue;
         if (!p->pay_ready) st = pay_resume(c, out);
         else if (!pay_setup(c, k)) st = log_line(out, "pay-not-set-up", k, NULL);
     }
@@ -7337,6 +7421,9 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
         text_t t;
         if (!k->used) continue;
         if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) break;
+#ifdef GZ_TEST_KINDS
+        if (host_watches(k) && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) break;   /* RULE-NODE:HOST_WATCH_AT_START */
+#endif
         if ((st = resume_breaches(c, k, out)) != GZ_OK) break;   /* a member's, from its latest chan_spend */
         lv_follow_breach(k);   /* a journal with field 11 and no revoked spender in field 10 */
         for (uint32_t j = 0; j < k->n_lwc && st == GZ_OK; j++) {   /* rule 4: the claims not yet checked */
@@ -7451,6 +7538,12 @@ static gz_status_t chp_handle(void *e, const gz_event_t *ev, gz_action_list_t *o
     case GZ_EVENT_PEER_CONNECTED:
     case GZ_EVENT_PEER_DISCONNECTED: return on_peer(c, ev, out);
     case GZ_EVENT_CHAIN:
+#ifdef GZ_TEST_KINDS
+        if (c->cfg.host && ev->u.chain.kind == GZ_CHAIN_OUTPOINT_SPENT) return host_spent(c, &ev->u.chain, out);
+        if (c->cfg.host && (ev->u.chain.kind == GZ_CHAIN_WATCH_SYNCED || ev->u.chain.kind == GZ_CHAIN_WATCH_PENDING ||
+                            ev->u.chain.kind == GZ_CHAIN_WATCH_FAILED))
+            return host_watch_word(c, &ev->u.chain, out);
+#endif
         if (ev->u.chain.kind == GZ_CHAIN_OUTPOINT_SPENT) return on_spent(c, &ev->u.chain, out);
         if (ev->u.chain.kind == GZ_CHAIN_OUTPOINT_UNSPENT) return lv_unspent(c, &ev->u.chain, out);
         if (ev->u.chain.kind == GZ_CHAIN_WATCH_SYNCED || ev->u.chain.kind == GZ_CHAIN_WATCH_PENDING ||

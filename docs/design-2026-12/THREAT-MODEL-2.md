@@ -4,7 +4,7 @@
 
 Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and the fixes of their round 2. Lane: SAFE (a threat document drives rules). It does not change a rule by itself: every rule it asks for goes through the specification it names.
 
-**Changes, 2026-12-31** (job payon, piece P6): new case HH-46, a host that uses the first payments of a solo-tree factory against its members, green in `hostile_payments_on`; its row in 5.5. Payments open in test builds only, by the zero-balance gate's answer. HH-45 is taken by an open pull request, so this one is 46.
+**Changes, 2026-12-31** (job payon, piece P6): new case HH-46, a host that uses the first payments of a solo-tree factory against its members, green in `hostile_payments_on`; its row in 5.5. P6's fix round adds 46i, a dishonest member against its host, and 46j, a host that fills the member's round engine. Payments open in test builds only, by the zero-balance gate's answer. HH-45 is taken by an open pull request, so this one is 46.
 
 **Changes, 2026-12-30** (job sologate, piece P4): new case HH-42, a host that leaves a member of a solo tree short of one signed item of its path, or hands it a signature made for something else, and then offers it a balance; green in `hostile_solo_gate` (`spec/safety-rule.md` 3a, "As built"); its row in 5.5. HH-40 and HH-41 are taken by open branches. No release program can hold a solo factory yet, so the case runs on whole nodes with the test profile's rounds.
 
@@ -791,6 +791,8 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-46f, after the stop date**, the member's own or the host's. Assert: nothing moves. Defence off: `payon-stop-date`.
 - **HH-46g, one of two channels of one transaction closed.** Assert: it credits nothing more, and its neighbour is paid.
 - **HH-46h, either side killed at every record of a payment**, its messages delivered or lost. Assert: paid once or not at all, also when asked for again; no secret leaves the member before its first tip after the start.
+- **HH-46i, the member is the dishonest one** (P6's fix round). Its commitment is on chain with its balance, and it pays that balance again through the host to its neighbour. Assert: once the host's own view has seen the output spent, the host takes and offers nothing on that channel, also after a start, and before that view has answered at a start; the neighbour's channel goes on. **The loss that is left, the host's:** a payment forwarded before the view spoke, and any payment made before a revoked commitment is published, which no host code answers: up to the cap for each closed channel. The case counts the first (16 of the 22 places of one payment). Defence off: `payon-spent-not-stopped`, `payon-spent-unsaved`, `payon-reest-no-watch`.
+- **HH-46j, many rounds.** A host proposes nine more rounds to a member with a balance, so that its engine is full. Assert: the factory's round keeps its place, the gate says yes, and the balance moves. Defence off: `payon-keep-none`.
 
 ### 5.3 Harness
 
