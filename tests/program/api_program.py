@@ -612,6 +612,35 @@ def main():
               seen.get("signatures_checked") is False and seen.get("fingerprint") is None and
               "joining_fee_sat" in seen.get("ranges", {}),
               "the preview's as_members_see_it: the draft's terms, unsigned", seen)
+        # rev447b L0 (terms.md 9, local-api.md 15.1; D-cdelay-9): the test build's draft may name the claim delay.
+        # In bounds it is the terms' own; out of bounds it is still a draft, with a warning that names both
+        # values; what a record cannot hold is no draft at all.
+        cdraft = {"name": "x", "target": 3, "minimum": 3, "deadline_at": DL}
+        st, cv = p.call("POST", "/host/preview", dict(cdraft, claim_delay_blocks=144))
+        check(st == 200 and cv and cv.get("can_open") is True and cv.get("warnings") == [] and
+              ((cv.get("as_members_see_it") or {}).get("outer") or {}).get("claim_delay_blocks") == 144 and
+              cv.get("draft_digest") and cv.get("draft_digest") != (pv or {}).get("draft_digest"),
+              "a draft with claim_delay_blocks 144: its own terms, the term shown, no warning", (st, cv))
+        check("claim_delay_blocks" in seen.get("outer", {}) and seen["outer"]["claim_delay_blocks"] is None,
+              "the draft without it shows the term as null", seen.get("outer"))
+        st, cv = p.call("POST", "/host/preview", dict(cdraft, claim_delay_blocks=65535))
+        cw = [w for w in ((cv or {}).get("warnings") or []) if w.get("code") == "claim_delay_out_of_bounds"]
+        co = ((cv or {}).get("as_members_see_it") or {}).get("outer") or {}
+        ceiling = min(1008, co.get("lifetime_blocks", 0) + co.get("winddown_blocks", 0))   # terms.md 9
+        check(st == 200 and cv and len(cw) == 1 and cw[0].get("field") == "/claim_delay_blocks" and ceiling >= 144 and
+              cw[0].get("bound_blocks") == ceiling and cw[0].get("offered_blocks") == 65535 and
+              co.get("claim_delay_blocks") == 65535,
+              "claim_delay_blocks 65,535: a warning with the ceiling (the lower of 1,008 and the factory's life) and "
+              "the value", (st, ceiling, (cv or {}).get("warnings")))
+        st, cv = p.call("POST", "/host/preview", dict(cdraft, claim_delay_blocks=143))
+        cw = [w for w in ((cv or {}).get("warnings") or []) if w.get("code") == "claim_delay_out_of_bounds"]
+        check(st == 200 and cv and len(cw) == 1 and cw[0].get("bound_blocks") == 144 and cw[0].get("offered_blocks") == 143,
+              "claim_delay_blocks 143: a warning with the floor 144 and the value", (st, (cv or {}).get("warnings")))
+        for cd in (0, -1, 65536):
+            st, cv = p.call("POST", "/host/preview", dict(cdraft, claim_delay_blocks=cd))
+            check(st == 200 and cv and cv.get("can_open") is False and cv.get("cannot_open_because") == ["bad_terms"] and
+                  cv.get("as_members_see_it") is None and cv.get("draft_digest") is None,
+                  "claim_delay_blocks %d: no terms, bad_terms" % cd, (st, cv))
         # opening it answers the hosted lobby as the view holds it (15.2), though the core
         # gives its result before the view object: the answer waits for that object
         draft = {"name": "x", "target": 3, "minimum": 3, "deadline_at": DL}

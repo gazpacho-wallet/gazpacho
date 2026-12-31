@@ -267,6 +267,34 @@ def main():
         if not (k and m):
             check(False, "the release host listens")
             return 1
+        # rev447b L0 (terms.md 9; local-api.md 15.1; D-cdelay-9): a release build opens no design-2 lobby. A draft
+        # that names a claim delay is refused whatever the value, at the preview and at the opening: a build that
+        # passed the field over would open another lobby (an INTERIM one) than the host asked for.
+        s = sess and sess.get("session")
+        base = {"name": "x", "target": 3, "minimum": 3, "deadline_at": int(time.time()) + 3600}
+        st, pv = api(iport, "POST", "/host/preview", base, s)
+        check(st == 200 and pv and pv.get("draft_digest") and pv.get("as_members_see_it") and
+              "bad_terms" not in (pv.get("cannot_open_because") or []),
+              "the release host makes terms of a draft without claim_delay_blocks (%s)" % st)
+        plain = (pv or {}).get("draft_digest")
+        wrong = []
+        for cd in (144, 143, 288, 1008, 1, 0, -1, 65535, 65536):
+            st, cv = api(iport, "POST", "/host/preview", dict(base, claim_delay_blocks=cd), s)
+            if not (st == 200 and cv and cv.get("can_open") is False and cv.get("cannot_open_because") == ["bad_terms"] and
+                    cv.get("as_members_see_it") is None and cv.get("draft_digest") is None):
+                wrong.append((cd, st, cv))
+        check(not wrong, "the release host refuses every draft with claim_delay_blocks: bad_terms, no terms %s" % wrong[:2])
+        for _ in range(5):
+            st, e = api(iport, "POST", "/host/lobbies",
+                        {"request_id": "OpenClaimDelayRel001", "draft": dict(base, claim_delay_blocks=144),
+                         "draft_digest": plain, "confirm_funding_sat": (pv or {}).get("funding_at_target_sat"),
+                         "passphrase": pw}, s)
+            if st != 429:
+                break
+            time.sleep((((e or {}).get("params") or {}).get("retry_after_s") or 1) + 0.05)
+        check(st == 409 and e and e.get("code") == "bad_terms", "and opens no lobby for one: 409 bad_terms (%s %s)" % (st, e))
+        st, hl = api(iport, "GET", "/host/lobbies", None, s)
+        check(st == 200 and "lob_" not in json.dumps(hl), "no lobby is hosted afterwards (%s %s)" % (st, hl))
         mem = Proc("test-member", [tst, "--data-dir", os.path.join(work, "m"), "--role", "member", "--name", "m",
                                    "--no-chain", "--no-interface", "--reconnect-ms", "100",
                                    "--connect", "%s@127.0.0.1:%s" % (k.group(1), m.group(1)),

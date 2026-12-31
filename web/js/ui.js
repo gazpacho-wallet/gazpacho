@@ -245,6 +245,9 @@
         ["Channel size", u.sats(o.channel_sat)],
         ["Factory life", u.plural(o.lifetime_blocks, "block"), u.blocksAsTime(o.lifetime_blocks)],
         ["Leaving alone takes at most", u.plural(d.exit_blocks, "block"), u.blocksAsTime(d.exit_blocks)],
+        /* the claim delay D (terms.md term 44), in plain words; absent from terms that have none */
+        typeof o.claim_delay_blocks === "number" ?
+          ["Time to claim a payment on the chain", u.plural(o.claim_delay_blocks, "block"), u.blocksAsTime(o.claim_delay_blocks)] : null,
         ["Lobby type", String(o.profile)]
       ])),
       h("div", { class: "grp" }, h("h3", {}, "What it costs"), facts([
