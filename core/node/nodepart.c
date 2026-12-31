@@ -493,10 +493,13 @@ uint64_t np_restored_at(const gz_node_t *c)
  * machine may be years behind, or say 0; a chain still catching up gives an old tip. So neither is believed alone:
  * the first new tip whose header time is at most NP_TIP_AHEAD_S after the clock (the chain's own tolerance) and at
  * most NP_TIP_OLD_S before it dates the restore, at the latest of the clock at the restore, the clock now and the
- * tip's time. Until then nothing is paid. Saved, so that a later start does not move it. */
+ * tip's time. Both may be behind together, and then they agree (rev463c M1): a chain that catches up meets every
+ * wrong clock on its way. So the chain must first have shown (`since`) a funding made after the restore, that of a
+ * channel this wallet can pay over: no block on top of it is older than the restore. Until then nothing is paid.
+ * Saved, so that a later start does not move it. */
 #define NP_TIP_AHEAD_S 7200u
 #define NP_TIP_OLD_S 86400u
-gz_status_t np_restore_tip(gz_node_t *c, uint32_t block_time, gz_action_list_t *out)
+gz_status_t np_restore_tip(gz_node_t *c, uint32_t block_time, int since, gz_action_list_t *out)
 {
     const uint64_t ms = now_ms(c), now = ms / 1000u, tip = block_time;
     uint8_t rb[16], v[8];
@@ -504,6 +507,7 @@ gz_status_t np_restore_tip(gz_node_t *c, uint32_t block_time, gz_action_list_t *
     gz_record_t rec;
     gz_status_t st;
     if (!c->np.restore_open || c->cfg.host) return GZ_OK;   /* a restored host pays nothing (H22) */
+    if (!since) return GZ_OK;                                                               /* RULE-NODE:RESTORE_SINCE */
     if (!now || !tip || tip > now + NP_TIP_AHEAD_S || now > tip + NP_TIP_OLD_S) return GZ_OK;
     if (ms > c->np.restored_ms) c->np.restored_ms = ms;
     if (tip * 1000u > c->np.restored_ms) c->np.restored_ms = tip * 1000u;

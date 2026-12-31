@@ -152,7 +152,8 @@
  *   restored   2: clock (u64), 4: the incarnation of the newest batch the
  *              restored journal holds (u64), whatever area its records are
  *   restore_dated  2: when the last restore was (u64 ms, never 0), a member's: written once after each restored
- *              record, at the first new tip that agrees with the clock (payment.md PM-4a)
+ *              record, at the first new tip that agrees with the clock, a channel made since shown by the chain
+ *              (payment.md PM-4a)
  * The guard record is not a TLV stream: it is the guard file's contents as
  * storage reads them (journal.md section 8.3), "GZGUARD1", the chain (32),
  * the counter (u64), the number of epochs (u16), per epoch its number and

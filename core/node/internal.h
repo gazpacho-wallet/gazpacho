@@ -1666,8 +1666,8 @@ gz_status_t np_resume(gz_node_t *c, gz_action_list_t *out);
  * 0 never, UINT64_MAX not known (not dated yet, so no invoice is paid). */
 uint64_t np_restored_at(const gz_node_t *c);
 /* A new tip whose header says `block_time` (0: not given): a member's restore not dated yet is dated by it when the
- * clock agrees, in a node bracket. */
-gz_status_t np_restore_tip(gz_node_t *c, uint32_t block_time, gz_action_list_t *out);
+ * clock agrees and `since` (gz_chp_opened_since) is 1, in a node bracket. */
+gz_status_t np_restore_tip(gz_node_t *c, uint32_t block_time, int since, gz_action_list_t *out);
 gz_status_t np_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t np_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t np_timer(gz_node_t *c, uint32_t id, gz_action_list_t *out);
@@ -1745,6 +1745,8 @@ int gz_fd_payments_stopped(const gz_node_t *c, const uint8_t scope[32]);
 gz_status_t gz_fd_guard_view(gz_node_t *c, gz_action_list_t *out);
 /* What the member holds in factory `scope`'s channels, sat (chanpart.c): the guard's amount lost. */
 uint64_t gz_chp_member_held(gz_node_t *c, const uint8_t scope[32]);
+/* payment.md PM-4a: 1 when the chain, in this run, holds the funding of a member's channel made since the last restore. */
+int gz_chp_opened_since(const gz_node_t *c);
 /* What stands against a cooperative close of factory `scope` in this member's channels (chanpart.c): in *sat the
  * amount (0: nothing stands against it), and returned, which of the close's lines says it, the gravest last.
  * Read by the close's gate before balances (closeslot.c). */

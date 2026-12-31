@@ -630,8 +630,20 @@ static void test_restore_batch_alone(void)
     h_free(&h);
 }
 
-/* A new tip whose header says `time`; how many restore_dated records it saved. */
+/* A new tip whose header says `time`, the chain having shown a channel made since the restore (chan_terms.h
+ * ct_restore_since); how many restore_dated records it saved. */
 static size_t dated_by(h_t *h, uint32_t time)
+{
+    size_t was = h_records_of(h, GZ_RECORD_RESTORE_DATED);
+    gz_action_list_reset(&h->list);
+    CHECK(np_restore_tip(h->n, time, 1, &h->list) == GZ_OK);
+    h_execute(h, &h->list);
+    h_confirm_all(h);
+    return h_records_of(h, GZ_RECORD_RESTORE_DATED) - was;
+}
+
+/* The same tip as an event, on a node with no channel: nothing shows that the chain is past the restore. */
+static size_t tip_by(h_t *h, uint32_t time)
 {
     size_t was = h_records_of(h, GZ_RECORD_RESTORE_DATED);
     gz_event_t ev;
@@ -674,8 +686,9 @@ static void test_restore_dated(void)
     restored_at(&h, T);
     CHECK(dated_by(&h, 0) == 0 && np_restored_at(h.n) == UINT64_MAX);          /* a tip with no time says nothing */
     CHECK(h_restart(&h) == GZ_OK && np_restored_at(h.n) == UINT64_MAX);
+    CHECK(tip_by(&h, T) == 0 && np_restored_at(h.n) == UINT64_MAX);            /* no channel made since: no proof */
     h.clock += 5500u;
-    /* the clock now, rounded up. Kills payonce-dated-now, payonce-dated-round, payonce-dated-called */
+    /* the clock now, rounded up. Kills payonce-dated-now, payonce-dated-round */
     CHECK(dated_by(&h, T - 600u) == 1 && np_restored_at(h.n) == T + 6u);
     {
         const h_batch_t *b = &h.batches[h.n_batches - 1];

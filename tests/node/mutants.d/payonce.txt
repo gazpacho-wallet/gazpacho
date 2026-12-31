@@ -57,7 +57,13 @@ payonce-dated-old	core/node/nodepart.c	 || now > tip + NP_TIP_OLD_S) return	) re
 payonce-dated-now	core/node/nodepart.c	    if (ms > c->np.restored_ms) c->np.restored_ms = ms;\n	
 payonce-dated-tip	core/node/nodepart.c	    if (tip * 1000u > c->np.restored_ms) c->np.restored_ms = tip * 1000u;\n	
 payonce-dated-once	core/node/nodepart.c	    c->np.restore_open = 0;\n    gz_put_u64(v	    gz_put_u64(v
-payonce-dated-called	core/node/composite.c	st = np_restore_tip(c, ev->u.chain.block_time, out);	st = GZ_OK;
+payonce-dated-called	core/node/composite.c	st = np_restore_tip(c, ev->u.chain.block_time, gz_chp_opened_since(c), out);	st = GZ_OK;
+# the chain's own proof that a tip is younger than the restore (rev463c M1): a channel made since; test_node_lobby ct_restore_since
+payonce-since	core/node/nodepart.c	if (!since) return GZ_OK;	(void)since;
+payonce-since-epoch	core/node/chanpart.c	if (k->key_epoch != c->np.epoch) continue;	(void)0;
+payonce-since-live	core/node/chanpart.c	if (op_waits(c, k)) continue;	(void)0;
+payonce-since-unsure	core/node/chanpart.c	gz_fd_payments_stopped(c, k->scope) || gz_fd_payments_unsure(c, k->scope)	gz_fd_payments_stopped(c, k->scope)
+payonce-since-stopped	core/node/chanpart.c	gz_fd_payments_stopped(c, k->scope) || gz_fd_payments_unsure(c, k->scope)	gz_fd_payments_unsure(c, k->scope)
 payonce-decoded-release	core/node/chanpart.c	    (void)decoded_t;	    if (gz_rec_find(cmd, decoded_t, &v) == 1) return NULL;
 payonce-read-answer	core/node/chanpart.c	return r == 0 ? NULL : r == -2	return r != -2 ? NULL : r == -2
 hostpay-glue-wait	core/node/chanpart.c	t_u64(&t, w.expires_at);	t_u64(&t, 1);

@@ -4204,6 +4204,23 @@ static gz_status_t pay_refused(gz_node_t *c, gz_action_list_t *out, gz_bytes_t c
     return np_command_result_p(out, cmd, 409, "refused", t.s);
 }
 
+/* payment.md PM-4a, D-fix463-1: the restore batch draws a new key epoch, so a channel of the node's epoch has a member
+ * key made after the last restore, and its factory's funding, whose output commits to that key, is younger than the
+ * restore. Asked as a payment asks: the factory is Live, and the chain has shown its funding buried in this run. */
+int gz_chp_opened_since(const gz_node_t *c)
+{
+    if (!c->chp_on || c->cfg.host || !c->np.have_epoch) return 0;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        const chp_chan_t *k = &c->chp->ch[i];
+        if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER) continue;
+        if (k->key_epoch != c->np.epoch) continue;                                          /* RULE-NODE:SINCE_EPOCH */
+        if (op_waits(c, k)) continue;                                                       /* RULE-NODE:SINCE_LIVE */
+        if (gz_fd_payments_stopped(c, k->scope) || gz_fd_payments_unsure(c, k->scope)) continue;   /* RULE-NODE:SINCE_SHOWN */
+        return 1;
+    }
+    return 0;
+}
+
 /* The reservation of round r (scope and round_id) at participant position j (host) or its own (member, j
  * ignored), opened (state 2), and its channel's commitment 0 complete on this side; the host's also needs the
  * member's commitment 0 it signed. */
