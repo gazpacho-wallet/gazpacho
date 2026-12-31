@@ -22,6 +22,7 @@ import heapq
 import json
 import math
 import re
+from collections import Counter
 
 
 def percentile(values, q):
@@ -70,21 +71,15 @@ def ci_matrix_count(ci_text, job):
 def split(names, n, weights, default):
     """The N shards of names, by time: longest first, each to the least loaded shard."""
     shards, load = [[] for _ in range(n)], [0.0] * n
-    least = [(0.0, i) for i in range(n)]            # a heap: the least loaded shard first, the lowest number of equals
+    least = [(0.0, k) for k in range(n)]   # a heap: the least loaded shard first, ties to the lower
     for name in sorted(names, key=lambda x: (-weights.get(x, default), x)):
         k = least[0][1]
         shards[k].append(name)
         load[k] += weights.get(name, default)
         heapq.heapreplace(least, (load[k], k))
     # the proof that the split is a partition: every name once, in exactly one shard
-    count = {}
-    for sh in shards:
-        for name in sh:
-            count[name] = count.get(name, 0) + 1
-    listed = {}
-    for name in names:
-        listed[name] = listed.get(name, 0) + 1
-    bad = sorted(x for x in set(names) | set(count) if count.get(x, 0) != 1 or listed.get(x, 0) != 1)
+    count, listed = Counter(x for sh in shards for x in sh), Counter(names)
+    bad = sorted(x for x in set(listed) | set(count) if count[x] != 1 or listed[x] != 1)
     if bad:
         raise AssertionError("shards do not hold each test exactly once: %s" % ", ".join(bad))
     return shards, load
