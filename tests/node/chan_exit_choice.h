@@ -875,7 +875,9 @@ static void ea_near_end(const ct_world_t *w)
         op_replay_end();
     }
     /* another attempt's exit set aside: begun at a tip at or above E, by the person (0) or the gate (1), or below it by
-     * the gate (2) or the person (3). Only the last was confirmed below E, and goes on as the person said. */
+     * the gate (2) or the person (3). Only the last was confirmed below E, and goes on as the person said. The first
+     * chose the payouts: however far below E the tip then is, no path begins for it unasked (spec/exit.md 6.4; rev460c
+     * L-1), and the person may ask again. */
     for (int who = 0; who < 4; who++)
         for (int far = 0; far < 2; far++) {
             const int gate = who == 1 || who == 2, below = who >= 2;
@@ -898,13 +900,26 @@ static void ea_near_end(const ct_world_t *w)
             CHECK(ea_started(w) == 1);
             ea_answered(t);
             CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-changed"));
+            if (far && who == 0) {
+                CHECK(ea_started(w) == -1 && ea_kickoffs(mark) == 0);  /* kills node-aside-end-begins */
+                CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-waits-end-date") && (x = ea_x(w)) != NULL && x->st[0].state == 0);
+                ea_restart();
+                ea_tip(t + 1);
+                ea_answered(t + 1);
+                CHECK(ea_started(w) == -1 && ea_kickoffs(mark) == 0);  /* nor from the journal, nor at a later tip */
+                CHECK(ea_leave_cmd(w) == 202);                         /* asked now: at once */
+                CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_USER && x->started_tip == t + 1);
+                CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+                op_replay_end();
+                continue;
+            }
             if (far || who == 3) {
                 CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == why && x->started_tip == t);   /* kills node-aside-person-refused */
                 op_replay_end();
                 continue;
             }
             CHECK(ea_started(w) == -1);                                /* kills node-gate-near-end, node-aside-always-confirmed */
-            CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-begin-refused") && (x = ea_x(w)) != NULL && x->st[0].state == 0);
+            CHECK(h_said(&N[SCRATCH], mark, gate ? "exit-attempt-begin-refused" : "exit-attempt-waits-end-date") && (x = ea_x(w)) != NULL && x->st[0].state == 0);
             if (who == 0) {
                 ea_tip(EA_E);
                 ea_answered(EA_E);
@@ -919,21 +934,24 @@ static void ea_near_end(const ct_world_t *w)
             op_replay_end();
         }
     /* both attempts' own E count: a confirm at or above either one's is not one given below E. The exit set aside had an
-     * E 50 later (its confirm above this one's), then 50 sooner (at that exit's own end). */
-    for (int later = 0; later < 2; later++) {
-        const uint32_t by = later ? 50u : (uint32_t)-50;
+     * E 50 sooner (the confirm at that exit's own end), or 50 later with the confirm 3 above this one's E, or exactly at
+     * it (rev460d L1). The tip then is one below E, or farther than the path is long. */
+    for (int k = 0; k < 6; k++) {
+        static const uint32_t at[3] = {(uint32_t)-10, 3, 0};
+        const int later = k % 3 != 0;
+        const uint32_t by = later ? 50u : (uint32_t)-50, t = EA_E - (k < 3 ? 1u : reach + 1u);
         ea_begin(2);
         CHECK((x = ea_x(w)) != NULL && op_att(SCRATCH, EA_TAG[1]) != NULL);
         if (x) x->plan.end_height += by;
         if (op_att(SCRATCH, EA_TAG[1])) op_att(SCRATCH, EA_TAG[1])->plan.end_height += by;
-        ea_tip(later ? EA_E + 3 : EA_E - 10);
+        ea_tip(EA_E + at[k % 3]);
         ea_leave(w, GZ_XE_WHY_USER);
-        CHECK(ea_x(w) && ea_x(w)->started && gz_xe_at_end(ea_x(w)) == !later);
+        CHECK(ea_x(w) && ea_x(w)->started && ea_x(w)->started_tip == EA_E + at[k % 3] && gz_xe_at_end(ea_x(w)) == !later);
         ea_report(w, GZ_FUND_R_DEAD, 1);
         mark = h_mark(&N[SCRATCH]);
-        ea_tip(EA_E - 1);
-        ea_answered(EA_E - 1);
-        CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-begin-refused") && ea_started(w) == -1);   /* kills node-aside-old-end, node-aside-end-confirmed */
+        ea_tip(t);
+        ea_answered(t);
+        CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-waits-end-date") && ea_started(w) == -1 && ea_kickoffs(mark) == 0);   /* kills node-aside-old-end, node-aside-end-confirmed, node-aside-at-end-confirmed */
         op_replay_end();
     }
     /* an exit that begins again is not one more against the budget of exits under way (rev460a L-1) */

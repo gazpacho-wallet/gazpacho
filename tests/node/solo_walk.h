@@ -1045,6 +1045,29 @@ static void sw_owed_number(void)
         k->e.p.own_state.member_balance = ea;
         k->e.p.other_state.member_balance = eb;
     }
+    {   /* two channels of the member in this factory: with no output named, what both pay it (rev460d N1) */
+        chp_chan_t *f = NULL, *was = malloc(sizeof *was);
+        for (int i = 0; i < GZ_NODE_MAX_CHANNELS && !f; i++)
+            if (!N[SCRATCH].n->chp->ch[i].used) f = &N[SCRATCH].n->chp->ch[i];
+        CHECK(f != NULL && was != NULL);
+        if (f && was) {
+            *was = *f;
+            memset(f, 0, sizeof *f);
+            f->used = f->have_snap = 1;
+            f->role = GZ_CH_SIDE_MEMBER;
+            memcpy(f->scope, scope, 32);
+            memcpy(f->chan_txid, k->chan_txid, 32);
+            f->chan_vout = k->chan_vout ^ 1u;
+            f->snap.other_n = GZ_CHE_NONE;
+            f->snap.own_state.member_balance = 250;
+            CHECK(gz_chp_owed(n, scope, NULL, &sat) == 2 && sat == 750);   /* kills node-owed-not-summed */
+            CHECK(gz_chp_owed(n, scope, &op, &sat) == 1 && sat == 500);
+            f->snap.own_state.member_balance = UINT64_MAX;
+            CHECK(gz_chp_owed(n, scope, NULL, &sat) == 2 && sat == UINT64_MAX);
+            *f = *was;
+        }
+        free(was);
+    }
     op.vout ^= 1;                                                      /* the neighbour's output */
     CHECK(gz_chp_owed(n, scope, &op, &sat) == 0 && sat == 0);          /* kills node-owed-any-output */
     op.vout ^= 1;
