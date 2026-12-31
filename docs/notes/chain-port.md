@@ -512,12 +512,12 @@ It never tells a tip, a depth, "unspent", agreement or `TIP_SYNCED`, and it does
 
 `program_chain_real_crowd1` to `_crowd3` run the program's own worker and guards beside one, two and three servers that hang: 0, 60 and 1,000 broadcasts wait, the honest server takes 0.3 s for each transaction, and then a channel that is already breached is watched, in a fresh program and after a restart. The penalty is at the honest server within 10 s of the watch. `program_chain_real_rows` does the same with the worker's queue full and with a fifth channel.
 
-**The program's backlog.** With one server it is one line, as before: in order, and fatal when full; behind it is the last lane of this table, which is the same with and without guards. With guards it has four lanes, each in its own order and with its own room (D-guard-4; the last: D-resend-21):
+**The program's backlog.** With one server it is one line, as before: in order, and fatal when full, except that since #427 a broadcast whose bytes already wait in it is not kept twice (`broadcast-waits-already`; the one that waits is asked in its turn; a package's parent, which has an id, is always kept); behind it is the last lane of this table, which is the same with and without guards. With guards it has four lanes, each in its own order and with its own room (D-guard-4; the last: D-resend-21):
 
 | Lane | Room | Full |
 |---|---|---|
 | Watches and unwatches | 1,024 | Fatal (`chain-backlog-full`), as before: the node starts again and sets them again. Broadcasts never use this room |
-| Penalties | 256 | The oldest leaves for the newest |
+| Penalties | 256 | The oldest leaves for the newest, a confirmed breach's too (D-fix427r-3: a condition before any balance above the cap, `docs/MILESTONE-PLAN.md` section 9) |
 | Every other broadcast, and packages | 1,024 | The newcomer is not kept, written in the log, without a result event. Never fatal |
 | Penalties a tip sends again (the BROADCAST action's `again`) | 1,024 | The newcomer is left out, written in the log with its txid (`chain-resend-left-out`), without a result event. Never fatal: the next tip sends it again |
 

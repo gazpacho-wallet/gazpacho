@@ -293,7 +293,8 @@ static void backlog_drop(gzp_chain_t *c, size_t i, const char *why)
 /* A request: asked now unless one of its lane or of a lane before it waits
  * (the order is kept), else kept. 0, or -1: fatal. Takes the copy in r->tx.
  * [DEVIATION] D-guard-4: with guards only a full lane of watches is fatal. A
- * full lane of answers lets its oldest go (what is newest pays most), and of
+ * full lane of answers lets its oldest go (what is newest pays most;
+ * D-fix427r-3: a condition before larger balances, MILESTONE-PLAN.md 9), and of
  * what else is sent the newcomer is not kept: written, and for a guard's
  * server still sent by the guard. THE LAST LANE (pchain.h) is the same with
  * and without guards: full, the newcomer is left out, said, never fatal. */
@@ -835,6 +836,7 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             ev->u.chain.kind = GZ_CHAIN_NEW_TIP;
             ev->u.chain.height = w.height;
             memcpy(ev->u.chain.block_hash, w.block_hash, 32);
+            ev->u.chain.block_time = w.block_time;
             return 1;
         case GZ_CHAINW_TX_CONFIRMED:
             gzp_log("chain-tx-confirmed txid=%s conf=%u height=%u%s", hex, w.confirmations, w.height,
@@ -1647,7 +1649,10 @@ int gzp_chain_told_tip(gzp_chain_t *c, gz_chain_tip *out)
 
 #ifdef GZP_HAVE_CURL
 /* A swap: the last lane's broadcast that the old worker held goes back to the front of its lane, for the new one: its
- * result will not come. Not if a tip asked for it again meanwhile: it is in the lane. */
+ * result will not come. Not if a tip asked for it again meanwhile: it is in the lane. It can go out once more than it
+ * need: when the old worker had finished it and the result was not taken yet, or when a report asked for the same
+ * bytes while the worker held it (again_spares compares with what waits only). The same transaction, which a server
+ * refuses as known: harmless. */
 static void again_back(gzp_chain_t *c)
 {
     gzp_chain_req_t r;

@@ -864,19 +864,26 @@ out:
 #ifdef GZP_TEST_BUILD
 /* A record's engine snapshot into out[0..size), as the node saves it (spec/journal.md 9.5, journal step 1): whole
  * in field `whole_f` (the base layout, at its length), or sparse in field `sparse_f` under `layout`. 1 if read;
- * 0 for neither, both, or one of another layout or length (out then holds nothing of it). */
+ * 0 for neither, both, or one of another layout or length (out then holds nothing of it). `grown`: the bytes
+ * this build's struct has after the end of the base layout and of the `older` sparse layouts it still reads. */
 static int dump_snap(const gz_record_t *r, uint64_t whole_f, uint64_t sparse_f, uint64_t layout, void *out,
-                     size_t size)
+                     size_t size, size_t grown, const uint64_t *older, size_t n_older)
 {
     gz_bytes_t w = {NULL, 0}, sp = {NULL, 0};
     int hw = gz_rec_find(r->bytes, whole_f, &w), hs = gz_rec_find(r->bytes, sparse_f, &sp);
     if (hw < 0 || hs < 0 || hw + hs != 1) return 0;
     if (hw) {
-        if (w.len != size) return 0;
-        memcpy(out, w.data, size);
+        if (w.len != size - grown) return 0;
+        memset(out, 0, size);
+        memcpy(out, w.data, w.len);
         return 1;
     }
-    return gz_sparse_decode(sp, layout, out, size, NULL, NULL) == GZ_OK;
+    if (gz_sparse_decode(sp, layout, out, size, NULL, NULL) == GZ_OK) return 1;
+    /* an older layout this build still reads (core/node/chanpart.c's decoders): its head, the rest zero */
+    memset(out, 0, size);
+    for (size_t i = 0; grown && i < n_older; i++)
+        if (gz_sparse_decode(sp, older[i], out, size - grown, NULL, NULL) == GZ_OK) return 1;
+    return 0;
 }
 
 /* Tests (the payments harness, SL2-E5): what a channel record and a payment
@@ -895,7 +902,9 @@ static void dump_money(const gz_record_t *r)
         unsigned flags;
         if (gz_rec_find(r->bytes, 4, &v) != 1 || v.len != 4) return;
         flags = (unsigned)v.data[0] << 24 | (unsigned)v.data[1] << 16 | (unsigned)v.data[2] << 8 | v.data[3];
-        if (!dump_snap(r, 6, 16, GZ_LAYOUT_CHE, &e, sizeof e)) return;
+        /* a whole record, and a sparse one of the base layout or CE-1's, end before the versions kept since */
+        static const uint64_t older[] = {GZ_LAYOUT_CHE_BASE, UINT64_C(0xa5f3e7d937c62588)};
+        if (!dump_snap(r, 6, 16, GZ_LAYOUT_CHE, &e, sizeof e, sizeof e - offsetof(gz_che_persist_t, n_held_more), older, 2)) return;
         printf("journal-chan type=0x%08x channel=", (unsigned)r->type);
         for (size_t k = 0; k < 8; k++) printf("%02x", id[k]);
         printf(" flags=0x%02x own_n=%llu member_balance=%llu failed=%u stopped=%u", flags, (unsigned long long)e.own_n,
@@ -941,7 +950,7 @@ static void dump_money(const gz_record_t *r)
     } else if ((r->type >> 16) == 0x0006u) {
         gz_pay_persist_t *pp = malloc(sizeof *pp);
         if (!pp) return;
-        if (!dump_snap(r, 4, 6, GZ_LAYOUT_PAY, pp, sizeof *pp)) {
+        if (!dump_snap(r, 4, 6, GZ_LAYOUT_PAY, pp, sizeof *pp, 0, NULL, 0)) {
             free(pp);
             return;
         }

@@ -60,6 +60,7 @@
     not_open: "This lobby is not open any more.",
     conditions_not_met: "This lobby does not fit your conditions. Nothing was joined.",
     host_rate_too_low: "This host pre-pays too little for getting your money out. Nothing was joined.",
+    claim_delay_out_of_bounds: "The time this host gives you to claim a payment on the chain is outside what Gazpacho accepts. Nothing was joined.",
     fits_only_now: "This lobby fits only at the host's current values, and the host may move them. Nothing was joined.",
     terms_changed: "The host changed a value since you looked. Read the terms again, then join.",
     already_in_lobby: "This build of Gazpacho allows one joined lobby at a time, and you are in one.",
@@ -122,6 +123,9 @@
     if (code === "host_rate_too_low" && typeof p.offered_sat_per_kvb === "number") {
       return hostRateText(p.offered_sat_per_kvb, p.minimum_sat_per_kvb) + " Nothing was joined.";
     }
+    if (code === "claim_delay_out_of_bounds" && typeof p.offered_blocks === "number") {
+      return claimDelayText(p.offered_blocks, p.bound_blocks) + " Nothing was joined.";
+    }
     if (code === "below_minimum" && typeof p.ready === "number") {
       return u.number(p.ready) + " ready; the lobby needs " + u.number(p.minimum) + " to start.";
     }
@@ -172,8 +176,25 @@
       "Gazpacho joins only if the host pre-pays at least " + String(least / 1000) + " sat/vB. This is not one of your settings.";
   }
 
-  /* The same rule, told to a host before it opens (15.1 `warnings`). */
+  /* The claim delay the host signed is outside the network's bounds (terms.md 9). Not a setting.
+     `bound` is the floor when the host offers less, the ceiling when it offers more, 0 when the network has none.
+     `offered` is 0 when the terms have no such term at all: that is said, never "0 blocks". */
+  function claimDelayText(offered, bound) {
+    var least = offered < bound;
+    return (!offered ? "This host's terms do not say how long you have to claim a payment on the chain if it closes your channel. " :
+      "This host gives you " + u.plural(offered, "block") + " to claim a payment on the chain if it closes your channel. ") +
+      (!bound ? "Gazpacho has no safe number for this network yet, so it does not join." :
+        "Gazpacho joins only if it is " + (least ? "at least " : "at most ") + u.plural(bound, "block") + ".") +
+      " This is not one of your settings.";
+  }
+
+  /* The same rules, told to a host before it opens (15.1 `warnings`). */
   function hostWarningText(w) {
+    if (w.code === "claim_delay_out_of_bounds") {
+      return "These terms give members " + u.plural(w.offered_blocks, "block") + " to claim a payment on the chain. " +
+        (!w.bound_blocks ? "Members' apps have no safe number for this network yet, so they do not join." :
+          "Members' apps join only if it is " + (w.offered_blocks < w.bound_blocks ? "at least " : "at most ") + u.plural(w.bound_blocks, "block") + ".");
+    }
     if (w.code !== "host_rate_too_low") return "Gazpacho has a warning this page does not know (" + w.code + ").";
     return "These terms pre-pay " + String(w.offered_sat_per_kvb / 1000) + " sat/vB for members to get out without you. " +
       "Members' apps join only at " + String(w.minimum_sat_per_kvb / 1000) + " sat/vB or more.";
@@ -183,6 +204,7 @@
   function failuresText(failures) {
     return failures.map(function (f) {
       if (f.condition === "min_host_rate_sat_per_kvb") return hostRateText(f.offered, f.yours);   /* the join rule, not a limit of theirs */
+      if (f.condition === "claim_delay_blocks") return claimDelayText(f.offered, f.yours);
       /* a condition may be a list (profiles) or a range (payment_sizes_sat): ui.value shows each kind */
       var name = conditionNames[f.condition] || f.condition, v = gz.ui.value;
       return name + ": your limit is " + v(f.yours) + ", the lobby offers " + v(f.offered) + ".";
@@ -194,6 +216,7 @@
     fee: "Payment fee", life_blocks: "Factory life", exit_blocks: "Leaving alone takes", confirmations: "Confirmations",
     payment_sizes: "Payment sizes", host_record: "Host's record", host_avoided: "Host avoided",
     people_blocked: "People blocked", move_fee: "Move fee", seat_cost: "Seat cost", receiving_room_fee: "Receiving room fee",
+    claim_delay_blocks: "Time to claim a payment on the chain (blocks)",
     tree_feerate_sat_per_kvb: "Pre-paid fee rate (sat per 1,000 vB)",
     min_host_rate_sat_per_kvb: "Pre-paid fee rate, least this app joins at (sat per 1,000 vB)", max_exit_cost_sat: "Worst-case exit cost (sats)"
   };
@@ -362,6 +385,8 @@
     funded_not_live: "A lobby you were in was funded, but it is not live for you. Nothing in it is ever counted as yours; anything it pays you reaches this wallet's receive addresses.",
     /* local-api.md 11.4; safety-rule.md 12, channel.md CN-18 */
     gate_failed: "A factory where you hold a balance no longer passes Gazpacho's safety check. Payments in it are stopped, nothing you are owed is given up, and Gazpacho is leaving it on its own by the path it holds.",
+    /* local-api.md 11.4; docs/notes/d2-open.md 6.5 */
+    exit_not_started: "A factory is past its end date and Gazpacho has not started leaving it yet: it cannot tell which of the lobby's attempts was funded, or it holds no exit plan for the one that was. Nothing is lost by waiting. If this stays, check that this wallet can reach its chain sources.",
     funding_unwatched: "A factory you signed is not being watched for its funding. Gazpacho signs nothing more for it until it is.",
     /* spec/exit.md C-9 (register row 232): the live-funding guard */
     funding_reorganised: "A factory's funding left the chain after it was confirmed. Payments in it are stopped until it is confirmed again.",
@@ -371,6 +396,7 @@
     host_recovery_held: "Some outputs of a factory you host are not taken back, because a member below them is owed.",
     host_recovery_unplanned: "A factory you host went live without a recovery plan. Gazpacho cannot take back its coins by itself. Ask for help before the end date.",
     host_recovery_unheld: "Gazpacho's signer refused to sign a factory's take-back. Nothing was sent. Ask for help.",
+    host_recovery_unswept: "A factory you host came to its end and Gazpacho brought your coins out of it. They are in outputs only this wallet's seed can spend, with no date to meet, but this version cannot move them to your balance yet. Keep your words.",
     unexplained_spend: "A transaction Gazpacho did not make spent part of a factory you are leaving. Keep the app running and ask for help.",
     exit_step_late: "Leaving a factory is behind: a step is not confirmed by its date. Keep the app running; Gazpacho sends it again each block.",
     exit_step_held_back: "Someone else attached a higher fee to a step of your leaving. Gazpacho cannot outbid it; the step confirms when they pay.",
@@ -594,7 +620,7 @@
   }
 
   gz.words = {
-    errorText: errorText, waitText: waitText, failuresText: failuresText, hostRateText: hostRateText, hostWarningText: hostWarningText, known: known, lookup: lookup,
+    errorText: errorText, waitText: waitText, failuresText: failuresText, hostRateText: hostRateText, claimDelayText: claimDelayText, hostWarningText: hostWarningText, known: known, lookup: lookup,
     conditionNames: conditionNames, conditionUnits: conditionUnits, fitTerms: fitTerms, fitResults: fitResults,
     fitClass: fitClass, refusedWhich: refusedWhich, stages: stages, seats: seats, rounds: rounds, hostRounds: hostRounds, checks: checks,
     funding: funding, factoryStates: factoryStates, exitKinds: exitKinds, exitSteps: exitSteps, exitEnded: exitEnded,

@@ -24,9 +24,9 @@
  * wrong spend possible: a step reported confirmed is still sent again, until
  * the recovery of that channel is GZ_XHR_FINAL_DEPTH deep.
  *
- * [MILESTONE-ONLY] MT-86: no program calls this file. Real 1.0:
- * HOST-RECOVERY.md section 5, parts 2 to 6 (the node's wiring, the record in
- * the journal, the notice on the wire, the sweeps).
+ * [MILESTONE-ONLY] MT-86: test builds alone call this file
+ * (core/node/recslot.c). Real 1.0: HOST-RECOVERY.md section 5, parts 3 to 6
+ * (the sweeps, the payments in flight), and the solo switch.
  *
  * Pure core: strict C11, no allocation, no I/O, no writable data. */
 #ifndef GAZPACHO_EXIT_HOSTREC_H
@@ -38,7 +38,9 @@
 #define GZ_XHR_FINAL_DEPTH 144u      /* D-hostrec-6: settled, and no longer sent, at this depth */
 #define GZ_XHR_NOTICE_EARLY 1008u    /* D-hostrec-3: the notice goes this many blocks before H6's date */
 #define GZ_XHR_MAX_COMMIT 4096u      /* a signed host commitment: at most 30 payments on it */
-#define GZ_XHR_MAX_THEIRS 3u         /* the member's commitments the host may see: latest, previous, held */
+/* the member's commitments the host may see: latest, previous, and every version of the one it took back
+ * (channel_hostpub.h's GZ_CHHP_MAX_THEIRS; the node asserts they are equal) */
+#define GZ_XHR_MAX_THEIRS 10u
 
 /* ---- the plan: the held solo tree, signed ------------------------------- */
 
@@ -99,6 +101,10 @@ gz_xhr_err_t gz_xhr_plan(const uint8_t scope[32], const gz_tree_t *t, const uint
 /* The confirmed spend of one output, as the source reports it. */
 typedef struct {
     uint32_t height;                 /* 0: none confirmed */
+    uint32_t conf;                   /* its confirmations as the source counts them now, its own block one, told again
+                                      * as the count changes up to GZ_XHR_FINAL_DEPTH. Depth is this count, never the tip
+                                      * less a height told earlier (exit.md, Watches; rev443g L-1): a source late with a
+                                      * reorganisation still names the old height while the tip goes on */
     uint8_t txid[32];
 } gz_xhr_spend_t;
 
@@ -135,10 +141,15 @@ typedef struct {
 typedef struct {
     uint8_t synced;                  /* the source says it is at the tip: only then is a loss, or a depth, decided. A
                                       * date waits for no source (exit.md 4.6: silent servers never make it late) */
-    uint32_t tip;                    /* the counted tip, T_view: for depth alone, never for a date */
-    /* T_dl (exit.md 4.6): the height every date is judged by. The caller's to give, from the counted tip and the
-     * clock, never one server's word; for GRACE_S after a start, T_view alone. 0: not known. Then no notice, no start
-     * and no loss is decided, and an alert says so for every member not yet started; what has started goes on. */
+    uint32_t tip;                    /* the counted tip, T_view: for the order of sends alone; never for a date, and
+                                      * no depth is counted from it (gz_xhr_spend_t.conf) */
+    /* T_dl (exit.md 4.6): the height every date is judged by. 0: not known. Then no notice, no start and no loss is
+     * decided, and an alert says so for every member not yet started; what has started goes on.
+     * THE CALLER'S CONTRACT (exit_tdl.h; HOST-RECOVERY.md 4.1): gz_tdl_now's answer, held by gz_tdl_cap at the earliest
+     * last start of a member not started. The engine repairs one wrong height (D-hostrec-13), not these: one too low at
+     * the notice, or two too low running, make the true lead shorter than 144; one too high in every second round holds
+     * the start back. So the caller saves the highest counted tip and never goes back below it over a restart, gives 0
+     * until its view has reached it again (or the clock may speak), and follows no tip that comes and goes. */
     uint32_t t_dl;
     uint32_t funding_height;         /* 0: not confirmed */
     uint64_t estimate;               /* sat per 1,000 vbytes; 0: unknown */
@@ -258,7 +269,8 @@ int gz_xhr_where(const gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m, gz_xhr_w
 /* Fields (TLV, big-endian): 0 scope (32); 2 E (u32); 4 E_wd (u32); 6 B, A,
  * M_host, the notice lead (4 x u32); 8 the members in order, each: noticed_at,
  * noticed_low, started_at, loss_at (u32 each), told, loss_void, chosen (u8
- * each), chosen_n (u64), chosen_txid (32). Not a journal type yet (part 2). */
+ * each), chosen_n (u64), chosen_txid (32). Journal type GZ_REC_STATE
+ * (gazpacho/node_rec.h). */
 #define GZ_XHR_MEMBER_LEN 59u
 #define GZ_XHR_RECORD_MAX (128u + GZ_XHR_MEMBER_LEN * GZ_TREE_MAX_MEMBERS)
 size_t gz_xhr_encode(const gz_xhr_t *x, uint8_t *buf, size_t cap);

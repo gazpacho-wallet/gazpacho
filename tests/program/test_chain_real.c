@@ -1047,6 +1047,7 @@ static void swap(void)
         } while (now_ms() < end && v.n_pend);
         CHECK(v.n_pend == 0 && v.n == 1 && strcmp(v.src[0].spec.url, src.url) == 0);
         uint64_t took = now_ms() - from;
+        CHECK(took <= 5000); /* 1.8 s and 0.5 s measured; the old worker's join waits for no server that hangs */
         /* nothing is lost: the lane's, and the one the old worker held. Kills ll-swap-drops. */
         CHECK(!c.why && c.active && c.n_lane[GZP_LANE_AGAIN] + (c.again_id != 0) + posted() >= flood);
         CHECK(c.n_lane[GZP_LANE_AGAIN] + (c.again_id != 0) <= flood && c.inflight == (c.again_id != 0));

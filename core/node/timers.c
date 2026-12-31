@@ -18,7 +18,7 @@
 #define BUDGET_SIGNING 1
 #define BUDGET_FUNDING 1
 #define BUDGET_API     2
-#define BUDGET_EXIT    1   /* the cooperative close's one timer (closeslot.c) */
+#define BUDGET_EXIT    2   /* the cooperative close's one timer (closeslot.c), the host recovery's one (recslot.c) */
 _Static_assert(TS_MAX_TIMERS == 6, "a slot's engine has the lobby's six timers");
 _Static_assert(GZ_NODE_MAX_SLOTS * TS_MAX_TIMERS + NP_MAX_TIMERS + BUDGET_SIGNING + BUDGET_FUNDING +
                        BUDGET_API + BUDGET_EXIT + 2 * TE_MAX_TIMERS <= GZ_NODE_MAX_TIMERS,
@@ -63,7 +63,7 @@ size_t gz_timer_budget(const gz_node_t *c, int eng)
     if (eng == ENG_SIGN) return 1;      /* the engine's one tick timer */
     if (eng == ENG_FUNDING) return GZ_FUND_MAX_TIMERS;
     if (eng == ENG_CHAN) return 0;      /* the channel part sets no timer */
-    if (eng == ENG_EXIT) return gz_cl_on(c) ? BUDGET_EXIT : 0;   /* the exit engines set none; the close one */
+    if (eng == ENG_EXIT) return (size_t)gz_cl_on(c) + (size_t)gz_rec_on(c);   /* the exit engines set none; the close and the recovery one each */
     if (eng >= ENG_SLOT0) return c->slots[eng - ENG_SLOT0].kind == SLOT_KIND_LOBBY ? LS_MAX_TIMERS : TS_MAX_TIMERS;
     return TE_MAX_TIMERS;
 }
@@ -127,7 +127,7 @@ int gz_timer_route(const gz_node_t *c, uint64_t packed, int *eng, uint32_t *id)
             *eng = ENG_FUNDING;
             return 1;
         }
-        if (area == GZ_AREA_EXIT && gz_cl_on(c)) {
+        if (area == GZ_AREA_EXIT && (gz_cl_on(c) || gz_rec_on(c))) {
             *eng = ENG_EXIT;
             return 1;
         }
