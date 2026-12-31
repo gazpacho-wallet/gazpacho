@@ -29,7 +29,7 @@ Rows 3 to 11 open in **one change** (SOLO-TREE.md 6). Any one alone fails closed
 | 11 | `GZ_SG_SOLO_HOLD`, `signer/hold.c:56`, used at `:280` | The signer binds no channel to a solo tree | Opens by itself when `GZ_TREE_BUILDER_VERSION_MAX` (`core/tree/include/gazpacho/tree.h:578`) becomes 3 | Built (solo-3); P5b |
 | 12 | `GZ_CT_SOLO`, `core/node/chanterms.h:24`, `CT_SOLO_SWITCH` `core/node/chanterms.c:333` (`solo_not_loaded`) | The node gives a solo channel no terms, so none opens or resumes | The same constant as row 11. P1's paths (outpoint, watches, penalties) run in a program | P1; P5b |
 
-**Rows 4, 6, 8, 10 to 12, 19 and 20 sit in code the release program links too.** `gazpacho_tree` and `gazpacho_signer` are one library each, for both programs, and `GZ_TREE_BUILDER_VERSION_MAX` is one constant. Raising it opens these rows in a release build as well, where only S-A (section 4) would then stand. The plan says "test builds only". See D-switch1-3.
+**Rows 4, 6, 8, 10 to 12, 19 and 20 sit in code the release program links too.** `gazpacho_tree` and `gazpacho_signer` are one library each, for both programs, and `GZ_TREE_BUILDER_VERSION_MAX` is one constant. Raising it, or lifting a refusal in those libraries, opens these rows in a release build as well, where only S-A (section 4) would then stand. The plan says "test builds only". See D-switch1-3.
 
 ## 2. Funding and the host
 
