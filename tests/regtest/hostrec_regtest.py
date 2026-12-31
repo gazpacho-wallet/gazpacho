@@ -29,13 +29,19 @@ is a restart.
             nothing and records the loss for each member, and the
             distribution pays the members at E.
 
+  clock     (--node --clock: this one alone) 1,352 blocks mined in seconds, with the host's own rules for
+            a tip. Its clock not moved: it doubts the tip, no notice and no start,
+            as in any fast run. Its clock moved with the blocks (regtest_kit.py,
+            RunClock): no notice one block before the notice's date, the notice at
+            it, no start one block before E_wd, the start at it.
+
 With --node the tool is hostrec_node_regtest: the same life, each round one start
 of the host's whole node (core/node/recslot.c, a test build) from its journal.
 Its plan is saved before anything else and never made again, every member's
 connection is handed the notice, and the item on the host's screen names the
 coins that wait in outputs nothing sweeps yet.
 
-usage: hostrec_regtest.py HOSTREC_REGTEST WORKDIR [--node]
+usage: hostrec_regtest.py HOSTREC_REGTEST WORKDIR [--node [--clock]]
 Exit 77 (skipped) without GZ_BITCOIN_BIN.
 """
 import os
@@ -45,9 +51,10 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "program"))
-from regtest_kit import Net, Node, RPCError  # noqa: E402
+from regtest_kit import Net, Node, RPCError, RunClock  # noqa: E402
 
 FUNDING, W = 401783, 144
+LEAD = 144 + 1008      # the notice goes this many blocks before E_wd (exit_hostrec.h, D-hostrec-3)
 LOCAL, PAYOUT = 1, 5   # gz_xhr_place_t
 NODE = False           # --node
 
@@ -78,6 +85,7 @@ class Host:
         self.force_by = self.E - 28
         self.wd = self.force_by - 20
         self.stopped, self.sent, self.refused, self.unswept = set(), {}, [], 0
+        self.clock = None                                      # the run's clock, seconds ahead; None: the tip's time
 
     def run(self, *args, stdin=""):
         r = subprocess.run([self.tool, *map(str, args)], capture_output=True, text=True, input=stdin)
@@ -97,6 +105,8 @@ class Host:
         lines = [f"tip {self.node.tip()}", f"estimate {estimate}"]
         if NODE:
             lines.append(f"time {self.node.rpc('getblockheader', self.node.rpc('getbestblockhash'))['time']}")
+        if self.clock is not None:
+            lines.append(f"clock {self.clock}")
         lines += [f"stopped {m}" for m in self.stopped]
         for key, txid in self.sent.items():
             h = self.height_of(txid)
@@ -123,6 +133,8 @@ class Host:
                 self.early, out = out, []
             elif w[0] == "told":
                 self.told.add(int(w[1]))
+            elif w[0] == "t_dl":
+                self.t_dl = int(w[1])
             elif w[0] == "unswept":
                 self.unswept = int(w[1])
             elif w[0] == "stop":
@@ -300,6 +312,38 @@ def late(tool, net, work):
     print("   nothing sent, the loss recorded; the distribution pays the members:", got)
 
 
+def clock(tool, net, work):
+    print("clock: 200 blocks in seconds, then the rest of the factory's life")
+    life = 48 + LEAD + 200                                     # the notice's date: 200 blocks from now
+    # the host's clock is the computer's: the tip is doubted, nothing is decided
+    h = Host(tool, net, work, "unmoved", life=life)
+    h.clock = 0
+    assert h.round() == [] and h.t_dl == h.node.tip()          # an honest tip is believed
+    net.mine(200)
+    assert h.node.tip() == h.wd - LEAD
+    assert h.round() == [] and (h.t_dl, h.notices) == (0, 0), (h.t_dl, h.notices)
+    net.mine(h.wd - h.node.tip())
+    assert h.round() == [] and (h.t_dl, h.notices, h.told, h.sent) == (0, 0, set(), {}), (h.t_dl, h.notices, h.told, h.sent)
+    print("   the clock not moved: the tip is doubted; no notice at its date, no start at E_wd")
+    # the clock moved with the blocks: each on its date
+    h, run = Host(tool, net, work, "moved", life=life), RunClock(net)
+    h.clock = run.ahead
+    assert h.round() == [] and h.t_dl == h.node.tip()
+
+    def to(height):
+        run.mine(height - h.node.tip())
+        h.clock = run.ahead
+        out = h.round()
+        assert h.t_dl == h.node.tip() == height, (h.t_dl, h.node.tip(), height)
+        return out
+    assert to(h.wd - LEAD - 1) == [] and h.notices == 0
+    assert to(h.wd - LEAD) == [] and h.notices == 4 and h.told == {0, 1, 2, 3}
+    print("   moved: no notice 199 blocks on, the notice to all four at 200, its date")
+    assert to(h.wd - 1) == [] and h.sent == {}
+    assert [k for k, _ in to(h.wd)] == [0] and h.stopped == {0, 1, 2, 3} and h.node.in_mempool(h.sent[0])
+    print("   and the start at E_wd, not a block before")
+
+
 def main():
     global NODE
     NODE = "--node" in sys.argv[3:]
@@ -313,7 +357,7 @@ def main():
     net = Net([Node(bindir, work, "a", floor=0.1, incremental=0.1)])
     try:
         net.mine(101)
-        for scenario in (vanished, balance, late):
+        for scenario in ((clock,) if "--clock" in sys.argv[3:] else (vanished, balance, late)):
             scenario(tool, net, work)
     finally:
         net.stop()
