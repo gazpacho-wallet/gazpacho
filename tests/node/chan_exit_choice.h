@@ -394,6 +394,34 @@ static void ea_cases(const ct_world_t *w)
     ea_answered(EA_E + 3);
     CHECK(ea_started(w) == -1 && ea_items() == 1);                     /* and the person is told */
     op_replay_end();
+    /* rev460e L-1: the same, and a plan can be made, since the round of that funding is held (the last one of the world,
+     * whose payouts this journal has not): nothing starts by itself at E without payouts held, so the leave the person
+     * gave at E goes on for the funding that is Live, wherever the tip is. */
+    for (int k = 0; k < 3; k++) {
+        const uint32_t t = k == 0 ? EA_E + 2 : k == 1 ? EA_E - 1 : EA_E - 60;
+        const uint8_t tag = op_round(1)->def.funding_txid[0];
+        int live = -1;
+        for (int i = 0; i < 4; i++) if (EA_TAG[i] == tag) live = i;
+        CHECK(live >= 2);
+        ea_begin(2);
+        *op_round(SCRATCH) = *op_round(1);
+        op_round(SCRATCH)->state = GZ_SIGN_ROUND_COMPLETE;            /* the world gave it up after its ack */
+        ea_tip(EA_E);
+        ea_answered(EA_E);
+        ea_leave(w, GZ_XE_WHY_USER);
+        CHECK((x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_USER && x->have_held && x->plan.funding.txid[0] == EA_TAG[1]);
+        ea_report(w, GZ_FUND_R_LIVE, live);
+        mark = h_mark(&N[SCRATCH]);
+        op_own_key(w, SCRATCH);
+        ea_tip(t);
+        ea_answered(t);
+        op_own_key(w, SCRATCH);
+        CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-changed") && !h_said(&N[SCRATCH], mark, "exit-attempt-waits-end-date"));
+        CHECK((x = ea_x(w)) != NULL && x->have_plan && !x->have_held && x->plan.funding.txid[0] == tag);
+        CHECK(x && x->started && x->reason == GZ_XE_WHY_USER && x->started_tip == t);   /* kills node-aside-unheld-lost */
+        CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+        op_replay_end();
+    }
     /* rev451a L-3: the certain attempt has no plan and none can be made: said once, and the exit begun stays */
     ea_begin(3);
     ea_tip(EA_E);

@@ -931,7 +931,11 @@ static void sw_race_unbound(void)
  * the next block, is reorganised out across E and, with `keep`, waits in a mempool again. The penalties go out at every
  * tip all along (channel.md 10.3b rule 8), none of them on the channel output; the walk leaves that output alone while it
  * is spent, and sends the payout again once it is not. Against the old commitment the child it holds goes only while it
- * leaves the member its balance and the payment on its way to it. */
+ * leaves the member its balance and the payment on its way to it. Where the old commitment wins, a penalty is mined and
+ * buried, and the member holds all of the channel but the fees.
+ * By hand here: the payment stands in both states in memory, no payment engine or journal knows it, so there is no
+ * restart; the penalties are bk_rung's, their bytes not judged by the chain. With payments (P6) the same case is to run
+ * with a payment the engine made, and a restart between the reorganisation and E. */
 static struct { size_t pen, other; uint8_t revoked[32], chan[36]; } SWB;
 static void sw_breach_action(void *vh, const gz_action_t *a)
 {
@@ -950,7 +954,9 @@ static void sw_breach(uint64_t b, int keep)
     const int small = b < SW_SAT / 2;
     const gz_tree_t *t = &SW_TREE[0];
     const uint32_t m = SWC->seat - 1;
-    uint64_t v[2] = {100, SW_SAT - 100 - 700};
+    uint64_t v[2] = {SW_SAT - 100 - 700, 100};                         /* the host's side, and the member's old balance */
+    uint8_t in[36];
+    int coins = 0;
     chp_chan_t *k = NULL;
     uint64_t held;
     size_t was, n;
@@ -982,7 +988,9 @@ static void sw_breach(uint64_t b, int keep)
     CHECK(sw_x()->owed_known && sw_x()->owed_sat == b + flight && SWB.pen == 0);
     CHECK(SW.n_push == 1 && SW.push[0].own);
     held = SW.push[0].fee;
-    CHECK(held <= SW_SAT - b && held > SW_SAT - 90000 - flight);       /* at b = 90,000 the payment on its way decides */
+    /* the first bid, before any race, is bounded by the wallet's own fee limit (10,000 sat), not by b: so at b = 90,000 the
+     * payment on its way decides. With another limit this fails, and the scene needs another b */
+    CHECK(held <= SW_SAT - 90000 && held > SW_SAT - 90000 - flight);
     CHECK((c = sw_host_tx(SWB.revoked, SWB.chan, v, 2)) >= 0);
     sw_next();                                                         /* the old commitment is in this block */
     CHECK(c >= 0 && SWT[c].height == SW_E + 1 && k->n_breach == 1 && SWB.pen >= GZ_CH_LADDER_RUNGS && SW.n_push == 1);
@@ -1013,6 +1021,14 @@ static void sw_breach(uint64_t b, int keep)
     } else {                                                           /* not bid away: the penalties answer it */
         uint8_t how = 0;
         CHECK(SWT[c].live && SWT[c].height && gz_xe_has_ended(sw_x(), &how) && how == GZ_XE_END_HOST_AFTER_END);
+        SWT[c].own[1] = 1;                                             /* its old balance, 100 */
+        v[0] = SWT[c].outv[0] - pen[0].fee;
+        sw_op36(SWB.revoked, 0, in);
+        CHECK((c = sw_host_tx(pen[0].txid, in, v, 1)) >= 0);           /* a penalty takes the host's side */
+        if (c >= 0) SWT[c].own[0] = 1;
+        for (uint32_t i = 0; i < 2u + sw_x()->plan.c.B; i++) sw_next();
+        CHECK(c >= 0 && SWT[c].live && SWT[c].height);
+        CHECK(sw_coins(&coins) == SW_SAT - 700 - pen[0].fee && coins == 2 && SW_SAT - 700 - pen[0].fee > b + flight);
     }
     sw_end();
 }
