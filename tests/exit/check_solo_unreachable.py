@@ -12,6 +12,7 @@ D-solo4b-26 (channel.md CN-1d): the channel part and the locked watcher take a c
 output 0 of the transaction its id names; a line that does so again fails here (OUTPUT_ZERO), and so does one that
 asks whether a channel is over by its transaction alone (OVER, core/node/exitslot.c). The solo rebuild's switch
 (GZ_CT_SOLO) and the test library that sets it stay where they are: any other build file that names either fails (BUILD).
+Only build files are read for the switch: a #define of it in a source passes here, and node_solo_locked fails on it.
 """
 import os
 import re
