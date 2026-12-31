@@ -54,9 +54,13 @@ static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-com
 #endif
 #include "store_unlock.h"
 #ifdef GZP_TEST_BUILD
+#include "gazpacho/node_rec.h"
 #include "gazpacho/test_engine.h"
 #include "chan_signer.h"
 #include "faults.h"
+#ifdef GZP_TEST_BUILD
+#include "runclock.h"
+#endif
 #endif
 #include "chanport.h"
 #include "disc.h"
@@ -121,6 +125,14 @@ static int port_payout_take(void *ctx, uint32_t floor, uint32_t *index, uint8_t 
     gzp_wport_set_payout_floor(w, floor);
     if (gzp_wport_take_receive(w, index, NULL, 0, "payout-index-take") != GZP_ADDR_OK) return 0;
     return gzp_wport_receive_script(w, *index, script);
+}
+
+/* K of a member's first channel (B9b; node.h payout_key): the internal key at an index port_payout_take gave. */
+static int port_payout_key(void *ctx, uint32_t index, uint8_t key[33])
+{
+    gzp_exec_t *ex = ctx;
+    gzp_wport_t *w = ex->payout_wport_get(ex->payout_wport_ctx);
+    return w ? gzp_wport_receive_key(w, index, key) : 0;
 }
 
 /* The payout floor told at the node's resume (rev286a M-1; node.h payout_floor): one past every payout index the
@@ -1486,6 +1498,9 @@ static void test_line(gzp_exec_t *ex, char *line)
         int ok = port_secret(ex, (uint32_t)strtoul(a1, NULL, 10), (uint32_t)strtoul(a2, NULL, 10), sk);
         gzw_wipe(sk, sizeof sk);
         gzp_log("test-key-secret epoch=%s index=%s ok=%d", a1, a2, ok);
+    } else if (!strcmp(w, "clock-ahead") && a1) {
+        /* clock-ahead S: the run's clock (runclock.h), S seconds ahead from the next event on */
+        gzp_log("test-clock ahead=%s ok=%d", a1, gzp_run_clock_word(a1));
     } else if (!strcmp(w, "il-holds")) {
         test_il_holds(ex);
     } else if (!strcmp(w, "sync-fail-ping")) {
@@ -1715,6 +1730,7 @@ static int pf_on_save(gzp_exec_t *ex, const gz_action_t *a)
  * never lowered, and the journal is reported behind. */
 static struct pf_key {
     uint8_t txid[32];
+    uint32_t vout;      /* two channels of a solo tree are two outputs of one transaction (channel.md CN-1a) */
     uint64_t n;
     int in_journal;
 } *pf_keys;
@@ -1731,17 +1747,18 @@ static void pf_key(void *ctx, const gz_chpf_entry_t *e)
         pf_cap_keys = cap;
     }
     memcpy(pf_keys[pf_n_keys].txid, e->funding_txid, 32);
+    pf_keys[pf_n_keys].vout = e->funding_vout;
     pf_keys[pf_n_keys].n = e->n;
     pf_keys[pf_n_keys].in_journal = 0;
     pf_n_keys++;
 }
 
-/* Marks every file entry of the same (channel, n); 1 if there was one. */
+/* Marks every file entry of the same (channel output, n); 1 if there was one. */
 static int pf_held(const gz_chpf_entry_t *e)
 {
     int found = 0;
     for (uint32_t i = 0; i < pf_n_keys; i++)
-        if (pf_keys[i].n == e->n && memcmp(pf_keys[i].txid, e->funding_txid, 32) == 0) {
+        if (gzp_lwatch_entry_same(pf_keys[i].txid, pf_keys[i].vout, pf_keys[i].n, e)) {
             pf_keys[i].in_journal = 1;
             found = 1;
         }
@@ -2553,6 +2570,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     /* A member's payout indexes (B9-1; exit.md 3.4): from the wallet's one receive allocator. */
     if (!cfg.host && ex->payout_wport_get) {
         cfg.payout_take = port_payout_take;
+        cfg.payout_key = port_payout_key;
         cfg.payout_ctx = ex;
     }
     /* The payout floor at every start (rev286a M-1): the host's receive allocator waits for it. */
@@ -2622,6 +2640,13 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_close_answers = (uint32_t)ex->opt->test_close_answers;   /* S14e(2) */
     cfg.test_close_answer_member = (uint32_t)ex->opt->test_close_answer_member;
     cfg.test_close_answer_balance = (uint64_t)ex->opt->test_close_answer_balance;
+    if (ex->opt->test_host_recovery && cfg.host && cfg.exit_slots) {   /* --test-host-recovery (HOST-RECOVERY.md part 2) */
+        if (!ex->rec_mem) ex->rec_mem = zero_block(gz_node_rec_size());
+        else memset(ex->rec_mem, 0, gz_node_rec_size());
+        cfg.rec_mem = ex->rec_mem;
+        cfg.rec_mem_size = gz_node_rec_size();
+        cfg.exit_slots = GZ_NODE_EXIT_SLOTS - GZ_REC_MAX;     /* its watches and steps are the other places' */
+    }
     if (ex->opt->test_owed && cfg.exit_mem) {   /* --test-owed N: member N owed (S4's H15 run) */
         TEST_OWED = ex->opt->test_owed;
         cfg.exit_owed = port_test_owed;

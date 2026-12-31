@@ -206,6 +206,7 @@ static inline void sim_cfg(sim_t *s, sim_node_t *nd, gz_ch_side_t role, int gate
     memset(&nd->cfg, 0, sizeof nd->cfg);
     nd->cfg.role = role;
     chw_state(&s->w, &nd->cfg.base, 0);
+    nd->cfg.base.claim_delay = 144;   /* D, named as a factory's terms name it: the engine takes no 0 from a factory */
     nd->cfg.gate_passed = gate;
     nd->gate_answer = gate;
     nd->cfg.gate = sim_gate;

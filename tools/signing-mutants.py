@@ -334,6 +334,10 @@ RULES = {
     "D2_HOST_RELEASE_ORDER": ("return !r->def.design2 || commit0_ok(e, r, NULL);", "return (void)e, (void)r, 1;"),
     # SL2-B9 B9-2 (d2-open.md 3.2 R3): the member's channel index reserved before its first partial signature;
     # killed by test_signing's test_g1_payouts_signed and test_g1_reserve_refused
+    # B9b, the openings (docs/notes/d2-open.md 6): killed by test_g2_opening
+    "D2_OPENING_STEP": ("if (r->def.design2 && host_waiting_release(r)) r->ticks = 0;", "(void)r;"),
+    "D2_OPENING_FAILS_ALL": ("if (!host_waiting_release(r)) return GZ_OK;", "{}"),
+    "D2_OPENING_NO_ACK": ("member_refuse_ack(e, r, GZ_SIGN_WHY_OPENING, &em);", "{}"),
     "D2_RESERVE_AT_R3": ("if (r->def.design2 && r->def.purpose == GZ_SIGN_PURPOSE_CREATION && !r->ever_partial) {", "if (0) {"),
 
     # Slice 2b piece 1 (SIGNING-64.md 7.1, 7.6): the host's blamed set read back from round_ended field 8,

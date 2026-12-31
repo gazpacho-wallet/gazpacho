@@ -76,7 +76,11 @@ TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and w
          # First: it is pure logic (well under a second), and the tests run in order to the first that fails,
          # so its own mutants (about 60) end here instead of after every other test.
          "node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "node_exit", "node_exit_host", "action",
-         "node_lobby", "node_close", "core/channel/channel_interim",
+         "node_lobby",
+         "node_solo",   # the solo tree's channel (tests/node/chan_solo.h): test_node_lobby.c over the test library
+         # with the solo rebuild switched on, its mode "solo" alone (under two seconds; the rebuild of that library
+         # is the greater cost). After node_lobby: a mutant killed there does not pay for this run
+         "node_close", "core/channel/channel_interim",
          "core/payment/payment_payee",
          "core/payment/payment_slots",   # job invslots: the invoice slots (pay_payee.c inv_slot, payment.md PM-3a)
          "core/channel/channel_engine",   # SL2-B9 B9-5: the opening's order and S5 (chan_engine.c)
@@ -99,20 +103,35 @@ TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and w
          "node_j1", "core/channel/channel_j1",   # J-1: the release journaled (record codec; the engine's release)
          "core/channel/channel_ce2",   # CE-2: the rung message, its check, a covered release (chan_cover.c, chan_engine.c)
          "core/channel/channel_hostpub",   # HOST-RECOVERY.md: the host's own commitment read back (chan_hostpub.c)
-         "node_j1_ax_drop2"]   # safety-rule.md 3b: the release_ladder's replay with the register compiled without AX-2
+         "node_hostrec",   # HOST-RECOVERY.md part 2: the recovery run by the composite (recslot.c)
+         "node_j1_ax_drop2",   # safety-rule.md 3b: the release_ladder's replay with the register compiled without AX-2
+         # rules 39 and 40: the host's floor on the commitments still to come (channel.md 7.1). Last: with its random
+         # histories the slowest of the engine's tests, and no other test's mutant should wait for it
+         "core/channel/channel_feechange"]
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 # A test program run more than once, with these arguments each time (default: once, with none). test_node_leave
 # holds the hostile cases of the member's close request as a mode of its own (the ctest hostile_leave), and
 # some of leave.c's mutants are killed only there.
-MODES = {"node_leave": [[], ["hostile"]],
+# test_channel_feechange holds its random histories as a mode of its own (the ctests channel_feechange_histories_*).
+MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"]],
+         "core/channel/channel_feechange": [[], ["histories", "40", "0"]],
          # test_payment_hostpay part by part, the quick ones first (its random histories and the member's kill
          # matrix kill no listed mutant the other parts do not)
          "core/payment/payment_hostpay": [["zero"], ["cap"], ["twice"], ["expired"], ["other"], ["two"], ["beside"],
                                           ["locks"], ["hostile"], ["readd"], ["full"], ["kill-host"]]}
 
 
-def test_runs(build):
-    """Every run of the unit tests, in order: (its name for the result line, the command)."""
+# Mutants whose own tests come late in TESTS: these runs go first for them, and only the order changes: one they let
+# through still meets every run of TESTS.
+FIRST = {"rec-": [("node_release", []), ("node_lobby", ["terms"]), ("node_hostrec", [])]}   # HOST-RECOVERY.md part 2
+
+
+def test_runs(build, name=""):
+    """Every run of the unit tests, in order, for mutant `name`: (the run's name for the result line, the command)."""
+    for prefix, runs in FIRST.items():
+        if name.startswith(prefix):
+            for t, extra in runs:
+                yield " ".join([t] + extra), [test_exe(build, t)] + extra
     for t in TESTS:
         for extra in MODES.get(t, [[]]):
             yield " ".join([t] + extra), [test_exe(build, t)] + extra
@@ -393,7 +412,7 @@ def main():
                     print("         " + line, flush=True)
                 continue
             by = None
-            for t, cmd in test_runs(build):
+            for t, cmd in test_runs(build, name):
                 code, out = run(cmd, timeout=300)
                 if code:
                     by = t

@@ -79,14 +79,30 @@ gz_chhp_err_t gz_chhp_read(const gz_che_t *e, const uint8_t script[34], uint64_t
     p = &e->p;
     r = own(e, script, guard_n, out, sc);
     if (r != GZ_CHHP_OK) memset(out, 0, sizeof *out);
-    /* the member's: the latest the host signed, the one before it (revoked once its secret came), and the one the
-     * host signed and took back, still the member's to publish until it is revoked (channel.md 7.4) */
+    /* the member's: the latest the host signed, the one before it (revoked once its secret came), and every
+     * version of the one the host signed and took back, still the member's to publish until it is revoked
+     * (channel.md 7.4) */
     if (p->other_n != GZ_CHE_NONE) {
         theirs(e, &p->other_state, p->other_txid, 0, out, sc);
         if (p->other_n > 0)
             theirs(e, &p->prev_state, p->prev_txid, p->other_revoked != GZ_CHE_NONE && p->other_revoked >= p->other_n - 1u, out, sc);
-        if (p->held_n != GZ_CHE_NONE)
-            theirs(e, &p->held_state, p->held_txid, p->other_revoked != GZ_CHE_NONE && p->other_revoked >= p->held_n, out, sc);
+        if (p->held_n != GZ_CHE_NONE) {
+            const int old = p->other_revoked != GZ_CHE_NONE && p->other_revoked >= p->held_n;
+            theirs(e, &p->held_state, p->held_txid, old, out, sc);
+            /* and every later version of that number it took back: the member holds a signature for each. Its
+             * state was rebuilt to this txid when it was kept (the channel engine's take_back) */
+            for (uint32_t i = 0; i < p->n_held_more && i < GZ_CHE_MAX_HELD_MORE; i++) {
+                const gz_che_ver_t *v = &p->held_more[i];
+                gz_chhp_theirs_t *t = &out->theirs[out->n_theirs];
+                if (v->vout == GZ_CHE_VER_NO_OUTPUT) continue;   /* as theirs(): nothing of the host's on it */
+                memcpy(t->txid, v->txid, 32);
+                t->revoked = (uint8_t)old;
+                t->vout = v->vout;
+                t->value = v->value;
+                t->n_payments = v->n_payments;
+                out->n_theirs++;
+            }
+        }
     }
     memset(sc, 0, sizeof *sc);
     return r;

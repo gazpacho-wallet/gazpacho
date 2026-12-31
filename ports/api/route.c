@@ -107,6 +107,7 @@ static const field S_DRAFT[] = {
     {"minimum", T_INT, 0}, {"deadline_at", T_INT, 0}, {"on_shortfall", T_STR, 0}, {"ready_window_ms", T_INT, 0},
     {"signing_budget_ms", T_INT, 0}, {"step_timeout_ms", T_INT, 0}, {"lifetime_blocks", T_INT, 0},
     {"winddown_blocks", T_INT, 0}, {"channel_sat", T_INT, 0}, {"tree_feerate_sat_per_kvb", T_INT, 0},
+    {"claim_delay_blocks", T_INT, 0},
     {"shape", 0, 0}, {"joining_fee_sat", T_OBJ, 0}, {"fee_base_msat", T_OBJ, 0}, {"fee_ppm", T_OBJ, 0},
     {"listed", T_BOOL, 0}, {"switches", T_OBJ, 0}, {"reserved", T_OBJ, 0}, {NULL, 0, 0}};
 static const field S_HOST_OPEN[] = {{"request_id", T_STR, 1}, {"draft", T_OBJ, 1}, {"draft_digest", T_STR, 1},

@@ -106,6 +106,23 @@ static void test_switch(void)
             CHECK(gz_xe_set_plan(&X, &p2, &L, &ref) == GZ_ERR_ARGUMENT);
         }
     }
+    /* the payouts of an attempt handed in beside the plan (gz_xe_use_payouts, d2-open.md 6.4): its sibling's under the
+     * same transaction, then the same under the member's own number. Neither is this path's, so no plan is taken with
+     * them and no exit starts: the sibling's output is never this member's to pay out */
+    CHECK(gz_xe_held_make(SCOPE, &TREE, &PS, (const uint8_t(*)[34])SCR, 1, (const uint8_t(*)[64])PSIGS, NULL, verify_any,
+                          NULL, &h2) == GZ_XE_HELD_OK);
+    CHECK(TREE.leaf_state[0] == TREE.leaf_state[1] && TREE.chan_vout[0] != TREE.chan_vout[1]);
+    CHECK(gz_xe_payouts_fit(&X, &PLAN, &HELD));
+    for (int k = 0; k < 2; k++) {
+        if (k) h2.member = 0;
+        CHECK(engine_on(1) == GZ_OK);
+        gz_action_list_reset(&L);
+        CHECK(!gz_xe_payouts_fit(&X, &PLAN, &h2));
+        CHECK(gz_xe_use_payouts(&X, &h2) == 1);
+        CHECK(gz_xe_set_plan(&X, &PLAN, &L, &ref) == GZ_OK);
+        /* mutant xsw-place-vout */
+        CHECK_EQ(ref, GZ_XE_REFUSED_PAYOUTS); CHECK(!X.have_plan && !X.started); CHECK_EQ(L.count, 0);
+    }
 }
 
 /* ---- the quiet end date ------------------------------------------------------------ */
@@ -221,6 +238,26 @@ static void hh_reorg(int confirmed)
     CHECK_EQ(pushes_now(d), 1);
     next(); next(); next();
     CHECK(ended(GZ_XE_END_DISTRIBUTION)); CHECK_EQ(got(), DIST_OWN - O_DIST_10);
+    sound();
+}
+
+/* Another block at the height of the last one, the payout in neither and still waiting: it is a new block, so the
+ * payout's turn comes again in it, as in any block. One block only by its height would be the same block twice. */
+static void hh_same_height(int keep)
+{
+    size_t d;
+    world(0, E0);
+    d = pay_on(0);
+    MARKET = 60000;                                     /* no block takes the payout as it is */
+    step();
+    CHECK_EQ(pushes_now(d), 1); CHECK_EQ(gz_xe_payout_state(&X, d), GZ_XE_ST_SENT);
+    reorg_to(TIP - 1, keep); mine(); step();
+    CHECK_EQ(TIP, E0); CHECK(!X.ended);
+    /* mutant xsw-block-by-height */
+    CHECK_EQ(pushes_now(d), 1);
+    MARKET = 0;
+    next(); next(); next(); next();
+    CHECK(ended(GZ_XE_END_DISTRIBUTION));
     sound();
 }
 
@@ -1082,6 +1119,8 @@ int main(int argc, char **argv)
         hh_dropped();
         hh_reorg(0);
         hh_reorg(1);
+        hh_same_height(1);
+        hh_same_height(0);
         hh_restart();
         hh_source();
         hh_stale_depth();

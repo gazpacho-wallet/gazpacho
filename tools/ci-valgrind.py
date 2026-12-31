@@ -77,6 +77,7 @@ ARGS = [
     "api_http_fuzz=3000", "api_json_fuzz=20000",
     "node_fuzz=300", "node_hostile=6 400", "sim_profile_6=25 300 1 6",
     "node_lobby=1500 1", "lobby_hostile=3000 2",
+    "node_exit_choice=exit-choice 60",   # the whole table and 60 runs of the model (400 without)
     "chain_fuzz_parse=20000", "chain_fuzz_watch=1500", "chain_guard=threads",
     "journal_fuzz_sealed=300", "storage_fuzz_sc_counter=2000",
     "signing_blocks=blocks tiny", "signing_decoders=decoders tiny",
@@ -101,6 +102,8 @@ ARGS = [
     # and in the whole test what hostile_signer_balance and the kills do not run
     "signer_balance_kill_host=kill host 10", "signer_balance_kill_member=kill member 10",
     "signer_balance_race=race 0 4", "test_signer_balance=rest",
+    # the host's recovery in the node (HOST-RECOVERY.md part 2): the rules and two random worlds of each kind
+    "node_hostrec=worlds 2", "hostile_hh40_host_recovery_program=hostile 1",
 ]
 
 

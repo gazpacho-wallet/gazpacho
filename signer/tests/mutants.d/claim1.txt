@@ -2,9 +2,8 @@
 # HTLC-timeout only with its own D, and its claim ladder only as built, judged and bound here. Killed by
 # test_signer_chan_sign; the core/channel mutants by test_channel_htlc (CE-1) and test_channel_rungs (CE-4,
 # V-CH-15), which tools/mutate-signer.py runs for a mutant of core/channel/.
-sg1-state	signer/chan_sign.c	    if (other == GZ_CH_SIDE_HOST && gz_ch_claim_delay(st->claim_delay) != sg->cfg.claim_delay) goto done;	    if (0) goto done;
-sg1-config	signer/signer.c	    if (gz_ch_claim_delay(cfg->claim_delay) == 0) return GZ_SG_E_ARG;	    if (0) return GZ_SG_E_ARG;
-sg2-delay	signer/chan_sign.c	    if (gz_ch_claim_delay(st->claim_delay) != sg->cfg.claim_delay) goto done;	    if (0) goto done;
+sg1-state	signer/chan_sign.c	    if (other == GZ_CH_SIDE_HOST && gz_ch_claim_delay(st->claim_delay) != ch->claim_delay) goto done;	    if (0) goto done;
+sg2-delay	signer/chan_sign.c	    if (gz_ch_claim_delay(st->claim_delay) != ch->claim_delay) goto done;	    if (0) goto done;
 sg2-secret	signer/chan_sign.c	    if (memcmp(h, st->htlcs[htlc].payment_hash, 32) != 0) goto done;	    if (0) goto done;
 sg2-number	signer/chan_sign.c	    if (ch->other_n == GZ_SG_CH_NONE || n != ch->other_n) goto done;	    if (ch->other_n == GZ_SG_CH_NONE) goto done;
 sg2-txid	signer/chan_sign.c	        memcmp(c->txid, ch->other_txid, 32) != 0)\n        goto done;\n    /* built here	        0)\n        goto done;\n    /* built here
@@ -24,7 +23,7 @@ ce4-fin-hash	core/channel/chan_rungs.c	    if (memcmp(r->leaf.b + 6, h160, 20) !
 # Fix round 1 of #354 (reviews A and B): the reviewers' surviving mutants of the changed lines. sg1-tx is killed by
 # test_signer_chan_sign_off35 (rule 35 off, the channel's sources compiled in: the builder leaves the host's timeout at
 # nSequence 1 and only RULE-SG:CLAIM_DELAY_TX refuses); ce4-leftout and ce4-ok-in by test_channel_rungs.
-sg1-tx	signer/chan_sign.c	            if (!ht[i].is_success && ht[i].tx.in[0].sequence != sg->cfg.claim_delay) goto done;	            if (0) goto done;
+sg1-tx	signer/chan_sign.c	            if (!ht[i].is_success && ht[i].tx.in[0].sequence != ch->claim_delay) goto done;	            if (0) goto done;
 ce4-leftout	core/channel/chan_rungs.c	        if (want > top || top - want < step) break;	        if (want > top) break;
 ce4-ok-in	core/channel/chan_rungs.c	    if (in_value != amount + GZ_CH_HTLC_ANCHOR) return 0;	    if (0) return 0;
 # equivalent sg2-offered: gz_ch_claim_ladder, called a few lines on in the signer, refuses a payment the host did not offer (GZ_CH_E_ARG), and the signer answers GZ_SG_E_CLAIM the same way; the early test is defence in depth

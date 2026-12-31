@@ -160,6 +160,10 @@ static void terms_any(gz_jw *w, const terms_t *t, int draft)
     gz_jw_kint(w, "winddown_blocks", t->o.winddown_blocks);
     gz_jw_kint(w, "channel_sat", (int64_t)t->o.channel_sat);
     gz_jw_kint(w, "tree_feerate_sat_per_kvb", t->o.tree_feerate);
+    if (t->o.claim_delay)
+        gz_jw_kint(w, "claim_delay_blocks", t->o.claim_delay);
+    else
+        gz_jw_knull(w, "claim_delay_blocks");
     gz_jw_kraw(w, "switches", "{\"names\":false,\"chat\":false,\"rule_requests\":false}");
     if (t->o.description_len) {
         char d[300];
@@ -422,6 +426,7 @@ static const char *term_name(uint8_t t)
     switch (t) {
     case GZ_TT_FIT_EXIT_COST: return "max_exit_cost_sat";
     case GZ_TT_FIT_JOIN_RATE: return "min_host_rate_sat_per_kvb";
+    case GZ_TT_FIT_CLAIM_DELAY: return "claim_delay_blocks";
     case GZ_TT_PROFILE: return "profile";
     case GZ_TT_MINIMUM: return "members";
     case GZ_TT_LIFETIME: return "lifetime_blocks";

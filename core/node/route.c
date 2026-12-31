@@ -50,6 +50,7 @@ rt_family_t gz_route_family(uint16_t kind, int test_build)
     if (kind == GZ_MSG_KIND_FACTORY_FUNDED) return FAM_FUNDED;
     if (kind == GZ_KIND_CLOSE_CHECK || kind == GZ_KIND_CLOSE_ANSWER || kind == GZ_KIND_CLOSE_CANCEL) return FAM_CLOSE;
     if (kind == GZ_MSG_KIND_TEST && test_build) return FAM_TEST;
+    if (kind == GZ_XF_NOTICE_KIND && test_build) return FAM_NOTICE;   /* force_notice: test builds until the solo switch */
     if (kind >= GZ_MSG_KIND_DISCOVERY_FIRST && kind <= GZ_MSG_KIND_DISCOVERY_LAST) return FAM_DISCOVERY;
     if (kind >= GZ_MSG_KIND_CHANNEL_FIRST && kind <= GZ_MSG_KIND_CHANNEL_LAST && gz_chp_kind(kind)) return FAM_CHANNEL;
     return FAM_NONE;
@@ -241,6 +242,7 @@ rt_t gz_route_message(const gz_node_t *c, int conn, const gz_link_t *link, uint1
     case FAM_FUNDED:    return mk(RT_DROP, -1, -1, DROP_FUNDED);
     case FAM_TEST:      return route_test(c, records);
     case FAM_CLOSE:     return all_zero(scope, 32) ? mk(RT_DROP, -1, -1, DROP_SCOPE_ZERO) : mk(RT_CLOSE, -1, ENG_EXIT, 0);
+    case FAM_NOTICE:    return mk(RT_NOTICE, -1, ENG_EXIT, 0);   /* the slot checks the link and scope */
     case FAM_DISCOVERY: return mk(RT_DROP, -1, -1, DROP_DISCOVERY);
     case FAM_CHANNEL:   return mk(RT_CHANNEL, -1, -1, 0);   /* the channel part checks the link and scope */
     case FAM_NONE:      break;

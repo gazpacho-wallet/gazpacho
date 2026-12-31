@@ -574,7 +574,7 @@ No siphoning: the 2020 attack needed `SIGHASH_SINGLE|ANYONECANPAY` [P Riard 2020
 | `exit.md` 6.6, SL2-D1 (the locked watcher) | The watcher holds and broadcasts the ladder |
 | The signer | A ladder-signing purpose: the member's HTLC key on the success leaf of the host's commitment. Policy: the output is the member's own key; no rung's fee above p − 330; the nSequence schedule; only for a payment journaled as released. And a refusal: never sign a host HTLC-timeout whose nSequence is not D. It belongs inside the existing channel-signing purpose, so the signer-boundary list does not grow |
 | `journal.md` | The ladder and the acknowledgements saved before `update_fulfill_htlc` (save before send) |
-| `terms.md` | A `claim_delay` term D |
+| `terms.md` | A `claim_delay` term D (built 2026-12-29: `terms.md` 9 "The claim delay") |
 
 ### 6.7 One ladder, one host commitment: the ordering rule (R-H1)
 
@@ -671,7 +671,7 @@ The HTLC-success fee uses V_htlc = 219 vB (revcsa L1).
 
 ### 9.1 The design
 
-1. **The host goes first** (1.4). The member signs the host's HTLC-timeout only with nSequence D. `claim_delay` D = 144 on real factories. On signet, 36 is proposed, because signet has no fee market and tests wait less. Regtest asserts D = 144.
+1. **The host goes first** (1.4). The member signs the host's HTLC-timeout only with nSequence D. `claim_delay` D = 144 on real factories. On signet, 36 is proposed, because signet has no fee market and tests wait less. Regtest asserts D = 144. **2026-12-29:** signet's floor is 144, not 36 (D-cdelay-1 [CRITICAL], `docs/notes/d2-open.md` 15; `terms.md` 9).
 2. **The claim ladder** (5.1). Signed at release, journaled, acknowledged by two counting towers, and held by the locked watcher before `update_fulfill_htlc` (6.1).
 3. **The hold (1.5).** For a released, unsettled payment whose own route is not open, nothing publishes the member's own commitment: every payment of at least p_min, and a small one with no window left or with the estimate above R/2. Every path of 1.5's table stops at the channel output. **The drop** (1.4, the designer's MUST): a released payment still unsettled at `go_on_chain_by(h)`, at least 3 blocks and 30 minutes after its fulfil, and after a failed reestablish (two counted attempts of at most 120 seconds, 10 to 30 minutes apart, each counted only with a witness that is not the host's answering every 10 seconds, no network change and a known or port-tested network, the drop within 2 minutes of the second; 1.5), makes the wallet publish its tree path to the channel output, never its commitment (1.5, D-claimsafe-23). Below p_min the own route remains, and P-1 takes it only while it is open and after the same grace: before `go_on_chain_by(h)`, with the estimate at most R/2.
    Also **the ordering rule (6.7)**, quiet channel before release, and **the sealed hand-off (6.1)**.
@@ -706,7 +706,7 @@ The HTLC-success fee uses V_htlc = 219 vB (revcsa L1).
 | `spec/watchtower.md` 2, 4, 5, 11, 12 | The claim blob (6.6) |
 | `spec/exit.md` 4.4, 5.x, 6.1, 6.6, P-1, 10.x | Incoming payments are claimed from the host's commitment. The hold (1.5): every trigger listed there, `unlock_by` and the headline. The own route only below p_min. The watcher holds the ladder |
 | `spec/channel.md` 12.1, 13.3, CN-18; `spec/payment.md` 9, PM-16; `spec/local-api.md` 16.3 | The hold; the ordering rule CN-R1; the quiet channel; the sealed hand-off; the leave call's response under the hold |
-| `spec/terms.md` | `claim_delay` D. The R rule with its ceiling |
+| `spec/terms.md` | `claim_delay` D (built 2026-12-29). The R rule with its ceiling |
 | `spec/journal.md` | The ladder and acknowledgements saved before release |
 | `core/channel`, `core/tower`, the signer | HTLC-timeout nSequence, ladder signing and checks, the blob kind |
 | Lobby and screens | "Payments above X are claimable on chain from the payment itself; smaller ones count toward your unprotected budget"; tower status before receiving |

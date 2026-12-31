@@ -79,7 +79,7 @@ ch-hold-release-off	core/channel/chan_engine.c	        if (e->env.hold & GZ_CHE_
 ch-hold-new-blocks-release	core/channel/chan_engine.c	        if (e->env.hold & GZ_CHE_HOLD_RELEASE) a->fail_back = 1;	        if (e->env.hold) a->fail_back = 1;
 ch-closing-host	core/channel/chan_engine.c	    if (!e || me(e) != GZ_CH_SIDE_MEMBER) return GZ_CHE_E_STATE;	    if (!e) return GZ_CHE_E_STATE;
 ch-closing-not-stopped	core/channel/chan_engine.c	    e->p.stopped = 1;                                                            /* RULE-CH:CLOSING_STOPS */	    e->p.stopped = 0;
-ch-closing-opening	core/channel/chan_engine.c	    if (e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;   /* not during the opening */	    (void)0;
+ch-closing-opening	core/channel/chan_engine.c	    if (e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;   /* not during the opening */	    (void)0;	2
 ch-close-waits-reest	core/channel/chan_engine.c	        !(m->type == GZ_CHE_MSG_CLOSE && me(e) == GZ_CH_SIDE_HOST)) return GZ_CHE_E_STATE;	        1) return GZ_CHE_E_STATE;
 ch-close-reest-member	core/channel/chan_engine.c	        !(m->type == GZ_CHE_MSG_CLOSE && me(e) == GZ_CH_SIDE_HOST)) return GZ_CHE_E_STATE;	        !(m->type == GZ_CHE_MSG_CLOSE)) return GZ_CHE_E_STATE;
 
@@ -140,10 +140,10 @@ lv-glue-class-own	core/node/chanpart.c	    else if (what == GZ_CHW_CLOSE_OWN) by
 # transaction, a held payout of another output or of output 1, or nothing held, is unexplained: the person is told
 # and the duty never ends).
 lv-glue-class-payout	core/node/chanpart.c	                by = GZ_LV_SP_PAYOUT;	                by = GZ_LV_SP_OTHER;
-lv-glue-payout-any-txid	core/node/chanpart.c	            if (x->held.p[j].spent.vout == 0 && memcmp(x->held.p[j].spent.txid, k->channel_id, 32) == 0 &&\n                memcmp(x->held.p[j].txid, ce->txid, 32) == 0)	            if (x->held.p[j].spent.vout == 0 && memcmp(x->held.p[j].spent.txid, k->channel_id, 32) == 0)
-lv-glue-payout-any-output	core/node/chanpart.c	            if (x->held.p[j].spent.vout == 0 && memcmp(x->held.p[j].spent.txid, k->channel_id, 32) == 0 &&	            if (x->held.p[j].spent.vout == 0 &&
-lv-glue-payout-any-vout	core/node/chanpart.c	            if (x->held.p[j].spent.vout == 0 && memcmp(x->held.p[j].spent.txid, k->channel_id, 32) == 0 &&	            if (memcmp(x->held.p[j].spent.txid, k->channel_id, 32) == 0 &&
-lv-glue-payout-not-held	core/node/chanpart.c	    else if (x && x->have_held)\n        for (size_t j = 0; j < x->held.n && j < GZ_XE_MAX_HELD; j++)\n            if (x->held.p[j].spent.vout == 0	    else if (x)\n        for (size_t j = 0; j < x->held.n && j < GZ_XE_MAX_HELD; j++)\n            if (x->held.p[j].spent.vout == 0
+lv-glue-payout-any-txid	core/node/chanpart.c	            if (x->held.p[j].spent.vout == k->chan_vout && memcmp(x->held.p[j].spent.txid, k->chan_txid, 32) == 0 &&\n                memcmp(x->held.p[j].txid, ce->txid, 32) == 0)	            if (x->held.p[j].spent.vout == k->chan_vout && memcmp(x->held.p[j].spent.txid, k->chan_txid, 32) == 0)
+lv-glue-payout-any-output	core/node/chanpart.c	            if (x->held.p[j].spent.vout == k->chan_vout && memcmp(x->held.p[j].spent.txid, k->chan_txid, 32) == 0 &&	            if (x->held.p[j].spent.vout == k->chan_vout &&
+lv-glue-payout-any-vout	core/node/chanpart.c	            if (x->held.p[j].spent.vout == k->chan_vout && memcmp(x->held.p[j].spent.txid, k->chan_txid, 32) == 0 &&	            if (memcmp(x->held.p[j].spent.txid, k->chan_txid, 32) == 0 &&
+lv-glue-payout-not-held	core/node/chanpart.c	    else if (x && x->have_held)\n        for (size_t j = 0; j < x->held.n && j < GZ_XE_MAX_HELD; j++)\n            if (x->held.p[j].spent.vout == k->chan_vout	    else if (x)\n        for (size_t j = 0; j < x->held.n && j < GZ_XE_MAX_HELD; j++)\n            if (x->held.p[j].spent.vout == k->chan_vout
 # The merge after #423: the glue of the breach rule (channel.md 10.3b) and chan_spend's field order. Killed by node_lobby,
 # test_breach_view steps 1 to 6 (a member's channel from its journal, the test speaking for the chain).
 lv-glue-breach-held	core/node/chanpart.c	    f->breach_held = (uint8_t)lv_breach_held(k);	    f->breach_held = 0;
