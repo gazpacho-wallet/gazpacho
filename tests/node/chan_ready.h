@@ -1059,8 +1059,9 @@ static size_t rd_guard_rec(uint8_t *b, const uint8_t scope[32], uint8_t state)  
 static void rd_repair(const ct_world_t *w)
 {
     rd_open(w);
-    for (int g = 0; g < 3; g++) {
-        static const uint8_t state[] = {GZ_FUND_G_LIVE, GZ_FUND_G_REORGED, GZ_FUND_G_VOID};
+    for (int g = 0; g < 4; g++) {
+        static const uint8_t state[] = {GZ_FUND_G_LIVE, GZ_FUND_G_REORGED, GZ_FUND_G_VOID, GZ_FUND_G_UNGUARDED};
+        uint8_t why;
         uint8_t b[2][256];
         h_batch_t *t = &N[1].batches[N[1].n_batches], keep = *t;
         gz_record_t rec[2];
@@ -1069,13 +1070,14 @@ static void rd_repair(const ct_world_t *w)
         for (int i = 0; i <= 1; i++) {
             rec[i].type = GZ_FUND_REC_GUARD;
             rec[i].bytes.data = b[i];
-            rec[i].bytes.len = rd_guard_rec(b[i], w->scope, i ? state[g] : (uint8_t)GZ_FUND_G_LIVE);
+            rec[i].bytes.len = rd_guard_rec(b[i], w->scope, i || g == 3 ? state[g] : (uint8_t)GZ_FUND_G_LIVE);
         }
         t->recs = rec;
-        t->n = g ? 2 : 1;
+        t->n = g == 1 || g == 2 ? 2 : 1;                           /* a funding never guarded has that one record */
         t->id.sequence++;
         CHECK(op_replay(1, N[1].n_batches + 1, &k) == GZ_OK);
         CHECK(ct_chan(SCRATCH) && ct_chan(SCRATCH)->live.have == (g == 0));   /* kills op2-start-no-repair, op2-start-any-guard */
+        CHECK(rd_notice(SCRATCH, "cu", &why) == (g == 3 ? ATT_NOT_USABLE : 0) && why == (g == 3 ? 3 : 0));   /* kills op2-start-refused-quiet */
         op_replay_end();
         *t = keep;
     }
@@ -1109,6 +1111,37 @@ static int rd_saved_why(int n)
             why = gz_rec_find(r->bytes, 29, &v) == 1 && v.len == 1 ? v.data[0] : 0;
         }
     return why;
+}
+
+/* The reason's field (29) as a start reads it, in the member's newest record: 1 or 2, one byte, and only in a record whose
+ * channel is stopped. */
+static void rd_stop_field(void)
+{
+    static const uint8_t two = 2;
+    const gz_record_t *last = NULL, *c0 = NULL;
+    uint8_t *b;
+    gz_bytes_t v;
+    size_t at;
+    for (size_t t = 0; t < N[1].n_batches; t++)
+        for (size_t i = 0; i < N[1].batches[t].n; i++) {
+            const gz_record_t *r = &N[1].batches[t].recs[i];
+            if (r->type < 0x00050006u || r->type > 0x00050014u || gz_rec_find(r->bytes, 2, &v) != 1 || memcmp(v.data, CT_ID, 32)) continue;
+            if (r->type == OP_REC_COMMIT0) c0 = r;
+            last = r;
+        }
+    CHECK(c0 && last && gz_rec_find(last->bytes, 29, &v) == 1 && v.len == 1 && v.data == last->bytes.data + last->bytes.len - 1);
+    if (!c0 || !last || gz_rec_find(last->bytes, 29, &v) != 1) return;
+    b = malloc(last->bytes.len + c0->bytes.len + 16);
+    memcpy(b, last->bytes.data, last->bytes.len);
+    for (uint8_t x = 0; x <= 3; x++) {
+        b[last->bytes.len - 1] = x;
+        CHECK(op_load_with(last->type, b, last->bytes.len) == (x == 1 || x == 2 ? GZ_OK : GZ_ERR_CORRUPT));   /* kills op2-stop-any-why */
+    }
+    memcpy(b, c0->bytes.data, c0->bytes.len);
+    at = c0->bytes.len;
+    CHECK(gz_rec_put(b, c0->bytes.len + 16, &at, 29, &two, 1) == GZ_OK);
+    CHECK(op_load_with(c0->type, b, at) == GZ_ERR_CORRUPT);        /* not stopped; kills op2-stop-why-running */
+    free(b);
 }
 
 /* CH-21 (channel.md 12.3; exit.md 6.7): node RD_WHO comes back from a backup taken after both were ready. Its state may
@@ -1159,7 +1192,7 @@ static void rd_backup(const ct_world_t *w)
         m0 = h_mark(&N[other]);
         rd_up();
         rd_pump();
-        CHECK(sent_count(SCRATCH, s0, 1052) == 1 && op_channel_sends(SCRATCH, s0) == 1);   /* kills op2-stop-not-sent, op2-stop-sent-twice */
+        CHECK(sent_count(SCRATCH, s0, 1052) == 1 && op_channel_sends(SCRATCH, s0) == 1);   /* kills op2-stop-not-sent, op2-stop-sent-twice, op2-restored-asks-none */
         CHECK(ct_chan(other)->e.p.stopped && rd_saved_why(other) == 2);   /* kills op2-stop-not-heard */
         CHECK(h_said(&N[other], m0, "what=other_side") == !conn && (N[other].n_batches > b0) == !conn);
         CHECK(sent_count(other, s0, 1052) == 0 && (conn == 0 || op_channel_sends(other, s0) == 0));
@@ -1173,10 +1206,20 @@ static void rd_backup(const ct_world_t *w)
         CHECK(sent_count(SCRATCH, s0, 1052) == 1);                 /* once a connection */
         rd_down();
     }
-    /* what it does take is nothing: the other side's payment messages, had it sent any */
     CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK && gz_node_error_status(N[other].n) == GZ_OK);
+    if (!host) {   /* a restored member's item stays until the spend of its channel's output is buried */
+        chp_chan_t *k = ct_chan(SCRATCH);
+        k->on_chain = k->fund_seen = 1;
+        k->fund_conf = CHP_BURY - 1;
+        w_tip(SCRATCH, 1006);
+        CHECK(rd_notice(SCRATCH, "rc", &why) == ATT_RESTORED_AT_RISK);   /* kills op2-notice-ends-early */
+        k->fund_conf = CHP_BURY;
+        w_tip(SCRATCH, 1007);
+        CHECK(!rd_notice(SCRATCH, "rc", &why));                    /* kills op2-notice-forever */
+    }
     upto = N[other].n_batches;
     rd_end();
+    if (host && RD_MODE == 0) rd_stop_field();
     /* the other side started again: still stopped, for the same reason, still shown, and it says nothing */
     if (!rd_kill(other, upto)) return;
     CHECK(ct_chan(SCRATCH) && ct_chan(SCRATCH)->e.p.stopped);
@@ -1189,7 +1232,8 @@ static void rd_backup(const ct_world_t *w)
 }
 
 /* An earlier attempt's channel goes Live while the signer refuses its tree: the person is told, and it is tried again at
- * every new block, not at the next start; once it is bound the item is withdrawn and the exchange begins. */
+ * every new block, not at the next start; once it is bound the item is withdrawn and the exchange begins. RD_MODE 1: it
+ * is the channel's index that the signer refused at the start and still does: nothing is asked of it before it takes it. */
 static void rd_rebind(const ct_world_t *w)
 {
     uint8_t first[32], why;
@@ -1212,17 +1256,20 @@ static void rd_rebind(const ct_world_t *w)
     CHECK(k && !k->active);
     if (!k) return;
     s0 = NSENT;
-    CT_HOLD_REFUSE = 1;
+    CT_HOLD_REFUSE = RD_MODE == 0;
+    FC_INDEX_REFUSE = RD_MODE == 1;
+    if (RD_MODE == 1) op_idx(1)->refused = 1;
     rd_guard(1, w, 0x3d, GZ_FUND_G_LIVE);
     rd_report(1, w, GZ_FUND_R_FUNDED_LATE, 0x3d);
     w_tip(1, 1001);
-    CHECK(!k->active && k->live.have);
+    CHECK(!k->active && k->live.have);                             /* kills op2-index-any */
     CHECK(rd_notice(1, "cu", &why) == ATT_NOT_USABLE && why == 5); /* kills op2-bind-not-told */
     w_tip(1, 1002);
     CHECK(!k->active && rd_notice(1, "cu", &why) && op_channel_sends(1, s0) == 0);
     CT_HOLD_REFUSE = 0;
+    FC_INDEX_REFUSE = 0;
     w_tip(1, 1003);
-    CHECK(k->active && !rd_notice(1, "cu", &why) && sent_count(1, s0, 1048) == 1);   /* kills op2-bind-once */
+    CHECK(k->active && !rd_notice(1, "cu", &why) && sent_count(1, s0, 1048) == 1);   /* kills op2-bind-once, op2-index-not-asked, op2-notice-stays */
     RD_H = 0;
     RD_M = 1;
     rd_end();
@@ -1256,7 +1303,7 @@ static void test_chan_ready(void)
     rd_run(rd_record, 1);
     for (RD_WHO = 0; RD_WHO <= 1; RD_WHO++)
         for (RD_MODE = 0; RD_MODE <= 3; RD_MODE++) rd_run(rd_backup, 1);
-    rd_run(rd_rebind, 2);
+    for (RD_MODE = 0; RD_MODE <= 1; RD_MODE++) rd_run(rd_rebind, 2);
     rd_run(rd_repair, 3);
     memset(CT_K_SPK, 0, sizeof CT_K_SPK);
 }

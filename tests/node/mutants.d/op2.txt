@@ -57,3 +57,12 @@ op2-stop-sent-twice	core/node/chanpart.c	        k->stop_told = 1;
 op2-stop-not-heard	core/node/chanpart.c	    if (kind == 1052 && k->in_round && !k->opening && !held_bare(p, k)) return stop_heard(c, k, out);	    (void)stop_heard;
 op2-bind-not-told	core/node/chanpart.c	        k->live.unbound = (uint8_t)!k->active;	
 op2-bind-once	core/node/chanpart.c	                if (P(c)->ch[i].used && P(c)->ch[i].live.unbound) P(c)->ch[i].live.due = 1;	                {}
+op2-start-refused-quiet	core/node/chanpart.c	gz_fund_guard_state(c->fund, k->scope, NULL) == GZ_FUND_G_UNGUARDED)\n            k->live.refused	0)\n            k->live.refused
+op2-index-not-asked	core/node/chanpart.c	    if (x->refused && port->index(port->ctx, x->scope, x->epoch, x->key_index, x->c) != 0) return GZ_OK;	    if (x->refused) return GZ_OK;\n    (void)port;
+op2-index-any	core/node/chanpart.c	    if (x->refused && port->index(port->ctx, x->scope, x->epoch, x->key_index, x->c) != 0) return GZ_OK;	    (void)port;
+op2-notice-stays	core/node/chanpart.c	            st = gz_view_attention_channel(c, k->scope, name, k->att_code, 0, 1, out);	            {}
+op2-notice-ends-early	core/node/chanpart.c	k->on_chain && k->fund_seen && k->fund_conf >= CHP_BURY)) return 0;	k->on_chain && k->fund_seen)) return 0;
+op2-notice-forever	core/node/chanpart.c	(k->role == GZ_CH_SIDE_MEMBER && k->on_chain && k->fund_seen && k->fund_conf >= CHP_BURY)	0
+op2-stop-any-why	core/node/chanpart.c	v.len != 1 || v.data[0] < CHP_STOP_RESTORED || v.data[0] > CHP_STOP_OTHER ||	v.len != 1 ||
+op2-stop-why-running	core/node/chanpart.c	v.data[0] > CHP_STOP_OTHER || !k->snap.stopped))	v.data[0] > CHP_STOP_OTHER))
+op2-restored-asks-none	core/node/chanpart.c	            accepted = gz_lv_ask(&k->lv, &f, GZ_XQ_RESTORED) == GZ_LV_ASK_ACCEPT;	

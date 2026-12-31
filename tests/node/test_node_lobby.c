@@ -1046,10 +1046,11 @@ static int fc_invoice(void *ctx, const uint8_t scope[32], uint32_t c, const gz_p
     return 1;
 }
 
+static int FC_INDEX_REFUSE;   /* the signer does not record a channel index it is told (chan_ready.h) */
 static int fc_index(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c)
 {
     (void)ctx; (void)scope; (void)epoch; (void)index; (void)c;
-    return 0;
+    return FC_INDEX_REFUSE;
 }
 
 /* B9b TH-3: the stand-in signer holds whatever it is handed */

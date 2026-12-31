@@ -1609,7 +1609,7 @@ jobs:
   # in 36 shards, 71 %, over the alarm. 54 is the count --plan names (the
   # smallest within half the limit): 17.7 to 17.8 minutes in each shard,
   # 29.8 at worst (50 %). No weight, factor, alarm or limit is changed.
-  # 87 shards since 2026-12-31: the count --plan names for the 2,115 mutants of
+  # 87 shards since 2026-12-31: the count --plan names for the 2,124 mutants of
   # the list merged with channel_ready's, the solo channel's and the host
   # recovery's, which put 54 shards at 75 %, over the alarm.
   node-mutants-shard:
