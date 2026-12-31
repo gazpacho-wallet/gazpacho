@@ -330,7 +330,7 @@ static void sgn_gate_at(uint32_t seat)
         sgn_save(r, t.scope, &pr);
         CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_RECORDS, GZ_ZB_ITEM_NONE, -1));
         /* no record 54: the records name a leaf-pair tree (rule 0), which has more transactions than are held here;
-         * the bytes are a solo tree's, and are not asked */
+         * the bytes are a solo tree's, and are not asked. Kills b92-d2held-nodes. */
         sgn_proposal(&s->lobby.m.terms, &cr, parts, (const uint8_t(*)[34])scripts, 0x3d, 0, 1, &pr);
         sgn_save(r, t.scope, &pr);
         CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_COUNT, GZ_ZB_ITEM_NONE, -1));
