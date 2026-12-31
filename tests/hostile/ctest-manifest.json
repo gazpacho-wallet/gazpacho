@@ -415,6 +415,18 @@
     "WORKING_DIRECTORY": "${BUILD}"
    }
   },
+  "hostile_hh45_paid_twice": {
+   "command": [
+    "${BUILD}/core/payment/test_payment_payer",
+    "hh45"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/payment"
+   }
+  },
   "hostile_host_recovery": {
    "command": [
     "${BUILD}/core/exit/test_exit_hostrec",
