@@ -253,6 +253,11 @@
                                           cannot tell yet which completed attempt was funded, or holds no plan for
                                           it. 13 is taken on the branch host-recovery-program */
 #define GZ_VAT_AMOUNT_LOST         36  /* u64: funding_double_spent, amount_lost_sat */
+/* host_recovery_unswept (local-api.md 11.4; docs/design-2026-12/HOST-RECOVERY.md part 2): the host's node's own item
+ * ("att_hr_" and 16 hex digits of the funding txid): what its recovery brought to outputs that only the host can spend
+ * and nothing moves to its wallet yet. */
+#define GZ_ATT_HOST_RECOVERY_UNSWEPT 13
+#define GZ_VAT_AMOUNT              38  /* u64: host_recovery_unswept, amount_sat */
 #define GZ_WHICH_ALL               1   /* no place to follow another factory (local-api.md 11.4 `all`) */
 #define GZ_WHICH_ABANDONED         2   /* an earlier attempt of the lobby is Abandoned (`abandoned`) */
 

@@ -183,9 +183,10 @@ static uint32_t steps_done(const gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m
     return i;
 }
 
-static int deep(const gz_xhr_view_t *v, uint32_t height)
+/* The source's own count, and only of a source that says it is at the tip. */
+static int deep(const gz_xhr_view_t *v, const gz_xhr_spend_t *s)
 {
-    return v->synced && height != 0 && height <= v->tip && v->tip - height + 1u >= GZ_XHR_FINAL_DEPTH;
+    return v->synced && s->height != 0 && s->conf >= GZ_XHR_FINAL_DEPTH;
 }
 
 uint32_t gz_xhr_force_by(const gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m)
@@ -211,7 +212,7 @@ int gz_xhr_where(const gz_xhr_t *x, const gz_xhr_view_t *v, uint32_t m, gz_xhr_w
     s = i < n ? &v->in[path[i]] : &v->out[m];
     if (s->height == 0) return 1;                                  /* still in the tree */
     out->height = s->height;
-    out->final = (uint8_t)deep(v, s->height);
+    out->final = (uint8_t)deep(v, s);
     if (i == n) {
         c = &v->chan[m];
         int journal = c->present && memcmp(s->txid, c->own_txid, 32) == 0;

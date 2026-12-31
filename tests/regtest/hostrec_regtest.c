@@ -191,6 +191,9 @@ static int do_round(const char *state, int kill)
         else if (sscanf(line, "stopped %u", &i) == 1 && i < N) ch[i].stopped = 1;
         else die("the view");
     }
+    /* the count of each spend, as the test's own node counts it at this tip: its confirmations */
+    for (i = 0; i < TREE.n_nodes; i++) in[i].conf = in[i].height && in[i].height <= v.tip ? v.tip - in[i].height + 1u : 0;
+    for (i = 0; i < N; i++) out[i].conf = out[i].height && out[i].height <= v.tip ? v.tip - out[i].height + 1u : 0;
     gz_xhr_round(&X);
     while (gz_xhr_next(&X, &v, &a) != GZ_XHR_NONE) {
         switch (a.kind) {

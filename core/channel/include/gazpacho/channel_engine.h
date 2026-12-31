@@ -67,6 +67,23 @@ extern "C" {
 #define GZ_CHE_MAX_UPD 64u                  /* updates in the log at once */
 #define GZ_CHE_MAX_ID 0xFFFFFFFFFFFFull      /* the highest payment id a host may offer (12.1): never wraps */
 #define GZ_CHE_MAX_EACH_WAY 4u              /* payments each way (7.5; the ladder profile, 10.3a) */
+/* The later versions of one member commitment n the host took back that it keeps beside the first (7.4;
+ * HOST-RECOVERY.md R7, D-449-2): seven, the most two honest sides can make, so that no honest history fails the
+ * channel here (7.4: a refusal never closes an honest channel; rev449c L-1). The count: a version of n is taken
+ * back at a refusal that arrives, or at a reconnection for an update of the member's that the host acknowledged
+ * after it signed that version (12.1).
+ * - A refusal that arrives marks its payment refused for good. From the first take-back until n is revoked the host
+ *   offers nothing, so the payments that can be refused are those in its log before it: with the others pending
+ *   toward the member, at most GZ_CHE_MAX_EACH_WAY.
+ * - An update of the member's is acknowledged once, and the version signed next holds it. Until the member completes
+ *   n nothing first signed in n is committed, so a payment of the member's acknowledged since the first version keeps
+ *   its place (at most GZ_CHE_MAX_EACH_WAY of them), and the only other updates the member has are its answers to
+ *   the host's payments committed before n, one each. Once it completes n, no version of n is taken back again.
+ * A host payment is refused or answered, never both: 4 + 4 = 8 take-backs, the first and seven more.
+ * test_channel_hostpub plays that history (four payments refused, each of the member's four payments overtaking a
+ * version): eight take-backs, the channel open. One more can only come from a side that breaks a rule, and fails the
+ * channel with every version kept. */
+#define GZ_CHE_MAX_HELD_MORE (2u * GZ_CHE_MAX_EACH_WAY - 1u)
 #define GZ_CHE_PSIG_LEN 98u                 /* partial_signature_with_nonce */
 
 typedef enum {
@@ -242,6 +259,20 @@ typedef struct {
     uint8_t secret[32];              /* the host's own (journaled, CH-OP-3); zero otherwise */
 } gz_che_pt_t;
 
+/* A later version of the member commitment held_n that the host took back, as the host's recovery must know
+ * it (HOST-RECOVERY.md R7, R8): its txid, and the host's own output on it. Not its whole state (D-449-1): every
+ * node process holds 16 copies of the saved state in its signing memory (a test build's 17th is the node's own,
+ * D-449-7), and node_sizing's bound for a 127-member factory has no room for a whole state in each. It is worked
+ * out from the state the host signed, when that state rebuilds to the txid it signed, before the version is taken
+ * back (take_back). */
+#define GZ_CHE_VER_NO_OUTPUT UINT32_MAX
+typedef struct {
+    uint64_t value;                  /* the host's to_remote on it, sat */
+    uint32_t vout;                   /* its place, or GZ_CHE_VER_NO_OUTPUT: the host has no output on it */
+    uint32_t n_payments;             /* payment outputs on it */
+    uint8_t txid[32];
+} gz_che_ver_t;
+
 typedef struct {
     uint32_t magic;
     uint8_t role;                    /* gz_ch_side_t */
@@ -290,12 +321,19 @@ typedef struct {
      * back after a refusal, still valid for the member until it revokes
      * held_n. It may take back more versions of that one number (one for
      * each payment refused, one for each update of the member's at a
-     * reconnection): the state and txid are the first one's; the
-     * refused payments of every version stay in the log (held_var) until
-     * held_n is revoked. GZ_CHE_NONE none */
+     * reconnection): held_state and held_txid are the first one's, and
+     * held_more the later ones' in the order they were taken back, each
+     * by its txid and the host's output on it, since the member holds the
+     * host's signature for every one and may publish it (HOST-RECOVERY.md
+     * R7, R8; rev443g M-1). They stay,
+     * known as old, after held_n is revoked, until another number is taken
+     * back. The refused payments of every version stay in the log (held_var)
+     * until held_n is revoked. GZ_CHE_NONE none */
     uint64_t held_n;
     gz_ch_state_t held_state;
     uint8_t held_txid[32];
+    uint32_t n_held_more;
+    gz_che_ver_t held_more[GZ_CHE_MAX_HELD_MORE];
 } gz_che_persist_t;
 
 /* J-1 (journal.md 9.2a): the claim ladder signed at a release, journaled in
@@ -570,6 +608,11 @@ int gz_che_may_close(const gz_che_t *e);
  * (GZ_CHE_E_STATE otherwise, nothing changed); calling it again changes
  * nothing. */
 gz_che_err_t gz_che_closing(gz_che_t *e);
+/* The host's (HOST-RECOVERY.md section 5, part 2; exit.md H19): the same stop on the host's side, before it publishes
+ * its latest commitment, so that nothing is signed or revoked on the channel after that commitment is chosen. The
+ * caller MUST save the state in the same batch or an earlier one than the first broadcast. A host's channel past its
+ * opening only (GZ_CHE_E_STATE otherwise, nothing changed); calling it again changes nothing. */
+gz_che_err_t gz_che_host_stop(gz_che_t *e);
 
 /* The penalty record (CH-19, 10.2): its fixed part, from the channel's
  * terms; its entries are the S3 batches' (n, secret), appended in order. */

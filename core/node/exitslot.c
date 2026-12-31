@@ -1678,6 +1678,7 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
     gz_bytes_t v;
     int i;
     if (gz_cl_owns(rec->type)) return gz_cl_load(c, rec);   /* the cooperative close's (closeslot.c) */
+    if (gz_rec_owns(rec->type)) return gz_rec_load(c, rec);   /* the host's design-2 recovery's (recslot.c) */
     if (!gz_xs_on(c)) return GZ_ERR_CORRUPT;      /* records no engine of this node reads */
     /* B0-10: an automatic spend as the fee cap judged it. Its engine reads a refusal back, so it is not saved
      * again after a restart (revfcb L-1); an ended exit's, retired from the table, has nothing to hold. */
@@ -1725,6 +1726,17 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
     return gz_xe_load(xs_at(c, (size_t)i), rec, at);
 }
 
+/* After the exit engines' own start: the cooperative close (held closes sent again, links again) and, in test builds,
+ * the host's design-2 recovery. */
+static gz_status_t riders_start(gz_node_t *c, gz_action_list_t *out)
+{
+    gz_status_t st = gz_cl_start(c, out);
+#ifdef GZ_TEST_KINDS
+    if (st == GZ_OK) st = gz_rec_start(c, out);
+#endif
+    return st;
+}
+
 static gz_status_t xs_resume(void *e, gz_action_list_t *out, int *more)
 {
     gz_node_t *c = e;
@@ -1733,7 +1745,7 @@ static gz_status_t xs_resume(void *e, gz_action_list_t *out, int *more)
     *more = 0;
     if (gz_xs_host_on(c)) {   /* the host's: stepped, one entry a call; the close's start after the last */
         if ((st = xs_host_resume(c, out, more)) != GZ_OK || *more) return st;
-        return gz_cl_start(c, out);
+        return riders_start(c, out);
     }
     for (size_t i = 0; i < GZ_NODE_EXIT_PLANS; i++) {
         if (!c->xs_used[i]) continue;
@@ -1743,7 +1755,7 @@ static gz_status_t xs_resume(void *e, gz_action_list_t *out, int *more)
     /* Every factory Live without a plan: tried again at the tips (crypto re-check, 1). */
     for (size_t k = 0; k < XS_LIVE; k++)
         if (c->xs_live[k].used) gz_xs_want_plan(c, c->xs_live[k].scope);
-    return gz_cl_start(c, out);   /* the cooperative close: held closes sent again, links again */
+    return riders_start(c, out);
 }
 
 /* ---- whose exit starts at E (docs/notes/d2-open.md 6.5) ------------------------------- */
@@ -2070,6 +2082,14 @@ static gz_status_t xs_handle(void *e, const gz_event_t *ev, gz_action_list_t *ou
     gz_status_t st;
     gz_bytes_t v;
     uint16_t code = 0;
+#ifdef GZ_TEST_KINDS
+    /* The host's design-2 recovery (recslot.c): its notice, its timer, a member's new connection, the chain (beside
+     * the other engines, each taking its own outpoints), and the plan before funding. */
+    if (ev->kind == GZ_EVENT_MESSAGE_RECEIVED && ev->u.message.kind == GZ_XF_NOTICE_KIND) return gz_rec_message(c, ev, out);
+    if (ev->kind == GZ_EVENT_TIMER_FIRED && ev->u.timer.timer_id == GZ_REC_TIMER) return gz_rec_timer(c, out);
+    if (ev->kind == GZ_EVENT_PEER_CONNECTED || ev->kind == GZ_EVENT_PEER_DISCONNECTED) return gz_rec_peer(c, ev, out);
+    if (ev->kind == GZ_EVENT_CHAIN && (st = gz_rec_chain(c, ev, out)) != GZ_OK) return st;
+#endif
     /* The cooperative close's messages and timer (closeslot.c) */
     if (ev->kind == GZ_EVENT_MESSAGE_RECEIVED) return gz_cl_message(c, ev, out);
     if (ev->kind == GZ_EVENT_TIMER_FIRED) return gz_cl_timer(c, out);
@@ -2106,6 +2126,7 @@ static gz_status_t xs_handle(void *e, const gz_event_t *ev, gz_action_list_t *ou
     if (ev->kind != GZ_EVENT_USER_COMMAND) return GZ_OK;   /* confirmations: nothing to do */
     if (gz_rec_find(ev->u.user.bytes, GZ_CMD_REC_COMMAND, &v) == 1 && v.len == 2) code = gz_get_u16(v.data);
 #ifdef GZ_TEST_KINDS
+    if (code == GZ_TE_CMD_REC_ARM) return gz_rec_command(c, ev->u.user.bytes, out);
     if (code == GZ_TE_CMD_EXIT_LIVE && c->xs_arm_by_scope) {
         c->xs_arm_by_scope = 0;
         if ((st = gz_c_exit_live_scope(c, c->xs_arm_scope, c->xs_arm_has_funding ? &c->xs_arm_funding : NULL, out)) !=

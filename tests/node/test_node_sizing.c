@@ -28,7 +28,11 @@ _Static_assert(sizeof(sg_mem_t) <= 48u * 1024u * 1024u, "a node's signing memory
  * 65 processes) 2,837,254,160 bytes when measured; at the 127-member
  * exhibition (128 processes) 5,587,208,192, about 1.6 GB more than before
  * the ladders. tests/program/big_factory.py checks each process's measured
- * peak against 64 MiB (this 48 MiB plus 16 MiB for the rest). */
+ * peak against 64 MiB (this 48 MiB plus 16 MiB for the rest).
+ * Since the host's recovery (#449) each saved channel state keeps up to seven later versions of a taken-back
+ * commitment (344 bytes, in each of the 16 copies a process holds), and a test build's scratch copy of the state
+ * is the node's, no longer here: 43,733,552 bytes a process when measured, in a test build and in the program
+ * alike; 5,597,894,656 at 128 processes. The bounds are as they were. */
 _Static_assert((unsigned long long)GZ_SIGN_MAX_PARTICIPANTS * sizeof(sg_mem_t) <= 2900000000ull,
                "a factory at the program's ceiling within 2.9 GB of signing memory");
 _Static_assert(128ull * sizeof(sg_mem_t) <= 5600000000ull, "a 127-member factory within 5.6 GB of signing memory");
