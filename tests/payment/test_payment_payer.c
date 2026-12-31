@@ -604,7 +604,7 @@ static void backup(void)
     sp_free(&S);
 }
 
-/* ---- HH-45 (ctest hostile_hh45_paid_twice): a host and a payee that know an invoice's secret hand it out again and
+/* ---- HH-46 (ctest hostile_hh46_paid_twice): a host and a payee that know an invoice's secret hand it out again and
  * again, to be paid twice. The member's wallet through long use: new invoices, the clock moving both ways, blocks,
  * the wallet killed at any action. An independent list says what was paid ---- */
 static uint64_t rs;
@@ -616,7 +616,7 @@ static uint32_t rnd(uint32_t n)
     return (uint32_t)(rs % n);
 }
 
-static void hh45(uint32_t seed, uint32_t n)
+static void hh46(uint32_t seed, uint32_t n)
 {
     enum { MANY = 200 };
     static gz_pay_invoice_t v[MANY];
@@ -667,7 +667,7 @@ static void hh45(uint32_t seed, uint32_t n)
     /* to the satoshi: the wallet paid each once, with its fee */
     CHECK(sp_bal(&S.payee, 0) == (uint64_t)n_paid * LITTLE && sp_bal(&S.payer, 0) == SP_FUND - (uint64_t)n_paid * (LITTLE + 2u));
     CHECK(n_paid > 2u * N16 && again > 500u && full > 0 && S.payer.restarts > 5 && S.v_p2 == 0);
-    printf("hh45, seed %u: %u paid once each, %u handed over again, %u refused with the records full, %d restarts\n", seed,
+    printf("hh46, seed %u: %u paid once each, %u handed over again, %u refused with the records full, %d restarts\n", seed,
            n_paid, again, full, S.payer.restarts);
     sp_free(&S);
 }
@@ -676,8 +676,8 @@ int main(int argc, char **argv)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
 #if GZ_PAY_RULE_OFF == 0
-    if (argc > 1 && strcmp(argv[1], "hh45") == 0) {   /* ctest hostile_hh45_paid_twice */
-        hh45(1, 120);
+    if (argc > 1 && strcmp(argv[1], "hh46") == 0) {   /* ctest hostile_hh46_paid_twice */
+        hh46(1, 120);
         secp256k1_context_destroy(ctx);
         return check_done();
     }
@@ -711,7 +711,7 @@ int main(int argc, char **argv)
     (void)withheld;
     (void)expiry_bound;
     (void)backup;
-    (void)hh45;
+    (void)hh46;
 #endif
     secp256k1_context_destroy(ctx);
     return check_done();

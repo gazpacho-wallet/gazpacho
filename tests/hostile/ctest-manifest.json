@@ -415,10 +415,10 @@
     "WORKING_DIRECTORY": "${BUILD}"
    }
   },
-  "hostile_hh45_paid_twice": {
+  "hostile_hh46_paid_twice": {
    "command": [
     "${BUILD}/core/payment/test_payment_payer",
-    "hh45"
+    "hh46"
    ],
    "properties": {
     "LABELS": [
