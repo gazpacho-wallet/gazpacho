@@ -208,6 +208,7 @@ static void op_honest(const ct_world_t *w)
               CT_SG[n].last.claim_delay == CT_D);
         CHECK(CT_SG[n].signed_other == 1 && CT_SG[n].completed == 1 && CT_SG[n].last.member_balance == 0 && CT_SG[n].owed == 0);
         CHECK(op_idx(n)->state == 2);
+        CHECK(gz_node_payout_held(N[n].n) == n);                   /* the member's; a host has no payout wallet. Kills payout-held-host, payout-held-never */
         CHECK(sent_count(n, s0, 1032) == 0);                       /* channel_ready says the factory is buried; kills b9b3-ready-sent */
     }
     /* K: the key of the seat's payout script, at its index, the same on both sides; no other index is taken */
@@ -339,6 +340,7 @@ static void op_failed_restarts(const ct_world_t *w)
     CHECK(ct_chan(1) && ct_chan(1)->opening);
     w_peer(1, &CT_LINK[1], 0, 1, 0, 0);
     CHECK(!ct_chan(1) && op_idx(1)->state == 3);
+    CHECK(!gz_node_payout_held(N[1].n));                           /* nothing will be paid by it. Kills payout-held-retired */
     open = op_batch_of(1, OP_REC_OPEN, 0, 0, 0);
     CHECK(open > 0 && op_batch_of(1, OP_REC_INDEX, 18, 3, 0) > open);
     for (int b = open + 1; b <= (int)N[1].n_batches; b++) {
