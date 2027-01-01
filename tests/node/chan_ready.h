@@ -20,12 +20,13 @@ static void rd_fund_end(int n)
     N[n].n->fund_on = 0;
 }
 
+static int RD_GUARD_AT;   /* the guard's place: a second factory of the same nodes has its own */
 /* Node n's funding engine: the factory funded by `tag` in state g (GZ_FUND_G_*; 0: no longer under the guard). */
 static void rd_guard(int n, const ct_world_t *w, uint8_t tag, uint8_t g)
 {
     gz_fund_guard_t *q;
     rd_fund(n);
-    q = &N[n].n->fund->guard[0];
+    q = &N[n].n->fund->guard[RD_GUARD_AT];
     memset(q, 0, sizeof *q);
     if (!g) return;
     q->used = 1;

@@ -129,6 +129,11 @@ FIRST = {"rec-own-s": [("node_solo", ["solo"]), ("node_hostrec", [])],   # rows 
          "rec-": [("node_release", []), ("node_lobby", ["terms"]), ("node_hostrec", [])],   # HOST-RECOVERY.md part 2
          "payon-release-": [("node_release", [])],   # the release build's half of the gate
          "ch-cap-": [("core/channel/channel_limits", [])],   # the cap's own number, at the engine alone
+         "hostpay-over-": [("core/payment/payment_hostpay", ["full"]), ("node_solo", ["pay-on"])],
+         "pay-unbound-": [("core/payment/payment_hostpay", ["readd"])],
+         "open-slot-": [("node_solo", ["pay-on"])],
+         "pay-pick-": [("node_solo", ["pay-on"])],
+         "lv-since-": [("node_solo", ["pay-on"])],
          "payon-": [("node_solo", ["pay-on"])]}   # payments on (tests/node/mutants.d/pay-on.txt)
 
 

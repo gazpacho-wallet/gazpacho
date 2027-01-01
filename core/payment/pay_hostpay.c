@@ -48,7 +48,11 @@ static int present(const gz_pay_t *p, const gz_pay_outp_t *o, gz_che_htlc_t *inf
  * (D-fix462b-2): that channel takes no part in any payment again, and a
  * host pays many members, so each one that closed would take a place for
  * good. Whether the member took the money is then told by the chain alone;
- * the mark holds all the same. What is forgotten leaves its invoice's expiry behind, the mark, kept in the
+ * the mark holds all the same. `over` is read by the record's slot: in a
+ * journal from before channel_open's field 35 (test builds) that slot may
+ * hold another channel than the one that was paid over, and a payment still
+ * pending on a live channel may then lose its record early. Its invoice is
+ * still refused, by the mark. What is forgotten leaves its invoice's expiry behind, the mark, kept in the
  * record that takes its place and in every later one there. No invoice that
  * expires at or before a mark is paid (pay_once_why): a forgotten paid
  * invoice expires at or before its mark, so it is never paid again, whatever
@@ -495,7 +499,7 @@ void pay_host_step(gz_pay_t *p, gz_pay_out_t *out)
      * none takes a re-added one's id for its own */
     for (i = 0; i < GZ_PAY_MAX_OUTP; i++) {
         gz_pay_outp_t *o = &p->p.outp[i];
-        if (o->used && o->state == GZ_PAY_OUT_PENDING && o->ch < p->cfg.n_ch && !o->committed && !present(p, o, &info))
+        if (o->used && o->state == GZ_PAY_OUT_PENDING && pay_ch_known(p, o->ch) && !o->committed && !present(p, o, &info))
             o->id = GZ_CHE_NONE;
     }
     for (i = 0; i < GZ_PAY_MAX_OUTP; i++) {
@@ -503,7 +507,7 @@ void pay_host_step(gz_pay_t *p, gz_pay_out_t *out)
         const gz_pay_chan_t *c;
         gz_che_err_t ce = GZ_CHE_OK;
         uint8_t w = GZ_PAY_WHY_NONE;
-        if (!o->used || o->state != GZ_PAY_OUT_PENDING || o->ch >= p->cfg.n_ch) continue;
+        if (!o->used || o->state != GZ_PAY_OUT_PENDING || !pay_ch_known(p, o->ch)) continue;   /* D-fix462c-3 */
         c = &p->cfg.ch[o->ch];
         if (present(p, o, &info)) {
             if (info.other_signed) o->committed = 1;

@@ -76,12 +76,25 @@ hostpay-over-never	core/payment/pay_hostpay.c	 && p->cfg.ch[o->ch].over)	 && 0)
 payon-over-early	core/node/chanpart.c	k->spent_deep = ce->confirmations >= CHP_BURY;	k->spent_deep = 1;
 payon-over-untold	core/node/chanpart.c	.over = p->ch[i].spent_deep;	.over = 0;
 payon-over-kept	core/node/chanpart.c	            p->ch[i].spent_deep = 0; 	            (void)0; 
-# D-fix462b-5: a channel keeps its slot across a start, since the payment records name it by that (po_restart, po_slot_saved)
-open-slot-unsaved	core/node/chanpart.c	            PUT(35, &slot, 1);	            (void)slot;
+# D-fix462b-5: a channel keeps its slot across a start, since the payment records name it by that (po_restart, po_slot_saved, po_slot_standin)
+open-slot-unsaved	core/node/chanpart.c	    PUT(35, &slot, 1);	    (void)slot;
+open-slot-round-only	core/node/chanpart.c	    PUT(35, &slot, 1);	    if (k->in_round) PUT(35, &slot, 1);
 open-slot-unread	core/node/chanpart.c	        k = &P(c)->ch[v.data[0]];	        k = find_free(P(c));
 open-slot-past-end	core/node/chanpart.c	v.data[0] >= GZ_NODE_MAX_CHANNELS || P(c)->ch[v.data[0]].used	(v.data[0] < GZ_NODE_MAX_CHANNELS && P(c)->ch[v.data[0]].used)
 open-slot-twice	core/node/chanpart.c	v.data[0] >= GZ_NODE_MAX_CHANNELS || P(c)->ch[v.data[0]].used	v.data[0] >= GZ_NODE_MAX_CHANNELS
-# D-fix462b-6: a payment call goes over the live channel of that host, whatever its slot (po_older)
+# D-fix462b-6: a payment call goes over the live channel of that host, whatever its slot (po_older, po_restored)
 pay-pick-first	core/node/chanpart.c	        if (far >= least) continue;	        if (*kp) continue;
 pay-pick-any-host	core/node/chanpart.c	        ours = !host || memcmp(k->peer.key, host, 33) == 0;	        ours = 1;
-pay-pick-reason	core/node/chanpart.c	!strcmp(why, "host_offline") ? 1 : 4;	4;
+pay-pick-reason	core/node/chanpart.c	why == WHY_OFFLINE ? 1 : 2;	2;
+pay-pick-tie-away	core/node/chanpart.c	if (!ours) far += 3;	if (!ours) far += 1;
+pay-pick-tie-dead	core/node/chanpart.c	if (!ours) far += 3;	if (!ours) far += 2;
+pay-pick-backup	core/node/chanpart.c	    if (k->in_round && k->from_backup) return "not_live";	    (void)0;
+# D-fix462c-2: a channel opened since a restore is credited as any other; no other channel of a restored wallet is (po_restored)
+lv-since-wallet	core/node/chanpart.c	(k->from_backup || k->key_epoch != c->np.epoch));	1);
+lv-since-backup-only	core/node/chanpart.c	(k->from_backup || k->key_epoch != c->np.epoch));	k->from_backup);
+lv-since-epoch-only	core/node/chanpart.c	(k->from_backup || k->key_epoch != c->np.epoch));	(k->key_epoch != c->np.epoch));
+# D-fix462c-3: the payments of a channel not bound again keep their records as they were (test_payment_hostpay readd, unbound; po_restored)
+pay-unbound-payer	core/payment/pay_payer.c	o->state != GZ_PAY_OUT_PENDING || !pay_ch_known(p, o->ch)) continue;	o->state != GZ_PAY_OUT_PENDING || o->ch >= p->cfg.n_ch) continue;
+pay-unbound-payer-id	core/payment/pay_payer.c	pay_ch_known(p, o->ch) && !o->committed && !present(p, o, &info))	o->ch < p->cfg.n_ch && !o->committed && !present(p, o, &info))
+pay-unbound-host	core/payment/pay_hostpay.c	o->state != GZ_PAY_OUT_PENDING || !pay_ch_known(p, o->ch)) continue;	o->state != GZ_PAY_OUT_PENDING || o->ch >= p->cfg.n_ch) continue;
+pay-unbound-host-id	core/payment/pay_hostpay.c	pay_ch_known(p, o->ch) && !o->committed && !present(p, o, &info))	o->ch < p->cfg.n_ch && !o->committed && !present(p, o, &info))
