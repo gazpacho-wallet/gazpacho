@@ -4409,6 +4409,9 @@ int gz_chp_owed(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t
         if (op && (k->chan_vout != op->vout || memcmp(k->chan_txid, op->txid, 32) != 0)) continue;   /* RULE-NODE:OWED_OWN_OUTPUT */
         n++;
         if (!k->active && !k->have_snap) { *sat = UINT64_MAX; continue; }                   /* RULE-NODE:OWED_UNREADABLE */
+        /* the walk's own question, of a channel that came with a backup: its state may be an old one, and a later one may pay
+         * the member more. Nothing is bid against a commitment of the host's on the word of it */
+        if (op && k->from_backup) { *sat = UINT64_MAX; continue; }                          /* RULE-NODE:OWED_RESTORED */
         /* the most of the three that can reach the chain: too high only bids less, too low bids the member's own */
         most = state_owed(&s->own_state);
         if ((v = state_owed(&s->other_state)) > most) most = v;                             /* RULE-NODE:OWED_THE_MOST */
