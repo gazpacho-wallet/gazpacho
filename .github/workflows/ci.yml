@@ -829,7 +829,7 @@ jobs:
   # merge-queue run 51446791675, tests 40.6 of it), plain up to 36.9 (pull
   # request) and 34.5 (queue). tools/ctest-shard.py --plan: about 15 minutes of
   # tests a shard for ASan+UBSan (22.5 planned for a slow runner, plus a build
-  # of up to 9.5) and 16 for plain (exit_mutants alone was 15.4, six parts since 2026-12-25; 24 planned,
+  # of up to 9.5) and 16 for plain (exit_mutants alone was 15.4, six parts since 2026-12-25, fourteen since 2027-01-01; 24 planned,
   # plus up to 3.9 of build): about 32 and 28 minutes a job. Limit unchanged.
   # Plain in four since 2027-01-01: two took up to 35.9 minutes (72 % of 50,
   # merge-queue run 53083356464); the split counted each exit_mutants part as
@@ -1645,7 +1645,10 @@ jobs:
   # and the host recovery's (29.9 minutes at worst, 50 %; 54 shards would be at
   # 80 %, over the alarm). With the host's payments and the penalties sent
   # again it is 2,329 mutants, 32.5 minutes at worst (54 %): 92 is kept. With a
-  # member's invoices paid once 2,453, 34.7 minutes at worst (58 %): kept.
+  # member's invoices paid once 2,453, 34.7 minutes at worst (58 %), and with
+  # the host reserve and the sweeps 2,509, 35.8 minutes (60 %): kept. With the
+  # weights measured again on 2027-01-01, 2,511 and 40.5 minutes at worst
+  # (67 %, the alarm is at 70 %): kept, and --plan names 130.
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
