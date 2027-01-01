@@ -254,6 +254,13 @@ enum gz_api_call_id {
                                     * source is unreachable (D-chainwire-3, fix round 1); kind A */
     GZ_API_C_CHAIN_SWAP_NOW,       /* POST /settings/connections/chain/swap-now: the pending sources without the
                                     * same-tip rule (D-chainwire-6, fix round 1); kind A */
+    /* payments (17), reached only with gz_api_config.payment_calls */
+    GZ_API_C_PAY_DECODE,           /* POST /payments/decode: held, the node's own check of the invoice */
+    GZ_API_C_PAY_SEND,             /* POST /payments: kind A; a replay may omit the passphrase */
+    GZ_API_C_PAYMENTS,             /* GET /payments: the channel's amounts, the payments both ways, the open invoices */
+    GZ_API_C_PAYMENT,              /* GET /payments/{id} */
+    GZ_API_C_INVOICE_MAKE,         /* POST /invoices */
+    GZ_API_C_INVOICE,              /* GET /invoices/{id} */
     GZ_API_C_COUNT
 };
 

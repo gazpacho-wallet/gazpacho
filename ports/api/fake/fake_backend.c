@@ -63,6 +63,7 @@ void gz_fake_init(gz_fake *f, int scenario)
     f->fw_handle = 1;                    /* Slice 1.5: the funding has change to speed it up (15.7) */
     snprintf(f->setup_speed_up, sizeof f->setup_speed_up, "%s", "auto");
     f->setup_version = 1;
+    gz_fake_pay_init(f);
     f->cond_max_joining_fee_sat = 2000;
     f->cond_min_members = 20;
     f->cond_min_confirmations = 3;
@@ -2442,6 +2443,7 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
     int status = 200, i;
     pthread_mutex_lock(&f->mu);
     status = s15_call(f, c, w, err);
+    if (status == -1) status = gz_fake_pay_call(f, c, w, err);
     if (status != -1) {
         pthread_mutex_unlock(&f->mu);
         return status;
@@ -3462,6 +3464,12 @@ int gz_fake_cmd(gz_fake *f, const char *line)
                                         "offline_by_choice"};
     int rc = 0, n_status = 0, n_lobby = 0, n_lobby2 = 0, n_host = 0, n_factory = 0, n_chain = 0, n_wallet = 0, release = 0, i;
     pthread_mutex_lock(&f->mu);
+    if (strncmp(line, "pay-", 4) == 0) {
+        rc = gz_fake_pay_cmd(f, line);
+        pthread_mutex_unlock(&f->mu);
+        if (rc == 1 && f->srv) gz_api_notify(f->srv, "payments", NULL);
+        return rc < 0 ? -1 : 0;
+    }
     if (strcmp(line, "step") == 0) {
         /* the lobby this wallet joined */
         if (f->m_outcome == MO_UNFINISHED || f->m_outcome == MO_CANCELLED) {

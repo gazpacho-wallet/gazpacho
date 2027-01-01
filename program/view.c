@@ -101,6 +101,8 @@ const char *gzp_view_topic(uint32_t kind)
     case GZ_VIEW_FACTORY: return "factory";
     case GZ_VIEW_WALLET: return "wallet";
     case GZ_VIEW_ACTIVITY: return "activity";
+    case GZ_VIEW_PAYMENT:
+    case GZ_VIEW_INVOICE: return "payments";
     default: return "status";      /* status, attention, doing, connection */
     }
 }

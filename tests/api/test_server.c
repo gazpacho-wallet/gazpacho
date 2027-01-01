@@ -1336,6 +1336,89 @@ static void test_reserved(void)
     fx_stop(&x);
 }
 
+/* 17: the payment calls are served only where the program says so (gz_api_config.payment_calls). Without it each is a
+ * reserved call like the others (test_reserved). With it: a session, the body's and the query's shape, and for a
+ * payment every other check before the passphrase, which is checked once and only for a request that lacks nothing. */
+static void test_payment_calls(void)
+{
+    fixture x;
+    resp r;
+    gz_api_counters c;
+    int64_t before, derived;
+    static const struct { const char *m, *p, *b; } ALL[] = {
+        {"POST", "/api/v1/payments/decode", "{\"invoice\":\"lntbs250n1fakequz\"}"},
+        {"POST", "/api/v1/payments", "{\"request_id\":\"req_pay_0000000001\",\"invoice\":\"lntbs250n1fakequz\",\"review_id\":\"rv_x\","
+                                     "\"confirm_amount_sat\":250,\"confirm_total_max_sat\":250}"},
+        {"GET", "/api/v1/payments", NULL}, {"GET", "/api/v1/payments/pay_1", NULL},
+        {"POST", "/api/v1/invoices", "{\"request_id\":\"req_inv_0000000001\",\"amount_sat\":250,\"expires_in_s\":3600}"},
+        {"GET", "/api/v1/invoices/inv_1", NULL}};
+#define PAY_BODY(rid, rv, am, to, pw) "{\"request_id\":\"" rid "\",\"invoice\":\"lntbs250n1fakequz\",\"review_id\":\"" rv "\"," \
+    "\"confirm_amount_sat\":" am ",\"confirm_total_max_sat\":" to pw "}"
+#define RV1 "rv_00000000000000000000000000000001"
+#define PW ",\"passphrase\":\"" GZ_FAKE_PASSPHRASE "\""
+    char kept[sizeof g_session];
+    int i;
+    fx_prepare(&x, GZ_FAKE_LOCKED);
+    if (fx_go(&x)) { CHECK(0); return; }
+    atomic_fetch_add(&clock_off, 901 * 1000);
+    sign_in(&x, GZ_FAKE_PASSPHRASE);
+    for (i = 0; i < 6; i++) {                            /* a release program: 501. Kills payapi-served-always */
+        api(&x, &r, ALL[i].m, ALL[i].p, ALL[i].b, NULL);
+        CHECK(is_code(&r, 501, "not_in_this_release") && strstr(r.body, "\"release\":\"1.0.0\""));
+        resp_free(&r);
+    }
+    fx_counters(&x, &c);
+    CHECK(c.handler_calls == 0 && FAKE_READ(&x, x.fake.pay_n) == 0);
+    fx_stop(&x);
+
+    fx_prepare(&x, GZ_FAKE_LOCKED);
+    x.cfg.payment_calls = 1;
+    if (fx_go(&x)) { CHECK(0); return; }
+    atomic_fetch_add(&clock_off, 901 * 1000);
+    sign_in(&x, GZ_FAKE_PASSPHRASE);
+    snprintf(kept, sizeof kept, "%s", g_session);
+    g_session[0] = 0;
+    for (i = 0; i < 6; i++) CHECK(expect(&x, ALL[i].m, ALL[i].p, ALL[i].b, 401, NULL));
+    fx_counters(&x, &c);
+    CHECK(c.handler_calls == 0);
+    snprintf(g_session, sizeof g_session, "%s", kept);
+    /* the shapes */
+    CHECK(expect(&x, "POST", "/api/v1/payments/decode", "{}", 400, "missing_field"));
+    CHECK(expect(&x, "POST", "/api/v1/payments/decode", "{\"invoice\":1}", 400, NULL));
+    CHECK(expect(&x, "POST", "/api/v1/payments/decode", "{\"invoice\":\"x\",\"more\":1}", 400, "unknown_field"));
+    CHECK(expect(&x, "POST", "/api/v1/invoices", "{\"request_id\":\"req_inv_0000000002\",\"amount_sat\":\"250\",\"expires_in_s\":3600}", 400, NULL));
+    CHECK(expect(&x, "POST", "/api/v1/invoices", "{\"amount_sat\":250,\"expires_in_s\":3600}", 400, NULL));
+    CHECK(expect(&x, "POST", "/api/v1/payments", "{\"request_id\":\"req_pay_0000000002\"}", 400, "missing_field"));
+    CHECK(expect(&x, "GET", "/api/v1/payments?direction=up", NULL, 400, "bad_value"));   /* kills payapi-direction-any */
+    CHECK(expect(&x, "GET", "/api/v1/payments?state=open", NULL, 400, "bad_value"));     /* kills payapi-state-any */
+    CHECK(expect(&x, "GET", "/api/v1/wallet/coins", NULL, 501, "not_in_this_release"));  /* still reserved: kills payapi-reserved-served */
+    CHECK(expect(&x, "GET", "/api/v1/payments?limit=201", NULL, 400, NULL));
+    CHECK(expect(&x, "GET", "/api/v1/payments?show=all", NULL, 400, NULL));
+    CHECK(expect(&x, "GET", "/api/v1/payments?direction=sent&state=pending&limit=5", NULL, 200, NULL));
+    CHECK(expect(&x, "DELETE", "/api/v1/payments", NULL, 405, NULL));
+    /* a payment: every other check before the passphrase */
+    atomic_fetch_add(&clock_off, 5 * 1000);
+    CHECK(expect(&x, "POST", "/api/v1/payments/decode", ALL[0].b, 200, NULL));
+    derived = FAKE_READ(&x, x.fake.derivations);
+    CHECK(expect(&x, "POST", "/api/v1/payments", PAY_BODY("req_pay_0000000003", "rv_1", "250", "250", PW), 409, "review_expired"));
+    CHECK(expect(&x, "POST", "/api/v1/payments", PAY_BODY("req_pay_0000000004", RV1, "249", "250", PW), 409, "confirm_mismatch"));
+    CHECK(expect(&x, "POST", "/api/v1/payments", PAY_BODY("req_pay_0000000005", RV1, "250", "251", PW), 409, "confirm_mismatch"));
+    CHECK(expect(&x, "POST", "/api/v1/payments", PAY_BODY("req_pay_0000000006", RV1, "250", "250", ""), 400, "missing_field"));
+    CHECK(FAKE_READ(&x, x.fake.derivations) == derived && FAKE_READ(&x, x.fake.pay_n) == 0);
+    CHECK(expect(&x, "POST", "/api/v1/payments", PAY_BODY("req_pay_0000000007", RV1, "250", "250", ",\"passphrase\":\"no\""), 401, "wrong_passphrase"));
+    CHECK(FAKE_READ(&x, x.fake.derivations) == derived + 1 && FAKE_READ(&x, x.fake.pay_n) == 0);
+    atomic_fetch_add(&clock_off, 60 * 1000);
+    before = FAKE_READ(&x, x.fake.pay_balance);
+    CHECK(expect(&x, "POST", "/api/v1/payments", PAY_BODY("req_pay_0000000008", RV1, "250", "250", PW), 202, NULL));
+    CHECK(expect(&x, "POST", "/api/v1/payments", PAY_BODY("req_pay_0000000008", RV1, "250", "250", ""), 202, NULL));
+    CHECK(FAKE_READ(&x, x.fake.pay_n) == 1 && FAKE_READ(&x, x.fake.pay_balance) == before - 250);
+    CHECK(expect(&x, "GET", "/api/v1/payments/pay_0000000000000001", NULL, 200, NULL));
+    fx_stop(&x);
+#undef PAY_BODY
+#undef RV1
+#undef PW
+}
+
 /* 7.1, 6: bad JSON, unknown fields, wrong types. */
 static void test_bodies(void)
 {
@@ -3199,6 +3282,7 @@ int main(void)
     test_flood();
     test_request_ids();
     test_reserved();
+    test_payment_calls();
     test_bodies();
     test_events();
     test_files_behind_and_socket();

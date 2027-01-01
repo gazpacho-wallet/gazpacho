@@ -78,6 +78,9 @@ typedef struct gz_api_config {
      * a WRONG answer carries the backend's retry_after_s (a) and wrong_in_row
      * (b), and a BUSY one its retry_after_s. One writer of attempts.gza. */
     int backend_attempts;
+    /* Serve the payment calls (spec/local-api.md 17). 0, as in every release: they answer 501
+     * not_in_this_release and no backend call is made for them. The program sets it in test builds alone. */
+    int payment_calls;
     /* Called after each response is queued (not for 100), loop thread, with
      * ctx; may be NULL. For the program's diagnostic trace (B19). */
     void (*on_response)(void *ctx, const struct gz_api_response_info *r);

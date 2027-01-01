@@ -142,7 +142,19 @@ static const field S_CHAIN_ACCEPT[] = {{"confirm", T_STR, 1}, {"confirm_unreacha
 static const field S_CHAIN_SWAP[] = {{"confirm", T_STR, 1}, {"confirm_version", T_INT, 1}, {"passphrase", T_STR, 1},
                                      {NULL, 0, 0}};
 
+/* Payments (17). The passphrase is not required here, as at a ready: a replay may omit it (7.4), and the backend
+ * answers missing_field for a new payment without it. `note` is of any type: the backend says what it takes. */
+static const field S_DECODE[] = {{"invoice", T_STR, 1}, {NULL, 0, 0}};
+static const field S_PAYMENT[] = {{"request_id", T_STR, 1}, {"invoice", T_STR, 1}, {"review_id", T_STR, 1},
+                                  {"confirm_amount_sat", T_INT, 1}, {"confirm_total_max_sat", T_INT, 1},
+                                  {"passphrase", T_STR, 0}, {NULL, 0, 0}};
+static const field S_INVOICE[] = {{"request_id", T_STR, 1}, {"amount_sat", T_INT, 1}, {"note", 0, 0},
+                                  {"expires_in_s", T_INT, 1}, {NULL, 0, 0}};
+
 #define S1(m, p, h, call, fl, sc, q) {m, p, R_S1, h, call, fl, sc, q}
+/* A call of 1.0.0 that a program may already serve (gz_api_config.payment_calls: test builds). Not served, it is a
+ * reserved call like RES's: 501, and its backend call is never reached. */
+#define PAY(m, p, h, call, fl, sc, q) {m, p, R_100, h, call, fl, sc, q}
 #define RES(m, p, rel) {m, p, rel, H_RESERVED, 0, 0, NULL, NULL}
 
 static const gz_route ROUTES[] = {
@@ -259,12 +271,12 @@ static const gz_route ROUTES[] = {
     RES(M_POST, "/api/v1/wallet/send", R_100),
     RES(M_POST, "/api/v1/wallet/transactions/{x}/speed-up/preview", R_100),
     RES(M_POST, "/api/v1/wallet/transactions/{x}/speed-up", R_100),
-    RES(M_POST, "/api/v1/payments/decode", R_100),
-    RES(M_POST, "/api/v1/payments", R_100),
-    RES(M_GET, "/api/v1/payments", R_100),
-    RES(M_GET, "/api/v1/payments/{x}", R_100),
-    RES(M_POST, "/api/v1/invoices", R_100),
-    RES(M_GET, "/api/v1/invoices/{x}", R_100),
+    PAY(M_POST, "/api/v1/payments/decode", H_CALL, GZ_API_C_PAY_DECODE, F_ACT, S_DECODE, NULL),   /* held: the node checks it */
+    PAY(M_POST, "/api/v1/payments", H_KINDA_OPT, GZ_API_C_PAY_SEND, F_RID | F_ACT, S_PAYMENT, NULL),
+    PAY(M_GET, "/api/v1/payments", H_CALL, GZ_API_C_PAYMENTS, 0, NULL, "direction,state,limit,cursor"),
+    PAY(M_GET, "/api/v1/payments/{x}", H_CALL, GZ_API_C_PAYMENT, 0, NULL, NULL),
+    PAY(M_POST, "/api/v1/invoices", H_CALL, GZ_API_C_INVOICE_MAKE, F_RID | F_ACT, S_INVOICE, NULL),
+    PAY(M_GET, "/api/v1/invoices/{x}", H_CALL, GZ_API_C_INVOICE, 0, NULL, NULL),
     S1(M_POST, "/api/v1/factories/{fac}/leave-alone/preview", H_CALL, GZ_API_C_LEAVE_PREVIEW, 0, NULL, NULL),
     /* kind A (4.8): every other check, then the passphrase, then the act (H_HOST_OPEN's path) */
     S1(M_POST, "/api/v1/factories/{fac}/leave-alone", H_HOST_OPEN, GZ_API_C_LEAVE_ALONE, F_RID | F_KINDA | F_ACT, S_LEAVE, NULL),
@@ -616,6 +628,9 @@ static int check_query(gz_api_server *srv, gz_conn *c)
             if (r->route->call == GZ_API_C_ACTIVITY && strcmp(n, "show") == 0) list = "all,payments,by_app,refusals";
             /* the factories' own values (16.1): the table's `show` below is the lobbies' */
             if (r->route->call == GZ_API_C_FACTORIES && strcmp(n, "show") == 0) list = "all,watched";
+            /* the payments' own values (17): the table's `state` below is the lobbies' */
+            if (r->route->call == GZ_API_C_PAYMENTS && strcmp(n, "state") == 0) list = "pending,done,failed,stuck";
+            if (r->route->call == GZ_API_C_PAYMENTS && strcmp(n, "direction") == 0) list = "sent,received";
             for (k = 0; !list && k < sizeof ENUMS / sizeof ENUMS[0]; k++)
                 if (strcmp(ENUMS[k][0], n) == 0) list = ENUMS[k][1];
             while (list && *list) {
@@ -834,7 +849,7 @@ int gz_route_head(gz_api_server *srv, gz_conn *c)
     if (!path_known) return answer(srv, c, 404, "not_found", NULL);
     if (!method_seen) return answer(srv, c, 405, "method_not_allowed", NULL);
     if (authorize(srv, c)) return 1;
-    if (r->route->release != R_S1) {
+    if (r->route->release != R_S1 && !(r->route->call && srv->cfg.payment_calls)) {
         static const char *const REL[] = {"S1", "1.0.0", "1.1.0", "later"};
         char params[64];
         snprintf(params, sizeof params, "{\"release\":\"%s\"}", REL[r->route->release]);

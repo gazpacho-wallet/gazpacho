@@ -11,7 +11,10 @@ program every layer still refuses, each looked at where it is:
      with the value that pays nothing, and nothing names pay_open; the test build's text shows that the check would
      see it;
   3. the two programs, running: a design-2 lobby of a test-build host is shown to a test-build member and not to a
-     release member (S-A), which holds no lobby afterwards. That a release host opens none is release_build.py's.
+     release member (S-A), which holds no lobby afterwards. That a release host opens none is release_build.py's;
+  4. the payment calls of the local API (spec/local-api.md 17): a release program answers every one of them 501
+     not_in_this_release over HTTP, to a signed-in page too, whether the request is well formed or not, and no code of
+     theirs is in it (api_pay.c); the test-build member answers them.
 Needs `nm`.
 """
 import os
@@ -26,6 +29,13 @@ import api_program as A  # noqa: E402
 check = A.check
 B = re.compile(r"(?:->|\.)design2\s*=(?!=)\s*([^;,]+)[;,]")
 C = re.compile(r"\bcfg->host_stop_credit\s*=(?!=)\s*([^;]+);")
+PAY_PART = re.compile(r"^gzp_pay_")          # program/api_pay.c: no such symbol in a release program
+PAY_CALLS = (("POST", "/payments/decode", {"invoice": "lntbs1"}),
+             ("POST", "/payments", {"request_id": "ReleasePaysNone0002", "invoice": "lntbs1", "review_id": "rv_" + "0" * 32,
+                                    "confirm_amount_sat": 1, "confirm_total_max_sat": 1, "passphrase": A.PASS}),
+             ("GET", "/payments", None), ("GET", "/payments?state=pending", None), ("GET", "/payments/pay_0123456789abcdef", None),
+             ("POST", "/invoices", {"request_id": "ReleasePaysNone0003", "amount_sat": 1000, "expires_in_s": 3600}),
+             ("GET", "/invoices/inv_0123456789abcdef", None), ("POST", "/payments", {}), ("POST", "/invoices", {"nonsense": [1]}))
 ONLY_TEST = ("gz_c_zb_credit_host", "gz_ct_fee")
 
 
@@ -67,6 +77,8 @@ def main():
     rs, ts = symbols(rel), symbols(tst)
     check(len(rs) > 100 and not [n for n in ONLY_TEST if n in rs], "the release program holds no host's gate answer and no reader of the frozen fee")
     check(all(n in ts for n in ONLY_TEST), "the check would see it: the test build holds it")
+    check(not [n for n in rs if PAY_PART.match(n)] and [n for n in ts if PAY_PART.match(n)],
+          "the payment calls' code is in the test build and not in the release program", [n for n in rs if PAY_PART.match(n)])
 
     code, r = text(cc, src, incs, False)
     check(code == 0 and "cmd_pay_send" in r, "the release text of the channel part is read (%d)" % code)
@@ -101,6 +113,14 @@ def main():
             # no answer it takes; "unreachable" would show nothing either, for no reason of S-A's.
             check(state == ("answered" if sees else "no_answer") and bool(seen) == sees,
                   "S-A: the test-build member is shown the lobby" if sees else "S-A: the release member is not", (state, seen))
+            for method, path, body in PAY_CALLS:
+                st, e = m.call(method, path, body)
+                if sees:
+                    check(st is not None and st not in (404, 501) or "0123456789abcdef" in path and st == 404,
+                          "the test-build member serves %s %s" % (method, path), (st, e))
+                else:
+                    check(st == 501 and (e or {}).get("code") == "not_in_this_release" and e.get("params") == {"release": "1.0.0"},
+                          "the release member answers %s %s: 501 not_in_this_release" % (method, path), (st, e))
             if not sees:
                 st, l = m.call("GET", "/lobbies?show=all")
                 check(st == 200 and "lob_" not in str(l), "and holds no lobby", (st, l))

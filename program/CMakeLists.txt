@@ -61,7 +61,8 @@ foreach(variant ${GZP_VARIANTS})
     # The stand-ins of the test build's channel command (CHP_CMD_OPEN) over the
     # production port: K, the payout script and the stand-in hold (MT-54),
     # until the opening runs inside the creation round (SL2-B9 B9-5).
-    add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c chan_signer.c test_work.c runclock.c)
+    add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c chan_signer.c test_work.c runclock.c
+                              api_pay.c)   # the payment calls of the local API (17): no release program has them
     target_link_libraries(${lib} PUBLIC gazpacho_signer gazpacho_signer_test_hold)
   endif()
   target_include_directories(${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -819,6 +820,15 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_pay_live
     COMMAND ${GZP_PY} ${GZP_T}/pay_live.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_live)
   set_tests_properties(program_pay_live PROPERTIES TIMEOUT 300)
+  # The payment calls of the local API (spec/local-api.md 17) through the HTTP of two members' running programs: the
+  # review, one payment for one request, refusals, crashes at the saves, hostile invoices.
+  add_test(NAME program_pay_api
+    COMMAND ${GZP_PY} ${GZP_T}/pay_api.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_api)
+  set_tests_properties(program_pay_api PROPERTIES TIMEOUT 600)
+  # HH-49: a page, an invoice or a request sent again that would have the wallet pay without its person.
+  add_test(NAME hostile_pay_api
+    COMMAND ${GZP_PY} ${GZP_T}/pay_api.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/hostile_pay_api hostile)
+  set_tests_properties(hostile_pay_api PROPERTIES TIMEOUT 300 LABELS "hostile")
   # Journal step 1 (spec/journal.md 5 and 9.5; JOURNAL-STEP1 T1.2, T1.4, T1.6): whole journals of an older build
   # opened by this one byte for byte, another build's records stopping the start with version_mismatch and nothing
   # touched, a crash after every kind of save a payment makes, the journals mixing both forms.

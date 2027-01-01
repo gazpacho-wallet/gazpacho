@@ -102,6 +102,7 @@ typedef struct gzp_api {
     struct gzp_recover *recover;
     /* the cooperative close's calls (api_close.h): their previews, and the node they read; NULL: none */
     struct gzp_close *close;
+    struct gzp_pay *pay;             /* the payment calls (api_pay.h): test builds; NULL in every release program */
     struct gz_node **node;
     const char *answer_rid;          /* while a held call's answer is written: its request id */
     /* the idle lock (idlelock.c; local-api.md 4.10) */
