@@ -195,7 +195,7 @@ target_link_libraries(test_node_exit PRIVATE gazpacho_tree_import)
 target_include_directories(test_node_exit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 target_compile_definitions(test_node_exit PRIVATE GZ_TEST_KINDS)
 target_link_libraries(test_node_exit PRIVATE secp256k1)
-# HH-47 (docs/design-2026-12/SOLO-SWITCHES.md rows 13 and 14): no funding is signed without a saved plan to get the host's
+# HH-48 (docs/design-2026-12/SOLO-SWITCHES.md rows 13 and 14): no funding is signed without a saved plan to get the host's
 # money back, over a whole host node and a solo tree's real round.
 gz_add_test(node_planfirst tests/node/test_node_planfirst.c gazpacho_node_test)
 target_include_directories(test_node_planfirst PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node ${secp256k1-zkp_SOURCE_DIR}/include)
