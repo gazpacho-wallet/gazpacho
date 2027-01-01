@@ -154,7 +154,7 @@ static gz_bytes_t last_of(uint32_t type)
 }
 #endif
 
-/* The program's exit port: the recovery's transactions are test_node_recslot's and the regtests' matter, so no step here
+/* The program's exit port: the recovery's transactions are test_node_hostrec's and the regtests' matter, so no step here
  * asks it to hold a tree, and none to sweep. */
 static int port_hold(void *ctx, const gz_node_exit_key_t *k, const gz_tree_build_in_t *in, const gz_tree_t *tree, uint32_t pin)
 {
