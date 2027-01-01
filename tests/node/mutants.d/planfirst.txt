@@ -33,6 +33,11 @@ planfirst-funding-vout	core/node/recslot.c	!same(r->def.funding_txid, fund) || r
 planfirst-funding-bytes	core/node/recslot.c	    if (!same(fund, p->funding_txid) || !same(r->def.funding_txid, fund)	    if (!same(r->def.funding_txid, p->funding_txid)
 planfirst-proposal	core/node/recslot.c	 || p->end_height != r->def.end_height	/**/
 planfirst-scope	core/node/recslot.c	    if (!same(r->def.outer_digest, scope) || p->n_participants < 2	    if (p->n_participants < 2
+planfirst-proposal-alone	core/node/recslot.c	 || p->n_participants < 2 || p->n_participants != r->def	 || p->n_participants != r->def
+planfirst-proposal-members	core/node/recslot.c	 || p->n_participants != r->def.n_participants || !p->payout_scripts	 || !p->payout_scripts
+planfirst-proposal-no-scripts	core/node/recslot.c	 || !p->payout_scripts ||	 ||
+planfirst-proposal-scripts	core/node/recslot.c	        p->n_payout_scripts != p->n_participants - 1u || p->end_height	        p->end_height
+planfirst-proposal-records	core/node/recslot.c	 || gz_tree_solo_records(p) != GZ_CHK_OK)\n        return "exit-plan-refused-proposal"	)\n        return "exit-plan-refused-proposal"
 planfirst-no-lobby	core/node/recslot.c	!c->slots[i].host) return "exit-plan-refused-no-lobby";	0) return "exit-plan-refused-no-lobby";
 planfirst-too-large	core/node/recslot.c	    if (n > GZ_REC_MAX_MEMBERS) return "exit-plan-refused-too-large";	    if (n > GZ_REC_MAX_MEMBERS + 1u) return "exit-plan-refused-too-large";
 planfirst-dates	core/node/recslot.c	    if (d.end_height <= x) return "exit-plan-refused-dates";	    (void)0;
@@ -49,6 +54,12 @@ planfirst-wait-kind	core/node/recslot.c	    return i >= 0 && c->slots[i].kind ==
 # not listed planfirst-nodes: a solo tree has at most 2n - 1 transactions, 15 for the 8 members the check before it allows, so
 # plan_of_round's refusal above GZ_REC_MAX_NODES (16) is not reached; GZ_REC_MAX_NODES is also the bound of the arrays.
 # not listed planfirst-last-name: refusal()'s last name is for a cause plan_of_round and round_whole have answered before.
+# not listed planfirst-place-again: may_replace's line REC_PLACE_OF_THE_DEAD made to say yes: place_for, in the same call, hands on
+# another lobby's plan only when gz_fd_host_over has said yes of it, so the second asking changes nothing (planfirst-dead-open is the first).
+# not listed planfirst-second-tests: the slot's kind in plan_of_round and the host flag in still_signing (as rec-own-any-slot), the
+# engine and host test in gz_fd_host_over (as rec-own-fund-off), sign_on in gz_rec_wait_resume (no round without the signing
+# engine), in gz_rec_load's search for a dead plan the length (the line after it refuses the record as corrupt) and used (only a
+# name of 36 zero bytes would tell, which nothing writes), and gave_way in REC_ONE_GIVES_WAY (without it the second attempt waits one event more): each is asked a second time or changes no outcome.
 # Row 47: a dead lobby's plan gives its place to another lobby's (recslot.c place_for, may_replace; fundslot.c
 # gz_fd_host_over). Killed by test_node_planfirst (test_dead_places, test_dead_unanswered).
 planfirst-dead-place	core/node/recslot.c	    return *old = f;	    return NULL;

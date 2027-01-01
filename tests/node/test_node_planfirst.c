@@ -789,6 +789,35 @@ static void test_second_line(void)
     CHECK(st == GZ_OK && N.list.count == 0);
 }
 
+/* The proposal's own figures against the round's, each wrong alone, in a round that is whole in everything else. */
+static void test_proposal_alone(void)
+{
+    for (int k = 0; k < 6; k++) {
+        static gz_sign_round_t r;
+        gz_tree_proposal_t p;
+        const gz_tree_proposal_t *q = NULL;
+        const char *why;
+        gz_status_t st;
+        world(14);
+        r = node()->sign->rounds[0];
+        CHECK(gz_fd_proposal(node(), &r, &q));
+        p = *q;
+        if (k == 1) {                                         /* the host alone: kills planfirst-proposal-alone */
+            p.n_participants = r.def.n_participants = 1;
+            p.n_payout_scripts = 0;
+        }
+        if (k == 2) r.def.n_participants++;                   /* kills planfirst-proposal-members */
+        if (k == 3) p.payout_scripts = NULL;                  /* kills planfirst-proposal-no-scripts */
+        if (k == 4) p.n_payout_scripts++;                     /* kills planfirst-proposal-scripts */
+        if (k == 5) p.n_lstock_hashes = 1;                    /* not a solo tree's records: kills planfirst-proposal-records */
+        step_begin();
+        why = gz_rec_check(node(), SCOPE, &r, &p, &N.list, &st);
+        CHECK(st == GZ_OK);
+        if (k == 0) CHECK(why == NULL);                       /* the same call with nothing wrong has its plan */
+        else CHECK(why != NULL && strcmp(why, "exit-plan-refused-proposal") == 0 && N.list.count == 0);
+    }
+}
+
 /* The recovery not running, and no exit engine at all: refused by name. */
 static void test_no_engine(void)
 {
@@ -1357,6 +1386,7 @@ int main(void)
     test_hostile_rounds();
     test_dates();
     test_second_line();
+    test_proposal_alone();
     test_no_engine();
     test_full_table();
     test_second_attempt();
