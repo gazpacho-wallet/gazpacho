@@ -1537,8 +1537,9 @@ gz_status_t gz_c_bug(gz_node_t *c, int eng);
  * On integration the funding engine's LIVE report calls it; tests call it. */
 gz_status_t gz_c_exit_live(gz_node_t *c, const void *tree_in, uint32_t member, const uint8_t own_key[33],
                            gz_action_list_t *out);
-/* The member's channel and balance in a factory, as the channel engine holds
- * them. Slice 1.5 has no channel engine: none, 0. */
+/* The member's channels and balance in a factory, as the channel part holds
+ * them (gz_chp_owed); in a test build a stand-in a test has set
+ * (gz_c_test_channel) comes first. */
 void gz_c_channel_state(const gz_node_t *c, const uint8_t scope[32], int *has_channel, uint64_t *balance_sat);
 /* The Live hand-off of factory `scope` from the signing engine's records: the
  * member's completed round (Complete or Live, every final signature held),
@@ -1776,6 +1777,12 @@ int gz_fd_payments_stopped(const gz_node_t *c, const uint8_t scope[32]);
 gz_status_t gz_fd_guard_view(gz_node_t *c, gz_action_list_t *out);
 /* What the member holds in factory `scope`'s channels, sat (chanpart.c): the guard's amount lost. */
 uint64_t gz_chp_member_held(gz_node_t *c, const uint8_t scope[32]);
+/* b, for the member's exit (exit.md 6.4a; chanpart.c): the member's channels of factory `scope` in any saved state, or,
+ * with `op`, the one that spends that output; their number. *sat: the most any commitment that can still reach the chain
+ * pays the member (either side's latest, and the host's one before it until it is revoked), with every payment in
+ * flight counted as its own, so a bid against the host's commitment never leaves the member less than that commitment
+ * does; UINT64_MAX when a record cannot be read. */
+int gz_chp_owed(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op, uint64_t *sat);
 /* What stands against a cooperative close of factory `scope` in this member's channels (chanpart.c): in *sat the
  * amount (0: nothing stands against it), and returned, which of the close's lines says it, the gravest last.
  * Read by the close's gate before balances (closeslot.c). */
@@ -1887,6 +1894,9 @@ void gz_chp_il_freeze(gz_node_t *c, int on);
 uint32_t gz_chp_il_unreleased(const gz_node_t *c);
 int gz_ls_key_sign(const gz_node_t *c, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64]);
 const gz_engine_ops_t *gz_sg_ops(void);
+/* A saved proposal's solo tree and its payouts, for the member's exit (chanterms.c): 1, into *t and c->sg_d2->ps; 0, it
+ * is one this build does not load (GZ_CT_SOLO) or not what its records say; -1, not a solo tree. */
+int gz_ct_solo_held(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t);
 /* The tree a proposal names, from the lobby's terms (signslot.c): 1, or 0. */
 int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t);
 /* B9-2 (docs/notes/d2-open.md 3.2, zbgate.c reads a design-2 round; safety-rule.md 12): a member's held

@@ -72,7 +72,8 @@ static size_t rg_tree_sent(size_t from)
     return n;
 }
 
-static int rg_begin(uint8_t why)
+/* A begin as a caller asks for it that nobody has just confirmed anything to. */
+static int rg_begin_by(uint8_t why)
 {
     int refused = -1;
     gz_action_list_reset(&L);
@@ -82,6 +83,10 @@ static int rg_begin(uint8_t why)
     settle();
     return refused;
 }
+
+/* The person confirms it now; a deadline or the gate is nobody's confirm. */
+static uint8_t rg_as(uint8_t why) { return why == GZ_XE_WHY_USER ? (uint8_t)(why | GZ_XE_WHY_CONFIRMED) : why; }
+static int rg_begin(uint8_t why) { return rg_begin_by(rg_as(why)); }
 
 /* To the end, each case's program stopped at every save too when STOPS: nothing of an action list after that
  * save is done, and the program starts again from the journal. */
@@ -253,7 +258,7 @@ static void rg_person_after(void)
         d2_member(1, 1, 0);
         while (TIP < END) block();
         rg_payouts_late(TIP);
-        CHECK(rg_begin(GZ_XE_WHY_GATE_FAILED) == 0);
+        CHECK(rg_begin(GZ_XE_WHY_GATE_FAILED) == 0);                     /* xr-near-at-e */
         tip_events();
         if (taken) chain_vanish(J1H.p[0].txid);
         rg_lie(END - 60);
@@ -900,7 +905,7 @@ static void rg_begin_again(void)
         {
             int refused = -1;
             gz_action_list_reset(&L);
-            CHECK(gz_xe_begin(&X, &PLAN, why[w], 0, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_STARTED    /* xr-again-plan */
+            CHECK(gz_xe_begin(&X, &PLAN, rg_as(why[w]), 0, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_STARTED    /* xr-again-plan */
                   && L.count == 0);                                      /* the plan is fixed */
         }
         CHECK(rg_tree_sent(0) == 0 && journal_count(GZ_XE_REC_STARTED) == 1);
@@ -937,6 +942,61 @@ static void rg_begin_again(void)
     }
 }
 
+/* Whoever begins an exit within the path's length of E, any reason and any future one, is refused there, and the
+ * distribution pays: only the person's own confirm begins it (6.3 step 0; rev460a L-2, L-3). One block farther the due
+ * ones begin. */
+static void rg_near_end(void)
+{
+    uint32_t reach;
+    uint8_t how = 0;
+    int refused;
+    d2_member(1, 1, 1);
+    reach = PLAN.n_steps * PLAN.c.A;
+    CHECK(reach > 2 && END - TIP0 > reach + 1u);
+    for (int at = 0; at < 3; at++)
+        for (unsigned why = 1; why < 0x80u; why++) {
+            const uint32_t before = at == 0 ? 1u : at == 1 ? reach : reach + 1u;
+            const int due = why == GZ_XE_WHY_USER || why == GZ_XE_WHY_DEADLINE || why == GZ_XE_WHY_GATE_FAILED;
+            if (at == 2 && !due) continue;
+            if (why > 8 && why != 0x7fu) continue;
+            d2_member(1, 1, 1);
+            while (TIP < END - before) block();
+            if (at == 2) {
+                CHECK(gz_xe_may_begin(&X, (uint8_t)why) == 1 && rg_begin_by((uint8_t)why) == 0);   /* xr-near-far */
+                CHECK(count_bcast_after(step_txid(0), 0) == 1 && X.reason == why);
+                continue;
+            }
+            CHECK(gz_xe_may_begin(&X, (uint8_t)why) == 0);               /* xr-near-may, xr-reach-short, xr-near-one-block */
+            CHECK(rg_begin_by((uint8_t)why) == GZ_XE_REFUSED_NEAR_END && L.count == 0);   /* xr-near-off */
+            refused = 0;
+            CHECK(gz_xe_begin(&X, &PLAN, (uint8_t)why, 0, &L, &refused) == GZ_OK && refused == GZ_XE_REFUSED_NEAR_END && L.count == 0);
+            CHECK(!X.started && journal_count(GZ_XE_REC_STARTED) == 0);
+            run_until_end(80);
+            CHECK(ended(&how) && how == GZ_XE_END_DISTRIBUTION && rg_paid() == J1H.p[0].own_amount && rg_tree_sent(0) == 0);
+        }
+    /* the person's confirm, one block below E: saved as the person's reason, and the path goes */
+    d2_member(1, 1, 1);
+    while (TIP < END - 1u) block();
+    CHECK(gz_xe_may_begin(&X, GZ_XE_WHY_USER | GZ_XE_WHY_CONFIRMED) == 1);
+    CHECK(rg_begin(GZ_XE_WHY_USER) == 0 && X.reason == GZ_XE_WHY_USER);  /* xr-near-person, xr-near-confirm-saved */
+    CHECK(count_bcast_after(step_txid(0), 0) == 1);
+    rg_restart();
+    CHECK(X.started && X.reason == GZ_XE_WHY_USER);
+    /* nobody else can say so */
+    for (unsigned why = 0; why < 0x80u; why++) {
+        if (why == GZ_XE_WHY_USER) continue;
+        d2_member(1, 1, 1);
+        gz_action_list_reset(&L);
+        refused = 0;
+        CHECK(gz_xe_begin(&X, NULL, (uint8_t)(why | GZ_XE_WHY_CONFIRMED), 0, &L, &refused) == GZ_ERR_ARGUMENT && L.count == 0 && !X.started);   /* xr-near-confirm-any */
+        if (why > 8) why += 30;
+    }
+    /* with no payouts held there is nothing to void and nothing to wait for */
+    d2_member(1, 1, 0);
+    while (TIP < END - 1u) block();
+    CHECK(rg_begin_by(GZ_XE_WHY_GATE_FAILED) == 0 && count_bcast_after(step_txid(0), 0) == 1);   /* xr-near-unheld */
+}
+
 /* The last block replaced by another at its height, and what was sent at it lost: sent again at once (5.4). And an
  * exit that has ended is never begun again. */
 static void rg_same_height(void)
@@ -971,7 +1031,7 @@ static void rg_same_height(void)
  * blocks, lying tips, the host's path step by step, asks by the person, a deadline and the gate at any tip, B of 3 and
  * 6. The rules, of the chain's truth and not of the engine's state: no transaction of the tree from an engine nobody
  * asked, or that the person asked at or after E; the end only with what it names buried; an ask below E always gives
- * the kickoff; and an honest end pays the distribution in full, or a payout below a kickoff on chain. */
+ * the kickoff, but a deadline's or the gate's within the path's length of E, which is refused; and an honest end pays the distribution in full, or a payout below a kickoff on chain. */
 static size_t RG_KIND[4];
 static void rg_random(uint32_t seed)
 {
@@ -991,8 +1051,11 @@ static void rg_random(uint32_t seed)
         for (uint32_t k = rnd(10); k > 0; k--) block();
         if (rnd(3) == 0) told = TIP;
         rg_payouts_late(told);
-        CHECK(rg_begin(why[w]) == 0);
-        low = told < END;
+        {
+            const int near = w != 0 && told < END && told + PLAN.n_steps * PLAN.c.A >= END;
+            CHECK(rg_begin(why[w]) == (near ? GZ_XE_REFUSED_NEAR_END : 0));
+            low = told < END && !near;
+        }
         far = told >= END && w != 0;
         tip_events();
         if (low && TIP < END) CHECK(count_bcast_after(step_txid(0), 0) >= 1);
@@ -1013,9 +1076,14 @@ static void rg_random(uint32_t seed)
             tip_events();
             if (!ended(NULL) && TIP < END) {
                 size_t mark = NBC;
-                CHECK(rg_begin(why[rnd(3)]) == 0);
-                CHECK(count_bcast_after(step_txid(0), mark) >= 1 || tx_find(step_txid(0)) >= 0);
-                low = 1;
+                uint32_t w = rnd(3);
+                if (w != 0 && TIP + PLAN.n_steps * PLAN.c.A >= END) {
+                    CHECK(rg_begin(why[w]) == GZ_XE_REFUSED_NEAR_END && count_bcast_after(step_txid(0), mark) == 0);
+                } else {
+                    CHECK(rg_begin(why[w]) == 0);
+                    CHECK(count_bcast_after(step_txid(0), mark) >= 1 || tx_find(step_txid(0)) >= 0);
+                    low = 1;
+                }
             }
         }
         if (!low && !far) CHECK(rg_tree_sent(0) == 0);
@@ -1048,6 +1116,7 @@ static void test_reorg_end(uint32_t seeds)
     rg_buried_record();
     rg_lies();
     rg_begin_again();
+    rg_near_end();
     rg_same_height();
     for (uint32_t s = 0; s < seeds; s++) rg_random(s);
     if (seeds >= 400) CHECK(RG_KIND[0] > 50 && RG_KIND[1] > 10 && RG_KIND[2] > 10 && RG_KIND[3] > 5);

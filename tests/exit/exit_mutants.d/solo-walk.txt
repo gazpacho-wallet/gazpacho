@@ -94,3 +94,4 @@ xsw-end-how-unknown ## exit_engine.c ## what = at_h != 0 && at_h <= x->plan.end_
 xsw-load-own-merged ## exit_engine.c ## x->solo->st[j].n_own = 0;  ## (void)0; 
 xsw-load-even ## exit_engine.c ## if (!fields_ok(s, allowed, sizeof allowed)) return GZ_ERR_CORRUPT;          /* unknown and even ## (void)allowed;          /* unknown and even
 xsw-backoff ## exit_engine.c ## if (x->plan.solo) return GZ_OK;            /* no back-off ## (void)0;            /* no back-off
+xsw-late-false-tip ## exit_engine.c ## if (x->solo->late_since > x->tip) x->solo->late_since = x->tip; ## (void)0;
