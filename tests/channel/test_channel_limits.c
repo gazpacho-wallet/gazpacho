@@ -945,6 +945,7 @@ int main(void)
 #else
     (void)i2_floor;
     (void)host_reserve;
+    (void)reserve_and_fees;
     (void)hold;
     switch (GZ_CH_RULE_OFF) {
     case GZ_CH_RULE_CAPS: caps(); break;
