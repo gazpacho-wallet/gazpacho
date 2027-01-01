@@ -2996,7 +2996,7 @@ static void test_snapshot(void)
  * reorganisation that takes a coin back moves it there, and then out of both (D-memwallet-4). */
 static void test_unconfirmed_sum(void)
 {
-    static gzp_wport_t w;
+    static gzp_wport_t w, shut;
     static fake_chain f;
     gz_chain view = {.ctx = &f, .ops = &fk_ops};
     gzt_coin c[3], out[4];
@@ -3007,7 +3007,9 @@ static void test_unconfirmed_sum(void)
     memset(&f, 0, sizeof f);
     open_w(&w);
     w.gap = 2;
-    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 0 && pub == 0 && un == 0);   /* kills mw-unconfirmed-unset */
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 0 && pub == 0 && un == 0);
+    un = 7;
+    CHECK(gzp_wport_snapshot(&shut, out, ho, held, 4, &tip, &pub, &un) == 0 && un == 0);   /* never opened. Kills mw-unconfirmed-unset */
     c[0] = coin(&w, 0, 0, 500000, 0xa1);
     c[1] = coin(&w, 0, 1, 6619, 0xa2);
     c[2] = coin(&w, 1, 0, 1000, 0xa3);
