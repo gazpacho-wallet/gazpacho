@@ -124,7 +124,9 @@ MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"],
 
 # Mutants whose own tests come late in TESTS: these runs go first for them, and only the order changes: one they let
 # through still meets every run of TESTS.
-FIRST = {"rec-": [("node_release", []), ("node_lobby", ["terms"]), ("node_hostrec", [])]}   # HOST-RECOVERY.md part 2
+FIRST = {"rec-own-s": [("node_solo", ["solo"]), ("node_hostrec", [])],   # rows 15 and 16 on the node's own channels
+         "rec-notice-tree": [("node_solo", ["solo"])],
+         "rec-": [("node_release", []), ("node_lobby", ["terms"]), ("node_hostrec", [])]}   # HOST-RECOVERY.md part 2
 
 
 def test_runs(build, name=""):
