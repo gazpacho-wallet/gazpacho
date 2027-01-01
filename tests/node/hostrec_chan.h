@@ -104,7 +104,8 @@ static void ct_rec_host(const ct_world_t *w)
     if (!k) { ct_replay_end(); return; }
     gz_node_t *c = N[SCRATCH].n;
     const uint32_t ch = (uint32_t)(k - c->chp->ch);
-    memcpy(key, k->peer.key, 33);
+    CHECK(memcmp(k->peer.key, k->other_factory, 33) != 0);   /* its link's key is another: the plan has the factory key */
+    memcpy(key, k->other_factory, 33);
     memcpy(scope, w->scope, 32);
     memcpy(op.txid, k->chan_txid, 32);                       /* the output the plan names for this member */
     op.vout = k->chan_vout;
@@ -154,6 +155,7 @@ static void ct_rec_host(const ct_world_t *w)
     CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 0);                                   /* kills rec-chan-key */
     CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &op, &N[SCRATCH].list));
     key[5] ^= 1;
+    CHECK(gz_chp_rec_read(c, scope, k->peer.key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 0);   /* nor by its link's key. Kills rec-chan-link-key */
     scope[5] ^= 1;
     CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 0);                                   /* kills rec-chan-scope */
     CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &op, &N[SCRATCH].list));

@@ -353,6 +353,12 @@ static void sgn_walk(gz_node_t *c, slot_t *s, const uint8_t scope[32], gz_sign_r
     CHECK(gz_xs_plan_at_ack(c, scope, &al) == GZ_OK && al.count == 0);
     CHECK(gz_xs_find(c, scope) == NULL);
     CHECK(SGN_NO_WALK(c, scope, fo));
+    /* nor does a hand-off left waiting from before it ended: its row is gone, or every tip would ask again. Kills
+     * zb-own-pend-kept. */
+    c->xs_pend[0].used = 1;
+    memcpy(c->xs_pend[0].scope, scope, 32);
+    gz_action_list_reset(&al);
+    CHECK(gz_xs_plan_at_ack(c, scope, &al) == GZ_OK && al.count == 0 && !c->xs_pend[0].used);
     /* and as before for the cases that follow */
     memset(c->xs_ended, 0, sizeof c->xs_ended);
     c->xs_ended_next = 0;

@@ -450,6 +450,53 @@ static int lg_allowed(int n, const h_batch_t *bt, const gz_record_t *r, uint8_t 
     }
 }
 
+/* The oracle's own two answers for an automatic spend over the fee cap, each in its one place: an exit's (exit_spend, verdict
+ * 2) is asked and not sent, and names its factory; a breach's (chan_spend) has an entry where it judges a penalty and
+ * none where its list is there and empty; a host's has none. */
+static void test_ledger_spends(void)
+{
+    static gz_node_t node;
+    gz_node_t *was = N[1].n;
+    static const uint8_t one[1] = {1}, two[1] = {2}, five[1] = {5};
+    uint8_t scope[32], pen[32], b[256], ks[4] = {0};
+    const uint8_t *s = NULL;
+    h_batch_t bt;
+    gz_record_t r;
+    size_t at;
+    memset(&node, 0, sizeof node);
+    memset(&bt, 0, sizeof bt);
+    memset(&r, 0, sizeof r);
+    memset(scope, 0x5c, 32);
+    memset(pen, 0x9e, 32);
+    N[1].n = &node;
+    r.bytes.data = b;
+    for (int asked = 0; asked <= 1; asked++) {
+        at = 0;
+        CHECK(gz_rec_put(b, sizeof b, &at, 0, scope, 32) == GZ_OK && gz_rec_put(b, sizeof b, &at, 2, two, 1) == GZ_OK &&
+              gz_rec_put(b, sizeof b, &at, 12, asked ? two : one, 1) == GZ_OK);
+        r.type = GZ_XE_REC_SPEND;
+        r.bytes.len = at;
+        CHECK(lg_allowed(1, &bt, &r, ks, &s) == 1 && ks[0] == (asked ? GZ_ACT_SPEND_ASKED : GZ_ACT_PAYOUT_SENT));
+        CHECK(s && !memcmp(s, scope, 32));
+    }
+    at = 0;
+    CHECK(gz_rec_put(b, sizeof b, &at, 2, five, 1) == GZ_OK && gz_rec_put(b, sizeof b, &at, 12, two, 1) == GZ_OK);
+    r.bytes.len = at;
+    CHECK(lg_allowed(1, &bt, &r, ks, &s) == 0);               /* no entry of this kind yet */
+    r.type = 0x00050016u;
+    for (size_t len = 0; len <= 32; len += 32) {
+        at = 0;
+        CHECK(gz_rec_put(b, sizeof b, &at, 2, scope, 32) == GZ_OK && gz_rec_put(b, sizeof b, &at, 9, pen, len) == GZ_OK);
+        r.bytes.len = at;
+        CHECK(lg_allowed(1, &bt, &r, ks, &s) == (len ? 2 : 0));
+        CHECK((lg_ident(&r) != 0) == (len != 0));
+    }
+    CHECK(ks[0] == GZ_ACT_OLD_STATE_ANSWERED && ks[1] == GZ_ACT_SPEND_ASKED && s == NULL);
+    node.cfg.host = 1;
+    CHECK(lg_allowed(1, &bt, &r, ks, &s) == 0);
+    N[1].n = was;
+}
+
 static void ledger_oracle(int n)
 {
     h_t *h = &N[n];
@@ -10380,6 +10427,7 @@ static void test_chan_commit0_hook(void)
 #include "chan_ready.h"   /* B9b, part two: channel_ready at Live */
 #include "chan_solo.h"    /* CN-1a: a solo tree's channel on its own output of the last tree transaction */
 #include "solo_walk.h"    /* exit.md 6.4a: that member's end date in the whole node */
+#include "hostrec_solo.h" /* rows 15 and 16: the host's recovery over its own channels, its plan saved by the node */
 #include "solo_gate.h"    /* P4: the zero-balance gate on a held solo round (HH-42) */
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
@@ -14398,6 +14446,7 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcmp(argv[1], "solo")) {   /* the ctests hostile_solo_channel and node_solo_locked */
         RUN_COUNTED(test_chan_solo);
+        RUN_COUNTED(test_hostrec_solo);
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
@@ -14493,6 +14542,7 @@ int main(int argc, char **argv)
     test_node_record_fields();
     test_index_ceiling();
     test_sign_needs_secp();
+    RUN_COUNTED(test_ledger_spends);
     RUN_COUNTED(test_zero_balance_gate_composite);
     RUN_COUNTED(test_zero_balance_gate_design2);
     RUN_COUNTED(test_solo_gate);                 /* P4: the gate on a held solo round */
