@@ -1,0 +1,88 @@
+# Job resend2 (spec/channel.md 10.3b rules 7 and 8; the reviews of #423, M-2 and M-1): a penalty reorganised out is
+# sent again; a confirmed breach is never starved of resends. Every new branch of core/node/chanpart.c, each killed by
+# test_node_lobby's test_breach_resend, which names the mutant beside the assertion that kills it ("Kills NAME").
+# --- on_unspent: a penalty that rested on a confirmation the chain took back (rule 7)
+resend-unspent-off	core/node/chanpart.c	            if ((st = on_unspent(c, &ev->u.chain, out)) != GZ_OK) return st;	            ;
+resend-unspent-view-off	core/node/chanpart.c	            return lv_unspent(c, &ev->u.chain, out);	            return GZ_OK;
+resend-unspent-keep	core/node/chanpart.c	            k->retry[j].conf = 0;\n            back++;	            back++;
+resend-unspent-any-txid	core/node/chanpart.c	            if (q->prev_vout != ce->outpoint.vout || memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) continue;	            if (q->prev_vout != ce->outpoint.vout) continue;
+resend-unspent-any-vout	core/node/chanpart.c	            if (q->prev_vout != ce->outpoint.vout || memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) continue;	            if (memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) continue;
+# a member with more than one channel (review h of #427, finding 1; test_breach_resend_all_channels)
+resend-unspent-slot0	core/node/chanpart.c	    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {\n        chp_chan_t *k = &p->ch[i];\n        uint32_t back = 0;	    for (int i = 0; i < 1 && st == GZ_OK; i++) {\n        chp_chan_t *k = &p->ch[i];\n        uint32_t back = 0;
+resend-unspent-quiet	core/node/chanpart.c	        if (!back) continue;	        continue;
+resend-unspent-always	core/node/chanpart.c	        if (!back) continue;	        if (0) continue;
+# equivalent resend-unspent-role: a slot not used and a host's channel hold no penalty in the resend set (n_retry is 0: only a member's on_spent and resume_breaches add one), so the loop does nothing and nothing is said; the guard is kept as every handler of the part has it
+resend-unspent-role	core/node/chanpart.c	        uint32_t back = 0;\n        text_t t;\n        if (!k->used || k->role != GZ_CH_SIDE_MEMBER) continue;	        uint32_t back = 0;\n        text_t t;\n        if (0) continue;
+# --- the confirmed breach (rule 8): who it is
+resend-lead-never	core/node/chanpart.c	            k->have_lead = 1;	            k->have_lead = 0;
+resend-lead-unconfirmed	core/node/chanpart.c	        if (w->what == GZ_CHW_BREACH && funding && ce->confirmations > 0) {	        if (w->what == GZ_CHW_BREACH && funding) {
+resend-lead-depth	core/node/chanpart.c	        if (w->what == GZ_CHW_BREACH && funding && ce->confirmations > 0) {	        if (w->what == GZ_CHW_BREACH && funding && ce->confirmations > 1) {
+resend-lead-any-spender	core/node/chanpart.c	        if (w->what == GZ_CHW_BREACH && funding && ce->confirmations > 0) {	        if (funding && ce->confirmations > 0) {
+# equivalent resend-lead-not-funding: gz_chw_on_spend names a breach only for a spend of the channel output (chan_watch.c: the funding outpoint's branch), so what == GZ_CHW_BREACH implies funding; written as the line below it is
+resend-lead-not-funding	core/node/chanpart.c	        if (w->what == GZ_CHW_BREACH && funding && ce->confirmations > 0) {	        if (w->what == GZ_CHW_BREACH && ce->confirmations > 0) {
+resend-lead-untracked	core/node/chanpart.c	        if (!tracked && k->have_lead && memcmp(k->lead, ce->txid, 32) == 0) tracked = 1;	        ;
+resend-lead-tracked-any	core/node/chanpart.c	        if (!tracked && k->have_lead && memcmp(k->lead, ce->txid, 32) == 0) tracked = 1;	        if (!tracked && k->have_lead) tracked = 1;
+resend-lead-tracked-stale	core/node/chanpart.c	        if (!tracked && k->have_lead && memcmp(k->lead, ce->txid, 32) == 0) tracked = 1;	        if (!tracked && memcmp(k->lead, ce->txid, 32) == 0) tracked = 1;
+resend-lead-final-keeps	core/node/chanpart.c	    k->have_lead = 0;   /* the chain has chosen	    ;   /* the chain has chosen
+# --- what gave way is said, each report's own count
+resend-evict-said	core/node/chanpart.c	        if (st == GZ_OK && (k->ev_retry || k->ev_watch)) {	        if (0) {
+resend-evict-always	core/node/chanpart.c	        if (st == GZ_OK && (k->ev_retry || k->ev_watch)) {	        if (st == GZ_OK) {
+resend-evict-reset	core/node/chanpart.c	        k->ev_retry = k->ev_watch = 0;	        ;
+# --- the review round of #427. on_unspent on the CHANNEL OUTPUT: every penalty that rested is sent again (rule 7; b-1)
+resend-unspent-funding-off	core/node/chanpart.c	        if (is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) {\n            for (uint32_t j = 0; j < k->n_retry; j++) {\n                if (k->retry[j].conf == 0) continue;	        if (0) {\n            for (uint32_t j = 0; j < k->n_retry; j++) {\n                if (k->retry[j].conf == 0) continue;
+resend-unspent-funding-any	core/node/chanpart.c	        if (is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) {\n            for (uint32_t j = 0; j < k->n_retry; j++) {\n                if (k->retry[j].conf == 0) continue;	        if (1) {\n            for (uint32_t j = 0; j < k->n_retry; j++) {\n                if (k->retry[j].conf == 0) continue;
+resend-unspent-funding-keep	core/node/chanpart.c	                k->retry[j].conf = 0;\n                back++;	                back++;
+resend-unspent-funding-all	core/node/chanpart.c	                if (k->retry[j].conf == 0) continue;	                ;
+# --- a watch asked again voids the confirmation told before it (rule 7; b-2)
+resend-asked-off	core/node/chanpart.c	        asked_again(k, pen);\n    }\n    b.u.broadcast.tx.data	    }\n    b.u.broadcast.tx.data
+resend-asked-rest	core/node/chanpart.c	            k->retry[i].conf = 0;\n            return;\n        }\n}	            return;\n        }\n}
+# --- the second review round of #427 (rule 8 rewritten): room for every recorded breach and the confirmed one at once.
+# The mutants of the displacement by rank and of the places owed (resend-rank-*, resend-victim-rank, -pen, -none, resend-wvictim-rank, -first, -none,
+# resend-owe-*, resend-back-*, resend-final-owed-*) left with their code. Who is kept: the confirmed breach and every recorded one
+# equivalent resend-lead-stale: have_lead is cleared only by breach_final, which either leaves a table that was never full since the last drop (no commitment over it has places) or drops every place but the final spender's and records that spender at once; so while have_lead is 0 every place in the set and the slots is a recorded breach's, and a stale `lead` names either a recorded breach or one with no place: the answer is the same
+resend-lead-stale	core/node/chanpart.c	    return k->have_lead ? gz_chw_find(k->file, k->lead) : NULL;	    return gz_chw_find(k->file, k->lead);
+resend-held-pen-lead	core/node/chanpart.c	    if (e && entry_has_pen(e, pen)) return 1;	    ;
+resend-held-pen-recorded	core/node/chanpart.c	        if ((e = gz_chw_find(k->file, k->breach[i])) != NULL && entry_has_pen(e, pen)) return 1;	        if (0) return 1;
+resend-held-pen-guard	core/node/chanpart.c	        if ((e = gz_chw_find(k->file, k->breach[i])) != NULL && entry_has_pen(e, pen)) return 1;	        if (entry_has_pen(gz_chw_find(k->file, k->breach[i]), pen)) return 1;
+resend-held-watch-lead	core/node/chanpart.c	    if (e && entry_needs(k->file, e, txid, vout)) return 1;	    ;
+resend-held-watch-recorded	core/node/chanpart.c	        if ((e = gz_chw_find(k->file, k->breach[i])) != NULL && entry_needs(k->file, e, txid, vout)) return 1;	        if (0) return 1;
+resend-held-watch-guard	core/node/chanpart.c	        if ((e = gz_chw_find(k->file, k->breach[i])) != NULL && entry_needs(k->file, e, txid, vout)) return 1;	        if (entry_needs(k->file, gz_chw_find(k->file, k->breach[i]), txid, vout)) return 1;
+# --- retry_room: a place of a commitment neither recorded nor confirmed gives way, and only to a kept one, and only when none is free
+resend-room-off	core/node/chanpart.c	    retry_room(k, pen);	    ;
+resend-room-not-full	core/node/chanpart.c	    if (k->n_retry < CHP_RESENDS || !pen_held(k, pen)) return;	    if (!pen_held(k, pen)) return;
+resend-room-any	core/node/chanpart.c	    if (k->n_retry < CHP_RESENDS || !pen_held(k, pen)) return;	    if (k->n_retry < CHP_RESENDS) return;
+resend-victim-held	core/node/chanpart.c	        if (pen_held(k, k->retry[i].pen)) continue;	        ;
+resend-victim-first	core/node/chanpart.c	    for (uint32_t i = k->n_retry; i-- > 0;) {\n        if (pen_held(k, k->retry[i].pen)) continue;	    for (uint32_t i = 0; i < k->n_retry; i++) {\n        if (pen_held(k, k->retry[i].pen)) continue;
+resend-evict-count	core/node/chanpart.c	        k->ev_retry++;\n        return;	        return;
+resend-evict-one	core/node/chanpart.c	        k->ev_retry++;\n        return;\n    }\n}	        k->ev_retry++;\n    }\n}
+# --- watch_room: the same for the watch slots; never the channel output's, a claim's or a kept commitment's
+resend-wroom-off	core/node/chanpart.c	        if (free_at == CHP_CH_WATCHES && (st = watch_room(k, out, txid, vout, &free_at)) != GZ_OK) return st;	        (void)st;
+resend-wroom-any	core/node/chanpart.c	    if (!watch_held(k, txid, vout)) return GZ_OK;\n    for (uint32_t i = 0; i < CHP_CH_WATCHES; i++) {\n        const uint8_t *w	    for (uint32_t i = 0; i < CHP_CH_WATCHES; i++) {\n        const uint8_t *w
+resend-wvictim-funding	core/node/chanpart.c	        if (is_funding(k, w, wv) || claim_waits(k, w, wv) || watch_held(k, w, wv)) continue;	        if (claim_waits(k, w, wv) || watch_held(k, w, wv)) continue;
+resend-wvictim-claim	core/node/chanpart.c	        if (is_funding(k, w, wv) || claim_waits(k, w, wv) || watch_held(k, w, wv)) continue;	        if (is_funding(k, w, wv) || watch_held(k, w, wv)) continue;
+resend-wvictim-held	core/node/chanpart.c	        if (is_funding(k, w, wv) || claim_waits(k, w, wv) || watch_held(k, w, wv)) continue;	        if (is_funding(k, w, wv) || claim_waits(k, w, wv)) continue;
+resend-wroom-count	core/node/chanpart.c	        k->ev_watch++;   /* the caller	        ;   /* the caller
+resend-wroom-at	core/node/chanpart.c	        *at = i;\n        return gz_action_list_add(out, &a);	        return gz_action_list_add(out, &a);
+resend-wroom-unwatch	core/node/chanpart.c	        *at = i;\n        return gz_action_list_add(out, &a);	        *at = i;\n        return GZ_OK;
+# --- the locked watcher's claim asks a watch again (test_breach_resend part 12)
+resend-claim-rest	core/node/chanpart.c	            if (q->prev_vout == pen->prev_vout && memcmp(q->prev_txid, pen->prev_txid, 32) == 0) k->retry[j].conf = 0;	            (void)q;
+resend-claim-rest-any	core/node/chanpart.c	            if (q->prev_vout == pen->prev_vout && memcmp(q->prev_txid, pen->prev_txid, 32) == 0) k->retry[j].conf = 0;	            if (q) k->retry[j].conf = 0;
+# --- the order penalties leave in, and which are marked as sent again (channel.md 10.3b rule 9; the third review round of #427; test_breach_order)
+order-tip-lead	core/node/chanpart.c	            if (lead && entry_has_pen(lead, pen)) order[i][j] = 0;	            ;
+order-tip-lead-guard	core/node/chanpart.c	            if (lead && entry_has_pen(lead, pen)) order[i][j] = 0;	            if (entry_has_pen(lead, pen)) order[i][j] = 0;
+order-tip-kept	core/node/chanpart.c	                if (kept[b] && entry_has_pen(kept[b], pen)) order[i][j] = 1;	                ;
+order-tip-kept-guard	core/node/chanpart.c	                if (kept[b] && entry_has_pen(kept[b], pen)) order[i][j] = 1;	                if (entry_has_pen(kept[b], pen)) order[i][j] = 1;
+order-tip-kept-first	core/node/chanpart.c	            for (uint32_t b = 0; b < k->n_breach; b++)\n                if (kept[b] &&	            for (uint32_t b = 1; b < k->n_breach; b++)\n                if (kept[b] &&
+order-tip-no-passes	core/node/chanpart.c	                if (order[i][j] != o || k->retry[j].conf > 0) continue;	                if (o != 0 || k->retry[j].conf > 0) continue;
+order-tip-rested	core/node/chanpart.c	                if (order[i][j] != o || k->retry[j].conf > 0) continue;	                if (order[i][j] != o) continue;
+order-tip-last-pass	core/node/chanpart.c	    for (uint8_t o = 0; o <= 2; o++) {	    for (uint8_t o = 0; o < 2; o++) {
+order-tip-carried	core/node/chanpart.c	                b.u.broadcast.again = o != 0;	                ;
+order-tip-all-marked	core/node/chanpart.c	                b.u.broadcast.again = o != 0;	                b.u.broadcast.again = 1;
+# breaches confirmed on several channels at once: only the first channel's is sent (review h of #427, finding 1; test_breach_all_channels)
+order-tip-one-lead	core/node/chanpart.c	            const chp_chan_t *k = &p->ch[i];\n            for (uint32_t j = 0; j < n[i]; j++) {	            const chp_chan_t *k = &p->ch[i];\n            int served = 0;\n            for (int l = 0; l < i; l++) served |= sent[l] > 0;\n            if (o == 0 && served) break;\n            for (uint32_t j = 0; j < n[i]; j++) {
+order-tip-counted	core/node/chanpart.c	                sent[i]++;	                sent[0]++;
+# a penalty at a report answers what a chain source shows: it is never marked, or it would wait behind the tips' resends
+order-report-marked	core/node/chanpart.c	    b.u.broadcast.tx.len = q->len;\n    if ((st = gz_action_list_add(out, &b)) != GZ_OK) return st;	    b.u.broadcast.tx.len = q->len;\n    b.u.broadcast.again = 1;\n    if ((st = gz_action_list_add(out, &b)) != GZ_OK) return st;
+order-one-source-marked	core/node/chanpart.c	            b.u.broadcast.tx.len = q->len;\n            if ((st = gz_action_list_add(out, &b)) != GZ_OK) break;	            b.u.broadcast.tx.len = q->len;\n            b.u.broadcast.again = 1;\n            if ((st = gz_action_list_add(out, &b)) != GZ_OK) break;
+# The program's half, the last lane of its chain backlog (program/pchain.c, executor.c), is in tests/lock/lock_program_mutants.d/resend.txt:
+# tools/mutate-lock-program.py is the runner that builds the program.
