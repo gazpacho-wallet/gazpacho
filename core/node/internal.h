@@ -1956,6 +1956,8 @@ int gz_fd_host_funding(const gz_node_t *c, const uint8_t scope[32], const uint8_
 #ifdef GZ_TEST_KINDS
 /* 1 if `op` is the lobby's funding planned now and no funding of the lobby was ever signed or sent, all of it shown. */
 int gz_fd_host_never_sent(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op);
+/* 1 if every attempt of the lobby is over and none was ever saved as signed, all of it shown. */
+int gz_fd_host_over(const gz_node_t *c, const uint8_t scope[32]);
 #endif
 /* 1 if the signing engine still holds a round or an exposure entry of lobby `scope`: its drop stays in the cache. */
 int gz_fd_drop_needed(void *ctx, const uint8_t scope[32]);

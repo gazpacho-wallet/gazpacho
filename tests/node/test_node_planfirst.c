@@ -1,5 +1,5 @@
 /* No funding is signed without a saved plan to get the host's money back (docs/design-2026-12/SOLO-SWITCHES.md rows 13
- * and 14; spec/exit.md 6.8; core/node/signslot.c sg_outcome, exitslot.c gz_xs_check, recslot.c gz_rec_check). HH-47.
+ * and 14; spec/exit.md 6.8; core/node/signslot.c sg_outcome, exitslot.c gz_xs_check, recslot.c gz_rec_check). HH-48.
  *
  * WHAT IS REAL HERE: a whole host node over its own journal: its funding engine (the attempt's plan, H1, the signed
  * funding, the sending), its recovery, its exit and close parts, and its lobby's end. The round's tree and payouts are the
@@ -24,7 +24,7 @@
 
 #define NM 4u
 #define TIP0 3000u
-#define END 5000u                        /* E */
+static uint32_t END = 5000u;             /* E */
 #define WAIT_S 3600u                     /* how long an acked attempt waits for the chain view */
 
 static h_t N;
@@ -64,14 +64,14 @@ typedef struct {                         /* one attempt, as its round holds it *
     gz_sign_round_t r;
     uint8_t check[32];
 } att_t;
-static att_t A[3];
+static att_t A[5];
 static uint8_t TXB[GZ_PAYOUT_TX_MAX];
 
 static gz_node_t *node(void) { return N.n; }
 
 /* ---- the host's wallet: one coin and its change (the funding engine's port) ---- */
 
-static struct { uint8_t tx[8][200]; size_t len[8]; uint32_t n, made, signs, released; } WAL;
+static struct { uint8_t tx[8][200]; size_t len[8]; uint32_t n, made, signs, released; int locked; } WAL;
 static int wal_plan(void *ctx, uint64_t amount, const uint8_t script[34], uint64_t feerate, const gz_outpoint_t *must, uint8_t *tx,
                     size_t cap, size_t *len, gz_fund_prevout_t *prev, size_t max_prev, size_t *n_prev)
 {
@@ -100,7 +100,7 @@ static int wal_plan(void *ctx, uint64_t amount, const uint8_t script[34], uint64
 static int wal_sign(void *ctx, const uint8_t txid[32], uint8_t *out, size_t cap, size_t *len)
 {
     (void)ctx;
-    for (uint32_t i = 0; i < 8; i++) {
+    for (uint32_t i = 0; i < 8 && !WAL.locked; i++) {
         uint8_t id[32];
         size_t n = WAL.len[i];
         if (!n) continue;
@@ -486,12 +486,16 @@ static gz_status_t outcome_step(gz_node_t *c, int eng, gz_action_list_t *out)
 
 /* The last ack is in: the signing engine's outcome, as it is given, and the end of that event. */
 static size_t M0;                        /* the log's mark before it */
+static void outcome_of(const uint8_t *scope, const att_t *t)
+{
+    memset(&OUT, 0, sizeof OUT);
+    OUT.kind = GZ_SIGN_OUTCOME_FUNDING;
+    OUT.scope = scope; OUT.check_id = t->check; OUT.round_id = t->r.id; OUT.attempt = t->r.attempt; OUT.released = 1;
+}
 static void complete(const att_t *t)
 {
     gz_status_t st;
-    memset(&OUT, 0, sizeof OUT);
-    OUT.kind = GZ_SIGN_OUTCOME_FUNDING;
-    OUT.scope = SCOPE; OUT.check_id = t->check; OUT.round_id = t->r.id; OUT.attempt = t->r.attempt; OUT.released = 1;
+    outcome_of(SCOPE, t);
     M0 = h_mark(&N);
     step_begin();
     st = gz_c_own_bracket(node(), ENG_SIGN, outcome_step, &N.list);
@@ -621,6 +625,16 @@ static void nothing_funded(const char *why, size_t plans)
 
 /* ---- the tests ---- */
 
+static void cut_form(gz_sign_round_t *r)  /* the round's proposal without its record 54 (type 54, one byte) */
+{
+    uint8_t *b = r->proposal;
+    uint32_t at = 0;
+    for (uint32_t i = 0; i + 3u < r->proposal_len; i++) if (b[i] == 54 && b[i + 1] == 1 && b[i + 2] == GZ_TREE_LEAF_FORM_SOLO && b[i + 3] > 54) at = i;
+    CHECK(at != 0);
+    memmove(b + at, b + at + 3, r->proposal_len - at - 3u);
+    r->proposal_len -= 3u;
+}
+
 #ifdef GZ_TEST_KINDS
 /* The plan stands before the funding's signature, in one list with it; then a start finds both. */
 static void test_planned_then_funded(void)
@@ -673,28 +687,50 @@ static void test_hostile_rounds(void)
         gz_sign_item_txw(&node()->sign->rounds[0].def, (uint16_t)i)[10] ^= 1;     /* one of another transaction */
         complete(&A[0]);
         nothing_funded(i < A[0].t.n_nodes ? "exit-plan-refused-tree" : "exit-plan-refused-payouts", 0);   /* kills planfirst-tree, planfirst-payouts */
+        world(2);                                             /* its neighbour's */
+        memcpy(node()->sign->rounds[0].final_sig[i], A[0].r.final_sig[(i + 1u) % n], 64);
+        complete(&A[0]);
+        nothing_funded("exit-plan-refused-signature", 0);
     }
-    world(2);                                                 /* signatures of one payout given for its neighbour */
-    memcpy(node()->sign->rounds[0].final_sig[A[0].t.n_nodes], A[0].r.final_sig[A[0].t.n_nodes + 1u], 64);
-    complete(&A[0]);
-    nothing_funded("exit-plan-refused-signature", 0);
     world(2);
     node()->sign->rounds[0].def.n_items--;
     complete(&A[0]);
     nothing_funded("exit-plan-refused-tree", 0);              /* kills planfirst-count */
     /* the round of another attempt: its tree, whole and signed, spends another funding than the one signed next */
     world(2);
+    node()->sign->rounds[0].def.funding_txid[4] ^= 1;
+    complete(&A[0]);
+    nothing_funded("exit-plan-refused-funding", 0);           /* kills planfirst-funding */
+    world(2);                                                 /* the same transaction's other output */
+    node()->sign->rounds[0].def.funding_vout ^= 1;
+    complete(&A[0]);
+    nothing_funded("exit-plan-refused-funding", 0);           /* kills planfirst-funding-vout */
+    world(2);                                                 /* the proposal's funding transaction is not the one it names */
     {
         gz_sign_round_t *r = &node()->sign->rounds[0];
-        r->def.funding_txid[4] ^= 1;
+        const gz_tree_proposal_t *p = NULL;
+        uint32_t at = 0;
+        CHECK(gz_fd_proposal(node(), r, &p) && p->funding_tx_len > 60u);
+        for (uint32_t i = 0; i + p->funding_tx_len <= r->proposal_len; i++)
+            if (memcmp(r->proposal + i, WAL.tx[0], p->funding_tx_len) == 0) at = i;
+        CHECK(at != 0);
+        r->proposal[at + p->funding_tx_len - 1u] ^= 1;        /* its lock time */
         complete(&A[0]);
-        nothing_funded("exit-plan-refused-funding", 0);       /* kills planfirst-funding */
+        nothing_funded("exit-plan-refused-funding", 0);       /* kills planfirst-funding-bytes */
     }
+    world(2);                                                 /* a round of another lobby */
+    node()->sign->rounds[0].def.outer_digest[3] ^= 1;
+    complete(&A[0]);
+    nothing_funded("exit-plan-refused-proposal", 0);          /* kills planfirst-scope */
+    world(2);                                                 /* the round ends at another height than its proposal */
+    node()->sign->rounds[0].def.end_height++;
+    complete(&A[0]);
+    nothing_funded("exit-plan-refused-proposal", 0);          /* kills planfirst-proposal */
     world(2);
     CHECK(attempt(&A[1], 2, 1, 2));                           /* the funding planned now is attempt 2's */
-    complete(&A[0]);
-    CHECK(WAL.signs == 0 && SENT == 0 && records(GZ_FUND_REC_SIGNED) == 0);
-    CHECK(lobby_state() == GZ_LOBBY_FAILED && told() == NM);
+    WAL.released = 0;
+    complete(&A[0]);                                          /* attempt 1's round has its plan; H1 sees the other funding */
+    nothing_funded("fund-h1-refused", 1);
     /* a tree that agrees with itself and not with the lobby's frozen terms */
     world(2);
     {
@@ -708,6 +744,49 @@ static void test_hostile_rounds(void)
         complete(&A[1]);
         nothing_funded("exit-plan-refused-terms", 0);         /* kills planfirst-terms */
     }
+}
+
+/* An end too near for the host's dates: refused by name at the last height that leaves no wind-down at all, and at the
+ * next, whose wind-down the plan itself refuses. */
+static void test_dates(void)
+{
+    const uint32_t far = END;
+    world(13);
+    END = 2u + (PRM.D + 1u) * 6u + 8u;
+    for (int i = 0; i < 2; i++, END++) {
+        world(13);
+        complete(&A[0]);
+        nothing_funded("exit-plan-refused-dates", 0);         /* kills planfirst-dates, planfirst-dates-name */
+    }
+    END = far;
+}
+
+/* What the node's own path answers before it comes here, asked of the recovery's check alone: no lobby of this scope, and
+ * a lobby larger than a plan. */
+static void test_second_line(void)
+{
+    static gz_sign_round_t r;
+    static uint8_t scripts[GZ_REC_MAX_MEMBERS + 1u][34];
+    gz_tree_proposal_t p;
+    const gz_tree_proposal_t *q = NULL;
+    uint8_t other[32];
+    gz_status_t st;
+    world(14);
+    r = node()->sign->rounds[0];
+    CHECK(gz_fd_proposal(node(), &r, &q));
+    p = *q;
+    memcpy(other, SCOPE, 32);
+    other[7] ^= 1;
+    step_begin();
+    CHECK(strcmp(gz_rec_check(node(), other, &r, &p, &N.list, &st), "exit-plan-refused-no-lobby") == 0);    /* kills planfirst-no-lobby */
+    node()->slots[0].host = 0;                                /* and one this node is a member of */
+    CHECK(strcmp(gz_rec_check(node(), SCOPE, &r, &p, &N.list, &st), "exit-plan-refused-no-lobby") == 0);
+    node()->slots[0].host = 1;
+    p.n_participants = r.def.n_participants = GZ_REC_MAX_MEMBERS + 2u;
+    p.payout_scripts = (const uint8_t(*)[34])scripts;
+    p.n_payout_scripts = GZ_REC_MAX_MEMBERS + 1u;
+    CHECK(strcmp(gz_rec_check(node(), SCOPE, &r, &p, &N.list, &st), "exit-plan-refused-too-large") == 0);   /* kills planfirst-too-large */
+    CHECK(st == GZ_OK && N.list.count == 0);
 }
 
 /* The recovery not running, and no exit engine at all: refused by name. */
@@ -847,6 +926,15 @@ static void test_silent(void)
     CHECK(WAL.signs == 0 && SENT == 0 && records(GZ_REC_INPUTS) == 1);      /* kills planfirst-wait-lobby */
     CHECK(WAL.released == 1);                                 /* its coins are free: kills planfirst-wait-keeps-coins */
     CHECK_NO_NODE_ERROR(&N);
+
+    second(1);                                                /* its slot is another kind's now: over at once, not in an hour */
+    new_tip(TIP0 + 2u, 3);
+    complete(&A[1]);
+    CHECK(waiting());
+    node()->slots[0].kind = SLOT_KIND_LOBBY + 1;
+    answers(NULL, 0);
+    CHECK(WAL.released == 1 && WAL.signs == 0 && SENT == 0);  /* kills planfirst-wait-kind */
+    node()->slots[0].kind = SLOT_KIND_LOBBY;
 }
 
 /* The program ends while the attempt waits. The start hands the lobby's saved start over again: it waits on. */
@@ -885,6 +973,15 @@ static void test_silent_restart(void)
     look(TIP0 + 3u, 4);
     FUNDED(&A[1], 1);
     CHECK(records(GZ_REC_INPUTS) == 2);
+    /* a restored host resumes no round (safety-rule.md H13): the attempt is not taken up, and nothing of it is funded */
+    second(1);
+    N.restored = 1;
+    back(&A[1]);
+    resume(&A[1]);
+    look(TIP0 + 3u, 4);
+    CHECK(!h_said(&N, M0, "exit-plan-waits") && !h_said(&N, M0, "exit-plan-refused-planned"));   /* kills planfirst-resume-restored */
+    CHECK(SENT == 0 && WAL.signs == 0 && records(GZ_REC_INPUTS) == 1);
+    N.restored = 0;
     /* the twin: one member had not acked, so this attempt never waited, and its start is the signing engine's again */
     second(1);
     gz_pset_del(&A[1].r.acked, 3);
@@ -894,13 +991,252 @@ static void test_silent_restart(void)
     CHECK(SENT == 0 && WAL.signs == 0 && records(GZ_REC_INPUTS) == 1);      /* kills planfirst-resume-unacked */
 }
 
+/* A start takes up the attempt it was handed and no other: with an earlier attempt's acked round beside it, the one
+ * funded is the one resumed; and a round that differs from it in one thing alone is not it. */
+static void test_resume_identity(void)
+{
+    const uint8_t *s = SCOPE, *chk = A[1].check;
+    gz_sign_round_t *r;
+    uint8_t other[32];
+    second(1);
+    new_tip(TIP0 + 2u, 3);
+    complete(&A[1]);
+    back(&A[1]);
+    put_round(0, &A[0]);
+    put_round(1, &A[1]);
+    resume(&A[1]);
+    CHECK(waiting() && !h_said(&N, M0, "sign-begin"));
+    look(TIP0 + 3u, 4);
+    FUNDED(&A[1], 1);
+
+    second(1);
+    back(&A[1]);
+    r = &node()->sign->rounds[0];
+    memcpy(other, chk, 32);
+    other[5] ^= 1;
+    CHECK(!gz_rec_wait_resume(node(), s, other, 2));          /* kills planfirst-resume-check */
+    CHECK(!gz_rec_wait_resume(node(), s, chk, 1));            /* kills planfirst-resume-attempt */
+    memcpy(other, s, 32);
+    other[5] ^= 1;
+    CHECK(!gz_rec_wait_resume(node(), other, chk, 2));        /* kills planfirst-resume-scope */
+    r->state = GZ_SIGN_ROUND_ABANDONED;
+    CHECK(!gz_rec_wait_resume(node(), s, chk, 2));            /* kills planfirst-resume-state */
+    *r = A[1].r;
+    cut_form(r);
+    CHECK(!gz_rec_wait_resume(node(), s, chk, 2));            /* kills planfirst-resume-form */
+    *r = A[1].r;
+    r->state = GZ_SIGN_ROUND_COMPLETE;
+    CHECK(gz_rec_wait_resume(node(), s, chk, 2));
+}
+
+/* ---- a dead lobby's place (row 47) ---- */
+
+/* Another lobby in Signing at slot `i`, its first attempt acked by all. */
+static void lobby_at(int i, uint8_t tag, att_t *t, uint8_t no)
+{
+    make_lobby(tag);
+    put_lobby(i, GZ_LOBBY_SIGNING);
+    CHECK(attempt(t, 1, 0, no));
+    for (size_t k = 0; k < GZ_FUND_MAX_FACTORIES; k++)
+        if (node()->fund->fac[k].used && !memcmp(node()->fund->fac[k].scope, SCOPE, 32)) node()->fund->fac[k].mode = MODE;
+    put_round(i, t);
+}
+
+/* Two lobbies planned, and then dead: the wallet signs neither funding. Each leaves its plan in one of the two places. */
+static void two_dead(void)
+{
+    world(20);
+    WAL.locked = 1;
+    complete(&A[0]);
+    nothing_funded("fund-h1-refused", 1);
+    WAL.released = 0;
+    lobby_at(1, 21, &A[1], 2);
+    complete(&A[1]);
+    nothing_funded("fund-h1-refused", 2);
+    WAL.locked = 0;
+    WAL.released = 0;
+    CHECK(watched(&A[0]) && watched(&A[1]));
+}
+
+static int takes(const att_t *t)         /* the newest plan names t's as the one whose place it took */
+{
+    gz_bytes_t v;
+    uint8_t vout[4];
+    gz_put_u32(vout, t->funding.vout);
+    return gz_rec_find(last_of(GZ_REC_INPUTS), 34, &v) == 1 && v.len == 36 && !memcmp(v.data, t->funding.txid, 32) && !memcmp(v.data + 32, vout, 4);
+}
+
+static void refused_full(const att_t *t, size_t plans)
+{
+    const uint32_t signs = WAL.signs, sent = SENT;
+    complete(t);
+    CHECK(h_said(&N, M0, "exit-plan-refused-recovery-full"));
+    CHECK(WAL.signs == signs && SENT == sent && records(GZ_REC_INPUTS) == plans && lobby_state() == GZ_LOBBY_FAILED);
+}
+
+static void fund_word(const gz_outpoint_t *op, int kind) /* the view's word on the watch of one funding */
+{
+    gz_chain_event_t c;
+    memset(&c, 0, sizeof c);
+    c.kind = kind;
+    c.is_tx = 1;
+    memcpy(c.txid, op->txid, 32);
+    chain(c);
+}
+
+static void test_dead_places(void)
+{
+    uint8_t dead[32];
+    gz_rec_status_t st;
+    size_t m;
+    /* a third lobby is funded, and a fourth; a fifth finds two funded ones */
+    two_dead();
+    look(TIP0 + 1u, 2);
+    lobby_at(2, 22, &A[2], 3);
+    complete(&A[2]);
+    FUNDED(&A[2], 1);                                         /* kills planfirst-dead-place */
+    CHECK(records(GZ_REC_INPUTS) == 3 && takes(&A[0]));
+    CHECK(watched(&A[2]) && !watched(&A[0]) && watched(&A[1]));
+    unsaved_state();
+    KEPT = GZ_LOBBY_FUNDING;
+    back(&A[2]);                                              /* a start finds the new plan and the other dead one: kills planfirst-load-dead-place */
+    look(TIP0 + 2u, 3);
+    CHECK(planned(&A[2]) && watched(&A[2]) && !watched(&A[0]) && watched(&A[1]));
+    SENT = 0;
+    lobby_at(3, 23, &A[3], 4);
+    complete(&A[3]);
+    CHECK(SENT == 1 && !memcmp(SENT_ID, A[3].funding.txid, 32) && planned(&A[3]) && takes(&A[1]));
+    look(TIP0 + 3u, 4);
+    lobby_at(4, 24, &A[4], 5);
+    refused_full(&A[4], 4);                                   /* kills planfirst-dead-over-open */
+    /* both given up at the deadline, signed: still not over */
+    for (uint32_t i = 0; i < 3; i++) {
+        look(TIP0 + 60u + i, (uint8_t)(10u + i));
+        for (int k = 0; k < 6; k++) CHECK(h_timer(&N, gz_timer_pack(GZ_AREA_FUNDING, 0, GZ_FUND_TIMER_TICK)) == GZ_OK);
+    }
+    CHECK(node()->fund->fac[0].used + node()->fund->fac[1].used + node()->fund->fac[2].used >= 2);
+    lobby_at(5, 25, &A[4], 6);
+    refused_full(&A[4], 4);                                   /* kills planfirst-dead-over-signed */
+    CHECK_NO_NODE_ERROR(&N);
+
+    /* the full list of ends: the dead lobby's own is in it, or is not known any more */
+    for (int known = 1; known >= 0; known--) {
+        two_dead();
+        look(TIP0 + 1u, 2);
+        for (size_t k = 0; k < GZ_FUND_MAX_ENDED; k++)
+            if (!known || k >= node()->fund->n_ended) memset(node()->fund->ended[k].scope, 0xee, 32);
+        node()->fund->n_ended = GZ_FUND_MAX_ENDED;
+        lobby_at(2, 22, &A[2], 3);
+        if (known) { complete(&A[2]); FUNDED(&A[2], 1); }
+        else refused_full(&A[2], 2);                          /* kills planfirst-dead-over-unshown */
+    }
+    /* an end whose funding went out */
+    two_dead();
+    look(TIP0 + 1u, 2);
+    for (size_t k = 0; k < 2; k++) { CHECK(node()->fund->ended[k].sent == 0); node()->fund->ended[k].sent = 1; }
+    lobby_at(2, 22, &A[2], 3);
+    refused_full(&A[2], 2);                                   /* kills planfirst-dead-over-sent */
+
+    /* the view: the one it has answered about is taken first; then none is, and the attempt waits for it, said once */
+    two_dead();
+    look(TIP0 + 1u, 2);
+    fund_word(&A[0].funding, GZ_CHAIN_WATCH_FAILED);
+    lobby_at(2, 22, &A[2], 3);
+    complete(&A[2]);
+    FUNDED(&A[2], 1);
+    CHECK(takes(&A[1]));                                      /* kills planfirst-dead-answered-first */
+    two_dead();
+    memcpy(dead, SCOPE, 32);
+    look(TIP0 + 1u, 2);
+    lobby_at(2, 22, &A[2], 3);
+    new_tip(TIP0 + 2u, 3);
+    complete(&A[2]);
+    CHECK(h_said(&N, M0, "exit-plan-waits") && SENT == 0 && lobby_state() == GZ_LOBBY_SIGNING && records(GZ_REC_INPUTS) == 2);
+    m = h_mark(&N);
+    answers(NULL, 0);
+    tick();
+    CHECK(!h_said(&N, m, "exit-plan-waits") && SENT == 0);    /* kills planfirst-dead-wait */
+    synced(TIP0 + 2u, 3);
+    FUNDED(&A[2], 1);
+    CHECK(gz_node_rec_status(node(), dead, 0, &st) == !takes(&A[1]));
+
+    /* two lobbies' last acks in one event, each to take a dead one's place: the second is asked again once the first has
+     * given back the watches of the plan it replaced, so none of a dead plan's stays */
+    two_dead();
+    look(TIP0 + 1u, 2);
+    lobby_at(2, 22, &A[2], 3);
+    memcpy(dead, SCOPE, 32);
+    lobby_at(3, 23, &A[3], 4);
+    M0 = h_mark(&N);
+    step_begin();
+    outcome_of(dead, &A[2]);
+    CHECK(gz_c_own_bracket(node(), ENG_SIGN, outcome_step, &N.list) == GZ_OK);
+    outcome_of(SCOPE, &A[3]);
+    CHECK(gz_c_own_bracket(node(), ENG_SIGN, outcome_step, &N.list) == GZ_OK);
+    step_done(gz_rec_after(node(), &N.list));
+    tick();
+    CHECK(SENT == 2 && records(GZ_REC_INPUTS) == 4 && planned(&A[3]));
+    CHECK(watched(&A[2]) && watched(&A[3]) && !watched(&A[0]) && !watched(&A[1]));   /* kills planfirst-one-gives-way */
+    CHECK_NO_NODE_ERROR(&N);
+
+    /* one of the two fundings is on chain after all: that plan is kept */
+    two_dead();
+    new_tip(TIP0 + 1u, 2);
+    answers(A[0].funding.txid, TIP0);
+    synced(TIP0 + 1u, 2);
+    lobby_at(2, 22, &A[2], 3);
+    complete(&A[2]);
+    FUNDED(&A[2], 1);
+    CHECK(takes(&A[1]) && watched(&A[0]));                    /* kills planfirst-dead-seen */
+
+    /* after a restore nothing is given away */
+    two_dead();
+    N.restored = 1;
+    unsaved_state();
+    KEPT = GZ_LOBBY_FAILED;
+    back(&A[1]);
+    look(TIP0 + 1u, 2);
+    lobby_at(2, 22, &A[2], 3);
+    refused_full(&A[2], 2);
+    N.restored = 0;
+}
+
+/* The fundings wait for the person, who never answers: not over before the deadline; then they are, unsigned for good. */
+static void test_dead_unanswered(void)
+{
+    MODE = GZ_HOST_FUNDING_CONFIRM;
+    world(26);
+    complete(&A[0]);
+    lobby_at(1, 27, &A[1], 2);
+    complete(&A[1]);
+    CHECK(records(GZ_REC_INPUTS) == 2 && WAL.signs == 0 && lobby_state() == GZ_LOBBY_FUNDING);
+    look(TIP0 + 1u, 2);
+    lobby_at(2, 28, &A[2], 3);
+    refused_full(&A[2], 2);                                   /* kills planfirst-dead-open */
+    look(TIP0 + 60u, 3);
+    for (int k = 0; k < 6; k++) CHECK(h_timer(&N, gz_timer_pack(GZ_AREA_FUNDING, 0, GZ_FUND_TIMER_TICK)) == GZ_OK);
+    MODE = GZ_HOST_FUNDING_AUTO;
+    lobby_at(3, 29, &A[3], 4);
+    complete(&A[3]);
+    FUNDED(&A[3], 1);                                         /* kills planfirst-dead-over-unconfirmed */
+    CHECK(records(GZ_REC_INPUTS) == 3);
+    CHECK_NO_NODE_ERROR(&N);
+}
+
 /* A stop at every action of the list, and at every action of the start and the answers after it. */
 static void test_kills(void)
 {
-    for (volatile int which = 0; which < 2; which++)
+    for (volatile int which = 0; which < 3; which++)
         for (volatile int k = 1, more = 1; more && k < 80; k++) {
-            const att_t *volatile t = which ? &A[1] : &A[0];
-            if (which) second(1);
+            const att_t *volatile t = &A[which];
+            const size_t plans = (size_t)which + 1u;          /* with this attempt's */
+            if (which == 2) {                                 /* in a dead lobby's place */
+                two_dead();
+                look(TIP0 + 1u, 2);
+                lobby_at(2, 22, &A[2], 3);
+                unsaved_state();
+                KEPT = GZ_LOBBY_SIGNING;
+            } else if (which) second(1);
             else world(8);
             KILL_IN = k;
             if (setjmp(DEAD) == 0) {
@@ -910,7 +1246,7 @@ static void test_kills(void)
             KILL_IN = 0;
             if (!more) CHECK(k > 4);
             /* no signature on record, and nothing sent, without a plan that loads */
-            if (records(GZ_FUND_REC_SIGNED) || SENT) CHECK(records(GZ_REC_INPUTS) == (which ? 2u : 1u));
+            if (records(GZ_FUND_REC_SIGNED) || SENT) CHECK(records(GZ_REC_INPUTS) == plans);
             back(t);
             if (records(GZ_FUND_REC_SIGNED) || SENT) CHECK(planned(t));
             if (!records(GZ_FUND_REC_SIGNED) && lobby_state() == GZ_LOBBY_SIGNING) {
@@ -984,14 +1320,9 @@ static void test_other_forms(void)
     world(11);
     CHECK(gz_xs_solo_round(node(), &node()->sign->rounds[0], &p) == 1 && p != NULL);
     CHECK(gz_xs_solo_round(node(), NULL, NULL) == 0);
-    {   /* the same round without its record 54 (type 54, one byte): design 2, spare rule 0 */
+    {   /* the same round without its record 54: design 2, spare rule 0 */
         gz_sign_round_t *r = &node()->sign->rounds[0];
-        uint8_t *b = r->proposal;
-        uint32_t at = 0;
-        for (uint32_t i = 0; i + 3u < r->proposal_len; i++) if (b[i] == 54 && b[i + 1] == 1 && b[i + 2] == GZ_TREE_LEAF_FORM_SOLO && b[i + 3] > 54) at = i;
-        CHECK(at != 0);
-        memmove(b + at, b + at + 3, r->proposal_len - at - 3u);
-        r->proposal_len -= 3u;
+        cut_form(r);
         CHECK(gz_fd_proposal(node(), r, &p) && !p->has_leaf_form && p->has_distribution);
         CHECK(gz_xs_solo_round(node(), r, NULL) == 0);        /* kills planfirst-form-any-d2 */
         step_begin();
@@ -1024,11 +1355,16 @@ int main(void)
 #ifdef GZ_TEST_KINDS
     test_planned_then_funded();
     test_hostile_rounds();
+    test_dates();
+    test_second_line();
     test_no_engine();
     test_full_table();
     test_second_attempt();
     test_silent();
     test_silent_restart();
+    test_resume_identity();
+    test_dead_places();
+    test_dead_unanswered();
     test_kills();
     test_restored();
     test_reorg();

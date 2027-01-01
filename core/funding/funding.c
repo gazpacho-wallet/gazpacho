@@ -96,11 +96,12 @@ static gz_fund_factory_t *alloc(gz_fund_t *f)
     return NULL;
 }
 
-static void remember_end(gz_fund_t *f, const uint8_t scope[32], int state, uint32_t height)
+static void remember_end(gz_fund_t *f, const uint8_t scope[32], int state, int sent, uint32_t height)
 {
     gz_fund_ended_t *e = &f->ended[f->ended_next];
     memcpy(e->scope, scope, 32);
     e->state = (uint8_t)state;
+    e->sent = (uint8_t)sent;
     e->height = height;
     f->ended_next = (f->ended_next + 1) % GZ_FUND_MAX_ENDED;
     if (f->n_ended < GZ_FUND_MAX_ENDED) f->n_ended++;
@@ -286,7 +287,8 @@ static void finish(gz_fund_t *f, gz_fund_factory_t *x, int state)
         f->cfg.wallet.forget(f->cfg.wallet.ctx, x->tx, x->tx_len, spent, n);
     }
     drop_watches(f, x);
-    remember_end(f, x->scope, state, f->tip);
+    /* A host's Failed one may be signed in memory (gz_fund_host_h1); those bytes were neither saved nor sent. */
+    remember_end(f, x->scope, state, !f->cfg.host || (state != GZ_FUND_ST_FAILED && x->signed_len != 0), f->tip);   /* RULE:END_SENT */
     memset(x, 0, sizeof *x);
 }
 
@@ -1460,11 +1462,11 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
             if (f->pending[i].used && memcmp(f->pending[i].scope, sc.data, 32) == 0 &&
                 memcmp(f->pending[i].funding.txid, id.data, 32) == 0) {
                 f->pending[i].used = 0;
-                remember_end(f, sc.data, state, gz_get_u32(h.data));
+                remember_end(f, sc.data, state, 1, gz_get_u32(h.data));
                 return GZ_OK;
             }
         if (!f->cfg.host) {
-            remember_end(f, sc.data, state, gz_get_u32(h.data));
+            remember_end(f, sc.data, state, 1, gz_get_u32(h.data));
             return GZ_OK;
         }
         return GZ_ERR_CORRUPT;
@@ -2452,7 +2454,7 @@ static gz_status_t tick(gz_fund_t *f, gz_action_list_t *out)
         f->pending[i].used = 0;
         if ((st = save_status(f, tmpp, GZ_FUND_ST_ABANDONED, 0, out)) != GZ_OK) return st;
         if ((st = report(f, tmpp, GZ_FUND_R_ABANDONED, out)) != GZ_OK) return st;
-        remember_end(f, tmpp->scope, GZ_FUND_ST_ABANDONED, f->tip);
+        remember_end(f, tmpp->scope, GZ_FUND_ST_ABANDONED, 1, f->tip);
         return arm_tick(f, out, f->cfg.tick_ms);
     }
     for (size_t n = 0; n < GZ_FUND_MAX_FACTORIES; n++) {

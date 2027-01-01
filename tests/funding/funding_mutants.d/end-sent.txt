@@ -1,0 +1,5 @@
+# What an end keeps of whether its funding was ever saved as signed (gz_fund_ended_t sent): a host's recovery gives a dead
+# lobby's place away by it (SOLO-SWITCHES.md row 47). Killed by test_funding (test_end_sent).
+end-sent-never ## funding.c ## (state != GZ_FUND_ST_FAILED && x->signed_len != 0) ## 0
+end-sent-dead ## funding.c ## (state != GZ_FUND_ST_FAILED && x->signed_len != 0) ## state != GZ_FUND_ST_FAILED
+end-sent-memory ## funding.c ## (state != GZ_FUND_ST_FAILED && x->signed_len != 0) ## x->signed_len != 0
