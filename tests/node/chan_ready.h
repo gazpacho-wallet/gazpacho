@@ -1462,6 +1462,22 @@ static void rd_late_stopped(const ct_world_t *w)
         w_peer(at, &CT_LINK[1], 1, 1, 0, 0);
         w_tip(at, 1003);
         CHECK(sent_count(at, s0, 1048) == 0 && !k->reest_sent);    /* kills op2-restored-reest */
+        {   /* nor is anything taken from a host that does not wait for it: its offer is dropped before the engine has it */
+            uint8_t b[94] = {2, 32};
+            const size_t m1 = h_mark(&N[at]);
+            memcpy(b + 2, first, 32);
+            b[34] = 4; b[35] = 8;                                  /* payment 0 */
+            b[44] = 6; b[45] = 8;
+            gz_put_u64(b + 46, 600000u);
+            b[54] = 8; b[55] = 32;
+            memset(b + 56, 0x5c, 32);
+            b[88] = 10; b[89] = 4;
+            gz_put_u32(b + 90, 1200u);
+            s0 = NSENT;
+            w_msg(at, &CT_LINK[1], 1034, w->scope, b, sizeof b);
+            CHECK(h_said(&N[at], m1, "chan-drop") && h_said(&N[at], m1, "why=restored"));   /* kills op2-restored-takes */
+            CHECK(k->e.p.n_upd == 0 && !k->e.p.failed && NSENT == s0);
+        }
     }
     CHECK(gz_node_error_status(N[at].n) == GZ_OK);
     RD_H = 0;

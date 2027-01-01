@@ -5651,6 +5651,11 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
     if (!k->active) return op_early(c, k, ev, out);                                          /* RULE-NODE:OP_PARKED_KEEPS */
     if (kind == 1052 && k->in_round && !k->opening && !held_bare(p, k)) return stop_heard(c, k, out);   /* RULE-NODE:STOP_HEARD */
     if (k->in_round && (k->opening || op_waits(c, k))) return op_message(c, k, ev, out);
+    /* the same lock as reestablish's, the other way: what came with a backup takes nothing either, whatever stopped it or did not */
+    if (k->in_round && k->from_backup) {                                                /* RULE-NODE:RESTORED_TAKES_NONE */
+        k->dropped++;
+        return log_line(out, "chan-drop", k, "why=restored");
+    }
     if (!decode(k, kind, ev->u.message.records, m)) {
         k->dropped++;
         return log_line(out, "chan-drop", k, "why=malformed");
