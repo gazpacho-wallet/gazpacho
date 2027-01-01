@@ -82,4 +82,19 @@ test('behind: the figures, what is not confirmed, and that a read is still to co
     await expect(c.locator('dl.facts')).toContainText('7,000 sats');
   }
   await expect(page.locator('#onchain')).toContainText('1 coin, and more not listed');
+  await expect(page.locator('#onchain')).toContainText('once no funding is under way.');
+  await expect(page.locator('body')).not.toContainText('The chain server did not answer');
+});
+
+test('no-server: the read failed, and no funding is named as the cause', async ({ page }, info) => {
+  await start(page, info, 'no-server');
+  await expect(page.locator('body')).toContainText('The chain server did not answer as it should when it was last asked; Gazpacho keeps asking.');
+  await expect(page.locator('body')).not.toContainText('It does this by itself');
+  for (const [route, id] of PAGES) {
+    const c = await card(page, route, id);
+    await expect(c).toContainText('Not up to date.');
+    await expect(c).toContainText('The chain server did not answer as it should');
+    await expect(c).not.toContainText('It does this by itself');
+    await expect(c).toContainText('41,910,000 sats');
+  }
 });

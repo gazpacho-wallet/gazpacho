@@ -42,7 +42,7 @@
       w.unconfirmed_sat > 0 ? ["Not confirmed yet", u.sats(w.unconfirmed_sat)] : null,
       ["Set aside", u.sats(w.set_aside_sat), ui.setAsideWhy(w)]
     ]), ui.walletPartly(w), !unknown && w.chain_view === "in_doubt" ? ui.notice("warn", "These figures may be old.", "The chain view is in doubt.") : null,
-    h("p", { class: "small mute" }, "To host you need test coins in this wallet. New coins show after a new block, or when you check again."),
+    h("p", { class: "small mute" }, "To host you need test coins in this wallet. New coins show after a new block, or when you check again, once no funding is under way."),
     addr, msg, ui.actions(get, again));
   }
 

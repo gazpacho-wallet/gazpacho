@@ -3130,7 +3130,7 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
     case GZ_API_C_WALLET:
         gz_jw_obj(w);
         gz_jw_kstr(w, "state", f->wallet_shows == 1 ? "not_open" : f->wallet_shows == 2 ? "scanning"
-                               : f->wallet_shows == 3 ? "incomplete" : f->wallet_shows == 5 ? "scanning" : "complete");
+                               : f->wallet_shows == 3 ? "incomplete" : f->wallet_shows >= 5 ? "scanning" : "complete");
         if (f->wallet_shows == 1 || f->wallet_shows == 2) {   /* nothing known: every figure null, no coin (18) */
             gz_jw_knull(w, "free_sat");
             gz_jw_knull(w, "unconfirmed_sat");
@@ -3144,7 +3144,7 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
             break;
         }
         gz_jw_kint(w, "free_sat", free_sat(f) - waiting_sat(f));
-        gz_jw_kint(w, "unconfirmed_sat", f->wallet_shows == 5 ? 7000 : 0);
+        gz_jw_kint(w, "unconfirmed_sat", f->wallet_shows >= 5 ? 7000 : 0);
         gz_jw_kint(w, "set_aside_sat", f->set_aside_sat + waiting_sat(f));
         gz_jw_kint(w, "waiting_sat", waiting_sat(f));
         gz_jw_key(w, "set_aside_for");
@@ -3161,7 +3161,7 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
         gz_jw_obj(w);
         gz_jw_kstr(w, "txid", "4e2a9c1b7d5f3e6a8b0c2d4e6f8a0b1c3d5e7f9a1b3c5d7e9f0a2b4c6d8e0f1a");
         gz_jw_kint(w, "vout", 1);
-        gz_jw_kint(w, "amount_sat", f->wallet_shows == 5 ? 41910000 : 42000000);   /* behind: one coin is not listed */
+        gz_jw_kint(w, "amount_sat", f->wallet_shows >= 5 ? 41910000 : 42000000);   /* behind: one coin is not listed */
         gz_jw_kint(w, "confirmations", 12);
         gz_jw_kint(w, "received_at", 1794430000);
         gz_jw_knull(w, "held_for");
@@ -3620,10 +3620,10 @@ int gz_fake_cmd(gz_fake *f, const char *line)
         f->restoring = 0;
         n_wallet = n_status = 1;
     } else if (strncmp(line, "wallet-shows ", 13) == 0) {
-        static const char *const S[] = {"known", "not-open", "scanning", "incomplete", "waiting", "behind"};
+        static const char *const S[] = {"known", "not-open", "scanning", "incomplete", "waiting", "behind", "no-server"};
         int k = 0;
         while (k < 6 && strcmp(line + 13, S[k]) != 0) k++;
-        if (k < 6) f->wallet_shows = k;
+        if (k < 7) f->wallet_shows = k;
         else rc = -1;
         n_wallet = n_status = 1;
     } else if (strcmp(line, "files-behind") == 0) {
@@ -3769,6 +3769,8 @@ static int status(void *be, gz_api_status_facts *s)
     s->set_aside_sat = f->set_aside_sat + waiting_sat(f);
     if (f->wallet_shows == 1 || f->wallet_shows == 2) s->on_chain_free_sat = s->set_aside_sat = -1;   /* null */
     if (f->wallet_shows == 5) s->coins_json = "{\"state\":\"scanning\",\"reason\":\"funding_plan_live\",\"params\":{},\"attempts\":0}";
+    if (f->wallet_shows == 6)
+        s->coins_json = "{\"state\":\"scanning\",\"reason\":\"tip\",\"params\":{\"error\":\"unreachable\"},\"attempts\":1}";
     s->as_of_height = TIP;
     s->hosting_json = f->host_open && !f->host_cancelled ? "{\"lobbies_open\":1,\"factories\":0,\"next_date\":null}" : NULL;
     if (f->story) {
