@@ -68,6 +68,8 @@ check = Checks()
 FUND = 900000                      # the payer's opening balance: 150 payments; the sweeps take about 120
 AMOUNT = 6000                      # far above the trim line, below UNPROTECTED_MAX (9,000 here): every release
                                    # carries a ladder and waits for no copy
+EXPIRY_S = 3600                    # an invoice's
+BLOCKS = 110                       # more than the blocks from a payment to its own expiry (98 here)
 u64 = lambda v: struct.pack(">Q", v)  # noqa: E731
 REC_J1 = 0x00050020                # spec/journal.md 9.2a release_ladder
 REC_S4_TYPE = 0x0005000e           # chanpart.c rec_type: the channel record of a batch with S4
@@ -141,16 +143,18 @@ def main():
 
 
 def run(exe, work, logs, procs, step, first=COARSE):
-    common = ["--no-chain", "--no-interface", "--test-commands", "--test-pay-live"]
+    common = ["--no-chain", "--no-interface", "--test-commands", "--test-pay-live", "--test-regtest"]
+    clock = {"ahead": 0, "tip": 0, "sent": 0}   # the run's clock (program/runclock.h), the payer's tip: see room()
     hc = Proc("host", [exe, "--data-dir", os.path.join(work, "host"), "--role", "host", "--listen", "127.0.0.1:0",
-                       "--name", "hostj1"] + common, logs, stdin=True)
+                       "--name", "hostj1", "--test-clock-ahead", "0"] + common, logs, stdin=True)
     procs.append(hc)
     hkey = hc.wait_for(r"host key=([0-9a-f]{66})").group(1)
     port = hc.wait_for(r"listening address=127\.0\.0\.1:(\d+)").group(1)
 
     def member_args(folder, extra=()):
         return [exe, "--data-dir", os.path.join(work, folder), "--role", "member", "--name", folder] + common + \
-            ["--reconnect-ms", "100", "--connect", "%s@127.0.0.1:%s" % (hkey, port)] + list(extra)
+            ["--reconnect-ms", "100", "--connect", "%s@127.0.0.1:%s" % (hkey, port),
+             "--test-clock-ahead", str(clock["ahead"])] + list(extra)
 
     def member_proc(name, folder, extra=(), wait=True):
         p = Proc(name, member_args(folder, extra), logs, stdin=True)
@@ -235,11 +239,28 @@ def run(exe, work, logs, procs, step, first=COARSE):
         r = C.wait_results(p, mark, 1)
         return mark, (r[0] if r else None)
 
+    def room():
+        """Called while the payee is stopped, before each payment of a sweep. The payer pays far more than the 16
+        invoices it keeps on record (payment.md PM-4a): every 12, an hour passes for all three, so that the invoices
+        have run out, and the payer is given a block past the payments' expiries. Not inside a run: a refused payment
+        would have the payee save an invoice more than the sweep counts."""
+        if clock["sent"] < 12:
+            return
+        clock["sent"] = 0
+        clock["ahead"] += EXPIRY_S + 60
+        clock["tip"] += BLOCKS
+        for p in (state["pa"], hc):
+            at = p.mark()
+            p.send("clock-ahead %d" % clock["ahead"])
+            check(p.wait_for(r"test-clock ahead=%d ok=1" % clock["ahead"], start=at, timeout=10) is not None,
+                  "the clock %d s on" % clock["ahead"])
+        state["pa"].send("tip %d" % clock["tip"])
+
     def ask(amount=AMOUNT):
         """Payment of `amount`, payer to payee, asked for; True once the payer has sent it."""
         end = time.time() + 60
         while True:
-            im, r = call(state["pb"], C.PAY_INVOICE, (12, u64(amount)), (14, u64(3600)))
+            im, r = call(state["pb"], C.PAY_INVOICE, (12, u64(amount)), (14, u64(EXPIRY_S)))
             if not state["pb"].wait_for(r"node-log pay-refused reason=host_offline", start=im, timeout=0.5) or \
                     time.time() > end:
                 break
@@ -256,6 +277,7 @@ def run(exe, work, logs, procs, step, first=COARSE):
                     time.time() > end:
                 break
             time.sleep(0.5)
+        clock["sent"] += 1
         return r is not None and r[0] == 202
 
     def dump(folder):
@@ -307,6 +329,7 @@ def run(exe, work, logs, procs, step, first=COARSE):
         failed write: the node restarted from its storage and took no payment), 'restarted' (a failed write after the
         payment was asked: the node restarted from its storage, and was paid after)."""
         state["pb"].stop()
+        room()
         state["pb"] = p = member_proc("payee-%s" % name, "payee", hook, wait=False)
         m = p.wait_for(r"connected peer=%s|test-kill before=\S+" % peer_id(hkey), timeout=30)
         asked = False
