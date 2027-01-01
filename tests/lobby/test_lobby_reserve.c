@@ -236,7 +236,7 @@ static gz_status_t join(gz_lobby_host_t *h, int who, int connect, int with, uint
 
 static uint32_t NOW_RATE;            /* what the person's saved conditions say when the join is made (reserve_now) */
 static int NOW_ON;
-static int reserve_now(void *ctx, uint32_t *rate) { (void)ctx; *rate = NOW_RATE; return NOW_ON; }
+static int reserve_now(void *ctx, uint32_t *rate) { CHECK(ctx == &NOW_ON); *rate = NOW_RATE; return NOW_ON; }
 
 static void member_new(gz_lobby_member_t *m, int who, const uint8_t *scope, const gz_lobby_conditions_t *cond, int hook)
 {
@@ -245,7 +245,7 @@ static void member_new(gz_lobby_member_t *m, int who, const uint8_t *scope, cons
     gz_lobby_member_config_t cfg = lt_member_cfg(scope, HOST.key[1].pub, MEM[who].key[2].pub, MEM[who].key[3].pub, 1);
     cr = lt_crypto(&MEM[who]);
     cfg.accept_tree_design = 1;
-    if (hook) cfg.reserve_now = reserve_now;
+    if (hook) cfg.reserve_now = reserve_now, cfg.reserve_ctx = &NOW_ON;
     CHECK(gz_lobby_member_init(m, &p, &cr, NULL, NULL, cond, &cfg) == GZ_OK);
 }
 
@@ -366,6 +366,24 @@ static void test_amount(void)
     /* INTERIM factories: the setting cannot be kept there */
     CHECK(gz_terms_parse_outer(I1, I1N, &o) == GZ_TERMS_OK);
     CHECK(gz_lobby_host_reserve(&o, 10000, &sat, &cap) == 0 && sat == 0 && cap == 0);   /* Kills hostres-scope */
+}
+
+/* The class of a lobby only looked at, by the conditions alone (terms.md 9). First that these terms fit without the
+ * setting: every test below stands on it, so a new join rule they do not meet is named here. */
+static void test_class(void)
+{
+    gz_terms_outer_t o;
+    gz_terms_current_t v;
+    gz_lobby_conditions_t c = cond_with(0, 212822);
+    uint8_t term = 9;
+    CHECK(gz_terms_parse_outer(T1, T1N, &o) == GZ_TERMS_OK && gz_terms_decode_current(T2, T2N, NULL, &v) == GZ_TERMS_OK);
+    CHECK(gz_lobby_classify(&o, &v, &c, &term) == GZ_FIT_YES && term == 0);
+    c = cond_with(1, 212821);
+    CHECK(gz_lobby_classify(&o, &v, &c, &term) == GZ_FIT_YES && term == 0);
+    c = cond_with(1, 212822);
+    CHECK(gz_lobby_classify(&o, &v, &c, &term) == GZ_FIT_NO && term == GZ_TT_FIT_HOST_RESERVE);
+    o.claim_delay = 0;                                                         /* another term that fails is named first */
+    CHECK(gz_lobby_classify(&o, &v, &c, &term) == GZ_FIT_NO && term == GZ_TT_FIT_CLAIM_DELAY);
 }
 
 /* ------------------------------------------------------------------ 2. the wire */
@@ -679,6 +697,7 @@ int main(void)
     T2N = gz_terms_encode_current(&c, T2, sizeof T2);
     CHECK(T2N > 0);
     RUN_COUNTED(test_amount);
+    RUN_COUNTED(test_class);
     RUN_COUNTED(test_wire);
     RUN_COUNTED(test_member);
     RUN_COUNTED(test_fixed);
