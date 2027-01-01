@@ -195,6 +195,17 @@ target_link_libraries(test_node_exit PRIVATE gazpacho_tree_import)
 target_include_directories(test_node_exit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 target_compile_definitions(test_node_exit PRIVATE GZ_TEST_KINDS)
 target_link_libraries(test_node_exit PRIVATE secp256k1)
+# HH-47 (docs/design-2026-12/SOLO-SWITCHES.md rows 13 and 14): no funding is signed without a saved plan to get the host's
+# money back, over a whole host node and a solo tree's real round.
+gz_add_test(node_planfirst tests/node/test_node_planfirst.c gazpacho_node_test)
+target_include_directories(test_node_planfirst PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node ${secp256k1-zkp_SOURCE_DIR}/include)
+target_compile_definitions(test_node_planfirst PRIVATE GZ_TEST_KINDS)
+target_link_libraries(test_node_planfirst PRIVATE secp256k1 gazpacho_tree_import)
+# The same round over the library a release links: refused, always, and every other form as before.
+gz_add_test(node_planfirst_release tests/node/test_node_planfirst.c gazpacho_node)
+target_include_directories(test_node_planfirst_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node ${secp256k1-zkp_SOURCE_DIR}/include)
+target_link_libraries(test_node_planfirst_release PRIVATE secp256k1 gazpacho_tree_import)
+set_tests_properties(node_planfirst node_planfirst_release PROPERTIES LABELS hostile)
 # The release node: no test engine, and kind 32767 is just an unknown kind.
 gz_add_test(node_release tests/node/test_node_release.c gazpacho_node)
 # The lobby in the composite (P4.2): whole nodes, a host and its members with

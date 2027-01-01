@@ -2,12 +2,12 @@
  * section 5, part 2; spec/exit.md 4.4a, 4.6, 6.8). TEST BUILDS ONLY (GZ_TEST_KINDS): no release program loads or funds a
  * solo factory, and a release node given this memory refuses to start (D-hostrec2-2).
  *
- * WHO CALLS. The creation round of the solo tree (solo-6) will hand over the definition below BEFORE the factory is
- * funded (exit.md 6.8): the node rebuilds the tree and its payouts from it, checks every signature, makes the plan, and
- * saves the inputs and the state. Only an answer of 200 to that means "this factory may be funded". Until then a test
- * hands it over (gz_node_rec_arm, then the command GZ_TE_CMD_REC_ARM).
+ * WHO CALLS. The check before funding (exit.md 6.8; exitslot.c gz_xs_check): for a solo tree the node makes the
+ * definition below from the round itself (gz_rec_check), rebuilds the tree and its payouts from it, checks every
+ * signature, makes the plan and saves the inputs, before the funding is signed. A test of the recovery alone hands a
+ * definition over (gz_node_rec_arm, then the command GZ_TE_CMD_REC_ARM; an answer of 200 means "may be funded").
  *
- * [MILESTONE-ONLY] MT-86. Real 1.0: solo-6's round calls the plan step, and the switch lifts the build guard. */
+ * [MILESTONE-ONLY] MT-86. Real 1.0: the switch lifts the build guard. */
 #ifndef GAZPACHO_NODE_REC_H
 #define GAZPACHO_NODE_REC_H
 
@@ -32,7 +32,7 @@
 #define GZ_REC_MAX_MEMBERS 8u
 #define GZ_REC_MAX_NODES 16u
 
-/* What the creation round holds when every item is signed. `in`: the tree's build inputs (solo form, design 2). */
+/* What the check before funding makes of a round with every item signed. `in`: the tree's build inputs (solo form, design 2). */
 typedef struct {
     const uint8_t *scope;                /* 32 */
     const gz_tree_build_in_t *in;

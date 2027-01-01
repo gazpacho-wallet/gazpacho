@@ -18,7 +18,7 @@ rec-answered	core/node/recslot.c	(uint8_t)(c->rec->synced && f->all);	(uint8_t)(
 rec-no-sweep-said	core/node/recslot.c	            l_str(&t, " sweep=not_built_yet");	            (void)0;
 rec-deep	core/node/recslot.c	return deep(c, f, a) ? GZ_OK : do_send(c, a, out);	return do_send(c, a, out);
 rec-state-unsaved	core/node/recslot.c	if ((st = save(out, GZ_REC_STATE, m->rec, n)) != GZ_OK) return st;	
-rec-inputs-unsaved	core/node/recslot.c	    st = save(out, GZ_REC_INPUTS, m->rec, n);	    st = GZ_OK;
+rec-inputs-unsaved	core/node/recslot.c	    *st = save(out, GZ_REC_INPUTS, m->rec, n);	    *st = GZ_OK;
 rec-loss-unsaved	core/node/recslot.c	if ((st = save(out, GZ_REC_LOSS, m->rec, n)) != GZ_OK) return st;	
 rec-loss-void-unsaved	core/node/recslot.c	if ((st = save(out, GZ_REC_LOSS_VOID, m->rec, n)) != GZ_OK) return st;	
 rec-clock-round	core/node/recslot.c	return run(c, mono(c) - c->rec->round_ms >= REC_RESEND_MS, 0, out);	return GZ_OK;
@@ -66,7 +66,7 @@ rec-stop-room	core/node/recslot.c	        if (!c->rec->chan[i].stopped) return R
 # untested rec-stop-room: needs a step within a channel record (41 KB) of its 64 KB; the test channels are a port that saves nothing, and the limits of node_hostrec_wide reach 7 KB. The bound itself is a static assertion
 rec-stop-uncounted	core/node/recslot.c	    st = gz_c_slot_inline(c, ENG_CHAN, stop_inline, out);	    st = gz_c_slot_inline(c, ENG_CHAN, stop_inline, out); m->from_used += out->used - used;
 # untested rec-stop-uncounted: the same: only a recovery over the node's own channels with saves near the worst size would show it; node_lobby terms stop one channel through gz_chp_rec_stop itself
-rec-plan-kept	core/node/recslot.c	        if (old) *f = m->was;\n        else memset(f, 0, sizeof *f);\n        return st;	        f->used = 1;\n        return st;
+rec-plan-kept	core/node/recslot.c	        if (old) *f = m->was;\n        else memset(f, 0, sizeof *f);\n        return "not_saved";	        f->used = 1;\n        return "not_saved";
 # untested rec-plan-kept: the save fails only on a full action list, and the node's list is sized for every engine's worst step (handoff.c), so no test can make it fail
 # rev449b M-2: the reader of the recovery's records (core/node/recslot.c gz_rec_load) refuses what the engine did not
 # write. Killed by node_hostrec (test_old_programs: a control that starts, then each form).
@@ -93,13 +93,13 @@ unsent-unshown	core/node/fundslot.c	    return planned;	    return planned || 1;
 unsent-list-full	core/node/fundslot.c	 || f->n_ended >= GZ_FUND_MAX_ENDED) return 0;	) return 0;
 rec-replace-restored	core/node/recslot.c	if (old->epoch != epoch_now(c) || c->restored) return 0;	(void)old->epoch;
 rec-replace-seen	core/node/recslot.c	    if (old->fund_height) return 0;	    (void)old->fund_height;
-rec-replace-unanswered	core/node/recslot.c	    if (!c->rec->synced || old->w_fund != W_ANSWERED) return 0;	    if (!c->rec->synced) return 0;
-rec-replace-unsynced	core/node/recslot.c	    if (!c->rec->synced || old->w_fund != W_ANSWERED) return 0;	    if (old->w_fund != W_ANSWERED) return 0;
+rec-replace-unanswered	core/node/recslot.c	return c->rec->synced && old->w_fund == W_ANSWERED;	return c->rec->synced;
+rec-replace-unsynced	core/node/recslot.c	return c->rec->synced && old->w_fund == W_ANSWERED;	return old->w_fund == W_ANSWERED;
 rec-fund-drop-sent	core/funding/funding.c	    if (!x || x->state != 0) return GZ_OK;\n    f->cfg.wallet.release	    if (!x) return GZ_OK;\n    f->cfg.wallet.release
 rec-fund-plan-sent	core/funding/funding.c	    if (old && old->state != 0) return plan_failed(	    if (0) return plan_failed(
 rec-replace-begun	core/node/recslot.c	if (old->x.m[i].noticed_at || old->x.m[i].started_at || old->x.m[i].loss_at) return 0;	(void)i;
 rec-replace-lost	core/node/recslot.c	        if (old) *f = m->was;                                 /* the earlier plan stands */	        if (old) (void)0;
-rec-replace-watched	core/node/recslot.c	    if (old && (st = unwatch(&m->was, out)) != GZ_OK) return st;	    (void)unwatch;
+rec-replace-watched	core/node/recslot.c	    if (replaced) st = unwatch(&c->rec->was, out);	    (void)unwatch; (void)replaced;
 rec-load-replaces-any	core/node/recslot.c	(f && (v.len != 36 || memcmp(v.data, old, 36) != 0))	(f && v.len != 36)
 rec-load-replaces-none	core/node/recslot.c	if (has != (f != NULL) || (f &&	if ((f != NULL && !has) || (f &&
 # Rows 15 and 16 on a host's own node with no port (tests/node/hostrec_solo.h, node_solo): the output the recovery asks for

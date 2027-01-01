@@ -1477,13 +1477,40 @@ static gz_status_t xs_save_hold(gz_node_t *c, int i, gz_action_list_t *out)
     return xs_save1(out, GZ_XS_REC_HOLD, buf, n);
 }
 
+/* By the proposal the round was begun with and its records alone (54), as every rebuild asks; never by the terms. */
+int gz_xs_solo_round(gz_node_t *c, const gz_sign_round_t *r, const gz_tree_proposal_t **p)
+{
+    const gz_tree_proposal_t *q = NULL;
+    uint8_t form = GZ_TREE_FORM_NONE;
+    uint32_t version = 0;
+    if (!r || !gz_fd_proposal(c, r, &q) || !q->has_distribution) return 0;
+    if (p) *p = q;
+    return gz_tree_saved_form(q, GZ_TREE_PROFILE_D2, &form, &version) && form == GZ_TREE_FORM_SOLO;
+}
+
+/* The close's basis, in the check's own list (closeslot.c): beside exit_hold, or beside the recovery's plan. */
+static const char *xs_basis(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, gz_action_list_t *out,
+                            gz_status_t *st)
+{
+    if (gz_cl_on(c) && gz_sg_close_basis_host(c, scope, r, gz_cl_work(c)) &&
+        (*st = gz_cl_basis_save(c, gz_cl_work(c), out)) != GZ_OK)                              /* RULE-NODE:CLOSE_BASIS_AT_CHECK */
+        return "exit-plan-refused";
+    return NULL;
+}
+
 const char *gz_xs_check(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, gz_action_list_t *out,
                         gz_status_t *st)
 {
+    const gz_tree_proposal_t *p = NULL;
     const char *why;
     int i;
     *st = GZ_OK;
     if (!gz_xs_host_on(c)) return "exit-plan-refused-no-engine";                                 /* RULE-NODE:EXIT_NEEDED */
+    /* a solo tree: the host's recovery has the plan, in places of its own (recslot.c); a release refuses it there */
+    if (gz_xs_solo_round(c, r, &p)) {                                                     /* RULE-NODE:EXIT_SOLO_ASKS_RECOVERY */
+        why = gz_rec_check(c, scope, r, p, out, st);
+        return why || *st != GZ_OK ? why : xs_basis(c, scope, r, out, st);
+    }
     if (!gz_xs_room(c, scope)) return "exit-plan-refused-slots";                            /* RULE-NODE:EXIT_ROOM_AT_FUNDING */
     if ((i = xs_find(c, scope)) >= 0 && xs_at(c, (size_t)i)->have_plan) return "exit-plan-refused-planned";
     if ((why = xs_build(c, scope, r, NULL)) != NULL) return why;
@@ -1503,11 +1530,7 @@ const char *gz_xs_check(gz_node_t *c, const uint8_t scope[32], const gz_sign_rou
         return "exit-plan-refused";
     }
     c->xh->h[i].have_hold = 1;
-    /* the close's basis, beside exit_hold (closeslot.c) */
-    if (gz_cl_on(c) && gz_sg_close_basis_host(c, scope, r, gz_cl_work(c)) &&
-        (*st = gz_cl_basis_save(c, gz_cl_work(c), out)) != GZ_OK)                              /* RULE-NODE:CLOSE_BASIS_AT_CHECK */
-        return "exit-plan-refused";
-    return NULL;
+    return xs_basis(c, scope, r, out, st);
 }
 
 static gz_status_t xs_unplanned(gz_node_t *c, const uint8_t scope[32], const char *why, gz_action_list_t *out)
@@ -1525,6 +1548,7 @@ gz_status_t gz_xs_live(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_
     size_t from;
     gz_status_t st;
     if (!gz_xs_host_on(c)) return xs_unplanned(c, scope, "exit-plan-refused-no-engine", out);
+    if (gz_rec_planned(c, scope, funding)) return GZ_OK;      /* a solo tree: its plan was saved before its funding was signed */
     if ((i = xs_find(c, scope)) >= 0 && xs_at(c, (size_t)i)->have_plan) return GZ_OK;   /* already planned (a replay) */
     /* The plan again, on the same bytes: the round that funded this outpoint, from the build inputs its check
      * kept (so a lobby closed since does not leave the factory unplanned; rev162 M1), else the open lobby's

@@ -2099,7 +2099,18 @@ int gz_cl_scope_keys(const gz_node_t *c, const uint8_t scope[32], int *host, uin
 int gz_rec_owns(uint32_t type);
 gz_status_t gz_rec_init(gz_node_t *c);
 gz_status_t gz_rec_load(gz_node_t *c, const gz_record_t *rec);
+/* The check before funding of a solo tree (gz_xs_check's answer): NULL, the recovery's plan of round r, made from its
+ * proposal p and its final signatures, is appended to out as one save; else the refusal's name. In a release: refused. */
+const char *gz_rec_check(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, const gz_tree_proposal_t *p,
+                         gz_action_list_t *out, gz_status_t *st);
+/* exitslot.c: 1 if round r's own saved proposal names a solo tree; p (may be NULL): that proposal. */
+int gz_xs_solo_round(gz_node_t *c, const gz_sign_round_t *r, const gz_tree_proposal_t **p);
 #ifdef GZ_TEST_KINDS
+int gz_rec_waits(const char *why);       /* gz_rec_check's other answer: the chain view has not answered yet; asked again */
+int gz_rec_wait_resume(gz_node_t *c, const uint8_t scope[32], const uint8_t check[32], uint32_t attempt);
+int gz_rec_planned(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding);
+gz_status_t gz_rec_after(gz_node_t *c, gz_action_list_t *out);
+gz_status_t gz_sg_outcome(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out);   /* signslot.c: the engine's outcome, again */
 int gz_rec_on(const gz_node_t *c);
 gz_status_t gz_rec_start(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_rec_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
@@ -2109,6 +2120,10 @@ gz_status_t gz_rec_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
 gz_status_t gz_rec_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out);
 #else
 #define gz_rec_on(c) 0
+#define gz_rec_waits(why) 0
+#define gz_rec_wait_resume(c, scope, check, attempt) 0
+#define gz_rec_planned(c, scope, funding) 0
+#define gz_rec_after(c, out) GZ_OK
 #endif
 /* A member holds a signed close of the factory, not yet buried or Dead (close.md 8, A-L5): 1, or 0. */
 int gz_cl_holds_open(const gz_node_t *c, const uint8_t scope[32]);

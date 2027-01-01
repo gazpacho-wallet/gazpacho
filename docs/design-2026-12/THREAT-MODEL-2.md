@@ -4,6 +4,8 @@
 
 Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and the fixes of their round 2. Lane: SAFE (a threat document drives rules). It does not change a rule by itself: every rule it asks for goes through the specification it names.
 
+**Changes, 2027-01-01** (job planfirst): new case HH-47, a host brought to fund a solo tree with no way to get its money back, green in `node_planfirst` and, over a release's library, `node_planfirst_release`; its row in 5.5. HH-46 is taken by open pull requests (#462, #463), so this one is 47.
+
 **Changes, 2026-12-30** (job solochan): new case HH-44, a solo tree's channel taken for its neighbour's on the same transaction, green in `hostile_solo_channel`; its row in 5.5. No rule changes, and no program loads a solo tree yet. HH-40 to HH-43 are taken by open pull requests, so this one is 44.
 
 **Changes, 2026-12-30** (job sologate, piece P4): new case HH-42, a host that leaves a member of a solo tree short of one signed item of its path, or hands it a signature made for something else, and then offers it a balance; green in `hostile_solo_gate` (`spec/safety-rule.md` 3a, "As built"); its row in 5.5. HH-40 and HH-41 are taken by open branches. No release program can hold a solo factory yet, so the case runs on whole nodes with the test profile's rounds.
@@ -815,6 +817,14 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-45g, two creations of the lobby**, the chain holding either, and a source that first says the other: the funded one's payouts, and b of its own channel only. Defence off: `node-owed-vout-only`, `solo-over-output-zero`.
 - **HH-45h, the host's latest state on chain by E**: ended as forced by the host, at exactly b. A start with b risen and that commitment in the mempools: b is known at the first block, and no child leaves the member less than b. Defence off: `node-owed-not-told`, `node-owed-told-after`. The same race with a channel the signer did not bind, its balance in the saved snapshot alone: the commitment is never bid away. Defence off: `node-owed-inactive-reads-engine`.
 
+**HH-47. A solo tree funded with no way back.** Before balances (`spec/exit.md` 6.8; `docs/design-2026-12/SOLO-SWITCHES.md` rows 13 and 14; added 2027-01-01, job planfirst). The host puts all of the funding in. A member that spoils one signature, a stop at the wrong moment, or a chain view that says nothing must never leave a funding on chain whose tree the host cannot walk. A whole host node with its own funding engine, on a solo tree's real round of four members (`tests/node/test_node_planfirst.c`). In every refusal: nothing signed or sent, the coins free, the lobby ended by a name of its own, every member told.
+- **HH-47a, the round**: each of its signatures, the tree's and the payouts', missing, wrong, or its neighbour's; one transaction changed, or one too few; another attempt's round; a tree at another rate than the frozen terms. Defence off: `planfirst-signed`, `planfirst-payout-sig`, `planfirst-tree`, `planfirst-payouts`, `planfirst-count`, `planfirst-funding`, `planfirst-terms`.
+- **HH-47b, a stop at every action** of the step that plans, signs and sends, in a first and in a second attempt. Assert: a signed funding always has its plan, and it loads; an attempt not signed yet is funded once after the start.
+- **HH-47c, a chain view silent in the round**, or that answers for another block. Assert: the attempt waits, signs nothing, and is asked again at the answer for this block; after an hour it fails by name. The same over a restart, and with the lobby ended meanwhile. (The earlier plan beside a lobby still in Signing is put in by hand: the node saves the plan and Funding in one batch.) Defence off: `planfirst-wait-fails`, `planfirst-wait-ever`, `planfirst-never-again`, `planfirst-wait-lobby`.
+- **HH-47d, an earlier attempt's funding on chain, a restored journal, a full table, no recovery running.** Assert: refused, each by name; the plans held stay. Defence off: `planfirst-engine-unasked`.
+- **HH-47e, a reorganisation between the plan and the person's yes.** Assert: the plan stands and is the funding's.
+- **HH-47f, a release.** Assert: the same round is refused, and a tree of another form as before. Defence off: `planfirst-released`.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -1025,6 +1035,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-42 | green | `hostile_solo_gate` | before balances | — (green from its first commit: the gate's solo answer lands with it) |
 | HH-44 | green | `hostile_solo_channel` | before balances | — (green from its first commit: the channel's own output lands with it) |
 | HH-45 | green | `hostile_solo_node` | before balances | — (green from its first commit: the walk in the node lands with it) |
+| HH-47 | green | `node_planfirst`, `node_planfirst_release` | before balances | — (green from its first commit); between separate programs, with the switch (`program_solo_factory_regtest`) |
 
 ## 6. The unknowns, as experiments
 
