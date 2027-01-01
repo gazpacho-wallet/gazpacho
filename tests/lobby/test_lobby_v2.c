@@ -606,7 +606,7 @@ static void test_helpers(void)
              * and seat_key is new: 36 scope + 37 key + 8 + 8 + 68 for the first bind_by_contribution (review H1) */
             /* invite1: lobby_opened field 12 (u8), seat field 24 (the invite_id, 16) */
             CHECK(GZ_LOBBY_REC_MAX_OPENED == 5300 + 5 && GZ_LOBBY_REC_MAX_VERSION == 1132 &&
-                  GZ_LOBBY_REC_MAX_SEAT == 597 + 38 + 20 &&
+                  GZ_LOBBY_REC_MAX_SEAT == 597 + 38 + 20 + 12 &&
                   GZ_LOBBY_REC_MAX_FREEZE == 504 && GZ_LOBBY_REC_MAX_ENDED == 440 && GZ_LOBBY_REC_MAX_JOINED == 424 &&
                   GZ_LOBBY_REC_MAX_READY_SENT == 424 && GZ_LOBBY_REC_MAX_HOST_FAULT == 2225 &&
                   GZ_LOBBY_REC_MAX_START_SENT == 13496 && GZ_LOBBY_REC_MAX_START_RECEIVED == 424 && GZ_LOBBY_REC_MAX_STATE == 77 &&

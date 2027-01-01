@@ -73,3 +73,6 @@ hostpay-last-fail-wiped	core/payment/pay_hostpay.c	    memset(o->preimage, 0, si
 hostpay-last-fulfil	core/payment/pay_hostpay.c	    o->has_preimage = 1;\n    o->fail_code = 0;	    o->has_preimage = 1;
 hostpay-view	core/payment/pay_state.c	} else if (p->cfg.role == GZ_CH_SIDE_HOST) {	} else if (0) {
 hostpay-glue-full	core/node/chanpart.c	if (r == GZ_PAY_E_REFUSED || r == GZ_PAY_E_FULL) return pay_refused(c, out, cmd, why, k);   /* HP-7	if (r == GZ_PAY_E_REFUSED) return pay_refused(c, out, cmd, why, k);   /* HP-7
+# rev454d L-2: a hold toward another member, and a failed payment's expiry, hold nothing back
+hostpay-one-hold-any-member	core/payment/pay_hostpay.c	h->state != GZ_PAY_XH_END && h->ch == ch && memcmp	h->state != GZ_PAY_XH_END && memcmp
+hostpay-mark-failed	core/payment/pay_hostpay.c	was->state != GZ_PAY_OUT_FAILED && expiry_of(was) > m	expiry_of(was) > m

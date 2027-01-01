@@ -38,6 +38,10 @@ typedef struct {
     /* channel.md CN-1a: GZ_TREE_LEAF_FORM_SOLO when the channel is an output of the member's last tree transaction
      * (record 54 = 1 of the signed proposal), and then that output's index there; a leaf pair's are both 0 */
     uint8_t leaf_form, vout;
+    /* saved beside it, only when it is not 0 (channel_terms field 6): the reserve the member imposes on the host
+     * (terms.md 4.2a), the seat's join record 10. It is the seat's, not the factory's: read once, when the channel
+     * opens (gz_ct_from_round), and fixed for its life whatever the seat, the setting or the rate says later */
+    uint64_t host_reserve;
     /* worked out from the above alone (gz_ct_finish) */
     uint32_t n;                     /* the steps of the member's path and the commitment: d + 3; in a solo tree
                                      * d + 1 (exit.md 4.4a) */

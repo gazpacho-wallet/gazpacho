@@ -387,6 +387,7 @@ class Party:
         f = open(os.path.join(self.out, "%s-%d.log" % (self.name, self.runs)), "w")
         f.write("args: %s\n" % " ".join(self.argv))
         self.proc = subprocess.Popen(self.argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                     stdin=subprocess.PIPE if "--test-commands" in self.argv else None,
                                      env=dict(os.environ, XDG_RUNTIME_DIR=self.dir))
 
         def reader():

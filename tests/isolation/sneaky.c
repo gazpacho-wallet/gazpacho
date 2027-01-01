@@ -40,7 +40,8 @@ uint64_t sneaky_processor_clock(void)                   /* CAUGHT: the processor
 uint64_t sneaky_address(void)                           /* not caught: an address used as data */
 {
     int local;
-    return (uint64_t)(uintptr_t)&local;
+    const volatile void *volatile p = &local;            /* by way of a variable: clang warns of the address itself */
+    return (uint64_t)(uintptr_t)p;
 }
 
 double sneaky_float(double x) { return x * 1.5; }       /* not caught: floating point */
