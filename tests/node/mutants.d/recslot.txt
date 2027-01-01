@@ -109,6 +109,10 @@ rec-own-seat-txid	core/node/recslot.c	    memcpy(op.txid, f->plan.node[f->plan.s
 rec-own-seat-vout	core/node/recslot.c	    op.vout = f->plan.seat[i].vout;	    op.vout = f->plan.seat[i].vout + 7u;
 rec-own-stop-op	core/node/recslot.c	    m->stop_op = seat_op(f, i);	    memset(&m->stop_op, 0, sizeof m->stop_op);
 rec-notice-tree-key	core/node/recslot.c	    if (c->rec->port.read) {\n        memcpy(out	    if (c->rec) {\n        memcpy(out
+# Killed by node_hostrec: a plan made after a restore has the restore's key epoch (test_planned_after_restore); a
+# connection hears its own member's notice only (test_life).
+rec-plan-epoch-zero	core/node/recslot.c	    PUT32(2, epoch);	    PUT32(2, epoch & 0u);
+rec-notice-any-link	core/node/recslot.c	            if (!link_key(c, f, i, key) || memcmp(key, ev->u.peer.link.remote.key, 33) != 0) continue;	            if (!link_key(c, f, i, key)) continue;
 # Killed by node_hostrec (test_next_attempt): each half of "never after a restore" alone, and the block the view answered for.
 rec-own-epoch	core/node/recslot.c	if (old->epoch != epoch_now(c) || c->restored) return 0;	if (c->restored) return 0;
 rec-own-restored-flag	core/node/recslot.c	if (old->epoch != epoch_now(c) || c->restored) return 0;	if (old->epoch != epoch_now(c)) return 0;
