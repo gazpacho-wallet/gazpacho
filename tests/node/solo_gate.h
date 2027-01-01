@@ -582,12 +582,16 @@ static void sgn_gate_at(uint32_t seat)
         sgn_save(r, t.scope, &pr);
         CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_RECORDS, GZ_ZB_ITEM_NONE, -1));
         /* one figure of the saved proposal not the frozen terms' (C8): the rate, the fixed levels, the funding
-         * amount, each by itself. Kills zb-solo-terms-rate, zb-solo-terms-levels, zb-solo-terms-funding. */
-        for (int f = 0; f < 3; f++) {
+         * amount, each by itself, one more (0 to 2) and one less (3 to 5; rev453d: a lower one is what pays the member
+         * less). Kills zb-solo-terms-rate, zb-solo-terms-levels, zb-solo-terms-funding. */
+        for (int f = 0; f < 6; f++) {
             sgn_proposal(&s->lobby.m.terms, &cr, parts, (const uint8_t(*)[34])scripts, 0x3d, 0, 0, &pr);
             if (f == 0) pr.tree_feerate++;
             if (f == 1) pr.fixed_levels++;
             if (f == 2) pr.funding_amount++;
+            if (f == 3) pr.tree_feerate--;
+            if (f == 4) pr.fixed_levels--;
+            if (f == 5) pr.funding_amount--;
             sgn_save(r, t.scope, &pr);
             CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_TERMS, GZ_ZB_ITEM_NONE, -1));
         }

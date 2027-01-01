@@ -272,6 +272,25 @@ static void cap(void)
     CHECK(sp_bal(&S.payee, 0) == CAP);
     clean();
     sp_free(&S);
+    /* the reserve the member required of the host (terms.md 4.2a): under the cap it binds only where it is almost the
+     * channel, as when an accept_channel says more than its join (the host goes by the larger): 4,000 are left to pay.
+     * One satoshi more is refused with nothing saved; 4,000 are paid, and then nothing. Kills hostres-host-offer too */
+    start(&inv, 4000);
+    S.host.e[SP_B]->cfg.host_reserve = 1000000u - 4000u;
+    big = inv;
+    big.amount_msat = 4001000u;
+    saves = S.host.n_saves;
+    acts = S.host.acts;
+    CHECK(sp_host_pay(&S, SP_B, 1, &big, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ABOVE_RECEIVABLE);
+    untouched(saves, acts);
+    CHECK(sp_host_pay(&S, SP_B, 2, &inv, &why) == GZ_PAY_OK && sp_sync(&S) == 0);
+    CHECK(sp_bal(&S.payee, 0) == 4000 && state_of(2) == GZ_PAY_OUT_DONE);
+    one = inv;
+    one.hash[1] ^= 1;
+    one.amount_msat = 1000000u;
+    CHECK(sp_host_pay(&S, SP_B, 3, &one, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ABOVE_RECEIVABLE);
+    CHECK(sp_bal(&S.payee, 0) == 4000 && state_of(3) == 0);
+    sp_free(&S);
     /* whatever cap the channel's signer is configured with (a stand-in's is lifted, MT-54): the host's own
      * payment keeps the member's sum at UNPROTECTED_MAX, pending payments counted. Kills hostpay-cap,
      * hostpay-cap-over, hostpay-cap-pending */
@@ -1421,10 +1440,10 @@ static void full(void)
     /* the clock set back to before the expiry of the forgotten invoice, then a restart: never paid again.
      * Kills hostpay-forget-mark, hostpay-mark-edge */
     at(S.tip, t0);
-    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
-    not_paid(1, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);   /* nor under its old request */
+    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);
+    not_paid(1, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);   /* nor under its old request */
     host_killed();
-    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
+    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);
     not_paid(102, &v[1], GZ_PAY_OK, GZ_PAY_WHY_ALREADY_PAID);
     clean();
     no_force();
@@ -1446,13 +1465,19 @@ static void full(void)
     CHECK(sp_invoice(&S, 100000u, &y, &why) == GZ_PAY_OK);
     paid_now(103, &y);   /* a failed payment's record goes first. Kills hostpay-failed-first */
     CHECK(state_of(100) == 0 && state_of(2) == GZ_PAY_OUT_DONE);
+    /* and its expiry is no mark, nothing was paid by it: an invoice that expires no later waits for a place, it is
+     * not taken for one that may be paid. Kills hostpay-mark-failed */
+    CHECK(sp_invoice(&S, 100000u, &y, &why) == GZ_PAY_OK && y.expires_at <= x.expires_at);
+    not_paid(104, &y, GZ_PAY_E_FULL, GZ_PAY_WHY_RECORDS_FULL);
     host_killed();
-    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
+    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);
     sp_free(&S);
 
     /* (e) a failed payment's record is taken before any paid one, wherever it stands; a command refused after
-     * its place was chosen (the gate, then 7.4's wait) forgets nothing. Kills hostpay-slot-back */
-    for (f = 0; f < 2; f++) {
+     * its place was chosen (the gate, then 7.4's wait) forgets nothing. Kills hostpay-slot-back. Nor does one refused
+     * for the reserve the member required (terms.md 4.2a), by the line (f 2) or, at a raised rate, by what the fees
+     * would take of it (f 3): the invoice was not paid, and is paid once there is room, once */
+    for (f = 0; f < 4; f++) {
         gz_che_t *e;
         uint64_t held;
         CHECK(sp_init(&S, ctx));
@@ -1470,6 +1495,18 @@ static void full(void)
             e->cfg.gate = gate_no;
             not_paid(100, &x, GZ_PAY_E_REFUSED, GZ_PAY_WHY_CHANNEL_REFUSED);
             e->cfg.gate = was;
+        } else if (f == 2) {
+            e->cfg.host_reserve = 1000000u - sp_bal(&S.payee, 0) - 99u;   /* room for 99 of its 100 */
+            not_paid(100, &x, GZ_PAY_E_REFUSED, GZ_PAY_WHY_ABOVE_RECEIVABLE);
+            e->cfg.host_reserve--;
+        } else if (f == 3) {
+            const uint64_t rate = e->p.feerate;
+            e->p.feerate = 4000000u;   /* without a reserve the same offer is taken, up to 5,000,000 */
+            CHECK(gz_che_offer_fits(e, 100));
+            e->cfg.host_reserve = 500000u;
+            CHECK(gz_che_offer_fits(e, 100));   /* the line is not what refuses */
+            not_paid(100, &x, GZ_PAY_E_REFUSED, GZ_PAY_WHY_CHANNEL_REFUSED);
+            e->p.feerate = rate;
         } else {
             e->p.held_n = e->p.other_n;
             CHECK(gz_che_offer_waits(e));
@@ -1482,6 +1519,7 @@ static void full(void)
         CHECK(state_of(90) == GZ_PAY_OUT_FAILED && state_of(100) == 0);
         paid_now(100, &x);
         CHECK(state_of(90) == 0);
+        not_paid(101, &x, GZ_PAY_OK, GZ_PAY_WHY_ALREADY_PAID);
         for (i = 0; i < N16 - 1u; i++) CHECK(state_of((uint8_t)(i + 1u)) == GZ_PAY_OUT_DONE);
         sp_free(&S);
     }
@@ -1502,6 +1540,27 @@ static void full(void)
     CHECK(sp_invoice(&S, 100000u, &y, &why) == GZ_PAY_OK);
     CHECK(sp_host_pay(&S, SP_B, 100, &y, &why) == GZ_PAY_E_FULL && why == GZ_PAY_WHY_RECORDS_FULL && S.out->n == 0);
     CHECK(state_of(90) == GZ_PAY_OUT_PENDING);
+    sp_free(&S);
+    /* (g) rev454c M1: the longest invoices taken. Six days on the records are still used, and the wait told is a
+     * time and a block no further off than the bound; at both, a record is free. */
+    CHECK(sp_init(&S, ctx));
+    for (i = 0; i < N16; i++) {
+        CHECK(sp_invoice(&S, 100000u, &v[i], &why) == GZ_PAY_OK);
+        v[i].expires_at = S.now + GZ_PAY_EXPIRY_MAX_S;
+        paid_now((uint8_t)(i + 1u), &v[i]);
+    }
+    at(h_out_of(1) + 1u, S.now + 6u * 86400u);
+    CHECK(sp_invoice(&S, 100000u, &x, &why) == GZ_PAY_OK);
+    not_paid(100, &x, GZ_PAY_E_FULL, GZ_PAY_WHY_RECORDS_FULL);
+    {
+        gz_pay_wait_t w;
+        gz_pay_records_wait(S.host.pay, &w);
+        CHECK(w.pending == 0 && w.expires_at == v[0].expires_at && w.block <= h_out_of(1) + 1u);
+        at(S.tip, w.expires_at);
+    }
+    CHECK(sp_invoice(&S, 100000u, &y, &why) == GZ_PAY_OK);
+    paid_now(100, &y);
+    CHECK(state_of(1) == 0);
     sp_free(&S);
 
     full_history(1, 200);

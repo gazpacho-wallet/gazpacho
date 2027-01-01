@@ -495,11 +495,16 @@ typedef struct {
     uint8_t opening;                /* O1 sent or taken, and not both commitments 0 stored */
     uint8_t unsaved;                /* host: O1 sent and channel_open not saved: its member's keys are not known */
     uint32_t k_index;               /* member: K's index in the receive chain, its seat's payout index (field 34) */
+    /* The host: accept_channel's record 34 when it was not the seat's join record 10 (channel_reserve, terms.md
+     * 4.2a), and whether it is still to be saved */
+    uint64_t said_reserve;
+    uint8_t said_have, said_unsaved;
     /* d2-open.md 3.2 R9: its own funding was Live here (channel_live, saved), with its payment address, alias(ch) of
      * payment.md 1: the host's random word, which the member has from the first channel_ready it takes (0: not yet).
      * due, this run's: it is to be re-established, which says channel_ready, once its funding stands (op_live_go) */
     struct {
         uint8_t have, due;
+        uint8_t shown;              /* this run: the chain reported the funding Live (payment.md PM-4a, gz_chp_opened_since) */
         uint8_t refused;            /* this run: the funding was reported Live and the channel is not: GZ_UNUSABLE_* */
         uint8_t unbound;            /* this run: Live, and its signer did not bind it; tried again at each new tip */
         uint64_t alias;
@@ -797,7 +802,9 @@ typedef struct {
 #define COND_HEAD 27u
 #define COND_TAIL 4u        /* the optional max_channel_feerate (u32) after the list (C463) */
 #define COND_TAIL_D2 16u    /* design 2, after it: min_tree_feerate u32, planning_feerate u32, max_exit_cost u64 */
-#define COND_MAX (COND_HEAD + 9u * GZ_TERMS_MAX_ADJ + COND_TAIL + COND_TAIL_D2)
+#define COND_TAIL_RES 1u   /* the last: require_host_reserve (u8 1), only when it is on (terms.md 4.2a) */
+#define COND_MAX (COND_HEAD + 9u * GZ_TERMS_MAX_ADJ + COND_TAIL + COND_TAIL_D2 + COND_TAIL_RES)
+#define COND_L_MAX (10u + GZ_TERMS_MAX_ADJ)   /* the codes a change can loosen (gz_api_loosens) */
 #define API_MAX_PRESET 16
 #define API_MAX_IDS (GZ_NODE_MAX_SLOTS + GZ_NODE_MAX_TOMBSTONES + 256)
 #define API_MAX_METHOD 16
@@ -1176,6 +1183,11 @@ typedef struct {
     uint32_t file_epochs[NP_MAX_OLD_EPOCHS + 1][2];
     uint32_t n_file_epochs;
     uint64_t newest_incarnation;    /* of the newest batch storage held at load */
+    /* payment.md PM-4a: when this journal was last restored, ms: the latest of the restored and restore_dated
+     * records, loaded or written at this start; 0: none. `restore_open`: the last restore has no restore_dated yet,
+     * so its moment is not known (np_restored_at) */
+    uint64_t restored_ms;
+    uint8_t restore_open;
     uint32_t restores_loaded;       /* the restored records the load walk met so far (rev206b M-1) */
     /* B9-1 (exit.md 3.4): one past the highest payout index any payout_index record of the journal names, and
      * any index taken in this run; the floor the program's receive allocator is given at each take. */
@@ -1705,6 +1717,12 @@ void np_seat_changed(gz_node_t *c, int slot, const gz_node_id_t *member, int sea
 gz_status_t np_idle_check(gz_node_t *c, gz_action_list_t *out);
 gz_status_t np_restore_batch(gz_node_t *c, gz_action_list_t *out);
 gz_status_t np_resume(gz_node_t *c, gz_action_list_t *out);
+/* payment.md PM-4a: when this wallet was last restored, Unix seconds rounded up, as gz_pay_set_restored takes it:
+ * 0 never, UINT64_MAX not known (not dated yet, so no invoice is paid). */
+uint64_t np_restored_at(const gz_node_t *c);
+/* A new tip whose header says `block_time` (0: not given): a member's restore not dated yet is dated by it when the
+ * clock agrees and `since` (gz_chp_opened_since) is 1, in a node bracket. */
+gz_status_t np_restore_tip(gz_node_t *c, uint32_t block_time, int since, gz_action_list_t *out);
 gz_status_t np_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t np_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t np_timer(gz_node_t *c, uint32_t id, gz_action_list_t *out);
@@ -1782,6 +1800,8 @@ int gz_fd_payments_stopped(const gz_node_t *c, const uint8_t scope[32]);
 gz_status_t gz_fd_guard_view(gz_node_t *c, gz_action_list_t *out);
 /* What the member holds in factory `scope`'s channels, sat (chanpart.c): the guard's amount lost. */
 uint64_t gz_chp_member_held(gz_node_t *c, const uint8_t scope[32]);
+/* payment.md PM-4a: 1 when the chain, in this run, holds the funding of a member's channel made since the last restore. */
+int gz_chp_opened_since(const gz_node_t *c);
 /* b, for the member's exit (exit.md 6.4a; chanpart.c): the member's channels of factory `scope` in any saved state, or,
  * with `op`, the one that spends that output; their number. *sat: the most any commitment that can still reach the chain
  * pays the member (either side's latest, and the host's one before it until it is revoked), with every payment in

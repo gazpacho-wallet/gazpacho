@@ -1,5 +1,5 @@
 {
- "about": "Seconds each test takes under memcheck in CI's valgrind shards: the largest seen over every shard log of the 27 merge-queue and nightly runs with six shards, 2026-12-21 09:14 to 2026-12-24 07:48 (first 50767778558, last 51539354846), so the weights describe the slowest runner. Refresh: python3 -I tools/valgrind-weights.py --run RUN_ID [--run RUN_ID ...] (all shards of each run). A test missing here counts as default_s. 'estimated' lists weights not yet measured in CI: the twelve *_explained tests of #211 (the signing sections, lobby and lobby_v2 with explanations on, under memcheck with the same tiny sets as the test each repeats: tools/ci-valgrind.py), each 1.2 times that test's weight (in #211's group the explained and plain runs of signing_g1, signing_g2 took about the same). Since 2026-12-25 (tools/check-test-times.py's pull request): the split tests' weights are estimates until the next refresh (listed in 'estimated'): each part of a split test takes the whole's weight times its share, measured natively on 2026-12-25 (model-1 65.0 s and model-2 54.1 s; errors-1 10.7 s and errors-2, test_many_rounds alone, 128.1 s; the tiny sets 1.9 and 1.7, 8.9 and 6.0 s), an _explained part 1.2 times its plain part; exit_mutants_K the whole's weight times twice its part's share of the 736 mutants (two compile jobs instead of four); valgrind_signing_<section> the whole's weight times the section's share of the sections' memcheck times in tools/valgrind-weights.json. G43 (2026-12-28): the weights of tree_crosscheck, hostile_hh26_payout_cross_check, oracle_member_check and tree_checks (now with the member's cross-check in it) are estimates until the next refresh (listed in 'estimated'): the new tests' times under memcheck on the build server, tree_checks its old weight times 1.5. Slice 1.5's chain guards (2026-12-29): chain_guard is an estimate until the next refresh (listed in 'estimated'): its time under memcheck on the build server, as tools/ci-valgrind.py runs it ('threads'). The program_chain_real_* scenes need the libcurl transport, which this job's build does not have: they are not registered here and carry no weight (as program_chain_stub). A5 (2026-12-28): the weights of the signer's balance tests (test_signer_balance, test_signer_balance_off37, signer_balance_kill_host, signer_balance_kill_member, signer_balance_race, hostile_signer_balance) are estimates until the next refresh (listed in 'estimated'): their times under memcheck on the build server, with tools/ci-valgrind.py's shorter cases. The exit of the funded attempt (2026-12-29): node_exit_choice is an estimate until the next refresh (listed in 'estimated'): the longer of its two times under memcheck on the build server (1,418 s and 817 s), as tools/ci-valgrind.py runs it ('exit-choice 60'). Refreshed 2027-01-01 from the merge-queue runs 53053621621 (all ten shards) and 53083356464 (nine shards and what the tenth finished before the limit): the larger of the two for each test. channel_refusals_broken0 to 5 are estimates until the next refresh (listed in 'estimated'): each part of six takes 0.6 of the part of three it comes from, but parts 0, 1 and 2 their share of its processor time measured natively (0.654, 0.663 and 0.632). The saved plan before a funding (2027-01-01, reviews rev467a and rev467b): node_planfirst and node_planfirst_release are estimates until the next refresh (listed in 'estimated'): their processor time under memcheck on the build server (137 s and 3 s).",
+ "about": "Seconds each test takes under memcheck in CI's valgrind shards: the larger time of two merge-queue runs, 53053621621 (all ten shards) and 53083356464 (nine shards and what the tenth finished before the limit), refreshed 2027-01-01. Two runs do not show the slowest runner: until then the weights were the largest of 27 runs (2026-12-21 to 24), and 265 tests weighed more, signing_wide_items_slots 1,928 s where it is 1,286 now. So a shard can take about 1.5 times its weights on the slowest runner, and the 70 % alarm of tests/tools/test_memcheck_shards.py is that much less strict than it was. Refresh: python3 -I tools/valgrind-weights.py --run RUN_ID [--run RUN_ID ...] (read job by job, all shards of each run), with as many recent runs as there are: the file keeps the largest of the runs given, not the older maximum. A test missing here counts as default_s. 'estimated' lists weights not yet measured in CI: channel_refusals_broken0 to 5, each part of six 0.6 of the part of three it comes from, but parts 0, 1 and 2 their share of its processor time measured natively (0.654, 0.663 and 0.632). Refresh them from the first green run with fourteen shards. One invoice paid once (2026-12-31): test_payment_payer and hostile_hh46_paid_twice are estimates until then too: 1.9 times test_payment_extpay's weight before this refresh (454 s), the most either took of its time under memcheck on the build server. node_hostrec with #464's new cases (2027-01-01) is an estimate too: the measured 177 s times its processor time on the build server with the cases over the time before them (136 s over 81 s). The saved plan before a funding (2027-01-01): node_planfirst and node_planfirst_release are estimates until the next refresh: their processor time under memcheck on the build server (137 s and 3 s).",
  "default_s": 180,
  "estimated": [
   "channel_refusals_broken0",
@@ -8,6 +8,9 @@
   "channel_refusals_broken3",
   "channel_refusals_broken4",
   "channel_refusals_broken5",
+  "node_hostrec",
+  "hostile_hh46_paid_twice",
+  "test_payment_payer",
   "node_planfirst",
   "node_planfirst_release"
  ],
@@ -176,6 +179,7 @@
   "hostile_hh38_claim_offer": 3,
   "hostile_hh38_claim_signer": 27,
   "hostile_hh40_host_recovery_program": 11,
+  "hostile_hh46_paid_twice": 863,
   "hostile_host_recovery": 181,
   "hostile_leave": 1,
   "hostile_reuse_outpoint": 62,
@@ -236,7 +240,7 @@
   "node_fuzz": 3,
   "node_handoff": 1,
   "node_hostile": 2,
-  "node_hostrec": 177,
+  "node_hostrec": 298,
   "node_hostrec_wide": 20,
   "node_j1": 2,
   "node_leave": 1,
@@ -484,7 +488,7 @@
   "test_payment_payee_off2": 43,
   "test_payment_payee_off3": 44,
   "test_payment_payee_off4": 41,
-  "test_payment_payer": 202,
+  "test_payment_payer": 863,
   "test_payment_payer_off5": 27,
   "test_payment_payer_off9": 26,
   "test_payment_reuse": 78,

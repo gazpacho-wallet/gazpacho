@@ -177,6 +177,12 @@ jobs:
     # "serial" held valgrind_signing alone (33.5); since 2026-12-25 it holds
     # its parts, valgrind_signing_<section> (CMakeLists.txt), which run four at
     # a time.
+    # Five timed shards since 2027-01-01: of three, shard 3 took 45.0 and 41.5
+    # minutes (90 % of 50) in merge-queue runs 53053621621 and 53083356464. It
+    # held five of the six exit_mutants parts, and the split counted each as
+    # one place of ctest's four where it takes two (PROCESSORS 2). Counted
+    # right, with fresh weights, three are 23.7 minutes of tests each and five
+    # 14.2: about 23 minutes a job, 30 planned (x1.5, docs/notes/ci.md).
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -185,6 +191,8 @@ jobs:
           - shard: 1
           - shard: 2
           - shard: 3
+          - shard: 4
+          - shard: 5
           - shard: serial
     env:
       SANITIZE: "OFF"
@@ -217,7 +225,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 3 --serial '^valgrind_signing_' \
+          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 5 --serial '^valgrind_signing_' \
             --weights tools/ctest-weights-gcc-off.json --cost-data)
           [ -n "$re" ] || { echo "::error::shard $SHARD has no tests"; exit 1; }
           mkdir -p "$RUNNER_TEMP/lists"
@@ -369,6 +377,8 @@ jobs:
     # weights (x1.5, with a 15.1-minute build), 33.5 (67 % of 50; alarm at
     # 70 %) with the tests the pending pull requests add. Five are 28.1 (about
     # 30 with those).
+    # Six since 2027-01-01: five took up to 31.2 minutes (62 %), and the build
+    # alone up to 18.1 (it was 15.1), so five are 36.4 planned (73 %), six 33.3.
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -379,6 +389,7 @@ jobs:
           - shard: 3
           - shard: 4
           - shard: 5
+          - shard: 6
     env:
       SANITIZE: "ON"
     steps:
@@ -407,7 +418,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 5 --serial '^valgrind_signing_' \
+          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 6 --serial '^valgrind_signing_' \
             --weights tools/ctest-weights-gcc-on.json --cost-data)
           [ -n "$re" ] || { echo "::error::shard $SHARD has no tests"; exit 1; }
           mkdir -p "$RUNNER_TEMP/lists"
@@ -805,7 +816,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # clang 18, Release, without and with ASan+UBSan, each in two shards by
+  # clang 18, Release, without and with ASan+UBSan, each in four shards by
   # measured time; the required checks "clang (plain)" and "clang (ASan+UBSan)"
   # (the job "clang" below) pass only if their shards did and the shards' lists
   # hold the build's every test exactly once.
@@ -820,6 +831,10 @@ jobs:
   # tests a shard for ASan+UBSan (22.5 planned for a slow runner, plus a build
   # of up to 9.5) and 16 for plain (exit_mutants alone was 15.4, six parts since 2026-12-25; 24 planned,
   # plus up to 3.9 of build): about 32 and 28 minutes a job. Limit unchanged.
+  # Plain in four since 2027-01-01: two took up to 35.9 minutes (72 % of 50,
+  # merge-queue run 53083356464); the split counted each exit_mutants part as
+  # one place of ctest's four where it takes two. Two are 29.2 minutes of tests
+  # each, three 19.5 (33.8 planned, 68 %), four 14.6 (26.5 planned, 53 %).
   clang-plain-shard:
     name: clang (plain, shard ${{ matrix.shard }})
     needs: changes
@@ -831,7 +846,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -851,7 +866,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 2 --weights tools/ctest-weights-clang-plain.json --cost-data)
+          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 4 --weights tools/ctest-weights-clang-plain.json --cost-data)
           [ -n "$re" ] || { echo "::error::shard $SHARD has no tests"; exit 1; }
           mkdir -p "$RUNNER_TEMP/lists"
           ctest --test-dir build -N -LE slow | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/full.txt"
@@ -932,11 +947,13 @@ jobs:
     # Three since 2026-12-24: two were 31.1 minutes a job by the committed
     # weights (x1.5, with the build), 34.8 (70 % of 50, the alarm) with the
     # tests the pending pull requests add. Three are 23.9 (about 27 with those).
+    # Four since 2027-01-01: three took up to 29.0 minutes (58 %), but the
+    # build grew from 9.7 to 13.4, so three are 36.2 planned (72 %), four 30.5.
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -956,7 +973,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 3 --weights tools/ctest-weights-clang-asan.json --cost-data)
+          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 4 --weights tools/ctest-weights-clang-asan.json --cost-data)
           [ -n "$re" ] || { echo "::error::shard $SHARD has no tests"; exit 1; }
           mkdir -p "$RUNNER_TEMP/lists"
           ctest --test-dir build -N -LE slow | sed -n 's/^ *Test *#[0-9]*: //p' | sort > "$RUNNER_TEMP/lists/full.txt"
@@ -1008,10 +1025,10 @@ jobs:
         include:
           - name: plain
             config: clang-plain
-            shards: 2
+            shards: 4
           - name: ASan+UBSan
             config: clang-asan
-            shards: 3
+            shards: 4
     steps:
       - name: Every shard passed
         id: shards
@@ -1056,12 +1073,12 @@ jobs:
           [ -z "$extra" ] || { echo "::error::$CONFIG: not in the full list: $extra"; fail=1; }
           exit $fail
 
-  # Every test of the MemorySanitizer build (less label slow) in five shards,
-  # split by measured time (tools/msan-shard.py --shard I/5: the seconds in
+  # Every test of the MemorySanitizer build (less label slow) in seven shards,
+  # split by measured time (tools/msan-shard.py --shard I/7: the seconds in
   # tools/msan-weights.json, longest first to the least loaded shard, a
   # fixture's tests kept together), so each test runs under MSan exactly once.
   # The job "clang MemorySanitizer" below is the required check: it passes only
-  # if all five shards did and their manifests show every test run once.
+  # if all seven shards did and their manifests show every test run once.
   # Five shards (2026-12-21): in one job the tests took 37 minutes on 12-17 to
   # 12-20 and 64 on 12-21 (40 to 64 minutes of tests, plus 6 to 10 of setup and
   # build), and #350's merge-queue run 50809564891 was cancelled at 75. By the
@@ -1070,11 +1087,15 @@ jobs:
   # tests each (the longest single test, signing_port_errors, is 12.6), plus
   # the setup, about 23 minutes on a slow runner. tests/tools/test_msan_shards.py
   # reads the shard count from these jobs and fails once a shard's weights pass
-  # 20 minutes of tests.
+  # 20 minutes of tests, or those and 15.5 of setup pass 70 % of the limit.
+  # Seven since 2027-01-01: five took up to 35.2 minutes (78 % of 45, merge-queue
+  # run 53083356464), 15.5 of them setup and build. By the refreshed weights
+  # five are 17.9 minutes of tests each, six 14.9, seven 12.8: 28.3 minutes a
+  # job, 63 %.
   msan-shard:
-    name: clang MemorySanitizer (shard ${{ matrix.shard }} of 5)
+    name: clang MemorySanitizer (shard ${{ matrix.shard }} of 7)
     runs-on: ubuntu-24.04
-    # The shards are balanced to about 23 minutes on a slow runner; the limit
+    # The shards are balanced to about 28 minutes by the weights; the limit
     # is a safety margin, not fitted to them. It was 75 for the single job
     # (raised from 40 on 2026-12-12).
     timeout-minutes: 45
@@ -1099,7 +1120,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4]
+        shard: [0, 1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1122,7 +1143,7 @@ jobs:
         # The manifest (the selection, this shard's tests and the ones ctest
         # ran) goes to the job "clang MemorySanitizer", which checks that the
         # shards ran each test once.
-        run: python3 -I tools/msan-shard.py build --shard ${{ matrix.shard }}/5 --manifest msan-manifest-${{ matrix.shard }}.json --timeout 900 --jobs "$(nproc)"
+        run: python3 -I tools/msan-shard.py build --shard ${{ matrix.shard }}/7 --manifest msan-manifest-${{ matrix.shard }}.json --timeout 900 --jobs "$(nproc)"
       - name: Keep the shard's manifest
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1167,7 +1188,7 @@ jobs:
       contains(github.event.pull_request.labels.*.name, 'full-ci'))
     timeout-minutes: 5
     steps:
-      - name: All five shards passed
+      - name: All seven shards passed
         env:
           RESULT: ${{ needs.msan-shard.result }}
         run: |
@@ -1187,13 +1208,13 @@ jobs:
           path: manifests
           merge-multiple: true
       - name: Every test ran under MemorySanitizer exactly once
-        # The shards' manifests: one selection, shards 0 to 4 once each, and
+        # The shards' manifests: one selection, shards 0 to 6 once each, and
         # between them each test run once (tools/msan-shard.py
         # --check-manifests). A shard missing, a test run twice or not at all,
         # or two shards that saw different selections fail the check.
         run: |
           set -- manifests/msan-manifest-*.json
-          [ "$#" = 5 ] && [ -e "$1" ] || { echo "::error::$# MemorySanitizer manifests, want 5"; exit 1; }
+          [ "$#" = 7 ] && [ -e "$1" ] || { echo "::error::$# MemorySanitizer manifests, want 7"; exit 1; }
           python3 -I tools/msan-shard.py --check-manifests "$@"
 
   # Every compiled test under memcheck, in fourteen shards over the same list
@@ -1202,6 +1223,16 @@ jobs:
   # each test runs under valgrind exactly once. The job "valgrind" below is the
   # required check: it passes only if all fourteen shards did and their manifests
   # show every selected test run exactly once.
+  # Fourteen, not ten (2027-01-01): merge-queue run 53083356464 lost shard 2 at
+  # 60 minutes, and the green run before it had a shard at 53.2. 121 newer tests
+  # had no weight and counted as the 180 s default, among them
+  # channel_feechange_off39_histories_20 (28.4 minutes) and
+  # channel_refusals_broken2 (41, until the refusals became six parts). By the
+  # refreshed weights fourteen are at most 21.4 minutes of tests each, and the
+  # longest single test bounds the run: node_lobby, 30.1, with 8.7 of setup
+  # 38.8 minutes (65 % of 60). The weights are the larger of two runs, not of
+  # the slowest runner seen: signing_wide_items_slots, 21.4 in them, took 32.1
+  # on the slowest runner of December (below), which is 40.8 with the setup.
   # Ten, not eight (2026-12-24): eight left 22.6 of the 28 minutes of tests a
   # shard may hold, and the compiled tests the pending pull requests add
   # (about 35, at the 180 s default) put the fullest at 25.9. Ten are 18.1
@@ -1613,7 +1644,8 @@ jobs:
   # the list merged with channel_ready's, the solo channel's, the solo gate's
   # and the host recovery's (29.9 minutes at worst, 50 %; 54 shards would be at
   # 80 %, over the alarm). With the host's payments and the penalties sent
-  # again it is 2,329 mutants, 32.5 minutes at worst (54 %): 92 is kept.
+  # again it is 2,329 mutants, 32.5 minutes at worst (54 %): 92 is kept. With a
+  # member's invoices paid once 2,453, 34.7 minutes at worst (58 %): kept.
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
@@ -1717,7 +1749,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # The stable name for the twenty node mutant shards: like "valgrind", it passes only if every one
+  # The stable name for the node mutant shards: like "valgrind", it passes only if every one
   # of its jobs passed, and is skipped with them outside the heavy tier.
   # A required check on main (owner's decision after #96).
   node-mutants:

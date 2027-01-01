@@ -150,7 +150,37 @@ typedef struct {
      * since the network's genesis. Without it a member's round_open is
      * refused there (fail closed); regtest has no ceiling. */
     gz_clock_port_t clock;
+    /* Purpose 0x0612, the member's sweep of its own delayed outputs
+     * (signer_channel.h, gz_sg_ch_sweep; OFF: the shipped library refuses
+     * the purpose, so nothing reads these two there). The sweep ceiling,
+     * sat/kvB: 0 means GZ_SG_MSWEEP_CEILING_DEFAULT; at most
+     * GZ_SG_MSWEEP_CEILING_HARD_MAX. The absolute fee limit of one sweep,
+     * sat: 0 means GZ_SG_MSWEEP_FEE_DEFAULT; at most
+     * GZ_SG_MSWEEP_FEE_HARD_MAX. Signer settings, fixed when the signer
+     * starts, never passed by a caller; the bounds are compiled in, so a
+     * program that starts the signer cannot set either above them. */
+    uint64_t msweep_ceiling;
+    uint64_t msweep_fee_max;
 } gz_sg_config_t;
+
+/* Purpose 0x0612's limits (D-sweeps2-3, [OPTIONS]): the sweep ceiling's
+ * default is the wallet's own rate ceiling on signet (50 sat/vB,
+ * gz_xsw_params_signet) and its bound 1,000 sat/vB; the absolute fee limit's
+ * default is the absolute fee cap's (GZ_FC_DEFAULT_SAT, 10,000 sat) and its
+ * bound ten times that. The absolute limit is the one that holds whatever
+ * the sweep's size. Neither setting is the worst case: the limits compiled
+ * into the check itself (exit_sweep.h, THE FEE LIMITS COMPILED IN: 7,000
+ * sat an input, a quarter of the swept value, 63,000 sat for all the sweeps
+ * of one channel) hold whatever these are set to. */
+/* The destination index of purpose 0x0612 is below GZ_SG_MSWEEP_INDEX_MAX
+ * whatever sweep_index_cap was set to at the start: the setting can lower
+ * the limit, never raise it (review of #410: a signer started with the cap
+ * at 2^31 paid receive index 0x7ffffff0). */
+#define GZ_SG_MSWEEP_INDEX_MAX 1000u
+#define GZ_SG_MSWEEP_CEILING_DEFAULT 50000u
+#define GZ_SG_MSWEEP_CEILING_HARD_MAX 1000000u
+#define GZ_SG_MSWEEP_FEE_DEFAULT 10000u
+#define GZ_SG_MSWEEP_FEE_HARD_MAX 100000u
 
 /* The bound on max_feerate: 5 sat/vB, fifty times the owner's 0.1 sat/vB. */
 #define GZ_SG_FEERATE_HARD_MAX 5000u

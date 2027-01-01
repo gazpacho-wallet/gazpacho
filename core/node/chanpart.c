@@ -90,6 +90,7 @@
 #define CHP_REC_INDEX   0x0005001cu   /* channel_index (journal.md 9.2; docs/notes/d2-open.md 4.1; B9-4) */
 #define CHP_REC_J1      0x00050020u   /* release_ladder (journal.md 9.2a; CLAIM-SAFETY 9.7 J-1) */
 #define CHP_REC_TERMS   0x00050022u   /* channel_terms (journal.md 9.2; B9c): a factory's channel's, with its channel_open */
+#define CHP_REC_RESERVE 0x00050024u   /* channel_reserve (journal.md 9.2; terms.md 4.2a): the host's evidence */
 #define CHP_REC_LIVE    0x00050026u   /* channel_live (journal.md 9.2; d2-open.md 3.2 R9): its factory went Live, its payment address */
 enum {   /* release_ladder's fields */
     J1F_ID = 2,          /* channel_id */
@@ -538,6 +539,10 @@ static gz_status_t ct_line(gz_action_list_t *out, const char *what, const chp_ch
     t_u64(&t, gz_ct_stop(a, k->role == GZ_CH_SIDE_MEMBER));
     t_str(&t, " force_by=");
     t_u64(&t, a->force_by);
+    if (a->host_reserve) {
+        t_str(&t, " host_reserve=");
+        t_u64(&t, a->host_reserve);
+    }
     return log_text(out, &t);
 }
 
@@ -620,6 +625,9 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
     st->commit_feerate = k->ct.rate;
     st->penalty_rate = CHP_PENALTY_RATE;
     cfg->tree_rate = k->ct.rate;
+    /* terms.md 4.2a: the member's L2a, and what the host offers up to; a host told more than the join by record 34
+     * routes by the larger */
+    cfg->host_reserve = k->said_reserve > k->ct.host_reserve ? k->said_reserve : k->ct.host_reserve;   /* RULE-NODE:RESERVE_LARGER */
     /* MT-58, the second lock (d2-open.md 10, S-C): until B9d no payment is kept, although the factory's own stop
      * date is known (k->ct) */
     cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;
@@ -1128,6 +1136,11 @@ static gz_status_t save_open(gz_node_t *c, const chp_chan_t *k, const gz_ch_base
         gz_ct_encode(&k->ct, ct);
         st = gz_rec_put(b, CHP_OPEN_MAX, &at, 2, k->channel_id, 32);
         if (st == GZ_OK) st = gz_rec_put(b, CHP_OPEN_MAX, &at, 4, ct, sizeof ct);
+        if (st == GZ_OK && k->ct.host_reserve) {   /* only one: a channel without it keeps its bytes (terms.md 4.2a) */
+            uint8_t u64[8];
+            gz_put_u64(u64, k->ct.host_reserve);
+            st = gz_rec_put(b, CHP_OPEN_MAX, &at, 6, u64, 8);                              /* RULE-NODE:CT_RESERVE_SAVED */
+        }
         if (st == GZ_OK) st = save_rec(out, CHP_REC_TERMS, b, at);                          /* RULE-NODE:CT_SAVED */
     }
     return st;
@@ -1136,7 +1149,7 @@ static gz_status_t save_open(gz_node_t *c, const chp_chan_t *k, const gz_ch_base
 /* channel_open's and channel_terms' even fields: another is a later version's (journal.md 9.2), and so are terms of a
  * version above this build's */
 static const uint8_t OPEN_KNOWN[] = {2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 34};
-static const uint8_t TERMS_KNOWN[] = {2, 4};
+static const uint8_t TERMS_KNOWN[] = {2, 4, 6};
 static const uint8_t LIVE_KNOWN[] = {2, 4, 6};
 static int even_known(gz_bytes_t b, const uint8_t *known, size_t nk, uint64_t *unknown);
 static int open_known(const gz_record_t *rec, uint64_t *unknown)
@@ -1247,10 +1260,45 @@ static gz_status_t load_terms(gz_node_t *c, const gz_record_t *rec)
     x = idx_by_id(P(c), k->channel_id);
     if (!x || !fix(rec->bytes, 4, GZ_CT_RECORD, &v) || !gz_ct_decode(v.data, v.len, &k->ct)) return GZ_ERR_CORRUPT;
     if (x->role == 2u && x->d != k->ct.d) return GZ_ERR_CORRUPT;                            /* RULE-NODE:CT_LOAD */
+    if (gz_rec_find(rec->bytes, 6, &v) == 1) {   /* terms.md 4.2a: never 0, never above half of channel_sat */
+        /* channel_sat, the bound's base in terms.md 4.2a: the leaf output less the payout's fee (chanterms.c) */
+        uint64_t sat = k->ct.capacity > k->ct.payout_reserve ? k->ct.capacity - k->ct.payout_reserve : 0;
+        if (v.len != 8 || gz_get_u64(v.data) == 0 || gz_get_u64(v.data) > sat / 2) return GZ_ERR_CORRUPT;   /* RULE-NODE:CT_RESERVE_LOAD */
+        k->ct.host_reserve = gz_get_u64(v.data);
+    }
     if ((k->kickoff_len == 0) != (k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO)) return GZ_ERR_CORRUPT;   /* RULE-NODE:CT_LOAD_KICKOFF */
     /* CN-1a: the output its terms name, before anything of the channel is watched or its penalties are read */
     chp_place(k);
     gz_chw_init(k->file, k->chan_txid, k->chan_vout);                                       /* RULE-NODE:CT_LOAD_OUTPUT */
+    return GZ_OK;
+}
+
+/* terms.md 4.2a: the host's evidence that accept_channel's record 34 was not the join's record 10. Once, and only
+ * where they differ; the channel routes by the larger (config). */
+static gz_status_t save_said(gz_node_t *c, chp_chan_t *k, gz_action_list_t *out)
+{
+    uint8_t *b = P(c)->rec, u64[8];
+    size_t at = 0;
+    gz_status_t st = gz_rec_put(b, CHP_REC_MAX, &at, 2, k->channel_id, 32);
+    gz_put_u64(u64, k->said_reserve);
+    if (st == GZ_OK) st = gz_rec_put(b, CHP_REC_MAX, &at, 4, u64, 8);
+    k->said_unsaved = 0;
+    return st == GZ_OK ? save_rec(out, CHP_REC_RESERVE, b, at) : st;
+}
+
+static gz_status_t load_said(gz_node_t *c, const gz_record_t *rec)
+{
+    static const uint8_t KNOWN[] = {2, 4};
+    chp_chan_t *k;
+    gz_bytes_t v;
+    uint64_t unknown;
+    if (!gz_rec_valid(rec->bytes)) return GZ_ERR_CORRUPT;
+    if (!even_known(rec->bytes, KNOWN, sizeof KNOWN, &unknown)) return GZ_ERR_VERSION;
+    if (!fix(rec->bytes, 2, 32, &v) || !(k = find_id(P(c), v.data)) || k->role != GZ_CH_SIDE_HOST || k->said_have ||
+        !fix(rec->bytes, 4, 8, &v) || gz_get_u64(v.data) == k->ct.host_reserve)
+        return GZ_ERR_CORRUPT;                                                              /* RULE-NODE:SAID_LOAD */
+    k->said_reserve = gz_get_u64(v.data);
+    k->said_have = 1;
     return GZ_OK;
 }
 
@@ -2101,12 +2149,14 @@ static int j1_old_writer(const gz_node_t *c)
 }
 
 /* One engine batch: the state after the call and the entries a record adds. */
-static gz_status_t save_batch(gz_node_t *c, const chp_chan_t *k, uint32_t flags, const gz_che_persist_t *snap,
+static gz_status_t save_batch(gz_node_t *c, chp_chan_t *k, uint32_t flags, const gz_che_persist_t *snap,
                               const gz_che_out_t *o, gz_action_list_t *out)
 {
     uint8_t *b = P(c)->rec, u32[4], u64[8];
     size_t at = 0;
     gz_status_t st = GZ_OK;
+    /* only with an accept_channel the engine took (said_settle takes the value back otherwise; rev450a N1) */
+    if (k->said_unsaved && !k->e.p.failed && (k->e.p.open_flags & 2) && (st = save_said(c, k, out)) != GZ_OK) return st;
     /* J-1: the ladder first, checked as its reader will check it; a ladder that fails is a bug, and the node
      * stops before anything of this batch is handed over (journal.md 9.2a) */
     if ((flags & GZ_CHE_REC_J1) && (!o || !o->j1 || !(flags & GZ_CHE_REC_S4))) return gz_c_bug(c, ENG_CHAN);
@@ -2748,8 +2798,9 @@ static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int 
         }
     }
     NEED(34, 8);
-    /* the host imposes no reserve on the member (7.1); the member's is the host's own expectation */
-    if (gz_get_u64(v.data) != (kind == 1024 ? 0u : k->e.cfg.host_reserve)) {           /* RULE-NODE:OPEN_RESERVE */
+    /* the host imposes no reserve on the member (7.1). The member's is never a ground to refuse (terms.md 4.2a; messages.md
+     * 14.2): one that is not its join's is kept as evidence and routed by (said_take) */
+    if (kind == 1024 && gz_get_u64(v.data) != 0) {                                     /* RULE-NODE:OPEN_RESERVE */
         *malformed = 0;
         return "reserve";
     }
@@ -3375,6 +3426,7 @@ static void pay_env(gz_node_t *c)
             env.hold = lv_hold(c, &p->ch[i]);   /* S3-4: the pre-freeze and the watch duty's return, per channel */
             gz_che_set_env(&p->ch[i].e, &env);
         }
+    gz_pay_set_restored(&p->pay, np_restored_at(c));   /* PM-4a */
     gz_pay_set_env(&p->pay, c->tip, c->ports.clock.now_ms(c->ports.clock.ctx) / 1000u);
     /* the idle lock's freeze (local-api.md 4.10 IL-5), again before every
      * step: an engine set up again since keeps it */
@@ -4277,6 +4329,8 @@ static const char *why_name(uint8_t why, const chp_chan_t *k)
     case GZ_PAY_WHY_TOO_MANY_PENDING: return "too_many_pending";
     case GZ_PAY_WHY_CHANNEL_REFUSED: return "channel_refused";
     case GZ_PAY_WHY_RECORDS_FULL: return "records_full";
+    case GZ_PAY_WHY_EXPIRES_TOO_LATE: return "expires_too_late";
+    case GZ_PAY_WHY_MAYBE_PAID: return "maybe_paid";
     default: return "not_live";
     }
 }
@@ -4303,6 +4357,55 @@ static gz_status_t refused_as(gz_action_list_t *out, gz_bytes_t cmd, const char 
 static gz_status_t refused(gz_action_list_t *out, gz_bytes_t cmd, const char *reason)
 {
     return refused_as(out, cmd, "pay-refused reason=", reason);
+}
+
+/* A payment the engine refused, either payer's. PM-4a: with every record in use the person is told what frees one:
+ * a pending payment ending ("pending", how many), or the wait until both a time and a block ("free_at",
+ * "free_block"; absent when no wait frees one). */
+static gz_status_t pay_refused(gz_node_t *c, gz_action_list_t *out, gz_bytes_t cmd, uint8_t why, const chp_chan_t *k)
+{
+    gz_pay_wait_t w;
+    text_t t;
+    gz_status_t st;
+    if (why != GZ_PAY_WHY_RECORDS_FULL) return refused(out, cmd, why_name(why, k));
+    gz_pay_records_wait(&P(c)->pay, &w);
+    t.n = 0;
+    t_str(&t, "pay-refused reason=records_full");
+    if ((st = log_text(out, &t)) != GZ_OK) return st;
+    t.n = 0;
+    t_str(&t, "{\"reason\":\"records_full\",\"pending\":");
+    t_u64(&t, w.pending);
+    if (w.expires_at) {
+        t_str(&t, ",\"free_at\":");
+        t_u64(&t, w.expires_at);
+        t_str(&t, ",\"free_block\":");
+        t_u64(&t, w.block);
+    }
+    t_str(&t, "}");
+    return np_command_result_p(out, cmd, 409, "refused", t.s);
+}
+
+/* payment.md PM-4a, D-fix463-1: the restore batch draws a new key epoch, so a channel of the node's epoch has a member
+ * key made after the last restore, and its factory's funding, whose output commits to that key, is younger than the
+ * restore. The factory must be Live and the chain must have shown that funding, buried, in this run: a funding that is
+ * no longer watched is no word of this run's chain, which may be behind and not hold it. */
+int gz_chp_opened_since(const gz_node_t *c)
+{
+    if (!c->chp_on || c->cfg.host || !c->np.have_epoch) return 0;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        const chp_chan_t *k = &c->chp->ch[i];
+        int word;
+        if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER) continue;
+        if (k->key_epoch != c->np.epoch) continue;                                          /* RULE-NODE:SINCE_EPOCH */
+        if (k->from_backup) continue;   /* stopped as restored (channel.md 12.3): RULE-NODE:SINCE_BACKUP */
+        if (op_waits(c, k)) continue;                                                       /* RULE-NODE:SINCE_LIVE */
+        /* Its own funding, seen in this run: buried under the guard now, or let go by the guard (100 deep, or for room)
+         * after it was reported Live in this run. One let go in an earlier run is not watched: no word of this chain. */
+        word = gz_fd_funding_word(c, k->scope, &k->fund_op);
+        if (word != GZ_FD_W_LIVE && !(word == GZ_FD_W_NONE && k->live.shown)) continue;     /* RULE-NODE:SINCE_SHOWN */
+        return 1;
+    }
+    return 0;
 }
 
 /* The reservation of round r (scope and round_id) at participant position j (host) or its own (member, j
@@ -4579,7 +4682,8 @@ static const char *pay_gate(gz_node_t *c, chp_chan_t **kp)
     return NULL;
 }
 
-/* The decoded invoice of a command (GZ_PAY_CMD_INVOICE_LEN). */
+#ifdef GZ_TEST_KINDS
+/* The decoded invoice of a test's command (GZ_PAY_CMD_INVOICE_LEN). */
 static int inv_get(gz_bytes_t cmd, uint64_t type, gz_pay_invoice_t *inv)
 {
     gz_bytes_t v;
@@ -4601,6 +4705,36 @@ static int inv_get(gz_bytes_t cmd, uint64_t type, gz_pay_invoice_t *inv)
     inv->fee_ppm = gz_get_u32(b + 163);
     inv->cltv_expiry_delta = gz_get_u32(b + 167);
     return 1;
+}
+#endif
+
+static const char BAD_VALUE[] = "bad_value";
+
+/* The invoice a command pays, NULL once it is read; else the error (payment.md PM-4; D-payonce-3): field `signed_t`,
+ * the string, its signature checked here, so that no caller can skip it. Test builds take it decoded too (`decoded_t`). */
+static const char *inv_read(gz_node_t *c, gz_bytes_t cmd, uint64_t decoded_t, uint64_t signed_t, gz_pay_invoice_t *inv)
+{
+    const gz_chan_port_t *port = c->cfg.chan;
+    char s[GZ_PAY_INV_STR];
+    gz_bytes_t v;
+    int r;
+#ifdef GZ_TEST_KINDS
+    if (gz_rec_find(cmd, decoded_t, &v) == 1) return inv_get(cmd, decoded_t, inv) ? NULL : BAD_VALUE;
+#else
+    (void)decoded_t;
+#endif
+    if (gz_rec_find(cmd, signed_t, &v) != 1 || v.len < 1 || v.len >= sizeof s || !port || !port->read_invoice)
+        return BAD_VALUE;
+    memcpy(s, v.data, v.len);
+    s[v.len] = 0;
+    if (cslen(s) != v.len) return "not_an_invoice";
+    r = port->read_invoice(port->ctx, s, inv);
+    return r == 0 ? NULL : r == -2 ? "wrong_network" : "not_an_invoice";
+}
+
+static gz_status_t inv_bad(gz_action_list_t *out, gz_bytes_t cmd, const char *bad)
+{
+    return bad == BAD_VALUE ? result(out, cmd, 400, bad) : refused(out, cmd, bad);
 }
 
 static int arg64(gz_bytes_t cmd, uint64_t type, uint64_t *v)
@@ -4631,14 +4765,15 @@ static gz_status_t cmd_pay_check(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t 
     uint64_t limit = 0, amt = 0;
     uint8_t why = 0;
     char params[64], d[24];
-    const char *gate, *a = "{\"can_pay\":true,\"total_sat\":";
+    const char *gate, *bad, *a = "{\"can_pay\":true,\"total_sat\":";
     size_t n = 0;
     int m = 0;
-    if (!inv_get(cmd, 12, &inv) || !arg64(cmd, 14, &limit)) return result(out, cmd, 400, "bad_value");
+    if (!arg64(cmd, 14, &limit)) return result(out, cmd, 400, "bad_value");
+    if ((bad = inv_read(c, cmd, 12, 20, &inv)) != NULL) return inv_bad(out, cmd, bad);
     if ((gate = pay_gate(c, &k)) != NULL) return refused(out, cmd, gate);
     pay_env(c);
     if (gz_pay_check(&p->pay, (uint32_t)slot_of(p, k), &inv, limit, &why, &amt) != GZ_PAY_OK)
-        return refused(out, cmd, why_name(why, k));
+        return pay_refused(c, out, cmd, why, k);
     while (*a) params[n++] = *a++;
     do d[m++] = (char)('0' + amt % 10u); while ((amt /= 10u) != 0);
     while (m) params[n++] = d[--m];
@@ -4656,13 +4791,14 @@ static gz_status_t cmd_pay_send(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *
     gz_pay_invoice_t inv;
     uint64_t limit = 0, confirm_amount = 0, confirm_total = 0, amt = 0;
     uint8_t why = 0, rid[GZ_PAY_REQ_LEN];
-    const char *gate;
+    const char *gate, *bad;
     const gz_pay_outp_t *o;
     gz_pay_err_t r;
     gz_status_t st;
-    if (!request_of(cmd, rid) || !inv_get(cmd, 12, &inv) || !arg64(cmd, 14, &limit) ||
-        !arg64(cmd, 16, &confirm_amount) || !arg64(cmd, 18, &confirm_total))
+    if (!request_of(cmd, rid) || !arg64(cmd, 14, &limit) || !arg64(cmd, 16, &confirm_amount) ||
+        !arg64(cmd, 18, &confirm_total))
         return result(out, cmd, 400, "bad_value");
+    if ((bad = inv_read(c, cmd, 12, 20, &inv)) != NULL) return inv_bad(out, cmd, bad);
     if ((gate = pay_gate(c, &k)) != NULL) return refused(out, cmd, gate);
     pay_env(c);
 #ifdef GZ_TEST_KINDS
@@ -4690,7 +4826,7 @@ static gz_status_t cmd_pay_send(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *
         return refused(out, cmd, "not_live");
     }
     r = gz_pay_send(&p->pay, (uint32_t)slot_of(p, k), rid, &inv, limit, &why, &p->pout);
-    if (r == GZ_PAY_E_REFUSED) return refused(out, cmd, why_name(why, k));
+    if (r == GZ_PAY_E_REFUSED || r == GZ_PAY_E_FULL) return pay_refused(c, out, cmd, why, k);   /* PM-4a: records_full */
     if (r == GZ_PAY_OK && why == GZ_PAY_WHY_ALREADY_PAID) return refused(out, cmd, "already_paid");
     if (r != GZ_PAY_OK) return result(out, cmd, 503, "node_busy");
     if ((st = pay_apply(c, out)) != GZ_OK) return st;
@@ -4711,6 +4847,7 @@ static gz_status_t log_test_invoice(gz_node_t *c, uint32_t j, gz_action_list_t *
     const gz_pay_chan_t *cc = &p->pay.cfg.ch[r->ch];
     uint8_t b[GZ_PAY_CMD_INVOICE_LEN];
     text_t t;
+    gz_status_t st;
     memcpy(b, r->hash, 32);
     memcpy(b + 32, r->secret, 32);
     b[64] = 1;
@@ -4726,6 +4863,10 @@ static gz_status_t log_test_invoice(gz_node_t *c, uint32_t j, gz_action_list_t *
     t.n = 0;
     t_str(&t, "pay-test-invoice decoded=");
     t_hex(&t, b, sizeof b);
+    if ((st = log_text(out, &t)) != GZ_OK) return st;
+    t.n = 0;
+    t_str(&t, "pay-test-invoice signed=");
+    t_str(&t, p->inv_s[j]);
     return log_text(out, &t);
 }
 #endif
@@ -4770,6 +4911,47 @@ static gz_status_t cmd_pay_invoice(gz_node_t *c, gz_bytes_t cmd, gz_action_list_
     if (!p->inv_s[j][0]) return result(out, cmd, 503, "node_busy");
     memcpy(c->api.object, p->pv_inv[j].id, sizeof p->pv_inv[j].id);
     return np_command_result_o(out, cmd, 201, NULL, NULL, c->api.object);
+}
+
+/* terms.md 4.2a: record 34 of the accept_channel the engine takes, the first (its order rule), against the seat's join
+ * record 10. Another value aborts nothing: saved in the batch of the commitment this answers (save_batch), and the
+ * member is offered no payment above the room the larger one leaves. It is set before the engine is given the message,
+ * so that the engine's own batch carries it, and taken back after it (said_settle) if the engine did not take this
+ * accept_channel: a later one with another value is then still recorded (rev450a N1). Both openings ask it: the test
+ * command's (on_message) and the creation round's (op_message). 1: set, and said_settle is owed. */
+static int said_take(chp_chan_t *k, uint16_t kind, gz_bytes_t r, uint64_t *was)
+{
+    gz_bytes_t v;
+    if (kind != 1026 || k->role != GZ_CH_SIDE_HOST || k->e.p.failed || (k->e.p.open_flags & 3) != 1 || k->said_have ||
+        !fix(r, 34, 8, &v) || gz_get_u64(v.data) == k->ct.host_reserve)
+        return 0;
+    *was = k->e.cfg.host_reserve;
+    k->said_reserve = gz_get_u64(v.data);
+    k->said_have = k->said_unsaved = 1;                                                     /* RULE-NODE:RESERVE_EVIDENCE */
+    if (k->said_reserve > k->e.cfg.host_reserve) k->e.cfg.host_reserve = k->said_reserve;
+    return 1;
+}
+
+/* terms.md 4.2a, after the engine was given the accept_channel whose record 34 differs from the join's: kept (and
+ * said, once) only if the engine took it, that is, the member's opening is now in and the channel has not failed.
+ * Otherwise it is as if that message never came: save_batch wrote no record for it. "Differs" is all the record
+ * and the line say: no blame rests on them (journal.md 0x00050024; rev450a L2). */
+static gz_status_t said_settle(chp_chan_t *k, uint64_t was, gz_action_list_t *out)
+{
+    text_t t;
+    if (k->e.p.failed || !(k->e.p.open_flags & 2)) {                                    /* RULE-NODE:RESERVE_EVIDENCE_TAKEN */
+        k->said_have = k->said_unsaved = 0;
+        k->said_reserve = 0;
+        k->e.cfg.host_reserve = was;
+        return GZ_OK;
+    }
+    if (!out) return GZ_OK;
+    t_head(&t, "chan-reserve-differs", k);
+    t_str(&t, " join=");
+    t_u64(&t, k->ct.host_reserve);
+    t_str(&t, " accept=");
+    t_u64(&t, k->said_reserve);
+    return log_text(out, &t);
 }
 
 static void wipe(void *b, size_t n);
@@ -5051,7 +5233,8 @@ static gz_status_t op_message(gz_node_t *c, chp_chan_t *k, const gz_event_t *ev,
     uint32_t dates[2] = {0, 0};
     const char *why;
     gz_status_t st;
-    int bad = 0;
+    int bad = 0, said_tried = 0;
+    uint64_t said_was = 0;
     if (!k->opening) return op_early(c, k, ev, out);
     if (op_over(c, k)) return op_fail(c, k, "round", out);                                   /* RULE-NODE:OP_ROUND_WAITS */
     if (held_bare(p, k)) return op_fail(c, k, "pay_held", out);
@@ -5065,8 +5248,10 @@ static gz_status_t op_message(gz_node_t *c, chp_chan_t *k, const gz_event_t *ev,
             memcpy(k->e.cfg.base.member_K, k->member_K, 33);
             if ((st = op_save_open(c, k, idx_by_id(p, k->channel_id), out)) != GZ_OK) return st;   /* RULE-NODE:OP_SAVED_BEFORE_O3 */
         }
+        said_tried = said_take(k, kind, rec, &said_was);                                     /* RULE-NODE:OP_RESERVE_EVIDENCE */
     }
     if ((st = engine_result(c, k, gz_che_recv(&k->e, m, &p->out), "recv", out)) != GZ_OK) return st;
+    if (said_tried && (st = said_settle(k, said_was, out)) != GZ_OK) return st;
     return op_after(c, k, out);
 }
 
@@ -5190,6 +5375,7 @@ gz_status_t gz_op_live(gz_node_t *c, void *arg, gz_action_list_t *out)
             st = log_line(out, "chan-live-refused", k, "why=unguarded");                     /* RULE-NODE:OP_LIVE_GUARDED */
             continue;
         }
+        k->live.shown = 1;                                                                   /* RULE-NODE:SINCE_LIVE_NOW */
         st = op_set_live(c, k, out);
     }
     return st;
@@ -5566,6 +5752,8 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
     gz_bytes_t v;
     chp_chan_t *k;
     gz_status_t st;
+    int said_tried = 0;
+    uint64_t said_was = 0;
     gz_che_msg_t *m = &p->msg;
     uint16_t kind = ev->u.message.kind;
     /* B9b: the host's open_channel for a channel of a round this member signed (O1) */
@@ -5587,6 +5775,11 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
     if (!k->active) return op_early(c, k, ev, out);                                          /* RULE-NODE:OP_PARKED_KEEPS */
     if (kind == 1052 && k->in_round && !k->opening && !held_bare(p, k)) return stop_heard(c, k, out);   /* RULE-NODE:STOP_HEARD */
     if (k->in_round && (k->opening || op_waits(c, k))) return op_message(c, k, ev, out);
+    /* the same lock as reestablish's, the other way: what came with a backup takes nothing either, whatever stopped it or did not */
+    if (k->in_round && k->from_backup) {                                                /* RULE-NODE:RESTORED_TAKES_NONE */
+        k->dropped++;
+        return log_line(out, "chan-drop", k, "why=restored");
+    }
     if (!decode(k, kind, ev->u.message.records, m)) {
         k->dropped++;
         return log_line(out, "chan-drop", k, "why=malformed");
@@ -5631,6 +5824,7 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
             k->open_stop_credit = dates[1];
         }
         if (k->role == GZ_CH_SIDE_MEMBER) k->started = 1;   /* its accept_channel answers this open */
+        said_tried = said_take(k, kind, ev->u.message.records, &said_was);
     }
     if (kind == 1032 && !held_bare(p, k)) return ready_take(c, k, m, out);
     if (paid_slot(p, k)) {
@@ -5655,13 +5849,16 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
         }
         pay_link(p, k);
         if ((st = pay_recv(c, k, out)) != GZ_OK) return st;
+        if (said_tried && (st = said_settle(k, said_was, out)) != GZ_OK) return st;
         return pay_commit_all(c, out);
     }
     if (held_bare(p, k)) {
         k->dropped++;
+        if (said_tried) (void)said_settle(k, said_was, NULL);
         return log_line(out, "chan-drop", k, "why=pay_held");   /* L-1 */
     }
     if ((st = engine_result(c, k, gz_che_recv(&k->e, m, &p->out), "recv", out)) != GZ_OK) return st;
+    if (said_tried && (st = said_settle(k, said_was, out)) != GZ_OK) return st;
     return commit_if_due(c, k, out);
 }
 
@@ -7191,9 +7388,9 @@ static gz_status_t cmd_add(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     return result(out, cmd, 200, NULL);
 }
 
-/* CHP_CMD_HOSTPAY {12 channel id (or its first bytes), 14 the member's
- * invoice decoded (GZ_PAY_CMD_INVOICE_LEN, as 0x0602's field 12), the
- * request id}: the host pays the invoice of that channel's member from its
+/* CHP_CMD_HOSTPAY {12 channel id (or its first bytes), 20 the member's
+ * invoice string, or 14 that invoice decoded (GZ_PAY_CMD_INVOICE_LEN, as
+ * 0x0602's field 12), the request id}: the host pays the invoice of that channel's member from its
  * own side of the channel (payment.md 15a, HP-1 to HP-10): the payment
  * record saved, then update_add_htlc and its commitment.
  *
@@ -7211,7 +7408,9 @@ static gz_status_t cmd_hostpay(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *o
     const gz_pay_outp_t *o;
     gz_pay_err_t r;
     gz_status_t st;
-    if (!request_of(cmd, rid) || !inv_get(cmd, 14, &inv)) return result(out, cmd, 400, "bad_value");
+    const char *bad;
+    if (!request_of(cmd, rid)) return result(out, cmd, 400, "bad_value");
+    if ((bad = inv_read(c, cmd, 14, 20, &inv)) != NULL) return inv_bad(out, cmd, bad);
     if (!k || !k->active) return result(out, cmd, 404, "no_channel");
     if (k->role != GZ_CH_SIDE_HOST) return result(out, cmd, 409, "not_host");
     /* the refusals of every payment call (pay_gate), on the host's side */
@@ -7223,7 +7422,7 @@ static gz_status_t cmd_hostpay(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *o
     if (!linked(k)) return refused(out, cmd, "host_offline");                      /* 12.1: nothing before channel_reestablish */
     pay_env(c);
     r = gz_pay_host_send(&p->pay, (uint32_t)slot_of(p, k), rid, &inv, &why, &p->pout);
-    if (r == GZ_PAY_E_REFUSED || r == GZ_PAY_E_FULL) return refused(out, cmd, why_name(why, k));   /* HP-7: records_full */
+    if (r == GZ_PAY_E_REFUSED || r == GZ_PAY_E_FULL) return pay_refused(c, out, cmd, why, k);   /* HP-7: records_full */
     if (r == GZ_PAY_OK && why == GZ_PAY_WHY_ALREADY_PAID) return refused(out, cmd, "already_paid");
     if (r != GZ_PAY_OK) return result(out, cmd, 503, "node_busy");
     if ((st = pay_apply(c, out)) != GZ_OK) return st;
@@ -7519,6 +7718,7 @@ static gz_status_t chp_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     if (rec->type == CHP_REC_J1) return load_j1(c, rec);
     if (rec->type == CHP_REC_OPEN) return load_open(c, rec);
     if (rec->type == CHP_REC_TERMS) return load_terms(c, rec);
+    if (rec->type == CHP_REC_RESERVE) return load_said(c, rec);
     if (rec->type == CHP_REC_INDEX) return load_index(c, rec);
     if (rec->type == CHP_REC_LIVE) return load_live(c, rec);
     if (chan_snap_type(rec->type)) return load_batch(c, rec);
