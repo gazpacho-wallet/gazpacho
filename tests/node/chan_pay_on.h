@@ -674,7 +674,7 @@ static void po_older(const ct_world_t *w)
     static chp_chan_t keep;                                        /* some megabytes: not on the stack */
     const int live = !PO_OLD_AT;
     h_t *h = &N[PO_A];
-    uint8_t a[GZ_PAY_CMD_INVOICE_LEN], b[GZ_PAY_CMD_INVOICE_LEN];
+    uint8_t a[GZ_PAY_CMD_INVOICE_LEN], b[GZ_PAY_CMD_INVOICE_LEN], paid[GZ_PAY_CMD_INVOICE_LEN];
     chp_chan_t *o, *k;
     gz_bytes_t v;
     size_t mark;
@@ -711,6 +711,7 @@ static void po_older(const ct_world_t *w)
     CHECK(po_give(PO_A, 500, "old-in"));                           /* kills pay-pick-first */
     o->used = 1;
     CHECK(po_invoice(PO_B, 40, b) == 201 && po_send(PO_A, b, 40, "old-out") == 202);   /* kills pay-pick-first, pay-pick-any-host */
+    memcpy(paid, b, sizeof paid);
     po_turns();
     CHECK(po_bal(PO_A) == 460 && po_ch(PO_B, PO_B)->e.p.own_state.member_balance == 40);
     if (PO_OLD < 3) {
@@ -720,6 +721,11 @@ static void po_older(const ct_world_t *w)
         mark = h_mark(h);
         CHECK(po_invoice(PO_A, 1, a) == 409 && po_refused(PO_A, mark, "host_offline"));   /* kills pay-pick-reason */
         k->have_link = was;
+        /* as good as live in all but that it came with a backup */
+        k->from_backup = 1;
+        mark = h_mark(h);
+        CHECK(po_invoice(PO_A, 1, a) == 409 && po_refused(PO_A, mark, "not_live"));   /* kills pay-pick-backup */
+        k->from_backup = 0;
         /* and with none live: nothing is asked for, nothing paid */
         k->e.p.stopped = 1;
         mark = h_mark(h);
@@ -738,7 +744,10 @@ static void po_older(const ct_world_t *w)
         k->have_link = was;
         k->e.p.stopped = 1;
         mark = h_mark(h);
-        CHECK(po_send(PO_A, b, 42, "old-stop") == 409 && po_refused(PO_A, mark, "not_live"));   /* kills pay-pick-tie-dead */
+        CHECK(po_send(PO_A, b, 42, "old-stop") == 409 && po_refused(PO_A, mark, "not_live"));
+        /* nor is the other's engine asked: it would say of an invoice paid before that it was */
+        mark = h_mark(h);
+        CHECK(po_send(PO_A, paid, 40, "old-paid") == 409 && po_refused(PO_A, mark, "not_live"));   /* kills pay-pick-tie-dead */
         o->have_link = 0;
         mark = h_mark(h);
         CHECK(po_send(PO_A, b, 42, "old-both") == 409 && po_refused(PO_A, mark, "not_live"));
@@ -1054,7 +1063,7 @@ static void po_restored(const ct_world_t *w)
         CHECK(po_invoice(PO_A, 1, in) == 409 && po_refused(PO_A, mark, "not_live"));
         old->e.p.stopped = 0;
         mark = h_mark(&N[PO_A]);
-        CHECK(po_invoice(PO_A, 1, in) == 409 && po_refused(PO_A, mark, "not_live"));   /* kills pay-pick-backup */
+        CHECK(po_invoice(PO_A, 1, in) == 409 && po_refused(PO_A, mark, "not_live"));
         old->e.p.stopped = 1;
         /* and either of the two marks alone keeps it from being credited again */
         old->from_backup = 0;
