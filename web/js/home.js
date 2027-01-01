@@ -9,7 +9,8 @@
   function money(s) {
     var m = s.money || {}, grid = h("div", { class: "money" });
     grid.appendChild(h("div", {}, h("div", { class: "k" }, "On chain and free"),
-      h("div", { class: "v", id: "money-free" }, u.number(m.on_chain_free_sat), " ", h("small", {}, "sats")),
+      m.on_chain_free_sat === null ? h("div", { class: "v", id: "money-free" }, h("small", {}, "not known yet"))
+        : h("div", { class: "v", id: "money-free" }, u.number(m.on_chain_free_sat), " ", h("small", {}, "sats")),
       h("div", { class: "x" }, "In this wallet, outside any factory. ", h("a", { href: "#/settings" }, "Receive coins"))));
     if (m.set_aside_sat > 0) {
       grid.appendChild(h("div", {}, h("div", { class: "k" }, "Set aside for hosting"),

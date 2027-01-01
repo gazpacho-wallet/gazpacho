@@ -680,6 +680,15 @@ def main():
         m = Prog(exe_t, ("--test-kdf-floor",), role="member", dump=False, seed=None if fixed is None else seed_of(SEED_N))
         try:
             check(set_up(m), "a member program, set up", m.lines[-5:])
+            # local-api.md 18: a member's wallet that is not open says so, and no figure stands for what it does not know
+            st, wa = m.call("GET", "/wallet")
+            check(st == 200 and wa and wa.get("state") == "not_open" and wa.get("coins") == [] and
+                  all(k in wa and wa[k] is None for k in ("free_sat", "unconfirmed_sat", "set_aside_sat", "as_of_height")),
+                  "a member's wallet before it is open: not_open, no figure and no 0", (st, wa))
+            st, sa = m.call("GET", "/status")
+            mo = (sa or {}).get("money") or {}
+            check(st == 200 and sa.get("coins", 0) is None and mo.get("on_chain_free_sat", 0) is None and
+                  mo.get("set_aside_sat", 0) is None, "its status: coins null, and no figure on chain", mo)
             member_queries(m, host)
             # PUT /conditions names the version it changes (7.4; review of #79, L4)
             st, e = m.call("PUT", "/conditions", {"conditions": {"min_members": 2}})

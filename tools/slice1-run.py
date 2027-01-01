@@ -566,7 +566,7 @@ def api_run(args, chain, ctl, n, log):
         while True:
             host.ok("POST", "/wallet/refresh", {}, codes=(202,))
             time.sleep(3)
-            free = host.ok("GET", "/wallet")["free_sat"]
+            free = host.ok("GET", "/wallet")["free_sat"] or 0   # null until the wallet is read
             if free >= args.fund_sat:
                 break
             if time.time() > end:

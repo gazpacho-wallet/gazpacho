@@ -65,6 +65,7 @@ typedef struct gzp_api {
     int setup_done;                   /* finish-setup in this run, or a wallet that existed at start */
     const char *network;              /* "signet" or "testnet4" */
     void *wport;                      /* host: the wallet port (wport.h), for status.coins; NULL otherwise */
+    void *payout_wport;               /* member: its payout wallet once open, shown and nothing else (local-api.md 18); NULL before */
     char coins_json[256];             /* status.coins, written at each status */
     struct {                          /* calls held until the node's command result (contract-v2.md 11) */
         int used;

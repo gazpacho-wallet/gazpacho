@@ -151,10 +151,14 @@
         }).then(function () { gz.app.redraw(); });
       });
     });
-    return h("section", { class: "card", id: "onchain" }, h("h2", {}, "On chain"), ui.facts([
-      ["Free", u.sats(w.free_sat)], ["Set aside for hosting", u.sats(w.set_aside_sat)],
+    /* no figure yet (18, state): said in words, never shown as 0 */
+    var unknown = w.free_sat === null ? ui.notice("warn", "Not known yet.", w.state === "not_open"
+      ? "This wallet's coins are not being read, so Gazpacho cannot say what it owns. This does not mean it owns nothing."
+      : "Gazpacho is still reading this wallet's coins.") : null;
+    return h("section", { class: "card", id: "onchain", "data-wallet-state": w.state || "" }, h("h2", {}, "On chain"), unknown || ui.facts([
+      ["Free", u.sats(w.free_sat)], ["Not confirmed yet", u.sats(w.unconfirmed_sat)], ["Set aside for hosting", u.sats(w.set_aside_sat)],
       ["Coins", u.count((w.coins || []).length, "coin", "coins")]
-    ]), w.chain_view === "in_doubt" ? ui.notice("warn", "These figures may be old.", "The chain view is in doubt, as of block " + u.number(w.as_of_height) + ".") : null,
+    ]), !unknown && w.chain_view === "in_doubt" ? ui.notice("warn", "These figures may be old.", "The chain view is in doubt, as of block " + u.number(w.as_of_height) + ".") : null,
     addr, msg, ui.actions(btn, again));
   }
 

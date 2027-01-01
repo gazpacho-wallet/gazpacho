@@ -731,6 +731,7 @@ int gzp_wport_publish(gzp_wport_t *w, const gzt_coin *coins, const uint32_t *hei
     memcpy(w->coin_height, keep_h, nk * sizeof keep_h[0]);
     w->n_coins = nk;
     w->tip = tip;
+    w->unconfirmed = w->unconfirmed_read;
     rehold_locked(w);   /* every live plan's coins, in the new list (N-1; L-1) */
     w->published = 1;
     for (int k = 0; k < GZP_WPORT_PLANS; k++)   /* plans from the journal waiting for this list (F2) */
@@ -911,7 +912,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
     static gzt_coin found[GZP_WPORT_COINS];
     static uint32_t heights[GZP_WPORT_COINS];
     gz_chain_tip tip;
-    uint64_t total = 0;
+    uint64_t total = 0, unconfirmed = 0;
     size_t nf = 0;
     uint32_t next_change = 0;
     int failed = 0, truncated = 0, unsettled = 0, end_reached = 0, no_history = 0, wide;
@@ -1136,7 +1137,10 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
                  * the next one goes past it, never reused (N-2) */
                 if (change == 1 && j + 1 > next_change) next_change = j + 1;
                 if (change == 0 && j + 1 > recv_next) recv_next = j + 1;   /* in the mempool too (10.5) */
-                if (!outs[i].confirmed) continue;   /* confirmed coins only (review A of PR 56, M5) */
+                if (!outs[i].confirmed) {   /* confirmed coins only (review A of PR 56, M5); the others are told as a sum */
+                    unconfirmed += outs[i].value;
+                    continue;
+                }
                 /* what gzp_wport_publish would drop anyway (above the tip, change
                  * not yet buried) is left out before the largest are chosen, so it
                  * cannot push out coins the list keeps (third review of PR 88) */
@@ -1187,6 +1191,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
     pthread_mutex_lock(&w->mu);
     if (next_change > w->next_change) w->next_change = next_change;
     if (recv_next > w->recv_used) w->recv_used = recv_next;
+    w->unconfirmed_read = unconfirmed;
     w->recv_read = 1;
     w->recv_base = rbase;
     w->recv_left_out = recv_left;
@@ -1725,11 +1730,12 @@ void gzp_wport_set_payout_floor(gzp_wport_t *w, uint32_t floor)
 }
 
 size_t gzp_wport_snapshot(gzp_wport_t *w, gzt_coin *coins, uint32_t *heights, uint8_t *held, size_t max,
-                          uint32_t *tip, int *published)
+                          uint32_t *tip, int *published, uint64_t *unconfirmed)
 {
     size_t n = 0;
     *tip = 0;
     *published = 0;
+    if (unconfirmed) *unconfirmed = 0;
     if (!w->have_master) return 0;
     pthread_mutex_lock(&w->mu);
     for (; n < w->n_coins && n < max; n++) {
@@ -1739,6 +1745,7 @@ size_t gzp_wport_snapshot(gzp_wport_t *w, gzt_coin *coins, uint32_t *heights, ui
     }
     *tip = w->tip;
     *published = w->published;
+    if (unconfirmed) *unconfirmed = w->unconfirmed;
     pthread_mutex_unlock(&w->mu);
     return n;
 }

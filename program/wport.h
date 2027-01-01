@@ -123,6 +123,7 @@ typedef struct {
     } pend[GZP_WPORT_PLANS];
     uint32_t next_change;
     int published;                /* a coin list has been published (scan or invent) */
+    uint64_t unconfirmed, unconfirmed_read;   /* the outputs in the mempool: with the list, and of the read not yet published */
     uint32_t burial;              /* the funding engine's B: change counts once this deep */
     gz_wallet_port_t port;
     /* the scan thread (gzp_wport_scan_start) */
@@ -307,10 +308,10 @@ void gzp_wport_set_payout_floor(gzp_wport_t *w, uint32_t floor);
 void gzp_wport_wait_payout_floor(gzp_wport_t *w);
 void gzp_wport_payout_floor_known(gzp_wport_t *w, uint32_t floor);
 /* The current list for GET /wallet: up to max coins with their block heights
- * and whether a plan holds them; the tip; 1 if a list was published. Returns
- * the number of coins copied. */
+ * and whether a plan holds them; the tip; 1 if a list was published; the sum of the outputs the same read found in the
+ * mempool (NULL: not wanted). Returns the number of coins copied. */
 size_t gzp_wport_snapshot(gzp_wport_t *w, gzt_coin *coins, uint32_t *heights, uint8_t *held, size_t max,
-                          uint32_t *tip, int *published);
+                          uint32_t *tip, int *published, uint64_t *unconfirmed);
 /* Test build, no chain: one invented coin paying the first receive address. */
 int gzp_wport_invent(gzp_wport_t *w);
 /* Test build, no chain, a member's receive allocator only (B9-1): the receive chain counts as read, with

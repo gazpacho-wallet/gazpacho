@@ -2964,7 +2964,7 @@ static void test_forget_keeps_heights(void)
     CHECK(plan(&w, 300000, tx, &len) == 1);
     gone = held_by_txid_tag(&w, 0x9d) > 0 ? 0x9d : 0x9e;
     w.port.forget(w.port.ctx, tx, len, spent, 4);
-    n = gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub);
+    n = gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, NULL);
     CHECK(n == 1 && out[0].txid[0] != gone);
     CHECK(ho[0] == (out[0].txid[0] == 0x9d ? 100u : 105u));
     gzp_wport_close(&w);
@@ -2980,14 +2980,61 @@ static void test_snapshot(void)
     size_t len;
     int pub = 1;
     open_w(&w);
-    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub) == 0 && pub == 0);
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, NULL) == 0 && pub == 0);
     cs[0] = coin(&w, 0, 0, 500000, 0x95);
     cs[1] = coin(&w, 0, 1, 400000, 0x96);
     CHECK(gzp_wport_publish(&w, cs, hs, 2, 110) == 0);
     CHECK(plan(&w, 300000, tx, &len) == 1);
-    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub) == 2 && pub == 1 && tip == 110);
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, NULL) == 2 && pub == 1 && tip == 110);
     CHECK(ho[0] == 100 && ho[1] == 105);
     CHECK(held[0] + held[1] == 1);
+    gzp_wport_close(&w);
+}
+
+/* local-api.md 18, unconfirmed_sat: what the last read found in the mempool, of both chains, never a listed coin; and a
+ * reorganisation that takes a coin back moves it there, and then out of both (D-memwallet-4). */
+static void test_unconfirmed_sum(void)
+{
+    static gzp_wport_t w;
+    static fake_chain f;
+    gz_chain view = {.ctx = &f, .ops = &fk_ops};
+    gzt_coin c[3], out[4];
+    uint32_t ho[4], tip;
+    uint8_t held[4];
+    uint64_t un = 7;
+    int pub;
+    memset(&f, 0, sizeof f);
+    open_w(&w);
+    w.gap = 2;
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 0 && pub == 0 && un == 0);
+    c[0] = coin(&w, 0, 0, 500000, 0xa1);
+    c[1] = coin(&w, 0, 1, 6619, 0xa2);
+    c[2] = coin(&w, 1, 0, 1000, 0xa3);
+    f.tip_before = f.tip_later = 110;
+    f.n = 3;
+    for (int i = 0; i < 3; i++) {
+        memcpy(f.script[i], c[i].script, 34);
+        memcpy(f.out[i].txid, c[i].txid, 32);
+        f.out[i].value = c[i].amount;
+    }
+    f.out[0].confirmed = true;
+    f.out[0].height = 100;
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 1 && pub == 1 && out[0].amount == 500000);
+    CHECK(un == 7619);                              /* kills unconfirmed-dropped, unconfirmed-one */
+    f.out[1].confirmed = true;                      /* mined: listed, and no longer among them */
+    f.out[1].height = 111;
+    f.tip_before = f.tip_later = 111;
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 2 && un == 1000);   /* kills unconfirmed-kept */
+    f.out[1].confirmed = false;                     /* its block taken back */
+    f.out[1].height = 0;
+    f.tip_before = f.tip_later = 110;
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 1 && un == 7619);
+    f.n = 1;                                        /* and double-spent */
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 1 && un == 0);
     gzp_wport_close(&w);
 }
 
@@ -3049,6 +3096,7 @@ int main(void)
     test_rescan_kept_while_deferred();
     test_forget_keeps_heights();
     test_snapshot();
+    test_unconfirmed_sum();
     test_unsent_index_handed_back();
     test_sent_index_kept();
     test_no_marks_refused();

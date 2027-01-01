@@ -51,6 +51,20 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2027-01-01: a member's own wallet shown (job memwallet)
+
+SAFE lane (it tells a member what it owns). Found by the payment run's review: a member's `GET /wallet` answered 0 and no coin, whatever it owned.
+
+| Change | Where |
+|---|---|
+| A member's payout wallet, once open, is what its `GET /wallet`, `status.coins` and `status.money` show | 11.2, 18 |
+| D-memwallet-1 [UNCLEAR] No word existed for a wallet the program has not opened. Options: (a) an error, `coins_unknown` or a new one; (b) a field `state` with the coin list's three words and `not_open`. Chosen: (b): one vocabulary with `status.coins`, and the settings page, which loads this call with five others, does not fail for every member of a release build | 18 |
+| D-memwallet-2 [DEVIATION] What is not known is `null`, for a host's wallet before its first read too, which answered 0. Options: (a) keep 0 beside the state; (b) `null` for a member only; (c) `null` for both. Chosen: (c): a reader that looks at the figure alone must not read "you own nothing". A program that adds these figures must allow for `null` | 11.2, 18 |
+| D-memwallet-3 [OPTIONS] A member's wallet is shown and nothing more. Options: (a) the host's pointer for a member too, each call then refused by role; (b) a pointer of its own that only the showing reads. Chosen: (b): any new call on the host's wallet stays shut to a member unless somebody opens it | 18 |
+| D-memwallet-4 [DEVIATION] `unconfirmed_sat` was a stand-in, always 0. It is now the sum the last read found in the mempool, of a host's wallet too, so a coin a reorganisation takes back does not vanish. Options: (a) keep 0; (b) list such coins in `coins` with 0 confirmations; (c) the sum alone. Chosen: (c): `coins` stays the list of what can be used. Not seen before the next read: a payment made between two blocks | 18 |
+| D-memwallet-5 [OPTIONS] `status.money`'s `on_chain_free_sat` and `set_aside_sat` were never filled by the program: 0 for a host as well, on the home page. They now come from the same read | 11.2 |
+| D-memwallet-6 [UNCLEAR] A member's `POST /wallet/address` stays `501`. The payment run wants an address before the signing round, and no wallet is open then: opening it at the start would begin a chain scan for every member, which the design avoids, and index taking before the payout floor is told needs its own check. Options: (a) leave it; (b) open the wallet at the first request. Chosen: (a), for the owner | 18 |
+
 ## Changes, 2026-12-26: no factory dropped from view beyond 256 scopes (job fact256; the review of #400, Medium)
 
 SAFE lane (it reads engine state for the person, and decides what the status says is watched). Additive: one query value, and two fields that appear only in the error state. Each choice the spec did not settle is tagged D-fact256-n for the register.
@@ -1935,7 +1949,7 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 
 **`hosting`**: `null` until this program has a lobby or factory of its own (decision 4: the strip shows hosting only then). Otherwise `{ "lobbies_open": 1, "factories": 2, "next_date": { a date } }`.
 
-**`coins`** (S1, review of PR 88): the host's list of its wallet's coins, which funding uses. `null` for a member. Otherwise `{ "state", "reason", "params", "attempts", "change_mark" }`:
+**`coins`** (S1, review of PR 88): the list of the wallet's coins: a host's, which funding uses, or a member's payout wallet once it is open (18). `null` while a member's is not open. Otherwise `{ "state", "reason", "params", "attempts", "change_mark" }`:
 
 - `state`: `scanning` (not read yet, or being asked again), `complete`, or `incomplete` (published without some coins).
 - `reason`: `null`; `tip` or `lookup` while `scanning` after a failure; `address_too_large` (more unspent outputs at one address than a chain server gives, for example dust sent to a known address), `address_refused` (the server refused that address three times in a row), `too_many_coins` (more than the 256 the list holds) or `too_many_addresses` (change handed out past the 4,096 addresses a scan reads) when `incomplete`.
@@ -1950,8 +1964,8 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 | `can_send_sat` | Balance in channels of **live** factories only (sum over channels, decision 5) | `0` |
 | `can_receive_sat` | Receiving room left, live factories only | `0` |
 | `take_out_alone` | Estimate of what leaving alone would give now, its fee, its length, and what it needs (`app_running`, `fee_coins`). `null` when nothing of the member's is inside a live factory | `null` |
-| `on_chain_free_sat` | On chain and free | As the wallet |
-| `set_aside_sat` | Held back for a lobby this program hosts (decision 6: one wallet, with an amount set aside) | As the wallet |
+| `on_chain_free_sat` | On chain and free. `null` while the wallet does not know (18, `state`), never `0` for that | As the wallet |
+| `set_aside_sat` | Held back for a lobby this program hosts (decision 6: one wallet, with an amount set aside). `null` as above | As the wallet |
 | `inside_factories_sat` | The member's balance in **live** factories | `0` |
 | `forming_sat` | The member's balance in factories that are `awaiting_funding` (C11: not live, no paying or receiving). Never added to `can_send_sat` or `inside_factories_sat` | `0` |
 | `hosted_factories_sat` | The host's own coins in factories it hosts, from broadcast of the funding on, until they come back. Never part of the member's figures | The funding amount |
@@ -2039,7 +2053,7 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 | `use_own_chain_server`, `choose_watching` | recommended | | 1.0.0 |
 | `host_can_start` | important | `lobby_id` (host) | S1 |
 | `host_funds_short` | important | `lobby_id`, `need_sat`, `have_sat` (host) | S1 |
-| `coins_incomplete` | important | `status.coins`' `state`, `reason`, `params`, `attempts` (host): the coin list was not read after 3 attempts, or was published without an address it could not read (11.2) | S1 |
+| `coins_incomplete` | important | `status.coins`' `state`, `reason`, `params`, `attempts` (a host, or a member whose wallet is open): the coin list was not read after 3 attempts, or was published without an address it could not read (11.2) | S1 |
 | `host_members_not_moved` | important | `factory_id`, `count`, `due` (host) | 1.0.0 |
 | `host_listing_renew` | important | `lobby_id`, `due` (host) | 1.0.0 |
 | `host_node_missing` | important | Only while hosting needs one (host) | 1.0.0 |
@@ -3211,15 +3225,23 @@ All **1.0.0** (Slice 2), except buying receiving room (**Later-1.0 reserved**).
 
 | Call | Release | Request | Answer | Errors |
 |---|---|---|---|---|
-| `GET /api/v1/wallet` | S1 | | Slice 1 stand-ins: `unconfirmed_sat` is 0 and `set_aside_for` is empty (the wallet lists confirmed coins only, and holds by plan, not by lobby); `set_aside_sat` is right. `{ "free_sat", "unconfirmed_sat", "set_aside_sat", "set_aside_for": [ { "lobby_id", "amount_sat" } ], "coins": [ { "txid", "vout", "amount_sat", "confirmations", "received_at", "held_for": null\|"lobby" } ], "as_of_height", "chain_view": "trusted"\|"in_doubt" }`. `coins` holds the first 50; more through `GET /api/v1/wallet/coins?cursor` | |
+| `GET /api/v1/wallet` | S1 | | A host's wallet, or a member's payout wallet ("A member's own wallet" below). Slice 1 stand-in: `set_aside_for` is empty (the wallet holds by plan, not by lobby); `set_aside_sat` is right. `{ "state": "not_open"\|"scanning"\|"complete"\|"incomplete", "free_sat", "unconfirmed_sat", "set_aside_sat", "set_aside_for": [ { "lobby_id", "amount_sat" } ], "coins": [ { "txid", "vout", "amount_sat", "confirmations", "received_at", "held_for": null\|"lobby" } ], "as_of_height", "chain_view": "trusted"\|"in_doubt" }`. `coins` holds the first 50; more through `GET /api/v1/wallet/coins?cursor` | |
 | `POST /api/v1/wallet/address` | S1 | `{}` | `{ "address": "tb1p…" }`. A new address each time: the receive index the receive mark allocates (`storage-encryption.md` 10.5): never index 0 (the program's own), never one handed out before, paid, or kept for a payout; its mark is kept first. Slice 1: a host's wallet; a member's answers `501 not_in_this_release` | `no_wallet`; `node_busy` until the receive chain has been read since the start, or while a read left an address out; `addresses_unpaid` (409): 20 addresses past the highest used are handed out and unpaid; `addresses_exhausted` (409) |
-| `POST /api/v1/wallet/refresh` | S1 | `{}` | `202`, `{ "reading", "pending", "reason" }`: `reading: true`, the wallet reads its coins again now; `reading: false, pending: true, reason: "funding_plan_live"`, a lobby's funding plan is live, and the read runs once none is; `reading: false, reason: "no_reader"`, nothing reads (no chain). The wallet also reads its coins at each new block, on the same terms. A plan made during a read keeps its coins held (each list re-holds them). Slice 1: a host's wallet | |
+| `POST /api/v1/wallet/refresh` | S1 | `{}` | `202`, `{ "reading", "pending", "reason" }`: `reading: true`, the wallet reads its coins again now; `reading: false, pending: true, reason: "funding_plan_live"`, a lobby's funding plan is live, and the read runs once none is; `reading: false, reason: "no_reader"`, nothing reads (no chain). The wallet, a member's open one too, also reads its coins at each new block, on the same terms. A plan made during a read keeps its coins held (each list re-holds them). Slice 1: a host's wallet | |
 | `GET /api/v1/wallet/transactions` | 1.0.0 | `?cursor` | Page of `{ "txid", "kind": "received"\|"sent"\|"factory_funding"\|"factory_exit"\|"host_recovery"\|"fee_bump", "amount_sat", "fee_sat", "confirmations", "at", "factory_id" }` | |
 | `POST /api/v1/wallet/send/preview` | 1.0.0 | `{ "address", "amount_sat"\|"all": true, "fee_rate_sat_per_kvb": null }` | `{ "review_id", "amount_sat", "fee_sat", "fee_rate_sat_per_kvb", "left_free_sat", "touches_set_aside": false }` | `bad_address`, `wrong_network`, `not_enough`, `would_use_set_aside` |
 | `POST /api/v1/wallet/send` | 1.0.0 | `{ "request_id", "review_id", "confirm_amount_sat", "confirm_address", "passphrase": "…" }` (4.8, kind A) | `202`, `{ "txid" }` | `review_expired`, `confirm_mismatch`, `chain_in_doubt`, `wrong_passphrase` |
 | `POST /api/v1/wallet/transactions/{txid}/speed-up/preview`, `POST …/speed-up` | 1.0.0 | `{ "fee_rate_sat_per_kvb" }`, then `{ "request_id", "review_id", "confirm_fee_sat", "passphrase": "…" }` (kind A) | Child pays through the pay-to-anchor output | `no_anchor`, `already_confirmed` |
 | `PUT /api/v1/wallet/payout` | Later-1.0 reserved | Per-factory derived address (decision 6) | | |
 | `PUT /api/v1/wallet/payout/outside` | later reserved | Outside wallet, proven before use | | |
+
+**What `GET /wallet` knows (`state`).** `not_open`: this program has not opened the wallet and reads none of its coins; it may own some. The other three are the coin list's own (`status.coins`, 11.2). `free_sat`, `unconfirmed_sat`, `set_aside_sat` and `as_of_height` are **`null`**, and `coins` is empty, while the state is `not_open` and until the first read is done: a figure, a `0` too, is given only for what a read found. After that they are the last read's, at `as_of_height`, also while the state is `scanning` again; with `incomplete` the wallet owns at least that much.
+
+- **Confirmed:** in `coins` and in `free_sat` or `set_aside_sat`, `confirmations` 1 or more.
+- **Not yet confirmed:** in `unconfirmed_sat` alone, the sum of what the last read found in the mempool. The wallet reads at each new block and when asked, so a payment made since is not in it yet.
+- **Taken back by a reorganisation:** at the next read the coin leaves `coins` and `free_sat`. It stands in `unconfirmed_sat` while its transaction waits in the mempool, in `coins` again once mined, and in neither when its input was spent elsewhere.
+
+**A member's own wallet.** The wallet its factories pay at the end date and after an exit (`spec/exit.md` 3.4). It opens at the seat's first payout index, and again at every start while a channel opened for such an index is on record; before that, and if it could not be opened, the state is `not_open`. `[MILESTONE-ONLY]` only test builds open it, until switch S-A is on (`docs/design-2026-12/SOLO-SWITCHES.md` row 35); in a release build a member's answer is always `not_open`. An open one is **shown, and nothing else**: `GET /wallet`, `status.coins`, `status.money`'s two wallet figures and the attention item `coins_incomplete`. `POST /wallet/address` and `POST /wallet/refresh` stay a host's (`501`), and no call spends from it or raises a fee with it.
 
 The default fee rate on test networks is 0.1 sat/vB (`100`), set in Settings, Wallet (1.0.0). **The host's recovery sweeps** (15.6, S1.5) pay a receive index taken from the receive mark just before the factory's first sweep is signed, and the wallet does not spend a sweep's output until it is confirmed (a version-3 output, `spec/exit.md` 6.8); an index handed back unpaid is reused only by a later recovery, never by `POST /api/v1/wallet/address`. **Slice 1** uses 100 sat/kvB, fixed, for the funding transaction and every wallet transaction (review gap G8), and the terms' `tree_feerate_sat_per_kvb` defaults to 100 in the host preview. The program never spends set-aside coins for anything but the lobby they are held for.
 
