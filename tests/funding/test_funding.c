@@ -151,6 +151,7 @@ static void test_auto_live(void)
     CHECK(memcmp(t->h.r[0].funding.txid, p.funding.txid, 32) == 0);
     CHECK(t->w.forgot == 1);   /* the wallet frees its hold: the factory is live (M-1, review B of PR 101) */
     CHECK(t->w.forgot_n > 0 && t->w.forgot_spent == t->w.forgot_n);   /* every input spent (F-1) */
+    CHECK(t->w.forgot_spent0 == GZ_FUND_SPENT_FUNDED);   /* kills forget-funded-untold */
     /* live: the live-funding guard keeps the funding's watch and its input's (spec/exit.md C-9), nothing given back */
     {
         gz_outpoint_t g;
@@ -461,7 +462,7 @@ static void test_abandon_replace(void)
     CHECK(ft_saved_state(t) == GZ_FUND_ST_DEAD && t->h.n == 1 && t->f.n_watches == 0);
     CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_DEAD);
     /* dead: only the input spent elsewhere (the spend-back's) is told spent (F-1) */
-    CHECK(t->w.forgot == 1 && t->w.forgot_n >= 1 && t->w.forgot_spent == 1 && t->w.forgot_spent0 == 1);
+    CHECK(t->w.forgot == 1 && t->w.forgot_n >= 1 && t->w.forgot_spent == 1 && t->w.forgot_spent0 == GZ_FUND_SPENT_BACK);   /* kills forget-back-untold */
     free(t);
 }
 
@@ -501,7 +502,9 @@ static void test_host_dead_and_reorg(void)
     uint8_t in0[36], other[32];
     memset(other, 0x99, 32);
     CHECK(ft_ev(t, &e) == GZ_OK);
+    t->w.n_in = 3;
     p = host_fund(t, SCOPE_A, 0);
+    t->w.n_in = 0;
     q = host_fund(t, SCOPE_B, 0);
     memcpy(in0, p.tx + 5, 36);
     /* Reorganised away before burial: not live. */
@@ -529,6 +532,9 @@ static void test_host_dead_and_reorg(void)
     drain(t);
     CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_DEAD && t->h.r[0].cancel_reason == 4);
     CHECK(memcmp(t->h.r[0].scope, SCOPE_A, 32) == 0);
+    /* the wallet is told of each input what the engine knows: spent by a transaction not its own; not spent; not watched */
+    CHECK(t->w.forgot == 1 && t->w.forgot_n == 3 && t->w.forgot_word[0] == GZ_FUND_SPENT_ELSEWHERE);
+    CHECK(t->w.forgot_word[1] == GZ_FUND_SPENT_NOT && t->w.forgot_word[2] == GZ_FUND_SPENT_UNSEEN);   /* kills forget-unseen-untold */
     /* Both due at once: one change per tick. */
     e = ev_conf(q.funding.txid, 3, 603);
     CHECK(ft_ev(t, &e) == GZ_OK);
@@ -978,6 +984,11 @@ static void test_spend_back_settled(void)
         CHECK(ft_ev(t, &e) == GZ_OK && ft_count(t, GZ_ACTION_BROADCAST) == 0 && ft_count(t, GZ_ACTION_SAVE) == 0);
     }
     CHECK(x->sb_escalated == esc && t->w.sb_n == 1 && x->used);
+    /* that block taken back, and the input spent by a transaction that is not the spend-back, buried */
+    e = ev_spent(in0, other, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->w.forgot == 1 && t->w.forgot_word[0] == GZ_FUND_SPENT_ELSEWHERE);   /* kills forget-elsewhere-ours */
     free(t);
 }
 

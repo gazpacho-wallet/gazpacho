@@ -310,7 +310,7 @@ static void test_hold_survives_a_reorg(void)
 
 /* A chain view for the scan: outputs by script, a tip that can fail, and a tip
  * that moves once the first output lookup has been made (L-2). */
-typedef struct {
+typedef struct fake_chain {
     uint8_t script[8][34];
     gz_chain_output out[8];
     int n;
@@ -338,6 +338,8 @@ typedef struct {
     int hist_unsupported;    /* every history answered GZ_CHAIN_UNSUPPORTED (no such route) */
     gzp_wport_t *stop_w;     /* stopped once the tip has been read stop_after times */
     int stop_after;
+    void (*mid)(struct fake_chain *f);   /* called once, at the output lookup mid_at: the chain moves while a read runs */
+    int mid_at;
 } fake_chain;
 
 static gz_chain_result fk_tip(void *ctx, gz_chain_tip *out)
@@ -361,6 +363,7 @@ static gz_chain_result fk_outputs(void *ctx, const uint8_t *script, size_t scrip
     fake_chain *f = ctx;
     (void)unconfirmed_differs;
     f->outputs_calls++;
+    if (f->mid && f->outputs_calls == f->mid_at) f->mid(f);
     *count = 0;
     if (f->outputs_fails > 0) {
         f->outputs_fails--;
@@ -2386,7 +2389,7 @@ static void test_forget_dead_mix(void)
     a = parsed.in[0].prev_txid[0];   /* input 0: spent elsewhere */
     b = parsed.in[1].prev_txid[0];
     memset(spent, 0, sizeof spent);
-    spent[0] = 1;
+    spent[0] = GZ_FUND_SPENT_ELSEWHERE;
     if (w.port.forget) w.port.forget(w.port.ctx, tx, len, spent, np);   /* dead */
     CHECK(held_by_txid_tag(&w, (uint8_t)a) == -1);   /* gone */
     CHECK(held_by_txid_tag(&w, (uint8_t)b) == 0);    /* the wallet's again, free */
@@ -2966,7 +2969,8 @@ static void test_forget_keeps_heights(void)
     gone = held_by_txid_tag(&w, 0x9d) > 0 ? 0x9d : 0x9e;
     w.port.forget(w.port.ctx, tx, len, spent, 4);
     n = gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, NULL);
-    CHECK(n == 1 && out[0].txid[0] != gone);
+    CHECK(n == 2 && out[0].txid[0] != gone);         /* the other coin, and the funding's change */
+    CHECK(held[0] == GZP_HELD_NOT && held[1] == GZP_HELD_BURIAL && ho[1] == 0);
     CHECK(ho[0] == (out[0].txid[0] == 0x9d ? 100u : 105u));
     gzp_wport_close(&w);
 }
@@ -3172,6 +3176,431 @@ static void test_change_not_deep(void)
     gzp_wport_close(&w);
 }
 
+/* ---- one figure for every coin, at every event (local-api.md 18) ------------------------------------------------- */
+
+/* The program's own answer, as figures. */
+typedef struct {
+    char state[16], reason[24];
+    long long free_sat, unconfirmed, aside, waiting, listed;   /* listed: the sum of `coins` */
+    int n_listed;
+} figures_t;
+
+static long long num_after(const char *s, const char *key)
+{
+    const char *p = strstr(s, key);
+    return p ? strtoll(p + strlen(key), NULL, 10) : -1;
+}
+
+static figures_t figures(gzp_api_t *a)
+{
+    figures_t f;
+    gz_api_status_facts st;
+    gz_jw j;
+    const char *p;
+    memset(&f, 0, sizeof f);
+    gz_jw_init(&j);
+    CHECK(gzp_api_wallet_json(a, &j) == 200);
+    CHECK(sscanf(j.buf, "{\"state\":\"%15[a-z_]\"", f.state) == 1);
+    f.free_sat = num_after(j.buf, "\"free_sat\":");
+    f.unconfirmed = num_after(j.buf, "\"unconfirmed_sat\":");
+    f.aside = num_after(j.buf, "\"set_aside_sat\":");
+    f.waiting = num_after(j.buf, "\"waiting_sat\":");
+    for (p = j.buf; (p = strstr(p, "\"amount_sat\":")) != NULL; p++, f.n_listed++) f.listed += num_after(p, "\"amount_sat\":");
+    gz_jw_free(&j);
+    memset(&st, 0, sizeof st);
+    gzp_api_wallet_facts(a, &st);                   /* the status says the same */
+    CHECK(st.on_chain_free_sat == f.free_sat && st.set_aside_sat == f.aside && st.nattention == 0);
+    if (st.coins_json && (p = strstr(st.coins_json, "\"reason\":\"")) != NULL) (void)sscanf(p, "\"reason\":\"%23[a-z_]", f.reason);
+    return f;
+}
+
+/* One row: after the event `what`, the three figures add up to `owned`, `coins` holds what is confirmed, and the state
+ * (and its reason, or "") is this one. 1 if all of it holds. */
+static int row(gzp_api_t *a, const char *what, long long owned, long long aside, const char *state, const char *reason)
+{
+    figures_t f = figures(a);
+    int ok = f.free_sat + f.unconfirmed + f.aside == owned && f.aside == aside && f.listed == f.free_sat + f.aside &&
+             f.waiting <= f.aside && strcmp(f.state, state) == 0 && strcmp(f.reason, reason) == 0;
+    if (!ok)
+        fprintf(stderr, "row \"%s\": free %lld + unconfirmed %lld + set aside %lld (waiting %lld), owned %lld; listed %lld; "
+                "state %s (%s)\n", what, f.free_sat, f.unconfirmed, f.aside, f.waiting, owned, f.listed, f.state, f.reason);
+    return ok;
+}
+
+/* A wallet of a host with `n` coins of 500,000 sat at receive 0.., read at block 110 through the chain `f`. */
+static void ev_open(gzp_api_t *a, gzp_wport_t *w, fake_chain *f, gz_chain *view, mark_store *ms, int n)
+{
+    memset(a, 0, sizeof *a);
+    memset(f, 0, sizeof *f);
+    memset(ms, 0, sizeof *ms);
+    view->ctx = f;
+    view->ops = &fk_ops;
+    f->tip_before = f->tip_later = 110;
+    open_marked(w, ms);
+    w->gap = 4;
+    for (int i = 0; i < n; i++) {
+        gzt_coin c = coin(w, 0, (uint32_t)i, 500000, (uint8_t)(0xd1 + i));
+        fk_add(f, &c, 100);
+    }
+    a->wport = w;
+    CHECK(gzp_wport_scan_view(w, view) == 1);
+}
+
+static void fk_drop(fake_chain *f, const uint8_t txid[32], uint32_t vout)
+{
+    for (int i = 0; i < f->n; i++)
+        if (f->out[i].vout == vout && memcmp(f->out[i].txid, txid, 32) == 0) {
+            f->n--;
+            memmove(&f->out[i], &f->out[i + 1], (size_t)(f->n - i) * sizeof f->out[0]);
+            memmove(f->script[i], f->script[i + 1], (size_t)(f->n - i) * sizeof f->script[0]);
+            return;
+        }
+}
+
+/* The chain takes the funding of plan `k`: its inputs go, its change comes, at `height` (0: in the mempool). */
+static gzt_coin fk_fund(fake_chain *f, const gzt_funding *p, uint32_t height)
+{
+    gzt_coin ch = change_of(p, p->info.change_index);
+    for (uint32_t i = 0; i < p->priv_tx.n_in; i++) fk_drop(f, p->priv_tx.in[i].prev_txid, p->priv_tx.in[i].prev_vout);
+    fk_add(f, &ch, height);
+    f->out[f->n - 1].confirmed = height != 0;
+    return ch;
+}
+
+static const uint8_t ALL_SPENT[GZ_FUND_MAX_INPUTS] = {1, 1, 1, 1, 1, 1, 1, 1};
+
+/* Own fundings going live: alone, beside another lobby's live plan, and the read that waits for it. */
+static void test_figures_funding_live(void)
+{
+    static gzp_api_t a;
+    static gzp_wport_t w;
+    static fake_chain f;
+    gz_chain view;
+    mark_store ms;
+    static uint8_t tx[GZ_FUND_MAX_TX], t2[GZ_FUND_MAX_TX];
+    size_t len = 0, l2 = 0, n;
+    gzt_coin ch, c2, in;
+    uint64_t have;
+    int64_t owned;
+    ev_open(&a, &w, &f, &view, &ms, 1);
+    w.th_on = 1;                                     /* as if the scan thread ran */
+    CHECK(row(&a, "read", 500000, 0, "complete", ""));
+    CHECK(plan(&w, 100000, tx, &len) == 1);
+    CHECK(row(&a, "planned", 500000, 500000, "complete", ""));
+    ch = fk_fund(&f, &w.plans[0], 111);              /* mined at 111, and buried at 113 */
+    f.tip_before = f.tip_later = 113;
+    CHECK(row(&a, "mined, its plan live: the coin it spends stands for it", 500000, 500000, "complete", ""));
+    w.port.forget(w.port.ctx, tx, len, ALL_SPENT, 1);
+    CHECK(row(&a, "live, before the next read", (long long)ch.amount, (long long)ch.amount, "complete", ""));
+    /* kills fig-live-change-lost, fig-live-change-sum, fig-live-change-unlisted */
+    CHECK(w.waiting.n == 1 && w.waiting.coin[0].vout == ch.vout && memcmp(w.waiting.coin[0].txid, ch.txid, 32) == 0);   /* kills fig-live-change-vout */
+    CHECK(figures(&a).waiting == (long long)ch.amount);
+    CHECK(w.n_coins == 0 && w.port.can_plan(w.port.ctx, 50000, 100, &have, &n) == 0 && have == 0);   /* a plan may not use it */
+    CHECK(w.rescan == 1 && gzp_wport_rescan_due(&w, 0) == 1);   /* a read is asked for. Kills fig-live-no-read */
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(row(&a, "live, read again", (long long)ch.amount, 0, "complete", ""));
+    gzp_wport_close(&w);
+
+    /* the same while another lobby's plan puts the read off */
+    ev_open(&a, &w, &f, &view, &ms, 2);
+    w.th_on = 1;
+    CHECK(plan(&w, 100000, tx, &len) == 1 && plan(&w, 200000, t2, &l2) == 1);
+    CHECK(row(&a, "two plans", 1000000, 1000000, "complete", ""));
+    ch = fk_fund(&f, &w.plans[0], 111);
+    f.tip_before = f.tip_later = 113;
+    w.port.forget(w.port.ctx, tx, len, ALL_SPENT, 1);
+    owned = 500000 + (int64_t)ch.amount;
+    CHECK(row(&a, "one live, the other planned", owned, owned, "complete", ""));
+    in = coin(&w, 0, 3, 7000, 0xe7);                 /* and a payment (a sweep or an exit of its own too) in block 112 */
+    fk_add(&f, &in, 112);
+    CHECK(gzp_wport_rescan_due(&w, 1) == 2);         /* a new block, its read put off: what it paid is not known */
+    CHECK(row(&a, "a block not read", owned, owned, "scanning", "funding_plan_live"));   /* kills fig-put-off-unsaid */
+    c2 = fk_fund(&f, &w.plans[1], 114);
+    f.tip_before = f.tip_later = 116;
+    w.port.forget(w.port.ctx, t2, l2, ALL_SPENT, 1);
+    owned = (int64_t)(ch.amount + c2.amount);
+    CHECK(row(&a, "both live", owned, owned, "scanning", "funding_plan_live"));   /* kills fig-live-change-one */
+    CHECK(gzp_wport_rescan_due(&w, 1) == 1 && gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(row(&a, "the read put off is made", owned + 7000, 0, "complete", ""));
+    w.th_on = 0;
+    gzp_wport_close(&w);
+
+    /* a read put off is told once; an incomplete list stays so; a wallet with no funding live says nothing of it */
+    ev_open(&a, &w, &f, &view, &ms, 1);
+    CHECK(gzp_wport_rescan_due(&w, 1) == 1);
+    CHECK(row(&a, "a block, and no plan", 500000, 0, "complete", ""));
+    CHECK(plan(&w, 100000, tx, &len) == 1 && gzp_wport_rescan_due(&w, 0) == 0);
+    CHECK(row(&a, "a plan, and no block", 500000, 500000, "complete", ""));
+    w.rescan = 1;
+    CHECK(gzp_wport_rescan_due(&w, 0) == 2);
+    CHECK(row(&a, "asked for, no block", 500000, 500000, "complete", ""));   /* kills fig-put-off-asked */
+    w.coin_list.attempts = 7;
+    CHECK(gzp_wport_rescan_due(&w, 1) == 2);
+    CHECK(row(&a, "no failed read: no attention", 500000, 500000, "scanning", "funding_plan_live"));   /* kills fig-behind-attempts */
+    w.coin_list.state = GZP_COINS_INCOMPLETE;
+    w.coin_list.reason = "address_refused";
+    CHECK(gzp_wport_rescan_due(&w, 1) == 2 && w.coin_list.state == GZP_COINS_INCOMPLETE);   /* kills fig-behind-incomplete */
+    CHECK(strcmp(w.coin_list.reason, "address_refused") == 0);
+    gzp_wport_close(&w);
+}
+
+/* A funding given up: its spend-back, a raised one, a spend of somebody else's, and inputs nobody watched. */
+static void test_figures_funding_dead(void)
+{
+    static gzp_api_t a;
+    static gzp_wport_t w;
+    static fake_chain f;
+    gz_chain view;
+    mark_store ms;
+    static uint8_t tx[GZ_FUND_MAX_TX], sb[GZ_FUND_MAX_TX], bare[GZ_FUND_MAX_TX];
+    uint8_t spent[GZ_FUND_MAX_INPUTS], back_txid[32];
+    size_t len = 0, sbl = 0, bl = 0;
+    gzt_coin back;
+    for (int how = 0; how < 4; how++) {
+        /* 0: the last spend-back; 1: one from the journal at a resume; 2: a transaction not known; 3: a spend-back with no record */
+        ev_open(&a, &w, &f, &view, &ms, 1);
+        CHECK(plan(&w, 100000, tx, &len) == 1);
+        if (how < 2) {
+            CHECK(w.port.spend_back(w.port.ctx, w.plans[0].info.txid, 0, 200, sb, sizeof sb, &sbl) == 1);
+            CHECK(w.port.spend_back(w.port.ctx, w.plans[0].info.txid, 0, 250, sb, sizeof sb, &sbl) == 1);   /* raised */
+            if (how == 1) {
+                CHECK(gz_fund_tx_strip(sb, sbl, bare, sizeof bare, &bl));
+                CHECK(w.port.spend_back(w.port.ctx, w.plans[0].info.txid, 0, 220, sb, sizeof sb, &sbl) == 1);
+                w.next_change = 0;                   /* as a start that lost its mark: the index is found at once */
+                w.port.note_tx(w.port.ctx, bare, bl);
+            } else {
+                CHECK(gz_fund_tx_strip(sb, sbl, bare, sizeof bare, &bl));
+            }
+            gz_tx_txid(bare, bl, back_txid);
+        }
+        CHECK(row(&a, "the spend-back sent: the coin it spends stands for it", 500000, 500000, "complete", ""));
+        memset(spent, 0, sizeof spent);
+        spent[0] = how == 2 ? GZ_FUND_SPENT_ELSEWHERE : GZ_FUND_SPENT_BACK;
+        w.port.forget(w.port.ctx, tx, len, spent, 1);
+        if (how < 2) {
+            gzt_coin out[4];
+            uint32_t ho[4], tip;
+            uint8_t held[4];
+            int pub;
+            CHECK(row(&a, how ? "its spend-back buried, known from the journal" : "its spend-back buried", 499750, 499750, "complete", ""));
+            /* kills fig-back-lost, fig-back-not-replaced, fig-back-not-noted */
+            CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, NULL) == 1 && memcmp(out[0].txid, back_txid, 32) == 0);   /* kills fig-back-no-txid */
+            CHECK(w.n_coins == 0 && held[0] == GZP_HELD_BURIAL);
+            back = coin(&w, 1, 2, 499750, 0);        /* and the read finds the same one */
+            memcpy(back.txid, back_txid, 32);
+            f.n = 0;
+            fk_add(&f, &back, 111);
+            f.tip_before = f.tip_later = 113;
+            CHECK(gzp_wport_scan_view(&w, &view) == 1);
+            CHECK(row(&a, "its spend-back read", 499750, 0, "complete", ""));
+        } else {                                     /* what the wallet got of it is not known: said so, until it is read */
+            CHECK(row(&a, how == 2 ? "an input spent elsewhere" : "a spend-back with no record", 0, 0, "scanning", "coin_spent"));
+            /* kills fig-foreign-unsaid, fig-foreign-counted */
+            CHECK(w.rescan == 1);
+            f.n = 0;
+            CHECK(gzp_wport_scan_view(&w, &view) == 1);
+            CHECK(row(&a, "read again", 0, 0, "complete", ""));
+        }
+        gzp_wport_close(&w);
+    }
+    for (int known = 0; known < 2; known++) {        /* three inputs, two of them watched */
+        ev_open(&a, &w, &f, &view, &ms, 4);
+        CHECK(plan(&w, 1200000, tx, &len) == 1 && w.plans[0].priv_tx.n_in == 3);
+        CHECK(w.port.spend_back(w.port.ctx, w.plans[0].info.txid, 0, 200, sb, sizeof sb, &sbl) == 1);
+        memset(spent, 0, sizeof spent);
+        spent[0] = known ? GZ_FUND_SPENT_BACK : GZ_FUND_SPENT_ELSEWHERE;
+        spent[2] = GZ_FUND_SPENT_UNSEEN;
+        w.port.forget(w.port.ctx, tx, len, spent, 3);
+        CHECK(w.n_coins == 2);                       /* not offered, as before */
+        if (known)                                   /* the spend-back took one input: the unwatched one is the wallet's still */
+            CHECK(row(&a, "an input nobody watched, after a spend-back", 500000 * 3 + 499800, 500000 + 499800, "complete", ""));
+        else
+            CHECK(row(&a, "an input nobody watched, after another's spend", 500000 * 2, 0, "scanning", "coin_spent"));
+        /* kills fig-unseen-lost, fig-unseen-claimed */
+        if (known) {
+            gz_api_status_facts st;
+            CHECK(shown(&a, "\"amount_sat\":500000,\"confirmations\":11,\"received_at\":null,\"held_for\":\"burial\"", &st));   /* kills fig-unseen-height */
+        }
+        gzp_wport_close(&w);
+    }
+    ev_open(&a, &w, &f, &view, &ms, 1);              /* more given up in one run than spend-backs are kept: each is known while its plan lives */
+    for (int i = 0; i < GZP_WPORT_PLANS + 2; i++) {
+        uint32_t h = 100;
+        gzt_coin c = coin(&w, 0, 0, 500000, (uint8_t)(0x21 + i));
+        CHECK(gzp_wport_publish(&w, &c, &h, 1, 110) == 0);
+        memset(&w.waiting, 0, sizeof w.waiting);
+        w.coin_list.state = GZP_COINS_COMPLETE;
+        CHECK(plan(&w, 100000, tx, &len) == 1);
+        CHECK(w.port.spend_back(w.port.ctx, w.plans[0].info.txid, 0, 200, sb, sizeof sb, &sbl) == 1);
+        spent[0] = GZ_FUND_SPENT_BACK;
+        w.port.forget(w.port.ctx, tx, len, spent, 1);
+        CHECK(row(&a, "one of many given up", 499800, 499800, "complete", ""));   /* kills fig-back-kept */
+    }
+    gzp_wport_close(&w);
+    ev_open(&a, &w, &f, &view, &ms, 1);              /* never sent: nothing was spent */
+    CHECK(plan(&w, 100000, tx, &len) == 1);
+    memset(spent, 0, sizeof spent);
+    w.port.forget(w.port.ctx, tx, len, spent, 1);
+    CHECK(row(&a, "given up before it was sent", 500000, 0, "complete", "") && w.rescan == 0);   /* kills fig-none-spent */
+    gzp_wport_close(&w);
+}
+
+/* A reorganisation, and a read asked for while a plan is live. */
+static void test_figures_reorg_rescan(void)
+{
+    static gzp_api_t a;
+    static gzp_wport_t w;
+    static fake_chain f;
+    gz_chain view;
+    mark_store ms;
+    static uint8_t tx[GZ_FUND_MAX_TX];
+    size_t len = 0;
+    gzt_coin ch;
+    ev_open(&a, &w, &f, &view, &ms, 1);
+    w.th_on = 1;
+    CHECK(plan(&w, 100000, tx, &len) == 1);
+    CHECK(gzp_wport_request_rescan(&w) == -1);
+    CHECK(row(&a, "a read asked for, a plan live", 500000, 500000, "complete", ""));
+    ch = fk_fund(&f, &w.plans[0], 111);
+    f.tip_before = f.tip_later = 113;
+    w.port.forget(w.port.ctx, tx, len, ALL_SPENT, 1);
+    CHECK(gzp_wport_rescan_due(&w, 0) == 1 && gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(row(&a, "served once it is over", (long long)ch.amount, 0, "complete", ""));
+    f.out[0].confirmed = false;                      /* the funding's block taken back */
+    f.out[0].height = 0;
+    f.tip_before = f.tip_later = 112;
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(row(&a, "its block taken back", (long long)ch.amount, 0, "complete", ""));
+    f.out[0].confirmed = true;                       /* mined again */
+    f.out[0].height = 113;
+    f.tip_before = f.tip_later = 113;
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(row(&a, "mined again", (long long)ch.amount, (long long)ch.amount, "complete", ""));
+    w.th_on = 0;
+    gzp_wport_close(&w);
+
+    /* an input that is change, no longer deep enough after a reorganisation, and its funding then live */
+    ev_open(&a, &w, &f, &view, &ms, 0);
+    ch = coin(&w, 1, 0, 500000, 0xe1);
+    fk_add(&f, &ch, 108);
+    CHECK(gzp_wport_scan_view(&w, &view) == 1 && w.n_coins == 1);
+    CHECK(plan(&w, 100000, tx, &len) == 1);
+    f.tip_before = f.tip_later = 109;
+    CHECK(gzp_wport_scan_view(&w, &view) == 1 && w.n_coins == 0);
+    CHECK(row(&a, "a planned coin less deep than it was", 500000, 500000, "complete", ""));
+    ch = fk_fund(&f, &w.plans[0], 110);
+    w.port.forget(w.port.ctx, tx, len, ALL_SPENT, 1);
+    CHECK(row(&a, "and its funding live", (long long)ch.amount, (long long)ch.amount, "complete", ""));
+    /* kills fig-input-waiting-kept, fig-input-waiting-sum */
+    gzp_wport_close(&w);
+}
+
+/* A restart, before and after the funding reaches the chain. */
+static void test_figures_restart(void)
+{
+    static gzp_api_t a;
+    static gzp_wport_t w;
+    static fake_chain f;
+    gz_chain view;
+    mark_store ms, lost;
+    uint8_t (*keys)[32] = NULL;
+    static uint8_t tx[GZ_FUND_MAX_TX];
+    static gz_fund_prevout_t prev[GZ_FUND_MAX_INPUTS];
+    gz_api_status_facts st;
+    size_t len = 0, np = 0;
+    gzt_coin ch;
+    for (int sent = 0; sent < 2; sent++) {
+        ev_open(&a, &w, &f, &view, &ms, 1);
+        CHECK(plan_prev(&w, 100000, tx, &len, prev, &np) == 1);
+        if (sent) ch = fk_fund(&f, &w.plans[0], 0);  /* in the mempool: its input is spent for the server already */
+        else ch = change_of(&w.plans[0], 0);
+        gzp_wport_close(&w);
+        memset(&lost, 0, sizeof lost);               /* its mark too, raised again from the journal's plan */
+        open_marked(&w, &lost);
+        w.gap = 4;
+        if (keys) {                                  /* the change keys the first round derived (seconds): the same wallet */
+            w.chg = keys;
+            w.n_chg = GZP_WPORT_CHANGE_MAX;
+        }
+        a.wport = &w;
+        CHECK(shown(&a, "{\"state\":\"scanning\",\"free_sat\":null,\"unconfirmed_sat\":null,\"set_aside_sat\":null,", &st));
+        CHECK(w.port.adopt_plan(w.port.ctx, tx, len, prev, np, factory, 100000, 100) == 1);   /* waits for the list */
+        CHECK(shown(&a, "{\"state\":\"scanning\",\"free_sat\":null,", &st));
+        CHECK(gzp_wport_scan_view(&w, &view) == 1);
+        if (sent) CHECK(row(&a, "started again, the funding sent", (long long)ch.amount, 0, "complete", ""));
+        else CHECK(row(&a, "started again, the plan held again", 500000, 500000, "complete", ""));
+        w.port.forget(w.port.ctx, tx, len, ALL_SPENT, 1);
+        CHECK(row(&a, "and then live", (long long)ch.amount, sent ? 0 : (long long)ch.amount, "complete", ""));
+        CHECK(w.n_chg == GZP_WPORT_CHANGE_MAX);
+        keys = sent ? NULL : w.chg;                  /* handed on; freed by the last one's close */
+        if (!sent) w.chg = NULL;
+        gzp_wport_close(&w);
+    }
+    /* a read that saw the funding while its plan is live (a read begun before the plan, or asked again after a failure) */
+    ev_open(&a, &w, &f, &view, &ms, 1);
+    CHECK(plan(&w, 100000, tx, &len) == 1);
+    ch = fk_fund(&f, &w.plans[0], 111);
+    f.tip_before = f.tip_later = 111;
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(row(&a, "read while its plan is live", (long long)ch.amount, (long long)ch.amount, "complete", ""));
+    w.port.forget(w.port.ctx, tx, len, ALL_SPENT, 1);
+    CHECK(row(&a, "and then live: once, not twice", (long long)ch.amount, (long long)ch.amount, "complete", ""));   /* kills fig-live-twice */
+    gzp_wport_close(&w);
+}
+
+/* A funding sent, or live, while a read runs: what that read found is half of each, and is not shown. */
+static gzp_wport_t *mid_w;
+static uint8_t mid_tx[GZ_FUND_MAX_TX];
+static size_t mid_len;
+static gzt_coin mid_change;
+static void mid_live(fake_chain *f)
+{
+    mid_change = fk_fund(f, &mid_w->plans[0], 111);
+    mid_w->port.forget(mid_w->port.ctx, mid_tx, mid_len, ALL_SPENT, 1);
+}
+static void mid_sent(fake_chain *f) { mid_change = fk_fund(f, &mid_w->plans[0], 0); }
+static void mid_back(fake_chain *f)
+{
+    static uint8_t sb[GZ_FUND_MAX_TX], bare[GZ_FUND_MAX_TX];
+    size_t n = 0, bl = 0;
+    const gzt_tx *t = &mid_w->plans[0].priv_tx;
+    CHECK(mid_w->port.spend_back(mid_w->port.ctx, mid_w->plans[0].info.txid, 0, 200, sb, sizeof sb, &n) == 1);
+    CHECK(gz_fund_tx_strip(sb, n, bare, sizeof bare, &bl));
+    fk_drop(f, t->in[0].prev_txid, t->in[0].prev_vout);
+    mid_change = coin(mid_w, 1, 1, 499800, 0);
+    gz_tx_txid(bare, bl, mid_change.txid);
+    fk_add(f, &mid_change, 111);
+}
+
+static void test_figures_read_running(void)
+{
+    static gzp_api_t a;
+    static gzp_wport_t w;
+    static fake_chain f;
+    gz_chain view;
+    mark_store ms;
+    static void (*const MID[])(fake_chain *) = {mid_live, mid_sent, mid_back};
+    for (int i = 0; i < 3; i++) {
+        long long before, after;
+        ev_open(&a, &w, &f, &view, &ms, 1);
+        mid_w = &w;
+        CHECK(plan(&w, 100000, mid_tx, &mid_len) == 1);
+        f.outputs_calls = 0;
+        f.mid = MID[i];
+        f.mid_at = 3;                                /* the coin is read, its change address not yet */
+        f.tip_before = f.tip_later = i == 0 ? 110 : 111;
+        CHECK(gzp_wport_scan_view(&w, &view) == 0);  /* kills fig-read-stale, fig-read-spends, fig-read-torn, fig-read-torn-back, fig-read-own-funding, fig-read-own-back */
+        before = i == 0 ? (long long)mid_change.amount : 500000;
+        CHECK(row(&a, "a funding goes its way while a read runs", before, before, "scanning", "coin_spent"));   /* kills fig-read-torn-untold */
+        CHECK(held_by_txid_tag(&w, 0xd1) == (i == 0 ? -1 : 1));   /* and no plan is offered what was spent */
+        f.tip_before = f.tip_later = 113;
+        CHECK(gzp_wport_scan_view(&w, &view) == 1);
+        after = (long long)mid_change.amount;
+        CHECK(row(&a, "read again", after, 0, "complete", ""));
+        gzp_wport_close(&w);
+    }
+}
+
 /* local-api.md 18: an address and a read asked for are a host's, with a member's own wallet open too (D-memwallet-3, -6). */
 static void test_member_asks_refused(void)
 {
@@ -3260,6 +3689,11 @@ int main(void)
     test_unconfirmed_sum();
     test_shown_wallet();
     test_change_not_deep();
+    test_figures_funding_live();
+    test_figures_funding_dead();
+    test_figures_reorg_rescan();
+    test_figures_restart();
+    test_figures_read_running();
     test_member_asks_refused();
     test_unsent_index_handed_back();
     test_sent_index_kept();

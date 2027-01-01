@@ -20,6 +20,11 @@
  * (POST /wallet/refresh). A read is not started while a funding plan is live
  * (a request made then stays pending and is served once no plan is); a plan made
  * during a read keeps its coins held, since every publish re-holds them.
+ *
+ * What the wallet shows (gzp_wport_snapshot, the coin list's state) is whole
+ * between two reads too: when a plan's coins are spent, `forget` puts what the
+ * wallet got for them in their place at once (`waiting`: shown, never offered),
+ * or says that the list is behind when that is not known.
  * STAND-INS (docs/notes/integration.md): `adopt` holds again only
  * a plan this run made (after a process restart, a journal's plan is
  * refused, so it is never signed); in the test build without a chain, one
@@ -89,7 +94,8 @@ enum { GZP_ADDR_OK = 0, GZP_ADDR_NOT_KEPT = -1, GZP_ADDR_BUSY = -2, GZP_ADDR_FUL
 enum { GZP_COINS_SCANNING = 0, GZP_COINS_COMPLETE, GZP_COINS_INCOMPLETE };
 typedef struct {
     int state;                /* GZP_COINS_* */
-    const char *reason;       /* NULL, tip, lookup, address_too_large, address_refused, too_many_coins */
+    const char *reason;       /* NULL, tip, lookup, funding_plan_live, coin_spent, address_too_large, address_refused,
+                               * too_many_coins */
     int chain, index;         /* the address, for lookup, address_too_large, address_refused; -1 otherwise */
     const char *error;        /* the chain port's answer for it (unreachable, malformed, ...), or NULL */
     unsigned attempts;        /* scans made so far */
@@ -97,12 +103,12 @@ typedef struct {
     const char *refused;      /* why the last plan or spend-back was refused by the change chain, or NULL */
 } gzp_wport_coins_t;
 
-/* Change confirmed and not yet `burial` deep: owned and shown, never offered to a plan. The sum holds all of it; the
- * first GZP_WPORT_WAITING are listed one by one. */
+/* Owned and shown, never offered to a plan: change confirmed and not yet `burial` deep, and what a plan's end gave back
+ * since the last read (w_forget). The sum holds all of it; the first GZP_WPORT_WAITING are listed one by one. */
 #define GZP_WPORT_WAITING 32
 typedef struct {
     gzt_coin coin[GZP_WPORT_WAITING];
-    uint32_t height[GZP_WPORT_WAITING];
+    uint32_t height[GZP_WPORT_WAITING];   /* 0: in a block after the list's tip */
     size_t n;
     uint64_t sat;                 /* all of it, listed or not */
 } gzp_wport_waiting_t;
@@ -135,6 +141,14 @@ typedef struct {
     int published;                /* a coin list has been published (scan or invent) */
     uint64_t unconfirmed, unconfirmed_read;   /* the outputs not confirmed at the tip: with the list, and of the read not yet published */
     gzp_wport_waiting_t waiting, waiting_read;   /* the change not yet buried: the same two */
+    struct {                      /* the last spend-back made for each coin: what the wallet owns once it is buried */
+        int used;
+        uint8_t in_txid[32];      /* the coin it spends */
+        uint32_t in_vout;
+        uint8_t txid[32];
+        uint64_t amount;          /* its one output, the wallet's */
+    } back[GZP_WPORT_PLANS];
+    unsigned spends;              /* times a plan's end took coins off the list: a read begun before one is not shown */
     uint32_t burial;              /* the funding engine's B: change counts once this deep */
     gz_wallet_port_t port;
     /* the scan thread (gzp_wport_scan_start) */
@@ -232,7 +246,8 @@ int gzp_wport_publish(gzp_wport_t *w, const gzt_coin *coins, const uint32_t *hei
  * with the address left out: too many outputs even at the chain port's cap, or
  * refused 3 scans in a row; or more coins than the list holds); 0: the tip or
  * an address could not be asked (unreachable, a 5xx, a malformed answer), or a
- * refusal not yet repeated, nothing is published; -1: stopped. Each call is an
+ * refusal not yet repeated, or a coin of the wallet's own was spent while it
+ * read, nothing is published; -1: stopped. Each call is an
  * attempt of gzp_wport_coins. The scan thread's core, for tests too. */
 int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view);
 /* gzp_wport_scan_view until it publishes, and while a wide read is pending
@@ -308,7 +323,8 @@ uint32_t gzp_wport_receive_mark(gzp_wport_t *w);
 int gzp_wport_request_rescan(gzp_wport_t *w);
 /* The scan thread's decision after its first list: 1 read now (a pending
  * request, or a new block, and no plan live; the request is taken); 2 due but
- * a plan is live (a request stays pending); 0 nothing to do. */
+ * a plan is live (a request stays pending; with a new block the list's state
+ * says it is behind); 0 nothing to do. */
 int gzp_wport_rescan_due(gzp_wport_t *w, int new_block);
 /* The receive chain's floor from the payouts (exit.md 3.4): one past the highest
  * payout index recorded in the journal or as the guard's payout_high. No address

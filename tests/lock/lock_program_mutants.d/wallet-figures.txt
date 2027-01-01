@@ -1,0 +1,35 @@
+# Mutants of what the wallet shows between two reads (program/wport.c; spec/local-api.md 18, job fix466c): a funding live or
+# given up, a read put off, a read that a funding overtook. Each is named in tests/program/test_wport.c, test_figures_*.
+# tests: ^program_wport$
+#
+fig-live-change-lost	program/wport.c	    if (funded && p->info.has_change) wait	    if (funded && 0) wait
+fig-live-change-sum	program/wport.c	    q->sat += amount;	    (void)0;
+fig-live-change-one	program/wport.c	    q->sat += amount;	    q->sat = amount;
+fig-live-change-unlisted	program/wport.c	    q->height[q->n++] = height;	    q->height[q->n] = height;
+fig-live-change-vout	program/wport.c	wait_locked(w, p->info.txid, 1, 	wait_locked(w, p->info.txid, 0, 
+fig-live-no-read	program/wport.c	            w->rescan = 1;\n        }	            (void)0;\n        }
+fig-live-twice	program/wport.c	take_off_locked(w, &t->in[i], &amount, &height)) {	(take_off_locked(w, &t->in[i], &amount, &height) || 1)) {
+fig-none-spent	program/wport.c	if (spent[i] != GZ_FUND_SPENT_NOT && take_off	if (take_off
+fig-put-off-unsaid	program/wport.c	        if (new_block) behind_locked(w, "funding_plan_live");	        (void)0;
+fig-put-off-asked	program/wport.c	        if (new_block) behind_locked(w, "funding_plan_live");	        behind_locked(w, "funding_plan_live");
+fig-behind-attempts	program/wport.c	    w->coin_list.reason = why;\n    w->coin_list.attempts = 0;	    w->coin_list.reason = why;
+fig-behind-incomplete	program/wport.c	    if (w->coin_list.state != GZP_COINS_COMPLETE) return;	    (void)0;
+fig-back-not-noted	program/wport.c	    note_back_locked(w, tx, len);	    (void)0;
+fig-back-lost	program/wport.c	&n)) note_back_locked(w, bare, n);	&n)) (void)0;
+fig-back-not-replaced	program/wport.c	        if (w->back[i].used && same_out(w->back[i].in_txid, w->back[i].in_vout, t.in[0].prev_txid, t.in[0].prev_vout)) {	        if (0) {
+fig-back-no-txid	program/wport.c	    gz_tx_txid(tx, len, w->back[at].txid);	    (void)0;
+fig-back-kept	program/wport.c	            if (b >= 0) w->back[b].used = 0;	            (void)0;
+fig-foreign-unsaid	program/wport.c	        if (unknown) behind_locked(w, "coin_spent");	        (void)unknown;
+fig-foreign-counted	program/wport.c	                else unknown = 1;	                else wait_locked(w, t->in[i].prev_txid, t->in[i].prev_vout, amount, height);
+fig-unseen-lost	program/wport.c	GZ_FUND_SPENT_UNSEEN && ours)	GZ_FUND_SPENT_UNSEEN && 0 && ours)
+fig-unseen-claimed	program/wport.c	GZ_FUND_SPENT_UNSEEN && ours)	GZ_FUND_SPENT_UNSEEN && (ours || 1))
+fig-unseen-height	program/wport.c	t->in[i].prev_vout, amount, height);	t->in[i].prev_vout, amount, 0);
+fig-input-waiting-kept	program/wport.c	        if (same_out(q->coin[j].txid, q->coin[j].vout, in->prev_txid, in->prev_vout)) {	        if (0) {
+fig-input-waiting-sum	program/wport.c	            q->sat -= *amount;	            (void)0;
+fig-read-stale	program/wport.c	    torn |= w->spends != spends;	    (void)spends;
+fig-read-spends	program/wport.c	            w->spends++;	            (void)0;
+fig-read-torn	program/wport.c	        if (w->used[k] && among(own, n_own, w->plans[k].info.txid))	        if (0)
+fig-read-torn-back	program/wport.c	        if (!r && w->back[k].used && among(	        if (0 && among(
+fig-read-own-funding	program/wport.c	(w->used[k] && memcmp(w->plans[k].info.txid, txid, 32) == 0) ||	(0) ||
+fig-read-own-back	program/wport.c	(w->back[k].used && memcmp(w->back[k].txid, txid, 32) == 0);	(0);
+fig-read-torn-untold	program/wport.c	    if (torn) {\n        set_coins_locked(w, GZP_COINS_SCANNING, "coin_spent", -1, -1, NULL);	    if (torn) {\n        (void)0;
