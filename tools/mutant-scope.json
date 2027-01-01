@@ -96,6 +96,8 @@
     "test_node_j1_ax_drop2",
     "test_node_leave",
     "test_node_lobby",
+    "test_node_planfirst",
+    "test_node_planfirst_release",
     "test_node_release",
     "test_node_route",
     "test_node_sizing",
