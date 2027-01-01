@@ -326,31 +326,34 @@ def run(exe, work, logs, procs):
         r = C.wait_results(p, mark, 1)
         return mark, (r[0] if r else None)
 
-    def pay(n, amount, before, expect=True):
-        """Payment n, payer to payee; with expect, it must arrive."""
+    def pay(n, amount, before, expect=True, back=False):
+        """Payment n, payer to payee (back: payee to payer); with expect, it must arrive. A member keeps the records of
+        its 16 last payments until their invoices expire and a block passes (payment.md PM-4a), and these programs
+        have no chain: so neither end pays more than 16 in the whole scenario."""
+        src, dst, d = ("pb", "pa", -amount) if back else ("pa", "pb", amount)
         end = time.time() + 60
         while True:   # after a restart, until the channels are back (pay-refused host_offline)
-            im, r = call(state["pb"], C.PAY_INVOICE, (12, u64(amount)), (14, u64(3600)))
-            if not state["pb"].wait_for(r"node-log pay-refused reason=host_offline", start=im, timeout=0.5) or \
+            im, r = call(state[dst], C.PAY_INVOICE, (12, u64(amount)), (14, u64(3600)))
+            if not state[dst].wait_for(r"node-log pay-refused reason=host_offline", start=im, timeout=0.5) or \
                     time.time() > end:
                 break
             time.sleep(0.5)
-        dec = state["pb"].wait_for(r"node-log pay-test-invoice decoded=([0-9a-f]{342})", start=im, timeout=5)
+        dec = state[dst].wait_for(r"node-log pay-test-invoice decoded=([0-9a-f]{342})", start=im, timeout=5)
         if not (r and r[0] == 201 and dec):
-            check(not expect, "%s: the payee issues an invoice (%s)" % (n, r))
+            check(not expect, "%s: the paid end issues an invoice (%s)" % (n, r))
             return before
         inv = bytes.fromhex(dec.group(1))
         end = time.time() + 60
         while True:
-            sm, r = call(state["pa"], C.PAY_SEND, (12, inv), (14, u64(10000)), (16, u64(amount)), (18, u64(amount + 10)))
-            if not state["pa"].wait_for(r"node-log pay-refused reason=host_offline", start=sm, timeout=0.5) or \
+            sm, r = call(state[src], C.PAY_SEND, (12, inv), (14, u64(10000)), (16, u64(amount)), (18, u64(amount + 10)))
+            if not state[src].wait_for(r"node-log pay-refused reason=host_offline", start=sm, timeout=0.5) or \
                     time.time() > end:
                 break
             time.sleep(0.5)
         if not expect:
             return before
-        check(r is not None and r[0] == 202, "%s: the payer sends it (%s)" % (n, r))
-        want = (before[0] - amount, before[1] - amount, before[2] + amount, before[3] + amount)
+        check(r is not None and r[0] == 202, "%s: the paying end sends it (%s)" % (n, r))
+        want = (before[0] - d, before[1] - d, before[2] + d, before[3] + d)
         end, got = time.time() + 30, None
         while time.time() < end:
             got = balances()
@@ -510,7 +513,7 @@ def run(exe, work, logs, procs):
         if pay_n is not None:
             time.sleep(0.5)
             try:
-                pay("5.%d" % pay_n, 300 + pay_n, now, expect=False)
+                pay("5.%d" % pay_n, 300 + pay_n, now, expect=False, back=f == "host")
             except (BrokenPipeError, OSError):
                 pass   # it saved that record and stopped before the payment was asked for (a reconnection's save)
         # The event: the program's own line, written once the batch is durable and just before it exits. The

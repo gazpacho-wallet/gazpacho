@@ -1496,7 +1496,8 @@ static void test_balance_held_before_signing(void)
  * the host's side of a channel, or an unused entry is not its balance in this factory and does not refuse.
  * Kills close-balance-ignores-chanpart, close-held-active-reads-snapshot and close-held-balance-dropped (form 0),
  * close-held-other-factory-counted (form 1), close-held-host-side-counted and node-owed-any-role (form 2) and
- * close-held-unused-counted (form 3). */
+ * close-held-unused-counted (form 3). The gate goes by the larger of two sums (gz_chp_close_held, gz_chp_owed), so
+ * one that is too low is hidden by the other: gz_chp_close_held is therefore also read by itself. */
 static void test_balance_held_channel_part(void)
 {
     for (int form = 0; form < 4; form++) {
@@ -1518,6 +1519,8 @@ static void test_balance_held_channel_part(void)
         memcpy(k->scope, SCOPE, 32);
         if (form == 1) k->scope[31] ^= 1;
         k->e.p.own_state.member_balance = 700;
+        uint64_t held = 1;
+        CHECK(gz_chp_close_held(n, SCOPE, &held) == GZ_CHP_CLOSE_BALANCE && held == (form == 0 ? 700 : 0));
         size_t m1 = h_mark(&H[1]);
         CHECK(close_cmd() == GZ_OK);
         pump();
@@ -1557,9 +1560,18 @@ static void test_balance_held_channel_part(void)
  * close-held-flight-other-only, close-held-own-htlc-quiet, close-held-flight-unnamed,
  * close-held-member-offered-only; 3 close-held-flight-own-only, close-held-other-htlc-quiet;
  * 4 close-held-update-quiet, close-held-update-zero; 9 close-held-flight-hides-unreadable;
- * 10 close-held-first-payment-only; 11 close-held-sum-wraps; 12 close-held-last-channel-only. */
+ * 10 close-held-first-payment-only; 11 close-held-sum-wraps; 12 close-held-last-channel-only.
+ * The close goes by the larger of two sums (recorded_balance, closeslot.c), so one that is too low is hidden by the
+ * other: each form also reads each sum by itself (WANT, and what the channel part owes, OWED). */
 static void test_close_held_states(void)
 {
+    static const struct { int why; uint64_t sat; } WANT[13] = {
+        {GZ_CHP_CLOSE_BALANCE, 700},      {GZ_CHP_CLOSE_UNREADABLE, UINT64_MAX}, {GZ_CHP_CLOSE_IN_FLIGHT, 300},
+        {GZ_CHP_CLOSE_IN_FLIGHT, 300},    {GZ_CHP_CLOSE_IN_FLIGHT, 1},           {GZ_CHP_CLOSE_IN_FLIGHT, 300},
+        {GZ_CHP_CLOSE_IN_FLIGHT, 1000},   {GZ_CHP_CLOSE_BALANCE, 0},             {GZ_CHP_CLOSE_BALANCE, 0},
+        {GZ_CHP_CLOSE_UNREADABLE, UINT64_MAX}, {GZ_CHP_CLOSE_IN_FLIGHT, 500},    {GZ_CHP_CLOSE_BALANCE, UINT64_MAX},
+        {GZ_CHP_CLOSE_BALANCE, 705}};
+    static const uint64_t OWED[13] = {700, UINT64_MAX, 300, 300, 0, 300, 1000, 0, 0, UINT64_MAX, 500, UINT64_MAX, 705};
     for (int form = 0; form < 13; form++) {
         world();
         for (uint32_t i = 0; i < NP; i++) party(i);
@@ -1608,6 +1620,9 @@ static void test_close_held_states(void)
             if (form == 11) k2->e.p.own_state.member_balance = 2;
             if (form == 12) k2->e.p.own_state.member_balance = 5;
         }
+        uint64_t held = 2, owed = 2;
+        CHECK(gz_chp_close_held(n, SCOPE, &held) == WANT[form].why && held == WANT[form].sat);
+        CHECK(gz_chp_owed(n, SCOPE, NULL, &owed) == (k2->used ? 2 : 1) && owed == OWED[form]);
         size_t m1 = h_mark(&H[1]);
         CHECK(close_cmd() == GZ_OK);
         pump();

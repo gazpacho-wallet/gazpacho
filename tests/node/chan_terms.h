@@ -920,6 +920,229 @@ static uint16_t ct_peel(void *ctx, uint32_t ch, const uint8_t onion[GZ_PAY_ONION
     return 0;
 }
 
+/* A new tip to the member whose header says `time` (Unix seconds). */
+static void ct_tip_time(uint32_t time)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = 1000;
+    ev.u.chain.block_time = time;
+    CHECK(w_event(CT_M, &ev) == GZ_OK);
+}
+
+/* Why the member would not pay an invoice that expires at `at` (Unix seconds), its clock at `now`. */
+static uint8_t ct_why(gz_pay_t *pay, uint32_t ch, uint64_t now, uint64_t at)
+{
+    gz_pay_invoice_t v;
+    h_arg_t none[1];
+    uint8_t why = 0;
+    memset(none, 0, sizeof none);
+    memset(&v, 0, sizeof v);
+    memset(v.hash, 0x73, 32);
+    v.has_secret = 1;
+    v.amount_msat = 1000;
+    v.expires_at = at;
+    NOW = now * 1000u;
+    CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200);   /* the engine is told, as before every step */
+    (void)gz_pay_check(pay, ch, &v, 1000000, &why, NULL);
+    return why;
+}
+
+/* The restore batch (np_restore_batch) with the clock at `ms`, over the member's node as it was before: `was`. */
+static void ct_restore(const np_t *was, uint64_t ms)
+{
+    static gz_action_t slot[4];
+    static uint8_t bytes[4096];
+    gz_action_list_t l;
+    gz_action_list_init(&l, slot, 4, bytes, sizeof bytes);
+    N[CT_M].n->np = *was;
+    N[CT_M].clock = NOW = ms;   /* no event gives it to the node here */
+    CHECK(np_restore_batch(N[CT_M].n, &l) == GZ_OK && l.count == 1);
+}
+
+/* The word a person is told when the member's own command (0x0603, then 0x0602) for an invoice that expires at `at` is
+ * refused: `word`, 409, both times (local-api.md 17; rev463b L-1). */
+static void ct_told(uint64_t at, const char *word)
+{
+    uint8_t b[GZ_PAY_CMD_INVOICE_LEN] = {0}, n8[8], amt[8];
+    char want[64];
+    size_t m = h_mark(&N[CT_M]);
+    memset(b, 0x73, 32);
+    b[64] = 1;
+    gz_put_u64(b + 65, 1000);
+    gz_put_u64(b + 77, at);
+    gz_put_u64(n8, 10000);
+    gz_put_u64(amt, 1);
+    h_arg_t a[4] = {{12, b, sizeof b}, {14, n8, 8}, {16, amt, 8}, {18, n8, 8}};
+    snprintf(want, sizeof want, "pay-refused reason=%s", word);
+    CHECK(w_cmd(CT_M, GZ_CMD_PAY_CHECK, a, 2) == 409 && h_said(&N[CT_M], m, want));
+    m = h_mark(&N[CT_M]);
+    CHECK(w_cmd(CT_M, GZ_CMD_PAY_SEND, a, 4) == 409 && h_said(&N[CT_M], m, want));
+}
+
+/* A clock and a chain that are both behind agree (rev463c M1): the clock a month behind at the restore, and the chain
+ * source, catching up, at a block of an hour before that clock. The payments of the month are on no record. So a tip
+ * dates the restore only once the chain has shown the funding of a channel made since: its member key is of the epoch
+ * the restore drew, its factory Live, its funding buried in this run. `was`: the node before the restore. */
+static void ct_restore_since(gz_pay_t *pay, uint32_t ch, const np_t *was)
+{
+    enum { DAY = 86400u, WEEK = 604800u };
+    gz_node_t *c = N[CT_M].n;
+    chp_chan_t *k = &c->chp->ch[ch];
+    const uint64_t t = 1800000000u, old = t - 30u * DAY;
+    const uint64_t paid = t - 3600u + WEEK;                   /* paid an hour before the loss */
+    const uint32_t epoch = k->key_epoch;
+    const int in_round = k->in_round, live = k->live.have, shown = k->live.shown;
+    gz_fund_guard_t *g = NULL;
+    ct_restore(was, old * 1000u);
+    k->live.shown = 1;                                             /* shown in this run: only its epoch keeps it out (rev463f M-1) */
+    CHECK(k->key_epoch != c->np.epoch && !gz_chp_opened_since(c));
+    ct_tip_time((uint32_t)(old - 3600u));
+    CHECK(c->np.restore_open && np_restored_at(c) == UINT64_MAX);
+    CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID);      /* the clock set right. Kills payonce-since, payonce-since-epoch */
+    ct_tip_time((uint32_t)t);                                      /* the channel is older than the restore: still not known */
+    CHECK(c->np.restore_open && ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID);
+    /* a channel made since, its funding 100 deep and let go by the guard in an earlier run: nothing says that this
+     * run's chain holds it, so a clock and a chain that are both behind still date nothing (rev463d L1) */
+    k->key_epoch = c->np.epoch;
+    k->live.shown = 0;
+    CHECK(gz_fd_funding_word(c, k->scope, &k->fund_op) == GZ_FD_W_NONE && !gz_chp_opened_since(c));   /* kills payonce-since-let-go */
+    NOW = old * 1000u;
+    ct_tip_time((uint32_t)(old - 3600u));
+    CHECK(c->np.restore_open && np_restored_at(c) == UINT64_MAX);
+    CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID);
+    /* let go after it was reported Live in this run: shown. Its factory not Live, its funding not shown yet in this
+     * run, reorganised out: no proof */
+    k->live.shown = 1;
+    CHECK(gz_chp_opened_since(c));                                 /* kills payonce-since-late */
+    k->in_round = 1;
+    k->live.have = 0;
+    CHECK(!gz_chp_opened_since(c));                                /* kills payonce-since-live */
+    k->live.have = live;
+    k->in_round = in_round;
+    CHECK(c->fund_on);
+    for (size_t i = 0; c->fund_on && i < GZ_FUND_MAX_GUARDED && !g; i++)
+        if (!c->fund->guard[i].used) g = &c->fund->guard[i];
+    CHECK(g != NULL);
+    if (g) {
+        const gz_fund_guard_t free_g = *g;
+        g->used = 1;
+        g->state = GZ_FUND_G_LIVE;
+        g->conf_known = 0;
+        memcpy(g->scope, k->scope, 32);
+        g->funding = k->fund_op;
+        CHECK(!gz_chp_opened_since(c));                            /* kills payonce-since-unsure */
+        g->conf_known = 1;
+        k->live.shown = 0;
+        CHECK(gz_chp_opened_since(c));                             /* kills payonce-since-guarded */
+        k->live.shown = 1;
+        g->state = GZ_FUND_G_REORGED;
+        CHECK(!gz_chp_opened_since(c));                            /* kills payonce-since-stopped */
+        *g = free_g;
+    }
+    k->active = 0;
+    CHECK(!gz_chp_opened_since(c));
+    k->active = 1;
+    ct_tip_time((uint32_t)t);
+    CHECK(!c->np.restore_open && np_restored_at(c) == t);          /* shown: dated. Kills payonce-dated-called */
+    k->key_epoch = epoch;
+    k->live.shown = (uint8_t)shown;
+}
+
+/* payment.md PM-4a: what a restored wallet may have paid rests on when the restore was, and on more than one clock
+ * reading (rev463a M1). The invoice is the longest one, paid an hour before the restore. */
+static void ct_restore_told(gz_pay_t *pay, uint32_t ch)
+{
+    enum { DAY = 86400u, WEEK = 604800u };
+    static np_t was;
+    const uint64_t now_ms = NOW, t = 1800000000u;   /* the true time of the restore */
+    const uint64_t paid = t - 3600u + WEEK;
+    uint32_t *made = &N[CT_M].n->chp->ch[ch].key_epoch;
+    const uint32_t epoch = *made;
+    uint8_t *shown = &N[CT_M].n->chp->ch[ch].live.shown;
+    const uint8_t shown0 = *shown;
+    was = N[CT_M].n->np;
+    CHECK(ct_why(pay, ch, t, paid) != GZ_PAY_WHY_MAYBE_PAID && pay->restored_at == 0);   /* never restored */
+    ct_restore_since(pay, ch, &was);
+    *shown = 1;   /* its funding, in this run */
+    /* the clock a day behind at the restore, then set right: refused at every step, before the chain has answered,
+     * while the clock and the chain disagree, and once they agree */
+    ct_restore(&was, (t - DAY) * 1000u);
+    *made = N[CT_M].n->np.epoch;   /* a channel made since */
+    CHECK(ct_why(pay, ch, t - DAY, t - DAY + 3600u) == GZ_PAY_WHY_MAYBE_PAID);
+    CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID);
+    NOW = (t - DAY) * 1000u;
+    ct_tip_time((uint32_t)t);
+    CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID);
+    ct_tip_time((uint32_t)t);
+    CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID && pay->restored_at == t);   /* Kills payonce-restored-told */
+    /* the tip as the second witness: with no tip yet nothing is paid; the clock an hour behind, within what the
+     * chain allows: the tip's time counts */
+    ct_restore(&was, (t - 3600u) * 1000u);
+    *made = N[CT_M].n->np.epoch;   /* a channel made since */
+    CHECK(ct_why(pay, ch, t - 3600u, t + 1u) == GZ_PAY_WHY_MAYBE_PAID && pay->restored_at == UINT64_MAX);
+    ct_tip_time((uint32_t)t);
+    CHECK(ct_why(pay, ch, t + 10801u - 3600u, t + GZ_PAY_EXPIRY_MAX_S + 7200u) == GZ_PAY_WHY_MAYBE_PAID && pay->restored_at == t);
+    /* the slack: the clock that paid ran two hours ahead of the one that restores */
+    CHECK(ct_why(pay, ch, t + 7201u, t + GZ_PAY_EXPIRY_MAX_S + 7201u) != GZ_PAY_WHY_MAYBE_PAID);
+    /* a clock that says 0 at the restore is an error: nothing is paid until the chain has dated the restore */
+    ct_restore(&was, 0);
+    *made = N[CT_M].n->np.epoch;   /* a channel made since */
+    CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID && ct_why(pay, ch, t, t + 60u) == GZ_PAY_WHY_MAYBE_PAID);
+    ct_tip_time((uint32_t)t);
+    CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID);
+    ct_told(paid, "maybe_paid");                               /* Kills payonce-name-maybe */
+    ct_told(t + GZ_PAY_EXPIRY_MAX_S + 60u, "expires_too_late");  /* Kills payonce-name-late */
+    /* once the week, the hour and the slack are over, an invoice of a day is paid like any other */
+    CHECK(ct_why(pay, ch, t + GZ_PAY_EXPIRY_MAX_S, t + GZ_PAY_EXPIRY_MAX_S + DAY) != GZ_PAY_WHY_MAYBE_PAID);
+    N[CT_M].n->np = was;
+    *made = epoch;
+    *shown = shown0;
+    NOW = now_ms;
+    ct_tip_time(0);
+    CHECK(ct_why(pay, ch, now_ms / 1000u, now_ms / 1000u + 60u) != GZ_PAY_WHY_MAYBE_PAID && pay->restored_at == 0);
+    NOW = now_ms;
+}
+
+/* payment.md PM-4a, rev463a M2: the channel's output is reported spent. The payments still pending on it can be
+ * claimed by the host with the secret until the payer's own claim is buried, and nothing tells this wallet when that
+ * is: past every date of theirs they stay on record, and the person is told that they must end. The same with
+ * `stopped`: a channel that is stopped (it came back from a backup, or the other side said so, channel.md 12.3) carries
+ * nothing more, so its payments end on chain too. */
+static void ct_ended_keeps(chp_chan_t *k, gz_pay_t *pay, uint32_t ch, int stopped)
+{
+    static gz_pay_outp_t was[GZ_PAY_MAX_OUTP];
+    gz_pay_wait_t w;
+    h_arg_t none[1];
+    const uint32_t tip = pay->tip;
+    memset(none, 0, sizeof none);
+    if (stopped) k->e.p.stopped = 1;
+    else k->on_chain = 1;
+    CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200);
+    memcpy(was, pay->p.outp, sizeof was);
+    for (uint32_t i = 0; i < GZ_PAY_MAX_OUTP; i++) {
+        gz_pay_outp_t *o = &pay->p.outp[i];
+        memset(o, 0, sizeof *o);
+        o->used = 1;
+        o->state = GZ_PAY_OUT_PENDING;
+        o->committed = 1;
+        o->ch = ch;
+        o->h_out = 1000;
+        o->h_in = 1050;
+        o->q.quote_expiry = pay->now - 1u;
+    }
+    pay->tip = 9000;
+    gz_pay_records_wait(pay, &w);
+    CHECK(w.pending == GZ_PAY_MAX_OUTP && w.expires_at == 0 && w.block == 0);
+    memcpy(pay->p.outp, was, sizeof was);
+    pay->tip = tip;
+    if (stopped) k->e.p.stopped = 0;
+    else k->on_chain = 0;
+    CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200);
+}
+
 /* A payment to the member's own invoice, committed for good while it knows no tip: held, since nothing is released
  * without one. The invoice runs out while the channel waits, and the payment engine's next step on its own fails the
  * payment back and signs the host's next commitment. That reaches send_msg, and nothing of it leaves: before
@@ -984,6 +1207,9 @@ static void ct_wait_sends(void)
     ct_settle();
     CHECK(ct_count(CT_M, s0, 1048) == 1 && ct_count(CT_M, s0, 1038) == 1 && ct_count(CT_M, s0, 1036) == 0);
     CHECK(inv->state == GZ_PAY_INV_OPEN && inv->fails == 1);
+    ct_restore_told(pay, CT_INV.ch);
+    ct_ended_keeps(k, pay, CT_INV.ch, 0);
+    ct_ended_keeps(k, pay, CT_INV.ch, 1);
     memset(inv, 0, sizeof *inv);
     pay->cfg.onion = onion;
     cc->design2 = design2;
