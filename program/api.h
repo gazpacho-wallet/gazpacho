@@ -175,6 +175,10 @@ void gzp_api_fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x);
  * only), and GET /api/v1/factories with its query (16.1). Apart, so a test reaches them without a node. */
 void gzp_api_watching_facts(gzp_api_t *a, int wallet, gz_api_status_facts *f);
 int gzp_api_factories_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_error *err);
+/* The wallet shown, a host's or a member's open one (api.c): its part of the status (11.2 coins, money; 11.4), and
+ * GET /wallet (18), always 200. */
+void gzp_api_wallet_facts(gzp_api_t *a, gz_api_status_facts *f);
+int gzp_api_wallet_json(gzp_api_t *a, gz_jw *w);
 
 /* Give the node a command for a held call: request_id, method, path, digest,
  * code, then the arguments (a TLV stream of records 12 and up). Returns

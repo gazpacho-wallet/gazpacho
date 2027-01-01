@@ -236,6 +236,34 @@ static void wipe_coins(void)
     OPENSSL_cleanse(coins_held, sizeof coins_held);
 }
 
+void gzp_api_wallet_facts(gzp_api_t *a, gz_api_status_facts *f)
+{
+    /* The wallet's coin list (11.2 coins; review of PR 88, M-1), a host's or a member's open one: its state, and
+     * coins_incomplete while it cannot be read or was published without an
+     * address (11.4), after the core's items. */
+    f->on_chain_free_sat = f->set_aside_sat = -1;   /* null until the wallet knows (D-memwallet-2) */
+    if (shown_wallet(a)) {
+        gzp_wport_coins_t c;
+        wallet_read_t r;
+        gzp_wport_coins(shown_wallet(a), &c);
+        if (wallet_read(a, &r)) {
+            f->on_chain_free_sat = (int64_t)r.free_sat;
+            f->set_aside_sat = (int64_t)r.aside;
+        }
+        wipe_coins();
+        if (gzp_wport_coins_json(&c, a->coins_json, sizeof a->coins_json) > 0) {
+            f->coins_json = a->coins_json;
+            if (gzp_wport_coins_attention(&c) && f->nattention < GZ_API_MAX_ATTENTION) {
+                gz_api_attention *t = &f->attention[f->nattention++];
+                memset(t, 0, sizeof *t);
+                t->id = "att_coins";
+                t->code = "coins_incomplete";
+                t->params_json = a->coins_json;
+            }
+        }
+    }
+}
+
 /* ---- status (local-api.md 11) --------------------------------------------- */
 
 static int status(void *be, gz_api_status_facts *f)
@@ -312,30 +340,7 @@ static int status(void *be, gz_api_status_facts *f)
     }
     /* the idle lock (local-api.md 4.10 IL-6): its object, and its attention items */
     if (w == GZ_API_WALLET_UNLOCKED) gzp_il_facts(a, f);
-    /* The wallet's coin list (11.2 coins; review of PR 88, M-1), a host's or a member's open one: its state, and
-     * coins_incomplete while it cannot be read or was published without an
-     * address (11.4), after the core's items. */
-    f->on_chain_free_sat = f->set_aside_sat = -1;   /* null until the wallet knows (D-memwallet-2) */
-    if (shown_wallet(a)) {
-        gzp_wport_coins_t c;
-        wallet_read_t r;
-        gzp_wport_coins(shown_wallet(a), &c);
-        if (wallet_read(a, &r)) {
-            f->on_chain_free_sat = (int64_t)r.free_sat;
-            f->set_aside_sat = (int64_t)r.aside;
-        }
-        wipe_coins();
-        if (gzp_wport_coins_json(&c, a->coins_json, sizeof a->coins_json) > 0) {
-            f->coins_json = a->coins_json;
-            if (gzp_wport_coins_attention(&c) && f->nattention < GZ_API_MAX_ATTENTION) {
-                gz_api_attention *t = &f->attention[f->nattention++];
-                memset(t, 0, sizeof *t);
-                t->id = "att_coins";
-                t->code = "coins_incomplete";
-                t->params_json = a->coins_json;
-            }
-        }
-    }
+    gzp_api_wallet_facts(a, f);   /* after the core's items */
     return 0;
 }
 
@@ -343,7 +348,7 @@ static int status(void *be, gz_api_status_facts *f)
 
 /* GET /wallet (local-api.md 18): the confirmed coins, held ones set aside, and the sum of the unconfirmed. Before the
  * wallet is open or read its state says so and every figure is null, never a 0 (D-memwallet-1, D-memwallet-2). */
-static int wallet_json(gzp_api_t *a, gz_jw *w)
+int gzp_api_wallet_json(gzp_api_t *a, gz_jw *w)
 {
     static const char *const STATE[] = {"scanning", "complete", "incomplete"};
     const char *state = "not_open";
@@ -850,7 +855,7 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         return 404;
     }
     case GZ_API_C_WALLET:
-        return wallet_json(a, w);
+        return gzp_api_wallet_json(a, w);
     case GZ_API_C_LOCK: {
         const char *cf = jstr(c->body, "confirm");
         if (!cf || strcmp(cf, "lock_wallet") != 0) {
