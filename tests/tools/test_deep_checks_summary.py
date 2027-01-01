@@ -14,7 +14,10 @@ and its summary job passed (D-380-13).
    from running, and lists the suites that were not due; the green one of
    2026-12-23 passes. They are older than the nightly turn, so each is given
    the turn it would have had (nightly.json), every suite finished the night
-   before.
+   before. The nights of 2026-12-30, 12-31 and 2027-01-01 have their results
+   too: the jobs the deadline kept from running or cut short end the night red
+   under their own heading, apart from the one that failed, whether GitHub shows
+   a failed job as failed or (continue-on-error) as green.
 2. Made from those: a due job that failed, was cancelled, timed out or was
    skipped fails the summary; so do a failed plan, a missing plan output and a
    jobs list that could not be read; a job not due does not.
@@ -64,18 +67,37 @@ def turn_of(d):
         if ("mutation (%s %s)" % (tool, shard.split("/")[0]) in names) if shard else \
                 any(dc.job_id(n) in dc.SUITES[u][2] for n in names):
             picked.append(u)
-    return {"night": 20000, "sha": "0" * 40, "picked": picked, "units": dc.units(), "covered": {}, "problems": [],
-            "last": {u: {"night": 19999, "run": 1, "ok": True, "minutes": 1} for u in dc.units()}}
+    before = {"night": 19999, "run": 1, "ok": True, "minutes": 1}
+    last = {u: dict(before) for u in dc.units()}
+    for suite, (_, _, jids) in dc.SUITES.items():   # each of its jobs, the msan shards too if none was listed
+        names = {j["name"] for j in d["jobs"] if dc.job_id(j["name"]) in jids and "$" not in j["name"]} or {suite}
+        last[suite].update(listed=True, parts={n: dict(before) for n in names})
+    return {"night": 20000, "sha": "0" * 40, "picked": picked, "units": dc.units(), "covered": {}, "problems": [], "last": last}
+
+
+def artifact_of(name):
+    """The artifact the job NAME uploads its result.json in, or None."""
+    jid = dc.job_id(name)
+    if jid in dc.NO_RESULT or jid is None:
+        return None
+    return {"valgrind-ctime": "deep-valgrind-ctime", "regtest": "deep-regtest/tests", "onion-diff": "deep-onion-diff"}.get(
+        jid, "deep-%s-%s" % (jid, name[name.find("(") + 1:-1].replace(" ", "-")))
 
 
 def summary(d, jobs=True, results=(), turn=None):
-    """The summary's exit code, standard output and summary.md on the run D."""
+    """The summary's exit code, standard output and summary.md on the run D, with RESULTS or D's own; a green job of a
+    nightly run that has neither gets a result that is ok."""
+    results = [dict(r, artifact=r.get("artifact") or artifact_of("mutation (%s %d)" % (r["tool"], r["shard"]))) for r in results or d.get("results", [])]
+    if d["event"] == "schedule" and not d.get("results"):
+        have = {r["artifact"] for r in results}
+        results += [dict(artifact=a, name=j["name"], kind="run", status="ok") for j in d["jobs"] if j["conclusion"] == "success"
+                    for a in [artifact_of(j["name"])] if a and a not in have]
     with tempfile.TemporaryDirectory() as t:
         res, out = os.path.join(t, "results"), os.path.join(t, "out")
         os.mkdir(res)
-        for i, r in enumerate(results):
-            os.mkdir(os.path.join(res, "r%d" % i))
-            with open(os.path.join(res, "r%d" % i, "result.json"), "w") as f:
+        for r in results:
+            os.makedirs(os.path.join(res, r["artifact"]))
+            with open(os.path.join(res, r["artifact"], "result.json"), "w") as f:
                 json.dump(r, f)
         if d["event"] == "schedule":
             os.mkdir(os.path.join(res, "deep-nightly"))
@@ -105,7 +127,7 @@ def red_of(md):
 
 def not_run_of(md):
     """{name: why} of summary.md's list of jobs the night had no time for."""
-    m = re.search(r"\*\*Not run: (\d+) jobs.*?\n\n((?:- .*\n)+)", md)
+    m = re.search(r"\*\*NOT RUN: (\d+) jobs.*?\n\n((?:- .*\n)+)", md)
     got = dict(l[2:].split(": ", 1) for l in m.group(2).splitlines()) if m else {}
     check(not m or len(got) == int(m.group(1)), "the not-run count is the list's length (%d)" % len(got))
     return got
@@ -148,6 +170,27 @@ check(rc == 1 and len(red_of(md)) + len(not_run_of(md)) == 49 and len(not_run_of
 rc, out, md = summary(recorded(52176292154))
 check(rc == 1 and set(red_of(md)) == {"regtest (Bitcoin Core 29.2)"} and "Not due in this run: " in md,
       "a dispatch of regtest alone: its failure is named, the rest not due in this run")
+
+# The three nights rev469a replayed: each was green with jobs not run.
+for run, day, failed, waited in (
+        (52754206869, "2026-12-30", set(), {"valgrind (4)", "valgrind (5)", "msan (OpenSSL)", "msan"}),
+        (52970889969, "2026-12-31", {"mutation (tree 0)"}, 55),
+        (53146922451, "2027-01-01", set(), {"valgrind (%d)" % i for i in (0, 2, 3, 4, 5)} | {"msan (OpenSSL)", "msan"})):
+    for shown in ("failed", "green"):
+        d = recorded(run)
+        for r in d["results"]:   # none of these recorded yet that the deadline stopped it; each ended at it
+            if r["status"] == "timeout":
+                r.update(cut=True, found=False)
+        if shown == "green":
+            for j in d["jobs"]:
+                j["conclusion"] = "success" if j["conclusion"] == "failure" else j["conclusion"]
+            for v in d["needs"].values():
+                v["result"] = "success" if v["result"] == "failure" else v["result"]
+        rc, out, md = summary(d)
+        red, late = set(red_of(md)), set(not_run_of(md))
+        check(rc == 1 and "STALE" not in md and red == failed and (len(late) == waited if isinstance(waited, int) else late == waited),
+              "%s, failed jobs shown %s: exit %d, red %s, %d not run" % (day, shown, rc, sorted(red) or "none", len(late)))
+        check("::error title=%d jobs not run (no check of these failed)::" % len(late) in out, "%s: and an annotation that says no check of those failed" % day)
 
 good = recorded(51331571948)
 rc, out, md = summary(good)

@@ -19,8 +19,9 @@ result.json, which the summary job merges.
       --nightly: only the shards FILE (nightly.json) picked, in its order.
   deep-checks.py nightly --repo OWNER/REPO --run-id ID --out DIR
       The nightly run's turn (the plan's first step on a schedule run): which
-      suites and mutation shards run tonight, the one finished longest ago
-      first, from the nights before as GitHub recorded them. Writes
+      half of the suites runs tonight, and behind the first half's fuzz targets
+      which mutation shards, the one finished longest ago first, from the nights
+      before as GitHub recorded them. Writes
       DIR/nightly.json and the plan's outputs. Only reads GitHub (gh, GH_TOKEN).
   deep-checks.py lists SRC OUT
       Every listed mutant still applies: its OLD text occurs exactly once in
@@ -58,8 +59,11 @@ result.json, which the summary job merges.
       did not start is named, and makes the summary exit 1, even if it wrote
       no result.json; a job the plan did not ask for is listed as not due. In
       the nightly run a job its deadline refused or cut short with nothing
-      found is "not run", not red; each suite's age in nights is told, and a
-      suite not finished for more than STALE_NIGHTS nights is red. A
+      printed is "not run": it has a heading of its own, apart from the
+      failures, and the summary exits 1 for it too. Each suite's age in nights
+      is told, and a suite not finished for more than STALE_NIGHTS nights is
+      red, as is a job with no result; what was red when it last ran and did
+      not run again is listed. A
       broken runner (a shard whose tool ran no mutant: its
       preparation or its unmutated baseline failed) is named first, as an
       error annotation too, and makes the summary exit 1 as well.
@@ -73,6 +77,7 @@ needs before it starts.
 """
 import datetime
 import fnmatch
+import hashlib
 import heapq
 import importlib.util
 import json
@@ -96,17 +101,20 @@ import time
 #   "full", "configure", or a list of CMake targets); cmd: its arguments
 #   ({src}, {work}, {build}, {jobs} filled in; the shard's mutant names
 #   follow); survivor: the regular expression of an untriaged survivor in its
-#   output (group 1: the name; a triaged survivor never matches); generated:
+#   output (group 1: the name; a triaged survivor never matches); live: the
+#   same in the line the tool prints as each mutant ends, where that differs
+#   (the list at its end names the untriaged ones, and a stopped shard never
+#   reached it), or None if it prints no survivor before its end; generated:
 #   the tool makes its own operator mutants, so one that does not compile is
 #   an ordinary result, not a broken list.
 TOOLS = {
     # First: the matrix runs in this order, and the rule-removed run is the one
     # a signing change most needs.
     "signing-rules": dict(script="tools/signing-mutants.py", list=None, shards=8, prep="signing",
-                          survivor=r"^(?:SURVIVOR|MISSING) (.+)$"),
+                          survivor=r"^(?:SURVIVOR|MISSING) (.+)$", live=r"^(\S+) +(?:survived|marker-missing)\s*$"),
     "tree": dict(script="tools/mutate-tree.py", list="tests/tree/mutants.txt", sep="\t", base="", esc="module",
                  shards=6, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"],
-                 survivor=r"^\s*SURVIVOR, NOT TRIAGED: (\S+)"),
+                 survivor=r"^\s*SURVIVOR, NOT TRIAGED: (\S+)", live=r"^SURVIVED +(\S+)\s*$"),
     "node": dict(script="tools/mutate-node.py", list="tests/node/mutants.txt", sep="\t", base="", esc="module",
                  shards=16, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)\s*$",
                  own_shard=True),   # 4 shards took over 280 minutes each on 2026-12-31: no night could finish one
@@ -124,7 +132,7 @@ TOOLS = {
                  shards=3, prep=None, cmd=["{src}", "{work}"], survivor=r"^(\S+)\s+SURVIVED\b"),
     "s5s6": dict(script="tools/mutate-s5s6.py", list="tools/mutants-s5s6.txt", sep="\t", base="", esc="nt",
                  shards=3, prep="configure", cmd=["{src}", "{build}", "{work}"],
-                 survivor=r"^\d+ mutants, \d+ survived: (.+)$", split=True),
+                 survivor=r"^\d+ mutants, \d+ survived: (.+)$", split=True, live=r"^(\S+) SURVIVED\s*$"),
     # exit: the engine's mutants link test_exit_engine's object, the forcing scheduler's (h2-*,
     # exit_force.c) test_exit_force's, the host's climb (exit_cycle.c) test_exit_cycle's, test_exit_hostpath's and test_exit_engine's, the host's path (exit_hostpath.c) test_exit_hostpath's, the solo tree's payout procedure (xso4-*, exit_solo.c) test_exit_solo's, and the engine's test_exit_solo_walk's too (cfg keys obj,
     # force_obj, cycle_obj, hostpath_obj, solo_obj, solo_walk_obj, solo_bundle_obj); all are built first. A cfg key whose target is missing here
@@ -142,7 +150,7 @@ TOOLS = {
                  esc="nl", shards=1, prep=None, cmd=["-j", "{jobs}"], survivor=r"^(\S+)\s+SURVIVED\b"),
     "lock-program": dict(script="tools/mutate-lock-program.py", list="tests/lock/lock_program_mutants.txt", sep="\t",
                          base="", esc="nt", shards=6, prep="configure", cmd=["{src}", "{build}", "{work}"],
-                         survivor=r"^\d+ mutants, \d+ survived: (.+)$", split=True),
+                         survivor=r"^\d+ mutants, \d+ survived: (.+)$", split=True, live=r"^(\S+) SURVIVED\s*$"),
     "signer": dict(script="tools/mutate-signer.py", list="signer/tests/mutants.txt", sep="\t", base="", esc="module",
                    shards=3, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)"),
     "tower": dict(script="tools/mutate-tower.py", list="tests/tower/tower_mutants.txt", sep=" ## ", base="",
@@ -164,9 +172,10 @@ TOOLS = {
     "lobby": dict(script="tools/lobby-mutate.py", list=None, shards=6, prep="secp", survivor=r"^SURVIVED (.+?) \| ",
                   generated=True),
     "journal": dict(script="tests/journal/mutate.py", list=None, shards=1, prep="full", whole=True,
-                    survivor=r"^SURVIVED (\d+ line \d+: .*)$", generated=True),
-    "signing": dict(script="tools/signing-mutants.py", list=None, shards=16, prep="signing",
-                    survivor=r"^(?:SURVIVOR|MISSING) (.+)$", generated=True),
+                    survivor=r"^SURVIVED (\d+ line \d+: .*)$", live=None, generated=True),
+    # 16 shards took 76 to 223 minutes: one might not fit behind the night's fuzz targets
+    "signing": dict(script="tools/signing-mutants.py", list=None, shards=32, prep="signing",
+                    survivor=r"^(?:SURVIVOR|MISSING) (.+)$", live=r"^(core/\S+:\d+ .*?) +survived\s*$", generated=True),
 }
 # The tests each tool runs (globs over SRC). select=changed: a changed test can
 # no longer kill what it killed, so a change to one of these files selects the
@@ -201,7 +210,7 @@ TEST_FILES = {
     "lobby": ["tests/lobby/*"],
     "journal": ["tests/journal/*", "tools/gz-journal.c"],
 }
-MAX_SHARDS = 16     # per tool; a matrix holds at most 256 jobs
+MAX_SHARDS = 16     # per tool, as asked for by hand; a matrix holds at most 256 jobs
 MAX_MATRIX = 256
 
 # Used only if the targets cannot be read from tools/signing-mutants.py.
@@ -427,6 +436,32 @@ def shard_of(items, shard, of):
     return [x for i, x in enumerate(items) if i % of == shard]
 
 
+def identities(src, tool, names):
+    """{name: what stays the same of that mutant when the code around it or the list changes}: its name, or, where the
+    tool makes the name from a line number (signing, lobby), the file, the line's text and the change."""
+    out, files = {}, {}
+    for n in names:
+        m = re.match(r"^(\S+?):(\d+) (.*)$", n, re.S) if tool in ("signing", "lobby") else None
+        if not m:
+            out[n] = n
+            continue
+        path = ("core/lobby/" if tool == "lobby" else "") + m.group(1)
+        if path not in files:
+            with open(os.path.join(src, path), encoding="utf-8") as f:
+                files[path] = f.read().split("\n")
+        at = int(m.group(2)) - 1
+        out[n] = "%s\n%s\n%s" % (path, files[path][at].strip() if at < len(files[path]) else "", m.group(3))
+    return out
+
+
+def kept_shard(src, tool, names, shard, of):
+    """The mutants of SHARD in the nightly run: by a hash of each one's identity, never by its place in the list. The
+    shards of a tool run on different nights, so a mutant that changed its shard whenever another was added could be
+    missed for weeks while every shard looked fresh."""
+    ids = identities(src, tool, names)
+    return [n for n in names if int(hashlib.sha256(ids[n].encode()).hexdigest(), 16) % of == shard]
+
+
 # --- what changed ----------------------------------------------------------------
 
 def changed_lines(src, base):
@@ -521,7 +556,7 @@ def cmd_plan(args):
         changed = changed_lines(src, o["base"])
         print("changed since %s: %d files" % (o["base"], len(changed)))
     matrix = [{"tool": "lists", "shard": 0, "of": 1}]
-    selection = {"mode": mode, "base": o["base"], "tools": {}}
+    selection = {"mode": mode, "base": o["base"], "tools": {}, "nightly": turn is not None}
     chosen_by, every_by = {}, {}
     for tool in names:
         t = TOOLS[tool]
@@ -856,13 +891,25 @@ def cmd_run(args):
 
 # --- mutation shards --------------------------------------------------------------
 
+class Stopped(SystemExit):
+    """The time limit stopped a shard's preparation."""
+
+
+def prepared(cmd, log, deadline, why, **kw):
+    """Run one step of a shard's preparation; WHY it failed, if it does."""
+    rc = run_logged(cmd, log, deadline, **kw)
+    if rc is None:
+        raise Stopped("the time limit came during the preparation (%s)" % " ".join(cmd)[:120])
+    if rc != 0:
+        sys.exit(why.replace("{rc}", str(rc)))
+
+
 def prepare(src, work, kind, log, deadline, jobs):
     """Returns the build directory the tool needs (or None)."""
     if kind is None:
         return None
     build = os.path.join(work, "build")
-    if run_logged(["cmake", "-S", src, "-B", build] + CONFIGURE, log, deadline) != 0:
-        sys.exit("configure failed")
+    prepared(["cmake", "-S", src, "-B", build] + CONFIGURE, log, deadline, "configure failed")
     if kind == "secp":
         target = ["--target", "secp256k1"]
     elif kind == "full":
@@ -871,8 +918,7 @@ def prepare(src, work, kind, log, deadline, jobs):
         target = ["--target"] + kind
     else:
         return build
-    if run_logged(["cmake", "--build", build, "-j", str(jobs)] + target, log, deadline) != 0:
-        sys.exit("the build the tool needs failed")
+    prepared(["cmake", "--build", build, "-j", str(jobs)] + target, log, deadline, "the build the tool needs failed")
     return build
 
 
@@ -900,24 +946,25 @@ def prepare_signing(src, work, log, deadline, jobs):
         cfg = ["cmake", "-S", wsrc, "-B", wbuild] + CONFIGURE
         if secp:
             cfg.append("-DFETCHCONTENT_SOURCE_DIR_SECP256K1-ZKP=" + secp)
-        if run_logged(cfg, log, deadline) != 0:
-            sys.exit("configure failed")
+        prepared(cfg, log, deadline, "configure failed")
         if not secp:
             secp = os.path.join(wbuild, "_deps", "secp256k1-zkp-src")
-        if run_logged(["cmake", "--build", wbuild, "-j", str(jobs), "--target"] + targets, log, deadline) != 0:
-            sys.exit("the signing tests do not build")
+        prepared(["cmake", "--build", wbuild, "-j", str(jobs), "--target"] + targets, log, deadline,
+                 "the signing tests do not build")
         builds.append(wbuild)
     env = dict(os.environ, GZ_STOP_ON_FAIL="1")
     for exe in exes:
-        rc = run_logged([os.path.join(builds[0], exe)], log, deadline, env=env)
-        if rc != 0:
-            sys.exit("baseline: %s fails before any variant (exit %s)" % (exe, rc))
+        prepared([os.path.join(builds[0], exe)], log, deadline, "baseline: %s fails before any variant (exit {rc})" % exe, env=env)
     log.write("baseline: every test passes (%s)\n" % ", ".join(exes))
     return builds
 
 
-def survivors_of(tool, text):
+def survivors_of(tool, text, stopped=False):
+    """The survivors TEXT, TOOL's output, names. STOPPED: the tool never printed its list at the end, so the lines it
+    printed as each mutant ended are read (TOOLS, live)."""
     t = TOOLS[tool]
+    if stopped and "live" in t:
+        return list(dict.fromkeys(m.group(1).strip() for m in re.finditer(t["live"], text, re.M))) if t["live"] else []
     rx = re.compile(t["survivor"])
     out = []
     for line in text.splitlines():
@@ -931,14 +978,14 @@ def survivors_of(tool, text):
 
 
 def read_selection(path, tool):
-    """The names the plan chose for TOOL (None: every mutant)."""
+    """(mode, the names the plan chose for TOOL (None: every mutant), is it the nightly run's), or None."""
     if not path:
         return None
     with open(path) as f:
         sel = json.load(f)
     if tool not in sel.get("tools", {}):
         sys.exit("the selection has no entry for %s" % tool)
-    return sel.get("mode", "all"), sel["tools"][tool]
+    return sel.get("mode", "all"), sel["tools"][tool], bool(sel.get("nightly"))
 
 
 def cmd_mutate(args):
@@ -952,6 +999,7 @@ def cmd_mutate(args):
     except (SystemExit, Exception) as e:   # preparation failed (or the list cannot be read): still a result
         if isinstance(e, SystemExit) and e.code in (None, 0):
             raise
+        stopped = isinstance(e, Stopped)
         code = e.code if isinstance(e, SystemExit) else "%s: %s" % (type(e).__name__, e)
         e = SystemExit(code)
         print("FAILED before the run: %s" % e.code)
@@ -959,7 +1007,7 @@ def cmd_mutate(args):
         with open(os.path.join(out, "log.txt"), "a") as log:
             log.write("\nFAILED before the run: %s\n" % e.code)
         open(os.path.join(out, "survivors.txt"), "a").close()
-        cut = at_deadline()   # the deadline stopped the preparation: no fault of the runner's
+        cut = stopped and at_deadline()   # no fault of the runner's; any other failure is, however late it comes
         write_result(out, name="%s %d/%d" % (tool, shard + 1, of), kind="mutation", tool=tool, shard=shard, of=of,
                      status="timeout" if cut else "broken", exit=None, mutants=None, survivors=0,
                      seconds=round(time.time() - start), cut=cut, found=False,
@@ -983,20 +1031,24 @@ def mutate(src, tool, shard, of, out, o):
     env = dict(os.environ)
     survivors_file = None
     sel = read_selection(o["selection"], tool)
-    mode, chosen = sel if sel else ("all", None)
+    mode, chosen, nightly = sel if sel else ("all", None, False)
     every = list_names(src, tool)
     if chosen is None:
         chosen = every
-    names = shard_of(chosen, shard, of) if not t.get("whole") else list(chosen)
+    kept = nightly and chosen == every and not t.get("whole")
+    names = (list(chosen) if t.get("whole") else kept_shard(src, tool, chosen, shard, of) if kept else
+             shard_of(chosen, shard, of))
     if not names:
         write_result(out, name="%s %d/%d" % (tool, shard + 1, of), kind="mutation", tool=tool, shard=shard,
-                     of=of, status="ok", exit=0, mutants=0, survivors=0, seconds=0)
+                     of=of, status="ok", exit=0, mutants=0, survivors=0, seconds=0, kept=kept)
         open(os.path.join(out, "survivors.txt"), "w").close()
         print("no mutants in this shard")
         return 0
     # The tool's own full-run checks (node: triage lines with no mutant) hold
     # only when it is given no names: a full run shards with its own --shard.
-    own_shard = t.get("own_shard") and mode == "all" and chosen == every
+    # In the nightly run it gets names (kept_shard); it still prints an orphaned
+    # triage line, which fails the shard (PROBLEMS).
+    own_shard = t.get("own_shard") and mode == "all" and chosen == every and not kept
     script = os.path.join(src, t["script"])
     with open(os.path.join(out, "log.txt"), "w") as log:
         log.write("%s shard %d of %d: %d mutants (%s)\n" % (tool, shard + 1, of, len(names), mode))
@@ -1043,9 +1095,7 @@ def mutate(src, tool, shard, of, out, o):
             text = open(survivors_file, errors="replace").read()
         else:
             text = ""
-    surv = survivors_of(tool, text)
-    if rc is None and tool == "signing":   # it lists its survivors at its end: a stopped shard's are its verdict lines
-        surv = [m.group(1) for m in re.finditer(r"^(core/\S+:\d+ .*?) +survived\s*$", text, re.M)]
+    surv = survivors_of(tool, text, stopped=rc is None)
     note = ""
     if tool == "signing-rules":
         # A rule only the node tests can kill is set aside only if its node
@@ -1072,6 +1122,10 @@ def mutate(src, tool, shard, of, out, o):
     problems = other_problems(log_text + "\n" + text, t.get("generated", False))
     # A tool that passes may still print untriaged survivors (one that only
     # reports them, such as signing-mutants.py or the journal's).
+    if rc is None and "live" in t:
+        told = ("its survivors are not known: the tool prints them only at its end" if not t["live"] else
+                "the survivors it had printed may include triaged ones: the tool tells them apart only at its end" if surv else "")
+        note = "; ".join(x for x in (note, "stopped before its end" + (", " + told if told else "")) if x)
     broken = None
     if rc is not None and rc != 0 and not surv:
         broken = broken_runner(log_text + "\n" + text) or broken_runner(tool_output(log_text), names)
@@ -1090,7 +1144,8 @@ def mutate(src, tool, shard, of, out, o):
     write_result(out, name="%s %d/%d" % (tool, shard + 1, of), kind="mutation", tool=tool, shard=shard, of=of,
                  status=status, exit=rc, mutants=len(names), survivors=len(surv), seconds=round(time.time() - start),
                  note=note, cut=cut, found=bool(surv or other_problems(
-                     (log_text + "\n" + text).replace(STOPPED, ""), t.get("generated", False))), partial=len(chosen) != len(every))
+                     (log_text + "\n" + text).replace(STOPPED, ""), t.get("generated", False))), unknown=rc is None and t.get("live", 1) is None,
+                 partial=len(chosen) != len(every), kept=kept)
     return {"ok": 0, "survivors": SURVIVORS_ONLY}.get(status, 1)
 
 
@@ -1222,27 +1277,33 @@ def cmd_regtest_tests(args):
 
 # --- the nightly run's turn -------------------------------------------------------------
 
-# One kind of suite a night: the memory checks, or the fuzz targets and mutation, whichever holds the unit finished
-# longest ago, on the 3 runners the nightly run holds. A unit is a whole suite, or one shard of a mutation tool (the
-# signing tool alone is about 33 runner-hours: no night could finish it whole).
-SUITES = {   # suite: (its kind, the plan's output that asks for it, its jobs in the workflow)
-    "sanitizers": ("memory", "run_sanitizers", ("sanitizers", "tsan")),
-    "valgrind": ("memory", "run_valgrind", ("valgrind", "valgrind-ctime")),
-    "msan": ("memory", "run_msan", ("openssl-msan", "msan")),
-    "fuzz": ("long", "run_fuzz", ("fuzz-build", "fuzz", "onion-diff")),
-    "regtest": ("any", "run_regtest", ("regtest",)),
+# Two halves, one a night in turn (since 2027-01-01): the sanitizers, the fuzz targets and regtest, then
+# mutation in the time left; valgrind and msan the other night. So each of those suites runs every second night, as
+# before, and mutation takes the longer turn. A unit is a whole suite, or one shard of a mutation tool (the signing tool
+# alone is about 33 runner-hours: no night could finish it whole).
+SUITES = {   # suite: (the half it runs in, the plan's output that asks for it, its jobs in the workflow: {id: how many it makes})
+    "sanitizers": ("first", "run_sanitizers", {"sanitizers": 6, "tsan": 1}),
+    "valgrind": ("second", "run_valgrind", {"valgrind": 6, "valgrind-ctime": 1}),
+    "msan": ("second", "run_msan", {"openssl-msan": 1, "msan": 5}),
+    "fuzz": ("first", "run_fuzz", {"fuzz-build": 1, "fuzz": None, "onion-diff": 1}),   # fuzz: one a target, as the build says
+    "regtest": ("first", "run_regtest", {"regtest": 1}),
 }
-# Runner-minutes of a unit: its last finished run's, and at least these (December 2026's job times, rounded up: a
-# suite last finished weeks ago has grown since).
-COST = {"sanitizers": 300, "valgrind": 520, "msan": 150, "fuzz": 350, "regtest": 110, "signing": 130, "node": 90,
+NO_RESULT = ("plan", "fuzz-build", "openssl-msan", "tsan", "diag-overhead", "diag-off-wallclock")   # they upload no result.json
+# The runners each matrix of the nightly run gets (max-parallel, by the plan's output). The first half holds 3 and the
+# second 4 until msan is done; regtest, the onion differential and the minutes-long jobs take one more each.
+RUNNERS = {"par_sanitizers": 1, "par_long": 2, "par_valgrind": 3, "par_msan": 1}
+# Runner-minutes of a unit: its last finished run's, and at least these (the job times of 2026-12-28 to 2027-01-01,
+# rounded up: a suite last finished weeks ago has grown since).
+COST = {"sanitizers": 330, "valgrind": 720, "msan": 160, "fuzz": 345, "regtest": 110, "signing": 70, "node": 90,
         "lock-program": 75, "signing-rules": 40, "tree": 40, "journal": 70}
 COST_ELSE = 30
 NIGHT_MINUTES = 330       # the work given to one night, wall clock: its 390-minute deadline less an hour's margin
-NIGHT_RUNNERS = 3
-REGTEST_EVERY = 2         # nights: no other run has a real node, and it is one job beside the rest
-TRY_AGAIN = 3             # nights: see pick
-STALE_NIGHTS = 10         # a suite not finished for more nights than this is red (a full turn takes about 7)
-LOOK_BACK = 30            # nightly runs read at most: their summaries are kept 30 days
+TRY_AGAIN = 20            # nights: see pick
+# A suite not finished for more nights than this is red. The suites of the two halves are due every second night: red at
+# the third turn lost in a row. A mutation shard comes round in about 30 nights if nothing is lost, later if something
+# is (the bounds, and what they assume: tests/tools/test_deep_checks_nightly.py).
+STALE_NIGHTS = {"suite": 5, "mutation": 40}
+LOOK_BACK = 60            # nightly runs read at most: their summaries are kept 90 days
 DUE = 5 * 3600 + 17 * 60  # the run is due at 05:17 UTC
 # The mutation suites every merge group runs whole (ci.yml's heavy tier: the same tool on the same list), so a green
 # CI run of a commit of main counts as that suite's run: the name of its job, and of its shards before " (shard".
@@ -1286,11 +1347,35 @@ def results_of(job, results):
     return [r for r in results if (r.get("artifact") or "").split("/")[0] == want]
 
 
+def no_result(job, results):
+    """Did JOB, which GitHub calls a success, leave no result.json though its kind uploads one?"""
+    jid = job_id(job.get("name", ""))
+    return (job.get("conclusion") == "success" and not job.get("failed") and jid is not None and jid not in NO_RESULT
+            and not results_of(job, results))
+
+
 def settled(jobs, results):
-    """JOBS of a nightly run, one GitHub calls a success counted as failed if a step of it failed or a result.json of
-    it is not ok: what GitHub shows for a failed job with continue-on-error is not documented, so it is not relied on."""
+    """JOBS of a nightly run, one GitHub calls a success counted as failed if a step of it failed, a result.json of it
+    is not ok or it has none: what GitHub shows for a failed job with continue-on-error is not documented, so it is
+    not relied on."""
     return [dict(j, conclusion="failure") if j.get("conclusion") == "success" and
-            (j.get("failed") or any(r.get("status") != "ok" for r in results_of(j, results))) else j for j in jobs]
+            (j.get("failed") or no_result(j, results) or any(r.get("status") != "ok" for r in results_of(j, results)))
+            else j for j in jobs]
+
+
+def tsan_failed(job):
+    """Did the TSan job's own check fail? It is one step and leaves no result.json."""
+    return (job_id(job.get("name", "")) == "tsan" and job.get("conclusion") == "failure"
+            and any(f.startswith(TSAN_STEP) for f in job.get("failed") or []))
+
+
+def judged_red(job, results):
+    """Did JOB find a failure (and not only fail to run to its end)? RESULTS decide; without them only GitHub's own
+    time limit is known to be one. A timeout recorded before 2027 does not say whether the deadline did it."""
+    mine = results_of(job, results)
+    return job.get("conclusion") == "timed_out" or tsan_failed(job) or any(
+        r.get("found") or r.get("status") in ("failed", "survivors", "broken") or
+        (r.get("status") == "timeout" and "cut" in r and not r["cut"]) for r in mine)
 
 
 def reached_end(job, results):
@@ -1298,25 +1383,43 @@ def reached_end(job, results):
     refused or cut short, or whose runner broke, did not. A failed regtest job skips its later parts."""
     if job.get("conclusion") == "success":
         return True
+    if tsan_failed(job):
+        return True
     mine = results_of(job, results)
     return (job.get("conclusion") == "failure" and not refused(job) and job_id(job["name"]) != "regtest"
             and bool(mine) and all(r.get("status") in ("ok", "failed", "survivors") for r in mine))
 
 
+def short_of(suite, jobs, targets=None):
+    """The job ids of SUITE of which JOBS holds fewer than the workflow makes: [(id, has, wants)]. TARGETS: the number
+    of fuzz targets, if known."""
+    out = []
+    for jid, n in SUITES[suite][2].items():
+        has = len({j["name"] for j in jobs if job_id(j.get("name", "")) == jid and j.get("conclusion") != "skipped"})
+        want = n or targets or 1
+        if has < want:
+            out.append((jid, has, want))
+    return out
+
+
 def read_night(jobs, results):
-    """{unit: {"tried", "finished", "ok", "minutes"}} of one nightly run, from its jobs and results.json. A mutation
-    unit has the run's own number of shards, which the table may no longer have."""
+    """{unit: {"tried", "finished", "ok", "red", "minutes"}} of one nightly run, from its jobs and results.json; a
+    suite has its "parts" too, {job: the same less "parts"}, and "whole", whether GitHub listed all of them. A mutation
+    unit has the run's own number of shards, which the table may no longer have, and a "p" after it if the shards were
+    cut by place in the list (before kept_shard). A night with no result left at all (they are kept 90 days) is read
+    from its jobs alone."""
     out = {}
-    jobs = [j for j in settled(jobs, results) if j.get("conclusion") != "skipped"]
-    def add(unit, mine):
-        out[unit] = {"tried": any(not refused(j) for j in mine), "finished": all(reached_end(j, results) for j in mine),
-                     "ok": all(j.get("conclusion") == "success" for j in mine), "minutes": round(sum(map(minutes_of, mine)))}
+    jobs = [j for j in (settled(jobs, results) if results else jobs) if j.get("conclusion") != "skipped"]
+    def told(mine):
+        return {"tried": any(not refused(j) for j in mine), "finished": all(reached_end(j, results) for j in mine),
+                     "ok": all(j.get("conclusion") == "success" for j in mine),
+                     "red": any(judged_red(j, results) for j in mine), "minutes": round(sum(map(minutes_of, mine)))}
     for suite, (_, _, jids) in SUITES.items():
         mine = [j for j in jobs if job_id(j.get("name", "")) in jids]
         if mine:
-            add(suite, mine)
-            if {job_id(j["name"]) for j in mine} != set(jids):
-                out[suite]["finished"] = False
+            whole = not short_of(suite, mine)
+            out[suite] = dict(told(mine), parts={j["name"]: told([j]) for j in mine}, whole=whole)
+            out[suite]["finished"] &= whole
     shards = {}
     for j in jobs:
         m = re.match(r"^mutation \((\S+) (\d+)\)$", j.get("name", ""))
@@ -1328,9 +1431,11 @@ def read_night(jobs, results):
             if r.get("partial"):   # a few node mutants run for a signing rule are not the node suite
                 continue
             n = TOOLS.get(tool, {}).get("shards")
-            add("%s %d/%s" % (tool, i, r.get("of") or n), [j])
+            old = not r.get("kept") if r else not results   # a job with no result in a night that has some: a lost runner
+            unit = "%s %d/%s%s" % (tool, i, r.get("of") or n, "p" if old and (r.get("of") or n) != 1 else "")
+            out[unit] = told([j])
             if not r and set(mine) != set(range(n or 0)):   # no result, so how many shards it was one of is not known
-                out["%s %d/%s" % (tool, i, n)]["finished"] = False
+                out[unit]["finished"] = False
     return out
 
 
@@ -1348,69 +1453,136 @@ def read_ci(jobs):
     return out
 
 
-def last_finished(nights):
-    """({unit of today's table: its newest finish}, {unit: its newest finish under that run's shard count}), from
-    NIGHTS, newest first: [{"night", "run", "units"}]. A finish is {"night", "run", "ok", "minutes"}. When a tool's
-    number of shards changed, the old shards' oldest finish stands for all of its new ones."""
-    seen = {}
-    for n in nights:
-        for unit, u in n["units"].items():
-            if u["finished"] and unit not in seen:
-                seen[unit] = {"night": n["night"], "run": n["run"], "ok": u["ok"], "minutes": u["minutes"]}
+def add_night(last, units_, night, run):
+    """LAST with one more night's UNITS_ (read_night's) counted: {unit: its newest finish {"night", "run", "ok",
+    "minutes"}}. A suite is as old as its oldest job, each job as old as its own newest finish ("parts", None for one
+    never finished), so a lost runner costs its own job a turn and not the suite. Its jobs are those of the newest night
+    GitHub listed them all (a fuzz target that is gone is forgotten)."""
+    out = dict(last)
+    for u, x in units_.items():
+        if "parts" not in x:
+            if x["finished"]:
+                out[u] = {"night": night, "run": run, "ok": x["ok"], "minutes": x["minutes"]}
+            continue
+        old = (last.get(u) or {}).get("parts") or {}
+        parts = {n: old.get(n) for n in (x["parts"] if x["whole"] else list(dict.fromkeys([*old, *x["parts"]])))}
+        for n, j in x["parts"].items():
+            if j["finished"]:
+                parts[n] = {"night": night, "run": run, "ok": j["ok"], "minutes": j["minutes"]}
+        known = [f for f in parts.values() if f]
+        oldest = min(known, key=lambda f: f["night"]) if known and len(known) == len(parts) else {"night": None, "run": None}
+        out[u] = {"night": oldest["night"], "run": oldest["run"], "ok": all(f["ok"] for f in known), "parts": parts,
+                  "minutes": sum(f["minutes"] for f in known), "listed": x["whole"] or bool((last.get(u) or {}).get("listed"))}
+        if not out[u]["listed"]:   # which jobs it has is not known yet
+            out[u].update(night=None, run=None)
+    return out
+
+
+def finished_in(last, unit):
+    """The night UNIT last finished, or None."""
+    return (last.get(unit) or {}).get("night")
+
+
+def last_finished(nights, before=None):
+    """LAST (add_night's) after NIGHTS, newest first: [{"night", "run", "units"}], on top of BEFORE, an older LAST. When a tool's shards were cut
+    another way, the old shards' oldest finish stands for all of its new ones."""
+    seen = dict(before or {})
+    for n in reversed(nights):
+        seen = add_night(seen, n["units"], n["night"], n["run"])
     out = {u: dict(seen[u]) for u in units() if u in seen}
     for tool in TOOLS:
         whole = []
-        for of in {int(u.split("/")[1]) for u in seen if u.startswith(tool + " ")}:
-            old = [seen.get("%s %d/%d" % (tool, i, of)) for i in range(of)]
+        for cut in {u.split("/")[1] for u in seen if u.startswith(tool + " ")} - {str(TOOLS[tool]["shards"])}:
+            old = [seen.get("%s %d/%s" % (tool, i, cut)) for i in range(int(cut.rstrip("p")))]
             if all(old):
-                whole.append((min(old, key=lambda f: f["night"]), sum(f["minutes"] for f in old)))
+                whole.append((min(old, key=lambda f: f["night"]), sum(f["minutes"] for f in old), len(old)))
         if whole:
-            f, total = max(whole, key=lambda w: w[0]["night"])
+            f, total, was = max(whole, key=lambda w: w[0]["night"])
             n = TOOLS[tool]["shards"]
             for i in range(n):
                 u = "%s %d/%d" % (tool, i, n)
                 if u not in out or out[u]["night"] < f["night"]:
-                    out[u] = dict(f, minutes=round(total / n) + 8)   # each shard builds first
+                    out[u] = dict(f, minutes=round(total / n) + (8 if n > was else 0))   # each shard builds first
     return out
 
 
-def wall(picked, cost):
-    """The minutes PICKED take, as the workflow runs them: the memory checks' stages one after the other, their shards
-    two at a time beside a single job, msan's three; fuzz on every runner, then the mutation shards in order, each on the next free runner."""
-    t = sum(cost[u] / (NIGHT_RUNNERS if u == "msan" else 2) for u in picked if SUITES.get(u, ("",))[0] == "memory")
-    free = [t + (cost["fuzz"] / NIGHT_RUNNERS if "fuzz" in picked else 0)] * NIGHT_RUNNERS
-    for u in picked:
-        if suite_of(u) in TOOLS:
-            heapq.heappush(free, heapq.heappop(free) + cost[u])
-    return max(free)
+def tries_of(nights):
+    """{unit: [the last night that started it, how many times in a row it was started and did not finish]}, from NIGHTS,
+    newest first. A night still running counts as started ("open")."""
+    out, done = {}, set()
+    for n in nights:
+        for u, x in n["units"].items():
+            if not x["tried"]:
+                continue
+            t = out.setdefault(u, [n["night"], 0])
+            if x["finished"]:
+                done.add(u)
+            elif u not in done and not n.get("open"):
+                t[1] += 1
+    return out
+
+
+def lane(minutes, runners, start=0):
+    """When jobs of these MINUTES end, each in turn on the next free one of RUNNERS runners from START: [minute]."""
+    free = [start] * runners
+    for m in minutes:
+        heapq.heappush(free, heapq.heappop(free) + m)
+    return sorted(free)
+
+
+def suite_lane(suite, last, runners):
+    """lane() of a suite's jobs by their last measured times, at least COST in all: the build first, then its matrix;
+    its single job beside the matrix is short and not counted."""
+    parts = {n: (f or {}).get("minutes") or 0 for n, f in ((last.get(suite) or {}).get("parts") or {}).items()}
+    grown = max(1, COST[suite] / (sum(parts.values()) or COST[suite]))
+    main = suite   # the matrix has the suite's own name
+    first = sum(m for n, m in parts.items() if job_id(n) in ("fuzz-build", "openssl-msan"))
+    jobs = [m * grown for n, m in parts.items() if job_id(n) == main]
+    return lane(jobs, runners, first * grown) if any(jobs) else [COST[suite] / runners] * runners
 
 
 def pick(last, tried, covered, night):
-    """Tonight's units, the one finished longest ago first (never: before all; ties turn with the night). LAST:
-    last_finished's; TRIED: {unit: the last night that started it}; COVERED: the tools a CI run already ran on
-    tonight's commit. The first unit is taken whatever it costs, so the head of the line always gets its turn. One
-    that was started and did not finish stands in the line as if finished TRY_AGAIN nights before that: it comes back
-    soon, and one that never finishes cannot hold the others up."""
-    every = [u for u in units() if suite_of(u) not in covered]
-    cost = {u: max(last[u]["minutes"], COST.get(suite_of(u), 0)) if u in last else COST.get(suite_of(u), COST_ELSE)
-            for u in every}
+    """Tonight's units. First the half whose suites were started longest ago: strictly in turn, so nothing that hangs,
+    fails or is cut short in one half takes a night from the other; a night GitHub never ran moves both by one. Then,
+    in the first half, the mutation shards that still fit behind the fuzz targets on their runners, the one finished
+    longest ago first (never: before all; ties turn with the night). LAST: last_finished's; TRIED: tries_of's;
+    COVERED: the tools a CI run already ran on tonight's commit. The first shard is taken whatever it costs, so the
+    head of the line always gets its turn. One that was started and did not finish stands in the line as if finished
+    TRY_AGAIN nights before that, TRY_AGAIN / 2 after two such nights in a row, and so on: one lost runner is soon
+    made good, and one that never finishes holds no other up."""
+    halves = {}
+    for suite, (half, _, _) in SUITES.items():
+        halves.setdefault(half, []).append(suite)
+    at_ = lambda u: -1 if finished_in(last, u) is None else finished_in(last, u)
+    picked = list(min(halves.values(), key=lambda h: (max(tried.get(u, [-1])[0] for u in h), min(map(at_, h)))))
+    if "fuzz" not in picked:
+        return picked
+    every = [u for u in units() if u not in SUITES and suite_of(u) not in covered]
     at = {u: i for i, u in enumerate(every)}
-    since = lambda u: max(last[u]["night"] if u in last else -1, tried[u] - TRY_AGAIN if u in tried else -1)
-    line = sorted(every, key=lambda u: (since(u), (at[u] - 17 * night) % len(every)))
-    kind = lambda u: SUITES.get(u, ("long",))[0]
-    line_kinds = [u for u in line if kind(u) != "any"]
-    tonight = kind(line_kinds[0])
-    picked = []
-    for u in line_kinds:
+    def since(u):
+        night_, times = tried.get(u, [-1, 0])
+        return max(at_(u), night_ - TRY_AGAIN // times if times else -1)
+    free, mine = suite_lane("fuzz", last, RUNNERS["par_long"]), []
+    for u in sorted(every, key=lambda u: (since(u), (at[u] - 17 * night) % len(every))):
         # the plan gives a signing-rules shard the node mutants it needs, as a selection of their own
         clash = {"node": "signing-rules", "signing-rules": "node"}.get(suite_of(u))
-        if kind(u) != tonight or any(suite_of(p) == clash for p in picked):
+        cost = max((last.get(u) or {}).get("minutes") or 0, COST.get(suite_of(u), COST_ELSE if u not in last else 0))
+        if any(suite_of(p) == clash for p in mine) or (mine and free[0] + cost > NIGHT_MINUTES):
             continue
-        if not picked or wall(picked + [u], cost) <= NIGHT_MINUTES:
-            picked.append(u)
-    if "regtest" not in last or night - last["regtest"]["night"] >= REGTEST_EVERY:
-        picked.append("regtest")
-    return picked
+        mine.append(u)
+        heapq.heapreplace(free, free[0] + cost)
+    return picked + mine
+
+
+def too_long(picked, last):
+    """The suites of PICKED that by their last times do not end in NIGHT_MINUTES on the runners they get."""
+    out = []
+    for suite, par in (("sanitizers", "par_sanitizers"), ("valgrind", "par_valgrind"), ("msan", "par_msan"), ("fuzz", "par_long")):
+        end = suite_lane(suite, last, RUNNERS[par])[-1] if suite in picked else 0
+        if end > NIGHT_MINUTES:
+            out.append("%s takes about %d minutes on its %d runners by its last times: more than the night's %d" % (
+                suite, end, RUNNERS[par], NIGHT_MINUTES))
+    return out
 
 
 def gh_json(args, tries=3):
@@ -1460,26 +1632,54 @@ def run_results(repo, run):
     return []
 
 
+def started(run):
+    """When RUN's latest attempt started: a run made again days later belongs to the night it is made in."""
+    return run.get("run_started_at") or run["created_at"]
+
+
+def run_turn(repo, run):
+    """A nightly run's turn (its nightly.json), or None."""
+    with tempfile.TemporaryDirectory() as t:
+        subprocess.run(["gh", "run", "download", str(run), "-R", repo, "-D", t, "-n", "deep-nightly"], capture_output=True)
+        try:
+            with open(os.path.join(t, "nightly.json")) as f:
+                turn = json.load(f)
+            return turn if isinstance(turn.get("picked"), list) and isinstance(turn.get("last"), dict) else None
+        except (OSError, ValueError, AttributeError):
+            return None
+
+
 def read_history(repo, me, night):
-    """(nights, problems): the nightly runs of main before run ME, newest first, until every unit's last finish is
-    known or LOOK_BACK runs are read. What cannot be read makes a suite look older, never younger."""
+    """(nights, before, problems): the nightly runs of main before run ME, newest first, until every unit's last finish
+    is known or LOOK_BACK runs are read, and the newest turn's own LAST, for what is older than GitHub keeps. What cannot be read makes a suite look older, never younger."""
     runs = gh_json(["api", "repos/%s/actions/workflows/deep-checks.yml/runs?event=schedule&branch=main&per_page=%d"
-                    % (repo, LOOK_BACK), "--jq", ".workflow_runs[] | {id, created_at, status}"])
-    if runs is None:
-        return [], ["the nightly runs before this one could not be listed"]
-    nights, problems = [], []
-    for r in runs:
-        if r["id"] == me or r["status"] != "completed" or night_of(r["created_at"]) > night:
+                    % (repo, LOOK_BACK), "--jq", ".workflow_runs[] | {id, created_at, run_started_at, status}"])
+    if not runs:
+        return [], {}, ["the nightly runs before this one could not be listed" + ("" if runs is None else ": GitHub names none")]
+    nights, before, problems = [], None, []
+    for r in sorted(runs, key=started, reverse=True):
+        if r["id"] == me or night_of(started(r)) > night:
+            continue
+        if r["status"] != "completed":   # two nights at once: what that one took is taken
+            got = run_turn(repo, r["id"])
+            if got is None:
+                problems.append("run %s is still going and its turn could not be read" % r["id"])
+            else:
+                nights.append({"night": night_of(started(r)), "run": r["id"], "open": True, "units": {
+                    u: {"tried": True, "finished": False, "ok": False, "red": False, "minutes": 0} for u in got["picked"]}})
             continue
         jobs = run_jobs(repo, r["id"])
-        if jobs is None:
-            problems.append("the jobs of run %s could not be read" % r["id"])
+        if not jobs:
+            problems.append("the jobs of run %s could not be read" % r["id"] + ("" if jobs is None else ": GitHub names none"))
             continue
-        nights.append({"night": night_of(r["created_at"]), "run": r["id"],
+        nights.append({"night": night_of(started(r)), "run": r["id"],
                        "units": read_night(jobs, run_results(repo, r["id"]))})
-        if all(u in last_finished(nights) for u in units() if suite_of(u) not in CI_SUITES):
+        if before is None:
+            before = (run_turn(repo, r["id"]) or {}).get("last")
+        last = last_finished(nights)
+        if all(finished_in(last, u) is not None for u in units() if suite_of(u) not in CI_SUITES):
             break
-    return nights, problems
+    return nights, before or {}, problems
 
 
 def read_ci_runs(repo, sha):
@@ -1515,26 +1715,29 @@ def cmd_nightly(args):
     if not head or not re.fullmatch(r"[0-9a-f]{40}", head[0].get("sha") or ""):
         sys.exit("::error::cannot read main's head commit")
     sha = head[0]["sha"]
-    made = gh_json(["api", "repos/%s/actions/runs/%d" % (repo, me), "--jq", "{created_at}"])
+    made = gh_json(["api", "repos/%s/actions/runs/%d" % (repo, me), "--jq", "{created_at, run_started_at}"])
     # the night the run was due, whenever GitHub started it and however long the plan waited
-    night = night_of(made[0]["created_at"] if made else datetime.datetime.now(datetime.timezone.utc).isoformat())
-    nights, problems = read_history(repo, me, night)
+    night = night_of(started(made[0]) if made else datetime.datetime.now(datetime.timezone.utc).isoformat())
+    nights, before, problems = read_history(repo, me, night)
     ci, more = read_ci_runs(repo, sha)
-    last = last_finished(nights)
+    last = last_finished(nights, before)
     for tool, r in ci.items():
         for u in units():
-            if suite_of(u) == tool and (u not in last or last[u]["night"] <= r["night"]):
+            if suite_of(u) == tool and (finished_in(last, u) is None or last[u]["night"] <= r["night"]):
                 last[u] = {"night": r["night"], "run": r["run"], "ok": True,
                            "minutes": last[u]["minutes"] if u in last else COST.get(tool, COST_ELSE)}
     covered = {t: r["run"] for t, r in ci.items() if r["sha"] == sha}
-    tried = {}
-    for n in nights:
+    red, seen = {}, set()
+    for n in nights:   # newest first: the last night that judged each unit, if it was red
         for u, x in n["units"].items():
-            if x["tried"]:
-                tried.setdefault(u, n["night"])
-    picked = pick(last, tried, covered, night)
-    turn = {"night": night, "sha": sha, "picked": picked, "last": last, "covered": covered, "units": units(),
-            "problems": problems + more}
+            if u not in seen and (x["finished"] or x["red"]):
+                seen.add(u)
+                if x["red"] or not x["ok"]:
+                    red[u] = {"night": n["night"], "run": n["run"]}
+    red = {u: f for u, f in red.items() if suite_of(u) not in ci or ci[suite_of(u)]["night"] < f["night"]}
+    picked = pick(last, tries_of(nights), covered, night)
+    turn = {"night": night, "sha": sha, "picked": picked, "last": last, "red": red, "covered": covered, "units": units(),
+            "problems": problems + more + too_long(picked, last)}
     with open(os.path.join(o["out"], "nightly.json"), "w") as f:
         json.dump(turn, f, indent=1, sort_keys=True)
     tools = [t for t in TOOLS if any(suite_of(u) == t for u in picked)]
@@ -1543,7 +1746,9 @@ def cmd_nightly(args):
     for suite, (_, key, _) in SUITES.items():
         out_line(key, "true" if suite in picked else "false")
     out_line("run_mutation", "true" if tools else "false")
-    lines = ["Tonight's turn, finished longest ago first: " + ", ".join(picked)]
+    for key, n in RUNNERS.items():
+        out_line(key, str(n))
+    lines = ["Tonight's turn: " + ", ".join(picked)]
     lines += ["%s: not run again tonight, CI run %s ran it whole on this commit" % x for x in sorted(covered.items())]
     for p in turn["problems"]:
         print("::warning::" + p)
@@ -1555,20 +1760,31 @@ def cmd_nightly(args):
     return 0
 
 
+def known_red(turn, tonight):
+    """{suite: {unit: its last verdict's {"night", "run"}}} of what was red when last judged and was not judged
+    tonight. A shard under an old number of shards is forgotten once every shard of today's has finished since."""
+    last, out = add_night(turn["last"], tonight, turn["night"], 0), {}
+    for u, f in turn.get("red", {}).items():
+        x = tonight.get(u, {})
+        mine = [v for v in turn["units"] if suite_of(v) == suite_of(u)]
+        if x.get("finished") or x.get("red") or (u not in mine and all((finished_in(last, v) or -1) > f["night"] for v in mine)):
+            continue
+        out.setdefault(suite_of(u), {})[u] = f
+    return out
+
+
 def suite_ages(turn, tonight, run):
     """[(suite, units picked, of them finished, units, nights since the last finish or None, last run, its verdict)]:
-    a suite is as old as its oldest unit, tonight's finishes counted. TONIGHT: read_night's of this run."""
-    last = dict(turn["last"])
-    for u, x in tonight.items():
-        if x["finished"] and u in turn["units"]:
-            last[u] = {"night": turn["night"], "run": run, "ok": x["ok"]}
-    rows = []
+    a suite is as old as its oldest part, tonight's finishes counted. TONIGHT: read_night's of this run."""
+    last = add_night(turn["last"], tonight, turn["night"], run)
+    rows, known = [], known_red(turn, tonight)
     for suite in list(SUITES) + list(TOOLS):
         mine = [u for u in turn["units"] if suite_of(u) == suite]
         picked = [u for u in turn["picked"] if u in mine]
         done = [u for u in picked if tonight.get(u, {}).get("finished")]
-        oldest = None if any(u not in last for u in mine) else min((last[u] for u in mine), key=lambda f: f["night"])
-        ok = all(last[u]["ok"] for u in mine if u in last)
+        oldest = None if any(finished_in(last, u) is None for u in mine) else min((last[u] for u in mine), key=lambda f: f["night"])
+        ok = suite not in known and all(last[u]["ok"] for u in mine if u in last) and not any(
+            tonight.get(u, {}).get("red") for u in mine)
         rows.append((suite, len(picked), len(done), len(mine), None if oldest is None else turn["night"] - oldest["night"],
                      oldest and oldest["run"], "green" if ok else "red"))
     return rows
@@ -1598,6 +1814,8 @@ SUMMARY_JOBS = (
 )
 DEADLINE_STEP = "The nightly run's deadline"   # the first step of every timed job: it refuses to start late
 
+TSAN_STEP = "Chain worker and program chain worker"   # the check's step in the TSan job
+
 
 def job_id(name):
     """The workflow's id of the job GitHub calls NAME (the more exact names come first), or None."""
@@ -1619,7 +1837,7 @@ UPSTREAM = {"fuzz": "fuzz-build", "msan": "openssl-msan"}   # skipped when this 
 
 
 def cut_short(job, results):
-    """Was JOB stopped by the nightly deadline alone, having found nothing?"""
+    """Was JOB stopped by the nightly deadline alone, having printed no failure and no survivor?"""
     mine = results_of(job, results)
     return any(r.get("cut") for r in mine) and all(r.get("status") == "ok" or (r.get("cut") and not r.get("found"))
                                                    for r in mine)
@@ -1631,13 +1849,16 @@ def job_verdicts(needs, jobs, results, event, turn=None):
     NEEDS decides (GitHub's own result of each job id); JOBS names a matrix's shards and says why. A red
     job id that JOBS does not explain is named by its id, so a failed lookup hides nothing. In the nightly run
     the timed jobs have continue-on-error, so NEEDS shows them green whatever they did and JOBS decides: a unit
-    of TURN (nightly.json) with no job in JOBS is red."""
+    of TURN (nightly.json) with no job in JOBS is red, and so are a result that is not ok with no job there and a job
+    shown green that left no result."""
     plan = needs.get("plan", {}).get("outputs") or {}
     planned = needs.get("plan", {}).get("result") == "success"
     shards = {"mutation (%s %s)" % (r.get("tool"), r.get("shard")): r for r in results if r.get("kind") == "mutation"}
     red, not_run, not_due, explained = [], [], [], set()
     nightly = event == "schedule"
+    silent = set()
     if nightly:
+        silent = {j.get("name") for j in jobs if no_result(j, results)}
         jobs = settled(jobs, results)
     for j in jobs:
         name, end, failed = j.get("name", ""), j.get("conclusion"), j.get("failed") or []
@@ -1649,11 +1870,20 @@ def job_verdicts(needs, jobs, results, event, turn=None):
         if refused(j):
             why = "did not start: the nightly deadline was near"
         elif late:
-            why = "cut short at the nightly deadline, nothing found so far"
+            why = "cut short at the nightly deadline" + (
+                "; its survivors are not known: the tool prints them only at its end"
+                if any(x.get("unknown") for x in results_of(j, results)) else ", nothing printed so far")
+        elif nightly and r.get("cut") and r.get("survivors"):
+            why = "failed: %s survivors printed before the nightly deadline cut it short%s" % (
+                r["survivors"], "; some may be triaged" if "live" in TOOLS.get(r.get("tool"), {}) else "")
+        elif nightly and any(x.get("cut") and x.get("found") for x in results_of(j, results)):
+            why = "failed: it had printed a failure when the nightly deadline cut it short"
         elif r.get("status") == "survivors":
             why = "failed: %s of %s mutants survived" % (r.get("survivors"), r.get("mutants"))
         elif r.get("status") == "timeout":
             why = "failed: its time budget ran out before its %s mutants were done" % r.get("mutants")
+        elif nightly and name in silent:
+            why = "shown green, but it left no result"
         elif end == "failure":
             why = "failed" + (": " + "; ".join(failed) if failed else "")
         else:
@@ -1679,11 +1909,19 @@ def job_verdicts(needs, jobs, results, event, turn=None):
         if turn is None:
             red.append(("plan", "left no record of tonight's turn (nightly.json)"))
         listed = {j.get("name") for j in jobs}
-        ids = {job_id(n or "") for n in listed}
+        whole = {job_id(j.get("name") or "") for j in jobs if j.get("conclusion") == "skipped"}   # a skipped matrix is one job
+        built = ((needs.get("fuzz-build") or {}).get("outputs") or {}).get("count") or ""
         for u in (turn or {}).get("picked", []):
             tool, _, shard = u.partition(" ")
-            if ("mutation (%s %s)" % (tool, shard.split("/")[0]) not in listed) if shard else not set(SUITES[u][2]) <= ids:
-                red.append((u, "was due, and GitHub's list of the run's jobs does not have all of it"))
+            if shard and "mutation (%s %s)" % (tool, shard.split("/")[0]) not in listed:
+                red.append((u, "was due, and GitHub's list of the run's jobs does not have it"))
+            for jid, has, want in [] if shard else short_of(u, jobs, int(built) if built.isdigit() else None):
+                if jid not in whole:
+                    red.append((jid, "was due, and GitHub's list of the run's jobs has %d of its %d" % (has, want)))
+    if nightly:   # the list of jobs is not the only witness
+        seen = [r for j in jobs for r in results_of(j, results)]
+        red += [(r.get("name") or r.get("artifact"), "its result says %s, and GitHub's list of the run's jobs does not have it"
+                 % r.get("status")) for r in results if r.get("status") != "ok" and not any(r is x for x in seen)]
     return red, not_run, not_due
 
 
@@ -1725,8 +1963,11 @@ def cmd_summary(args):
         with open(os.path.join(src, "deep-nightly", "nightly.json")) as f:
             turn = json.load(f)
     red, not_run, not_due = job_verdicts(needs, jobs, results, o["event"], turn)
-    ages = suite_ages(turn, read_night(jobs, results), int(os.environ.get("GITHUB_RUN_ID", "0"))) if turn else []
-    stale = [a for a in ages if a[4] is None or a[4] > STALE_NIGHTS]
+    tonight = read_night(settled(jobs, results), results) if turn else {}
+    ages = suite_ages(turn, tonight, int(os.environ.get("GITHUB_RUN_ID", "0"))) if turn else []
+    known = known_red(turn, tonight) if turn else {}
+    limit = lambda suite: STALE_NIGHTS["suite" if suite in SUITES else "mutation"]
+    stale = [a for a in ages if a[4] is None or a[4] > limit(a[0])]
     lines = ["# Deep checks", ""]
     only = [r for r in bad if r.get("status") == "survivors"]
     broken = [r for r in results if r.get("status") == "broken"]
@@ -1747,22 +1988,27 @@ def cmd_summary(args):
         print("::error title=%d due jobs did not succeed::%s" % (len(red), ", ".join(n for n, _ in red)[:900]))
     if stale:
         told = ["%s: %s" % (a[0], "not finished in any night on record" if a[4] is None else
-                            "last finished %d nights ago (run %s)" % (a[4], a[5])) for a in stale]
-        lines += ["", "**STALE: %d suites have not finished for more than %d nights** (the summary fails):"
-                  % (len(stale), STALE_NIGHTS), ""] + ["- " + t for t in told]
-        print("::error title=%d suites not finished for more than %d nights::%s" % (len(stale), STALE_NIGHTS,
-                                                                                  "; ".join(told)[:900]))
+                            "last finished %d nights ago (run %s), more than %d" % (a[4], a[5], limit(a[0]))) for a in stale]
+        lines += ["", "**STALE: %d suites have not finished for too long** (the summary fails):" % len(stale), ""] + ["- " + t for t in told]
+        print("::error title=%d suites not finished for too long::%s" % (len(stale), "; ".join(told)[:900]))
     if not_run:
-        lines += ["", "**Not run: %d jobs the night had no time for.** No failure: each keeps its age and its place in "
-                  "the line:" % len(not_run), ""]
+        lines += ["", "**NOT RUN: %d jobs the night had no time for** (the summary fails). No check of these failed: what "
+                  "they would have found is not known, and each keeps its age:" % len(not_run), ""]
         lines += ["- %s: %s" % x for x in not_run]
-        print("::warning title=%d jobs not run::%s" % (len(not_run), ", ".join(n for n, _ in not_run)[:900]))
+        print("::error title=%d jobs not run (no check of these failed)::%s" % (len(not_run), ", ".join(n for n, _ in not_run)[:900]))
+    if known:
+        told = ["%s: %d of its parts, last in run %s, %d nights ago" % (
+            s, len(us), max(us.values(), key=lambda f: f["night"])["run"], turn["night"] - max(f["night"] for f in us.values()))
+            for s, us in known.items()]
+        lines += ["", "**KNOWN RED: %d suites were red when they last ran, and those parts did not run again tonight:**" % len(known), ""]
+        lines += ["- " + t for t in told]
+        print("::warning title=%d suites still red from an earlier night::%s" % (len(known), "; ".join(told)[:900]))
     if not_due:
         lines += ["", "Not due %s: %s." % ("tonight" if o["event"] == "schedule" else "in this run", ", ".join(not_due))]
     if ages:
         lines += ["", "## Each suite's age", "",
                   "Nights since its oldest part last ran to its end, tonight counted; its last verdict.", "",
-                  "| Suite | Parts run tonight | Nights | Last finished in run | Last verdict |", "|---|---|---|---|---|"]
+                  "| Suite | Units run tonight | Nights | Last finished in run | Last verdict |", "|---|---|---|---|---|"]
         for suite, n, done, of, age, run, verdict in ages:
             ci = turn["covered"].get(suite)
             lines.append("| %s | %s | %s | %s | %s |" % (
@@ -1797,7 +2043,7 @@ def cmd_summary(args):
         with open(step, "a") as f:
             f.write(text)
     print(text)
-    return 1 if unproven or broken or red or stale else 0
+    return 1 if unproven or broken or red or not_run or stale else 0
 
 
 def main():
