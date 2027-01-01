@@ -107,6 +107,13 @@ int pay_ch_live(const gz_pay_t *p, uint32_t ch)
     return e && !e->p.failed && !e->p.stopped && !e->p.reest && e->p.own_n != GZ_CHE_NONE;
 }
 
+/* Whether this run has the records of channel `ch`. A channel the signer did not bind again (a restored wallet's, or one it
+ * had no room for) has an engine with no commitment in its place: that a payment is not there says nothing of it. */
+int pay_ch_known(const gz_pay_t *p, uint32_t ch)
+{
+    return ch < p->cfg.n_ch && p->cfg.ch[ch].e && p->cfg.ch[ch].e->p.own_n != GZ_CHE_NONE;
+}
+
 static int attach(gz_pay_t *p, uint32_t ch, gz_pay_wire_t *w)
 {
     w->has_onion = 1;

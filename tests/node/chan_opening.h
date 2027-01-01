@@ -15,7 +15,8 @@ static uint32_t OP_SEAT;
 static uint8_t OP_CKEY[4][33];   /* the round's contribution keys: 0 the host's, else the node's at that seat */
 static gz_sign_round_t OP_HR, OP_MR;   /* both sides' rounds as the openings find them */
 
-static gz_sign_round_t *op_round(int n) { return &N[n].n->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1]; }
+static int OP_RSLOT = GZ_SIGN_MAX_ROUNDS - 1;   /* the round's place in each engine; a second factory's is the one before */
+static gz_sign_round_t *op_round(int n) { return &N[n].n->sign->rounds[OP_RSLOT]; }
 
 static chp_idx_t *op_idx(int n)
 {

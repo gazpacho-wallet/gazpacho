@@ -1210,12 +1210,13 @@ static gz_status_t save_open(gz_node_t *c, const chp_chan_t *k, const gz_ch_base
         if (k->in_round) {      /* B9b: opened by its creation round; K's receive index (the host: 0) */
             gz_put_u32(u32, k->k_index);
             PUT(34, u32, 4);                                                                /* RULE-NODE:OP_SAVED_IN_ROUND */
-            /* its slot, by which the payment records name it (odd: an older program passes it over). These channels are
-             * saved in the order their openings are answered, not in the order they took their slots */
-            const uint8_t slot = (uint8_t)(k - P(c)->ch);
-            PUT(35, &slot, 1);                                                              /* RULE-NODE:OPEN_SLOT_SAVED */
         }
     }
+    /* its slot, by which the payment records name it (odd: an older program passes it over). Of every channel, a test
+     * command's too: a channel opened in its round is saved when its opening is answered, not when it took its slot, so a
+     * record without one, saved in between, would take that slot at the start */
+    const uint8_t slot = (uint8_t)(k - P(c)->ch);
+    PUT(35, &slot, 1);                                                                      /* RULE-NODE:OPEN_SLOT_SAVED */
 #undef PUT
     if (st == GZ_OK) st = save_rec(out, CHP_REC_OPEN, b, at);
     if (st == GZ_OK && k->ct.factory) {
@@ -3493,6 +3494,7 @@ static void pay_env(gz_node_t *c)
         /* a host whose view does not answer the watch now (not yet, put off or failed) forwards nothing from that
          * member or to it: the stop date is taken as come, so what is offered is failed back */
         if (host_watches(&p->ch[i]) && paid_slot(p, &p->ch[i])) {
+            /* in the engine's copy alone: an engine set up again keeps every record until the next pay_env */
             p->pay.cfg.ch[slot_of(p, &p->ch[i])].over = p->ch[i].spent_deep;                 /* RULE-NODE:HOST_SPENT_OVER */
             p->pay.cfg.ch[slot_of(p, &p->ch[i])].host_stop_credit = p->ch[i].lv_sync ? gz_ct_stop(&p->ch[i].ct, 0) : 0;   /* RULE-NODE:HOST_WATCH_LOST */
         }
@@ -3913,7 +3915,10 @@ static void lv_facts(gz_node_t *c, chp_chan_t *k, gz_lv_facts_t *f)
         f->failed = s->failed;
         f->interval = k->e.cfg.base.claim_delay > f->B + f->A + PAY_M ? k->e.cfg.base.claim_delay - f->B - f->A - PAY_M : 0;
     }
-    f->restored = (uint8_t)(c->restored || c->np.restores_loaded > 0);
+    /* a restored wallet's channels, but one opened since (gz_chp_opened_since's epoch, and no state from before the restore):
+     * its commitment is the newest one, and it is credited as any other (exit.md 6.7, payment.md PM-4a) */
+    f->restored = (uint8_t)((c->restored || c->np.restores_loaded > 0) &&
+                            (k->from_backup || k->key_epoch != c->np.epoch));   /* RULE-NODE:LV_RESTORED_CHANNEL */
     f->close_held = (uint8_t)(gz_cl_holds_open(c, k->scope) ? 1 : 0);
     f->live = (uint8_t)(k->have_link ? 1 : 0);                                          /* RULE-NODE:LV_LIVE_IS_LINK */
     f->armed = (uint8_t)lv_armed(c, k);
@@ -4728,11 +4733,14 @@ int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t
 }
 #endif
 
-/* Why the member's bound channel k takes no payment call now, before the engine's own checks, or NULL. */
+/* Why the member's bound channel k takes no payment call now, before the engine's own checks, or NULL. The host being away
+ * is the one reason pay_gate tells from the others, by this very array: the node library compares no strings. */
+static const char WHY_OFFLINE[] = "host_offline";
 static const char *pay_why_not(gz_node_t *c, const chp_chan_t *k)
 {
     const chp_t *p = P(c);
     if (!paid_slot(p, k) || k->on_chain || k->e.p.failed || k->e.p.stopped) return "not_live";
+    if (k->in_round && k->from_backup) return "not_live";   /* stopped when it was bound (stop_restored): said here too */
     if (k->in_round && !k->live.alias) return "not_live";   /* no channel_ready taken yet, so no address: RULE-NODE:PAY_NEEDS_ALIAS */
     if (gz_che_frozen(&k->e)) return "not_live";   /* CN-18: payments stopped */   /* RULE-NODE:CN18_PAY_STOP */
     if (gz_lv_frozen(&k->lv)) return "not_live";   /* 7.2 rule 3: from the request's first call on */   /* RULE-NODE:LV_PAY_STOP */
@@ -4742,14 +4750,15 @@ static const char *pay_why_not(gz_node_t *c, const chp_chan_t *k)
 #ifdef GZ_TEST_KINDS
     if (k->pay_open && !pay_still(c, k)) return "not_live";   /* RULE-NODE:PAY_CALL_ASKS */
 #endif
-    if (!linked(k)) return "host_offline";   /* RULE-NODE:REEST_WAIT_PAYS_NONE */
+    if (!linked(k)) return WHY_OFFLINE;   /* RULE-NODE:REEST_WAIT_PAYS_NONE */
     return NULL;
 }
 
 /* The refusals every payment call shares, before the engine's, or NULL, and in *kp the channel the call goes over: a live
  * one, whatever its slot, and of the host an invoice to pay names (`host`) when there is one. A member may hold an older
  * channel beside it that is stopped or ended, as after a restore (D-fix462b-6). With none live the answer is the one that
- * comes nearest's: its host is away, before not live. */
+ * comes nearest's: its host is away, before not live. The invoice's host comes first whatever its channels are: what is
+ * said is always about that host, and another host's channel is named only when there is none with it at all. */
 static const char *pay_gate(gz_node_t *c, const uint8_t host[33], chp_chan_t **kp)
 {
     chp_t *p = P(c);
@@ -4763,8 +4772,8 @@ static const char *pay_gate(gz_node_t *c, const uint8_t host[33], chp_chan_t **k
         if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER) continue;
         why = pay_why_not(c, k);
         ours = !host || memcmp(k->peer.key, host, 33) == 0;                                  /* RULE-NODE:PAY_PICK_HOST */
-        far = !why ? 0 : !strcmp(why, "host_offline") ? 1 : 4;                                /* RULE-NODE:PAY_PICK_LIVE */
-        if (!ours) far += far == 4 ? 1 : 2;
+        far = !why ? 0 : why == WHY_OFFLINE ? 1 : 2;                                         /* RULE-NODE:PAY_PICK_LIVE */
+        if (!ours) far += 3;                                                                 /* RULE-NODE:PAY_PICK_HOST_FIRST */
         if (far >= least) continue;
         least = far;
         best = why;

@@ -26,7 +26,8 @@ static const ct_world_t *PO_W;
 static uint64_t PO_CAP;
 
 static uint32_t po_seat(int n) { return n == PO_A ? 2u : 3u; }
-static gz_sign_round_t *po_round(int n) { return &N[n].n->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1]; }
+static gz_sign_round_t *po_round(int n) { return op_round(n); }
+static uint8_t PO_TAG = 0x3d;                      /* the factory's funding transaction's id, each byte */
 static slot_t *po_slot(int n) { return &N[n].n->slots[gz_route_slot_by_scope(N[n].n, PO_W->scope)]; }
 
 /* ---- the port: chan_terms.h's signer, with node keys whose secrets are here ------------------------------------- */
@@ -77,8 +78,13 @@ static int po_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, CT_PAID c
 #endif
     return !po_txid(st, s ? GZ_CH_SIDE_MEMBER : GZ_CH_SIDE_HOST, txid) || memcmp(psig + 1, txid, 32) != 0;
 }
+/* The real signer binds no channel whose tree it does not hold, and a restored wallet's seat, round and hold are gone: the
+ * lobby whose channels member A's signer binds no more, or NULL (po_restored, with PO_UNBOUND). */
+static const uint8_t *PO_UNHELD;
+static int PO_UNBOUND;
 static int po_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint8_t funding_txid[32], uint64_t *amount)
 {
+    if (PO_UNHELD && *(int *)ctx == PO_A && !memcmp(b->scope, PO_UNHELD, 32)) return 1;
     if (ct_bind(&CT_SIDE[*(int *)ctx ? 1 : 0], b, sg, funding_txid, amount) != 0) return 1;
     sg->sign_other = po_sign_other;
     sg->complete = po_complete;
@@ -256,6 +262,26 @@ static void po_word(int n, int m, gz_chain_kind_t kind)
     CHECK(w_event(n, &ev) == GZ_OK);
 }
 
+/* A channel over no factory at the host, by the test command: saved at once, in the first free place. */
+static int PO_STANDIN;
+static void po_standin(void)
+{
+    uint8_t peer[33], other[33], K[33], pay[34] = {0x51, 0x20}, ki[4], ci[4], bps[5 * 33];
+    gz_ch_basepoints_t bp;
+    CHECK(fc_point(20, 0, peer) && fc_point(21, 0, other) && fc_point(23, 0, K) && fc_bp(22, 0, &bp));
+    memcpy(pay + 2, K + 1, 32);
+    gz_put_u32(ki, 0);
+    gz_put_u32(ci, 30);                            /* no reservation's */
+    memcpy(bps, bp.revocation, 33);
+    memcpy(bps + 33, bp.payment, 33);
+    memcpy(bps + 66, bp.delayed, 33);
+    memcpy(bps + 99, bp.htlc, 33);
+    memcpy(bps + 132, bp.anchor, 33);
+    h_arg_t a[8] = {{12, peer, 33}, {14, PO_W->scope, 32}, {16, ki, 4}, {18, ci, 4}, {20, other, 33},
+                    {22, bps, sizeof bps}, {24, K, 33}, {26, pay, 34}};
+    CHECK(w_cmd(PO_H, 0x7e91, a, 8) == 200);
+}
+
 /* The two channels opened inside the round, both commitments 0 stored on every side; nothing is Live. 1 when so. */
 static int po_open(const ct_world_t *w)
 {
@@ -283,7 +309,7 @@ static int po_open(const ct_world_t *w)
         po_fee(n, 0, 0, po_round(n)->def.terms_digest);
         CHECK(!memcmp(po_round(n)->def.terms_digest, po_round(PO_H)->def.terms_digest, 32));
         if (n == PO_H) continue;
-        po_exit_mem(n, 1);
+        if (!gz_xs_on(N[n].n)) po_exit_mem(n, 1);  /* it is there already, with its first factory, when this is a second */
         po_conditions(n);
         s->cond.max_channel_feerate = 5000;
     }
@@ -301,6 +327,7 @@ static int po_open(const ct_world_t *w)
     }
     CHECK(!memcmp(PO_ID[PO_A], PO_ID[PO_B], 31));  /* two channels of one transaction */
     op_start();
+    if (PO_STANDIN == 1) po_standin();             /* between the places the two channels took and their records */
     po_turns();
     for (int i = 1; i < 3; i++) {
         const int n = PO_NODE[i];
@@ -339,8 +366,8 @@ static void po_synced(int n)
 static int PO_AT_LIVE;   /* channels opened by the report itself, no later tip needed */
 static void po_live(int n)
 {
-    rd_guard(n, PO_W, 0x3d, GZ_FUND_G_LIVE);
-    rd_report(n, PO_W, GZ_FUND_R_LIVE, 0x3d);
+    rd_guard(n, PO_W, PO_TAG, GZ_FUND_G_LIVE);
+    rd_report(n, PO_W, GZ_FUND_R_LIVE, PO_TAG);
     po_tick(n);                                                /* any event: the step that found it Live ends */
     PO_AT_LIVE += po_ch(n, n ? n : PO_A)->pay_open;
     w_tip(n, 1001);
@@ -627,7 +654,7 @@ static int po_restart(int n, size_t upto)
     CHECK(st == GZ_OK && gz_node_error_status(h->n) == GZ_OK);
     if (st != GZ_OK) return 0;
     if (n == PO_H) rd_fund(n);
-    rd_guard(n, PO_W, 0x3d, GZ_FUND_G_LIVE);
+    rd_guard(n, PO_W, PO_TAG, GZ_FUND_G_LIVE);
     CHECK(po_round(n)->state == PO_ROUND[n].state);
     if (!po_ch(n, n ? n : PO_A)) return 0;
     for (int i = 1; i < 3; i++)                                    /* the payment records name a channel by its slot */
@@ -639,7 +666,8 @@ static int po_restart(int n, size_t upto)
 /* D-fix462b-6: a member with an older channel beside its live one, as after a restore: the older one is a copy of the live
  * one's state in another slot, before or after it (PO_OLD_AT 0 or 1). It is stopped (PO_OLD 0), on chain (1), failed (2),
  * or as good as the live one but another host's (3). Paying and being paid go over the live channel of the invoice's
- * host, whatever its slot; with none live the answer names why, by the one that comes nearest. */
+ * host, whatever its slot; with none live the answer names why, by the one that comes nearest, and of the invoice's host
+ * whenever the member has a channel with it. */
 static int PO_OLD_AT, PO_OLD;
 static void po_older(const ct_world_t *w)
 {
@@ -700,6 +728,26 @@ static void po_older(const ct_world_t *w)
         mark = h_mark(h);
         CHECK(po_send(PO_A, b, 41, "old-none") == 409 && po_refused(PO_A, mark, "not_live"));
         k->e.p.stopped = 0;
+    } else {
+        /* both live, and another host's: the answer is about the host the invoice names, whatever its channel is */
+        const uint8_t was = k->have_link, his = o->have_link;
+        CHECK(po_invoice(PO_B, 42, b) == 201);
+        k->have_link = 0;
+        mark = h_mark(h);
+        CHECK(po_send(PO_A, b, 42, "old-away") == 409 && po_refused(PO_A, mark, "host_offline"));   /* kills pay-pick-tie-away */
+        k->have_link = was;
+        k->e.p.stopped = 1;
+        mark = h_mark(h);
+        CHECK(po_send(PO_A, b, 42, "old-stop") == 409 && po_refused(PO_A, mark, "not_live"));   /* kills pay-pick-tie-dead */
+        o->have_link = 0;
+        mark = h_mark(h);
+        CHECK(po_send(PO_A, b, 42, "old-both") == 409 && po_refused(PO_A, mark, "not_live"));
+        o->have_link = his;
+        k->e.p.stopped = 0;
+        k->used = 0;                                               /* no channel with that host at all */
+        mark = h_mark(h);
+        CHECK(po_send(PO_A, b, 42, "old-alone") == 409 && po_refused(PO_A, mark, "not_live"));
+        k->used = 1;
     }
     *o = keep;
     p->pcfg.ch[PO_OLD_AT].e = p->pay.cfg.ch[PO_OLD_AT].e = NULL;
@@ -738,6 +786,294 @@ static void po_slot_saved(const ct_world_t *w)
     po_conditions(PO_H);
     CHECK(w_start(PO_H) == (PO_SLOT_BAD ? GZ_ERR_CORRUPT : GZ_OK));
     if (!PO_SLOT_BAD) CHECK(po_ch(PO_H, PO_A) && po_ch(PO_H, PO_B));
+}
+
+/* The channel of a test command, opened while the two of the round wait for their answers: its record comes before
+ * theirs, its place after. Every record names its place, so each channel comes back in its own (PO_STANDIN 1). 2: opened
+ * after them, and its record without the field, as the program before this one left it: that journal starts as it did. */
+static void po_slot_standin(const ct_world_t *w)
+{
+    h_t *h = &N[PO_H];
+    gz_bytes_t v;
+    int named = 0, n = 0;
+    if (!po_ready(w)) return;
+    if (PO_STANDIN == 2) po_standin();
+    for (size_t b = 0; b < h->n_batches; b++)
+        for (size_t k = 0; k < h->batches[b].n; k++) {
+            gz_bytes_t *r = (gz_bytes_t *)(uintptr_t)&h->batches[b].recs[k].bytes;
+            if (h->batches[b].recs[k].type != 0x00050002u) continue;
+            n++;
+            named += gz_rec_find(*r, 35, &v) == 1;
+            if (gz_rec_find(*r, 34, &v) == 1) continue;
+            CHECK(n == (PO_STANDIN == 1 ? 1 : 3));
+            if (PO_STANDIN == 2) r->len -= 3;
+        }
+    CHECK(n == 3 && named == 3);                                   /* kills open-slot-round-only */
+    CHECK(po_give(PO_A, 50, "before") && po_restart(PO_H, h->n_batches));
+    CHECK(op_places(PO_H) == 3);                                   /* the third member never answered: its channel was not saved */
+    w_tip(PO_H, 1001);
+    po_turns();
+    CHECK(po_bal(PO_A) == 50 && po_give(PO_A, 5, "after"));
+}
+
+/* ---- a real restore: the stopped channel beside the one made since ------------------------------------------------ */
+
+static ct_world_t PO_W2;                 /* the second factory: another lobby of the same host, the same seats */
+static int po_second(void)
+{
+    static terms_t t;
+    static gz_tree_params_t prm;
+    static gz_tree_proposal_t pr;
+    static gz_tree_participant_t parts[4];
+    static uint8_t scripts[3][34], ftx[96];
+    const gz_tree_crypto_t *cr = (const gz_tree_crypto_t *)N[PO_A].cfg.tree_crypto;
+    gz_rmsg_propose_in_t in;
+    gz_rmsg_wr_t wr;
+    uint8_t id[32], check[32], rnd[32], sig[64];
+    gz_sign_round_t *r;
+    size_t n, k;
+    W_TREE_DESIGN = 2;
+    make_terms(&t, 3, 3, 9400);
+    W_TREE_DESIGN = 0;
+    rd_fund_end(PO_H);                                             /* an empty engine with no exit slots; rd_guard makes it again */
+    CHECK(host_open(&t, 0) == 200);
+    for (int m = 1; m <= 3; m++) CHECK(member_join(m, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3 && slot(PO_A, &t) && slot(PO_B, &t));
+    if (!slot(PO_A, &t) || !slot(PO_B, &t)) return 0;
+    CHECK(slot(PO_A, &t)->key_epoch == N[PO_A].n->np.epoch);       /* a seat of the restored wallet's new keys */
+    memset(parts, 0, sizeof parts);
+    for (uint32_t i = 0; i < 4; i++) CHECK(d2s_pub(TCTX, i, parts[i].factory_key));
+    scripts[0][0] = 0x51; scripts[0][1] = 0x20;
+    memcpy(scripts[0] + 2, parts[1].factory_key + 1, 32);
+    memcpy(scripts[1], slot(PO_A, &t)->lobby.m.payout_script, 34);
+    memcpy(scripts[2], slot(PO_B, &t)->lobby.m.payout_script, 34);
+    CHECK(gz_tree_params_solo(&slot(PO_A, &t)->lobby.m.terms, 3, &prm) == GZ_TREE_P_OK);
+    memset(&pr, 0, sizeof pr);
+    pr.purpose = 1;
+    pr.participants = parts;
+    pr.n_participants = 4;
+    for (k = 0; k < sizeof ftx; k++) ftx[k] = (uint8_t)(k + 1);
+    pr.funding_tx = ftx; pr.funding_tx_len = sizeof ftx;
+    memset(pr.funding_txid, PO_TAG, 32);
+    pr.funding_script[0] = 0x51; pr.funding_script[1] = 0x20;
+    pr.funding_script_len = 34;
+    pr.nonces_due_ms = pr.sigs_due_ms = 60000;
+    zd_solo_propose(&pr, &prm, cr, parts, (const uint8_t(*)[34])scripts, &slot(PO_A, &t)->lobby.m.terms);
+    r = po_round(PO_A);
+    CHECK(r->state == GZ_SIGN_ROUND_FREE);
+    memset(r, 0, sizeof *r);
+    r->me = 2;
+    r->id[0] = 0x2e;
+    memcpy(r->def.outer_digest, t.scope, 32);
+    r->def.purpose = 1;
+    r->def.n_participants = 4;
+    memcpy(r->def.participants, parts, sizeof parts);
+    memcpy(r->def.funding_txid, pr.funding_txid, 32);
+    r->def.funding_amount = pr.funding_amount;
+    r->def.end_height = pr.end_height;
+    r->def.design2 = 1;
+    r->def.n_tiers = 1;
+    r->def.n_items = (uint16_t)zd_items(r, (const uint8_t(*)[34])scripts);
+    CHECK(r->def.n_items == ZD_T.n_nodes + ZD_PS.n);
+    memset(id, 0x11, 32); memset(check, 0x12, 32); memset(rnd, 0x13, 32); memset(sig, 0x14, 64);
+    memset(&in, 0, sizeof in);
+    in.round_id = id; in.check_id = check; in.host_random = rnd; in.p = &pr;
+    in.distribution = pr.distribution; in.distribution_len = pr.distribution_len;
+    n = gz_rmsg_header(r->proposal, sizeof r->proposal, GZ_KIND_ROUND_PROPOSE, t.scope);
+    k = n ? gz_rmsg_propose_encode(&in, r->proposal + n, sizeof r->proposal - n) : 0;
+    CHECK(k > 0);
+    gz_rmsg_wr_init(&wr, r->proposal + n + k, sizeof r->proposal - n - k);
+    gz_rmsg_put(&wr, GZ_RMSG_SIG_TYPE, sig, 64);
+    CHECK(gz_rmsg_wr_ok(&wr));
+    r->proposal_len = (uint32_t)(n + k + wr.n);
+    zd_sign(r, (const uint8_t(*)[34])scripts);
+    memset(&PO_W2, 0, sizeof PO_W2);
+    PO_W2.seat = 2;
+    PO_W2.scope = t.scope;
+    PO_W2.r = r;
+    PO_W2.leaf = ZD_T.leaf_state[1];
+    PO_W2.prm = &prm;
+    PO_W2.pr = &pr;
+    PO_W2.scripts = (const uint8_t(*)[34])scripts;
+    return 1;
+}
+
+/* Member A's program gone, and its wallet restored from a backup: the first `upto` batches of its journal. The node makes
+ * the restore batch itself (a new key epoch). Its seat is then left out and its round dropped, as a real start does, so
+ * none is put into its engine. */
+static int po_restore(size_t upto)
+{
+    h_t *h = &N[PO_A];
+    gz_status_t st;
+    memset(&PO_ROUND[PO_A], 0, sizeof PO_ROUND[PO_A]);
+    ALIVE[PO_A] = 0;
+    po_cut_links(PO_A);
+    for (int i = 0; i < 64; i++) if (C[i].used && C[i].node == PO_A) C[i].wanted = 0;
+    while (h->n_batches > upto) {
+        h_batch_t *b = &h->batches[--h->n_batches];
+        for (size_t k = 0; k < b->n; k++) free((void *)(uintptr_t)b->recs[k].bytes.data);
+        free(b->recs);
+        memset(b, 0, sizeof *b);
+    }
+    for (size_t b = 0; b < upto; b++)                              /* as in po_restart */
+        if (h->batches[b].n == 1 && h->batches[b].recs[0].type == GZ_SIGN_REC_ROUND_ENDED) {
+            free((void *)(uintptr_t)h->batches[b].recs[0].bytes.data);
+            h->batches[b].n = 0;
+        }
+    CT_NOW[1] = 0;
+    NT[PO_A] = 0;
+    LG_NUM[PO_A] = 0;                                              /* the ledger's oracle reads the journal from its first batch */
+    LG_NLID[PO_A] = LG_NIDS[PO_A] = 0;
+    view_restart(PO_A);
+    NOW += 60000;
+    h_new_node(h);
+    po_conditions(PO_A);
+    h->restored = 1;
+    st = w_start(PO_A);
+    h->restored = 0;
+    CHECK(st == GZ_OK && gz_node_error_status(h->n) == GZ_OK);
+    return st == GZ_OK;
+}
+
+/* A new tip to member A whose block says `time`, Unix seconds. */
+static void po_tip_time(uint32_t height, uint64_t time)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = height;
+    ev.u.chain.block_time = (uint32_t)time;
+    CHECK(w_event(PO_A, &ev) == GZ_OK);
+}
+
+/* After the next tip: the walk of the new factory holds the new channel's balance, and the restored factory's all of
+ * its output, whatever its old state says. */
+static int po_walks(const uint8_t old_scope[32], uint64_t bal)
+{
+    const gz_xe_t *was = gz_xs_find(N[PO_A].n, old_scope), *now = gz_xs_find(N[PO_A].n, PO_W->scope);
+    int ok;
+    w_tip(PO_A, 1001);
+    ok = was && now && was != now && now->owed_known && now->owed_sat == bal && was->owed_known &&
+         was->owed_sat == was->plan.node[was->plan.n_nodes - 1].chan_amount && was->owed_sat > PO_CAP;
+    if (!ok)
+        printf("  the walks: new %d owes %llu (wanted %llu), restored %d owes %llu\n", now ? now->owed_known : -1,
+               now ? (unsigned long long)now->owed_sat : 0, (unsigned long long)bal, was ? was->owed_known : -1,
+               was ? (unsigned long long)was->owed_sat : 0);
+    return ok;
+}
+
+static int po_no(const uint8_t inv[GZ_PAY_CMD_INVOICE_LEN], const char *why, const char *req)   /* A does not pay it */
+{
+    const size_t mark = h_mark(&N[PO_A]), sent = NSENT;
+    return po_send(PO_A, inv, gz_get_u64(inv + 65) / 1000u, req) == 409 && po_refused(PO_A, mark, why) && NSENT == sent;
+}
+
+/* payment.md PM-4a and D-fix462b-6 together, in one wallet. Member A is lost and comes back from a backup that holds a
+ * paid and a pending payment, and not the one it paid after it. Its first factory's channel is stopped, in the first
+ * place; then it joins another factory of that host, whose channel is in the next one and is the one that pays. With
+ * PO_UNBOUND the signer does not bind the first channel again, as the real one does not, so it is only watched. */
+static int po_old_kept(const chp_chan_t *old, uint64_t had)   /* the restored channel: not live, what it held unchanged */
+{
+    if (PO_UNBOUND) return !old->active && old->snap.own_state.member_balance == had;
+    return old->active && old->e.p.stopped && old->e.p.own_state.member_balance == had;
+}
+static void po_restored(const ct_world_t *w)
+{
+    enum { PAST = GZ_PAY_EXPIRY_MAX_S + GZ_PAY_RESTORE_SLACK_S };
+    uint8_t done[GZ_PAY_CMD_INVOICE_LEN], pend[GZ_PAY_CMD_INVOICE_LEN], lost[GZ_PAY_CMD_INVOICE_LEN], inv[GZ_PAY_CMD_INVOICE_LEN],
+        in[GZ_PAY_CMD_INVOICE_LEN], old_id[32];
+    static uint8_t old_scope[32];
+    gz_node_t *c;
+    chp_chan_t *old, *k;
+    uint64_t t, had;
+    uint32_t epoch;
+    size_t upto, mark;
+    if (!po_ready(w)) return;
+    memcpy(old_id, PO_ID[PO_A], 32);
+    memcpy(old_scope, w->scope, 32);
+    CHECK(po_give(PO_A, 500, "r-in") && po_invoice(PO_B, 40, done) == 201 && po_send(PO_A, done, 40, "r-done") == 202);
+    po_turns();
+    CHECK(po_bal(PO_A) == 460 && po_bal(PO_B) == 40);
+    CHECK(po_invoice(PO_B, 30, pend) == 201 && po_invoice(PO_B, 20, lost) == 201);
+    CHECK(po_send(PO_A, pend, 30, "r-pend") == 202);
+    upto = N[PO_A].n_batches;                                      /* the backup */
+    po_turns();
+    CHECK(po_send(PO_A, lost, 20, "r-lost") == 202);               /* paid after it */
+    po_turns();
+    CHECK(po_bal(PO_A) == 410 && po_bal(PO_B) == 90);
+    epoch = N[PO_A].n->np.epoch;
+    PO_UNHELD = PO_UNBOUND ? old_scope : NULL;
+    if (!po_restore(upto)) return;
+    c = N[PO_A].n;
+    old = &c->chp->ch[0];
+    CHECK(old->used && old->from_backup && !memcmp(old->channel_id, old_id, 32) && old->have_snap);
+    CHECK(c->np.epoch != epoch && old->key_epoch == epoch && c->np.restore_open && np_restored_at(c) == UINT64_MAX);
+    had = PO_UNBOUND ? old->snap.own_state.member_balance : old->e.p.own_state.member_balance;
+    CHECK(had >= 430 && po_old_kept(old, had));
+    /* nothing but that it came with the backup need keep it out: not its epoch, nor its stop */
+    if (!PO_UNBOUND) {
+        const uint8_t shown = old->live.shown;
+        old->key_epoch = c->np.epoch;
+        old->live.shown = 1;
+        CHECK(old->live.have && !gz_chp_opened_since(c));          /* kills payonce-since-backup */
+        old->key_epoch = epoch;
+        old->live.shown = shown;
+        mark = h_mark(&N[PO_A]);
+        CHECK(po_invoice(PO_A, 1, in) == 409 && po_refused(PO_A, mark, "not_live"));
+        old->e.p.stopped = 0;
+        mark = h_mark(&N[PO_A]);
+        CHECK(po_invoice(PO_A, 1, in) == 409 && po_refused(PO_A, mark, "not_live"));   /* kills pay-pick-backup */
+        old->e.p.stopped = 1;
+        /* and either of the two marks alone keeps it from being credited again */
+        old->from_backup = 0;
+        w_tip(PO_A, 1001);
+        CHECK(old->e.env.hold & GZ_CHE_HOLD_RELEASE);              /* kills lv-restored-backup-only */
+        old->from_backup = 1;
+        old->key_epoch = c->np.epoch;
+        w_tip(PO_A, 1001);
+        CHECK(old->e.env.hold & GZ_CHE_HOLD_RELEASE);              /* kills lv-restored-epoch-only */
+        old->key_epoch = epoch;
+    }
+    /* the second factory. A host's table has four places: the third member's, whose opening never ended, goes with a start,
+     * and A's first one is taken out by hand, since nothing below asks the host for it */
+    CHECK(po_restart(PO_H, N[PO_H].n_batches));
+    w_tip(PO_H, 1001);
+    po_turns();
+    if (po_ch(PO_H, PO_A)) po_ch(PO_H, PO_A)->used = po_ch(PO_H, PO_A)->active = 0;
+    OP_RSLOT = GZ_SIGN_MAX_ROUNDS - 2;
+    RD_GUARD_AT = 1;
+    PO_TAG = 0x4e;
+    if (!po_second() || !po_ready(&PO_W2)) return;
+    k = po_ch(PO_A, PO_A);
+    CHECK(k == &c->chp->ch[1] && k->key_epoch == c->np.epoch && !k->from_backup && !memcmp(c->chp->ch[0].channel_id, old_id, 32));
+    /* (d) it is paid over the new channel alone: its alias is in the invoice, its balance is what grows */
+    CHECK(po_invoice(PO_A, 300, in) == 201 && gz_get_u64(in + 151) == k->live.alias && k->live.alias != old->live.alias);
+    CHECK(po_hostpay(PO_A, in, "r-new") == 202);
+    po_turns();
+    CHECK(po_bal(PO_A) == 300 && po_old_kept(old, had));   /* kills lv-restored-wallet */
+    CHECK(po_walks(old_scope, 300));                               /* (e) */
+    /* (a) the restore has no date: whatever is asked for may have been paid, a new invoice too */
+    CHECK(c->np.restore_open && po_invoice(PO_B, 10, inv) == 201);
+    CHECK(po_no(inv, "maybe_paid", "r-a1") && po_no(lost, "maybe_paid", "r-a2"));   /* kills payonce-restored-told */
+    /* (b) what the backup knows of is said so, paid or pending, over whichever channel it went */
+    CHECK(po_no(done, "already_paid", "r-b1") && po_no(pend, "already_paid", "r-b2"));
+    /* (c) a tip on a chain that holds the new factory's funding dates it */
+    t = (NOW + 999u) / 1000u;
+    po_tip_time(1002, t);
+    CHECK(!c->np.restore_open && np_restored_at(c) >= t && np_restored_at(c) <= t + 1u);
+    t = np_restored_at(c);
+    CHECK(po_no(lost, "maybe_paid", "r-c1") && po_no(pend, "already_paid", "r-c2") && po_bal(PO_A) == 300);
+    NOW = (t + PAST - 3600u) * 1000u;                              /* the last second of the week, the hour and the slack */
+    CHECK(po_invoice(PO_B, 10, inv) == 201 && gz_get_u64(inv + 77) == t + PAST && po_no(inv, "maybe_paid", "r-c3"));
+    NOW += 1000u;
+    CHECK(po_invoice(PO_B, 11, inv) == 201 && gz_get_u64(inv + 77) == t + PAST + 1u);
+    CHECK(po_send(PO_A, inv, 11, "r-c4") == 202);
+    po_turns();
+    CHECK(po_bal(PO_A) == 289 && po_old_kept(old, had));
+    CHECK(po_walks(old_scope, 289));                               /* (e) again, after paying */
+    no_errors(0);
 }
 
 /* ---- killed at every saved record of a payment ------------------------------------------------------------------ */
@@ -1124,7 +1460,7 @@ static void po_stop(const ct_world_t *w)
     w_tip(PO_B, m);
     po_turns();
     CHECK(po_hostpay(PO_B, inv, "late-h") == 409);
-    CHECK(po_send(PO_A, inv, 20, "late-a") != 202 || (po_turns(), 1));
+    CHECK(po_send(PO_A, inv, 20, "late-a") == 409);
     po_turns();
     CHECK(po_bal(PO_A) == 400 && po_bal(PO_B) == 0);
 }
@@ -1871,6 +2207,16 @@ static void test_pay_on(void)
     for (PO_OLD_AT = 0; PO_OLD_AT < 2; PO_OLD_AT++)
         for (PO_OLD = 0; PO_OLD < 4; PO_OLD++) po_run(po_older);
     for (PO_SLOT_BAD = 0; PO_SLOT_BAD < 3; PO_SLOT_BAD++) po_run(po_slot_saved);
+    for (PO_STANDIN = 1; PO_STANDIN < 3; PO_STANDIN++) po_run(po_slot_standin);
+    PO_STANDIN = 0;
+    for (PO_UNBOUND = 0; PO_UNBOUND < 2; PO_UNBOUND++) {
+        po_run(po_restored);
+        PO_UNHELD = NULL;
+        OP_RSLOT = GZ_SIGN_MAX_ROUNDS - 1;
+        RD_GUARD_AT = 0;
+        PO_TAG = 0x3d;
+    }
+    PO_UNBOUND = 0;
     for (PO_SPENT = 0; PO_SPENT < 2; PO_SPENT++) po_run(po_cheats_host_down);
     for (PO_SPENT = 0; PO_SPENT < 2; PO_SPENT++) po_run(po_watch_lost);
     for (int i = 1; i < 3; i++) {

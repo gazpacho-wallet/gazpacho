@@ -270,16 +270,18 @@ static uint32_t CT_C[2];
 static int ct_reserve(int n, const ct_world_t *w, uint8_t d, uint32_t *c_out)
 {
     slot_t *s = &N[n].n->slots[gz_route_slot_by_scope(N[n].n, w->scope)];
-    uint8_t ki[4], pos[2];
-    h_arg_t a[5];
+    uint8_t ki[4], pos[2], ep[4];
+    h_arg_t a[6];
     size_t na = 0;
     int st;
     gz_put_u32(ki, s->key_index);
+    gz_put_u32(ep, s->key_epoch);
     gz_put_u16(pos, (uint16_t)w->seat);
     a[na++] = (h_arg_t){12, w->scope, 32};
     a[na++] = (h_arg_t){14, ki, 4};
     a[na++] = (h_arg_t){16, CT_ID, 32};
     a[na++] = (h_arg_t){18, w->r->id, 32};
+    a[na++] = (h_arg_t){20, ep, 4};
     if (n == 0) a[na++] = (h_arg_t){22, pos, 2};
     else a[na++] = (h_arg_t){24, &d, 1};
     st = w_cmd(n, 0x7e96, a, na);
