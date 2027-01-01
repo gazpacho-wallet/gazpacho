@@ -426,6 +426,7 @@ DECIDES_NOTHING = {
     "tools/check-rules.py": CHECK_ITSELF,
     "tools/check-signer-boundary.sh": CHECK_ITSELF + " (code-owned)",
     "tools/check-test-times.py": CHECK_ITSELF + ": it fails a run in which a test neared its own limit",
+    "tools/ci-job-headroom.py": CHECK_ITSELF + ": it fails when a job of a finished run neared its own limit",
     "tools/check-tags.py": CHECK_ITSELF + " (code-owned)",
     "tools/check-zero-balance-gate.py": CHECK_ITSELF,
     "tools/signer-boundary-allowed.txt": "the boundary check's data; ci.yml compares it with main's copy (code-owned)",

@@ -1421,10 +1421,10 @@ static void full(void)
     /* the clock set back to before the expiry of the forgotten invoice, then a restart: never paid again.
      * Kills hostpay-forget-mark, hostpay-mark-edge */
     at(S.tip, t0);
-    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
-    not_paid(1, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);   /* nor under its old request */
+    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);
+    not_paid(1, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);   /* nor under its old request */
     host_killed();
-    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
+    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);
     not_paid(102, &v[1], GZ_PAY_OK, GZ_PAY_WHY_ALREADY_PAID);
     clean();
     no_force();
@@ -1447,7 +1447,7 @@ static void full(void)
     paid_now(103, &y);   /* a failed payment's record goes first. Kills hostpay-failed-first */
     CHECK(state_of(100) == 0 && state_of(2) == GZ_PAY_OUT_DONE);
     host_killed();
-    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_EXPIRED);
+    not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);
     sp_free(&S);
 
     /* (e) a failed payment's record is taken before any paid one, wherever it stands; a command refused after
@@ -1502,6 +1502,27 @@ static void full(void)
     CHECK(sp_invoice(&S, 100000u, &y, &why) == GZ_PAY_OK);
     CHECK(sp_host_pay(&S, SP_B, 100, &y, &why) == GZ_PAY_E_FULL && why == GZ_PAY_WHY_RECORDS_FULL && S.out->n == 0);
     CHECK(state_of(90) == GZ_PAY_OUT_PENDING);
+    sp_free(&S);
+    /* (g) rev454c M1: the longest invoices taken. Six days on the records are still used, and the wait told is a
+     * time and a block no further off than the bound; at both, a record is free. */
+    CHECK(sp_init(&S, ctx));
+    for (i = 0; i < N16; i++) {
+        CHECK(sp_invoice(&S, 100000u, &v[i], &why) == GZ_PAY_OK);
+        v[i].expires_at = S.now + GZ_PAY_EXPIRY_MAX_S;
+        paid_now((uint8_t)(i + 1u), &v[i]);
+    }
+    at(h_out_of(1) + 1u, S.now + 6u * 86400u);
+    CHECK(sp_invoice(&S, 100000u, &x, &why) == GZ_PAY_OK);
+    not_paid(100, &x, GZ_PAY_E_FULL, GZ_PAY_WHY_RECORDS_FULL);
+    {
+        gz_pay_wait_t w;
+        gz_pay_records_wait(S.host.pay, &w);
+        CHECK(w.pending == 0 && w.expires_at == v[0].expires_at && w.block <= h_out_of(1) + 1u);
+        at(S.tip, w.expires_at);
+    }
+    CHECK(sp_invoice(&S, 100000u, &y, &why) == GZ_PAY_OK);
+    paid_now(100, &y);
+    CHECK(state_of(1) == 0);
     sp_free(&S);
 
     full_history(1, 200);

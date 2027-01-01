@@ -11,9 +11,10 @@ alarm (docs/notes/ci.md, "Concurrency" and "Nightly alarm").
 2. ci.yml stays read-only: no job asks for a permission beyond what
    ci-label.yml grants the call (else GitHub rejects every full-ci run at
    startup), and ci.yml has no job of the alarm.
-3. nightly-alarm.yml: triggered only by completed CI runs on main, scheduled
-   ones of this repository; no permission at the top; the summary job reads
-   only; the issue job alone may write issues and runs only when the
+3. nightly-alarm.yml: triggered only by completed CI runs on main and of the
+   merge queue, of this repository; no permission at the top; the summary job
+   (scheduled runs only) and the job-times job (scheduled and merge-queue
+   runs, tools/ci-job-headroom.py) read only; the issue job alone may write issues and runs only when the
    repository variable NIGHTLY_ALARM_ISSUE is 'true'; actions pinned.
 4. tools/nightly-alarm.py against a stand-in gh: red jobs and since which
    run (a streak, a lookback that runs out), a startup failure with no jobs,
@@ -112,14 +113,24 @@ check(not re.search(r"^\s+issues:", ci, re.M) and "nightly-alarm" not in ci and 
 # 3. nightly-alarm.yml ---------------------------------------------------------
 na = read("nightly-alarm.yml")
 check(triggers(na) == {"workflow_run"}, "nightly-alarm.yml: triggered by workflow_run only")
-check(re.search(r"^  workflow_run:\n    workflows: \[CI\]\n    types: \[completed\]\n    branches: \[main\]\n", na, re.M)
-      is not None, "nightly-alarm.yml: only completed runs of CI on main")
+check(re.search(r"^  workflow_run:\n    workflows: \[CI\]\n    types: \[completed\]\n    branches: \[main, 'gh-readonly-queue/main/\*\*'\]\n", na, re.M)
+      is not None, "nightly-alarm.yml: only completed runs of CI on main and of its merge queue")
 check(re.search(r"^permissions: \{\}$", na, re.M) is not None, "nightly-alarm.yml: no permission at the top")
 check(re.search(r"^concurrency:\n  group: nightly-alarm-\$\{\{ github\.run_id \}\}\n"
                 r"  cancel-in-progress: false\n", na, re.M) is not None,
       "nightly-alarm.yml: one group per alarm run, never cancelling, so no night's report replaces another")
 nj = jobs(na)
-check(set(nj) == {"report", "issue"}, "nightly-alarm.yml: two jobs, report and issue (%s)" % sorted(nj))
+check(set(nj) == {"report", "times", "issue"}, "nightly-alarm.yml: three jobs, report, times and issue (%s)" % sorted(nj))
+tm = nj.get("times", "")
+check(re.search(r"^    if: >-\n      \(github\.event\.workflow_run\.event == 'merge_group'\n"
+                r"      \|\| \(github\.event\.workflow_run\.event == 'schedule' && github\.event\.workflow_run\.head_branch == 'main'\)\)\n"
+                r"      && github\.event\.workflow_run\.head_repository\.full_name == github\.repository\n", tm, re.M) is not None,
+      "nightly-alarm.yml: times runs only for this repository's merge-queue runs and scheduled runs on main")
+check(re.search(r"^    permissions:\n      actions: read\n      contents: read\n    [a-z]", tm, re.M) is not None,
+      "nightly-alarm.yml: times reads actions and contents, nothing more")
+check("tools/ci-job-headroom.py --repo \"$GITHUB_REPOSITORY\" --markdown --all \"$RUN_ID\"" in tm and "|| rc=$?" in tm
+      and re.search(r"^          exit \"\$rc\"$", tm, re.M) is not None and "continue-on-error" not in tm,
+      "nightly-alarm.yml: times runs tools/ci-job-headroom.py on the run and fails when it fails")
 rp = nj.get("report", "")
 check("github.event.workflow_run.event == 'schedule'" in rp and "github.event.workflow_run.head_branch == 'main'" in rp
       and "github.event.workflow_run.head_repository.full_name == github.repository" in rp,

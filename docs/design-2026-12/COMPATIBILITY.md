@@ -397,7 +397,7 @@ Think of every running copy of Gazpacho as one node in a network that never upgr
 
 #### 3.2.1 The `writer` record [P]
 
-**`0x00040015` `writer`** (Node area, **odd**; free on `main` and every open branch on 2026-12-18; `0x00040012` is `JOURNAL-COMPACTION.md`'s `journal_lineage`).
+**`0x00040015` `writer`** (Node area, **odd**; free on `main` and every open branch on 2026-12-18; `0x00040018` is `JOURNAL-COMPACTION.md`'s `journal_lineage`, which was `0x00040012` until 2026-12-31: that code is `restore_dated` now).
 
 | Field | Type | Meaning |
 |---|---|---|

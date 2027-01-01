@@ -299,6 +299,11 @@ void gz_pay_set_env(gz_pay_t *p, uint32_t tip, uint64_t now)
     p->now = now;
 }
 
+void gz_pay_set_restored(gz_pay_t *p, uint64_t at)
+{
+    if (p) p->restored_at = p->cfg.role == GZ_CH_SIDE_MEMBER ? at : 0;   /* a restored host pays nothing (H22) */
+}
+
 /* An incoming payment irrevocably committed with no record (the table was
  * full when it arrived): failed back, never kept (PM-13). */
 static void orphans(gz_pay_t *p, gz_pay_out_t *out)
