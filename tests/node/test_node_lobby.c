@@ -42,7 +42,7 @@ typedef struct {
     gz_link_t mlink;            /* the member's side: (its key, the host's) */
     uint32_t epoch, index;
 } wconn_t;
-typedef struct { int node; uint16_t kind; uint8_t to[33], scope[32]; uint8_t rec[512]; size_t len; } wsent_t;
+typedef struct { int node; uint16_t kind; uint8_t to[33], scope[32]; uint8_t rec[2048]; size_t len; } wsent_t;
 
 static h_t N[NN];
 static int IDENT[NN], ALIVE[NN], PUB_FAIL[NN], SIGN_FAIL[NN], FORGETS[NN];
@@ -441,7 +441,7 @@ static int lg_allowed(int n, const h_batch_t *bt, const gz_record_t *r, uint8_t 
         ks[0] = s.data[0] == 2 ? GZ_ACT_SPEND_ASKED : v.data[0] == 1 ? GZ_ACT_EXIT_STEP_SENT
               : v.data[0] == 2 ? GZ_ACT_PAYOUT_SENT : v.data[0] == 3 ? GZ_ACT_FEE_BUMPED : GZ_ACT_HOST_RECOVERY_SWEPT;
         return 1;
-    case 0x00050016u:   /* chan_spend with a judged penalty (field 9): the member's answer to an old state, one entry */
+    case 0x00050016u:   /* chan_spend: its entries are for the penalties judged, one ladder in these worlds */
         if (host || gz_rec_find(r->bytes, 9, &v) != 1 || !v.len) return 0;
         *scope = NULL;
         ks[0] = GZ_ACT_OLD_STATE_ANSWERED; ks[1] = GZ_ACT_SPEND_ASKED;
@@ -795,13 +795,24 @@ static void w_run(uint64_t ms, uint64_t step)
 }
 
 /* The stepped start of node `n` on its storage. */
+/* Called when a start has read the whole journal, before any engine resumes: what an engine's own load would leave that
+ * a test's hand-made world cannot give it by records (chan_ready.h, the host at K-H3). */
+static void (*W_LOADED)(int n);
+static int w_next(void *ctx, gz_stored_batch_t *b)
+{
+    const int more = h_next(ctx, b);
+    /* not at a later step of the start, which reads the journal again for its fence alone */
+    if (!more && W_LOADED && !((h_t *)ctx)->n->loaded) W_LOADED((int)((h_t *)ctx - N));
+    return more;
+}
+
 static gz_status_t w_start(int n)
 {
     h_t *h = &N[n];
     gz_storage_reader_t rd;
     int more = 1, steps = 0;
     memset(&rd, 0, sizeof rd);
-    rd.next = h_next;
+    rd.next = w_next;
     rd.rewind = h_rewind;
     rd.ctx = h;
     rd.incarnation = h->incarnation;
@@ -1048,10 +1059,11 @@ static int fc_invoice(void *ctx, const uint8_t scope[32], uint32_t c, const gz_p
     return 1;
 }
 
+static int FC_INDEX_REFUSE;   /* the signer does not record a channel index it is told (chan_ready.h) */
 static int fc_index(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c)
 {
     (void)ctx; (void)scope; (void)epoch; (void)index; (void)c;
-    return 0;
+    return FC_INDEX_REFUSE;
 }
 
 /* B9b TH-3: the stand-in signer holds whatever it is handed */
@@ -10365,10 +10377,10 @@ static void test_chan_commit0_hook(void)
 
 #include "chan_terms.h"   /* B9c: the channel's terms and dates from its factory */
 #include "chan_opening.h" /* B9b: the openings O1 to O4 inside the creation round */
-#include "solo_gate.h"    /* P4: the zero-balance gate on a held solo round (HH-42) */
 #include "chan_ready.h"   /* B9b, part two: channel_ready at Live */
 #include "chan_solo.h"    /* CN-1a: a solo tree's channel on its own output of the last tree transaction */
 #include "solo_walk.h"    /* exit.md 6.4a: that member's end date in the whole node */
+#include "solo_gate.h"    /* P4: the zero-balance gate on a held solo round (HH-42) */
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
  * Live factory with a channel. While its guard has heard from the chain this start, a payment call passes the guard
@@ -14384,11 +14396,6 @@ int main(int argc, char **argv)
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
-    if (argc > 1 && !strcmp(argv[1], "solo-gate")) {   /* the ctest hostile_solo_gate (HH-42) */
-        RUN_COUNTED(test_solo_gate);
-        CHECK(LG_ERRORS == 0);
-        return check_done();
-    }
     if (argc > 1 && !strcmp(argv[1], "solo")) {   /* the ctests hostile_solo_channel and node_solo_locked */
         RUN_COUNTED(test_chan_solo);
         CHECK(LG_ERRORS == 0);
@@ -14396,6 +14403,11 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcmp(argv[1], "solo-walk")) {   /* the ctests hostile_solo_node (HH-45) and node_solo_walk_locked */
         RUN_COUNTED(test_solo_walk);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
+    if (argc > 1 && !strcmp(argv[1], "solo-gate")) {   /* the ctest hostile_solo_gate (HH-42) */
+        RUN_COUNTED(test_solo_gate);
         CHECK(LG_ERRORS == 0);
         return check_done();
     }

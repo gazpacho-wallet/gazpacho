@@ -22,7 +22,7 @@ Exits 77 (skipped) when BITCOIN_BIN_DIR holds no bitcoind. Every fee here is
      acks. No channel_ready is sent. (That no payment engine starts is checked
      inside the node: op_attempts of tests/node/chan_opening.h.)
      Meanwhile m3 is stopped (SIGSTOP) before it answers, m1 is killed once its
-     channel is stored and started again: its own signer holds the round's tree
+     channel is stored on both sides and started again: its own signer holds the round's tree
      again, its channel is back with both commitments 0 and signs nothing more,
      and after m3 goes on the same attempt ends with m1's ack.
   2. The journals' order: the member's channel_open and its reservation at
@@ -148,7 +148,10 @@ def run(exe, work, rt):
         os.kill(ms["m3"].p.pid, signal.SIGSTOP)
         try:
             a = ms["m1"].wait_for(r"chan-open-stored channel=(\w+)", timeout=30)
-            if check(a is not None and not has(ms["m3"], r"chan-open-stored") and not has(h, r"sign-outcome"),
+            # The kill is for an opening stored on BOTH sides (d2-open.md K-M4): the member stores first and its answer is
+            # then on its way, and a member killed before the host has stored that answer ends the attempt (OF-5).
+            both = a is not None and h.wait_for(r"chan-open-stored channel=%s" % a.group(1), timeout=30) is not None
+            if check(both and not has(ms["m3"], r"chan-open-stored") and not has(h, r"sign-outcome"),
                      "%s: m1's channel is stored, m3 has not answered, and nothing is released" % name):
                 old = ms["m1"]
                 old.p.kill()

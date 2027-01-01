@@ -245,6 +245,9 @@ static void test_attention(void)
     CHECK(strcmp(gz_attention_tier("member_refused", 0), "important") == 0);
     CHECK(strcmp(gz_attention_tier("lobby_left_out", 0), "important") == 0);
     CHECK(strcmp(gz_attention_tier("host_funds_short", 0), "important") == 0);
+    /* a channel that carries no payment (channel.md 12.3): the restored member's may lose money, the other cannot */
+    CHECK(strcmp(gz_attention_tier("restored_channel_at_risk", 0), "at_risk") == 0);   /* kills channel-at-risk-quiet */
+    CHECK(strcmp(gz_attention_tier("channel_not_usable", 0), "important") == 0);       /* kills channel-not-usable-loud */
     base();
     g_facts.attention[0].id = "att_7k2q";
     g_facts.attention[0].code = "host_funds_short";

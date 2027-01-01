@@ -3047,7 +3047,8 @@ static int host_tick_due(gz_sign_t *e, gz_sign_round_t *r, uint64_t now_ms, int 
     if (act) {
         gz_pset_t blamed = r->result_saved ? none() : members_missing(r, psigs);            /* RULE:D2_SAVED_BLAME */
         /* every partial signature in, held back for commitment 0 (G2): the members whose is not stored */
-        if (gz_pset_empty(&blamed) && psigs && r->def.design2) (void)commit0_ok(e, r, &blamed);
+        if (gz_pset_empty(&blamed) && psigs && r->def.design2 && !r->resumed)              /* RULE:D2_RESUMED_BLAMES_NONE */
+            (void)commit0_ok(e, r, &blamed);
         host_fail(e, r, blamed, GZ_SIGN_WHY_DEADLINE, em);
     }
     return 1;
@@ -3472,6 +3473,7 @@ gz_status_t gz_sign_resume(gz_sign_t *e, gz_action_list_t *out, int *more)
             if (r->state == GZ_SIGN_ROUND_ACTIVE && host_resumes(e, r)) {                    /* RULE:D2_RESUME_AT_KH3 */
                 r->tier_state[r->tier] = GZ_SIGN_TIER_SIGNED;
                 r->result_saved = 1;
+                r->resumed = 1;   /* every commitment 0 is on record: one missing now is this host's own doing */
                 r->ticks = 0;
             } else if (r->state == GZ_SIGN_ROUND_ACTIVE) host_fail(e, r, none(), GZ_SIGN_WHY_HOST_RESTART, &em);   /* H13 */
             else if (r->state == GZ_SIGN_ROUND_COMPLETE && all_acked(r)) r->state = GZ_SIGN_ROUND_DONE;

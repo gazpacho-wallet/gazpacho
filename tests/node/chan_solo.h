@@ -622,7 +622,7 @@ static void sc_recovery(const ct_world_t *w, const uint8_t txid[32], uint32_t vo
     at[1]->e.cfg.base.funding_vout = at[1]->e.p.own_state.funding_vout = at[1]->e.p.other_state.funding_vout = vout ^ 1u;
     for (int i = 0; i < 2; i++) {
         memcpy(key[i], at[i]->peer.key, 33);
-        memcpy(op[i].txid, txid, 32);
+        memcpy(op[i].txid, txid, 32);               /* what the plan names for this seat */
         op[i].vout = vout ^ (uint32_t)i;
         ct_rec_name(at[i]);
         ct_rec_sign(at[i], LABEL[i], script[i]);
@@ -635,7 +635,10 @@ static void sc_recovery(const ct_world_t *w, const uint8_t txid[32], uint32_t vo
         /* version, marker and flag, one input: its outpoint, the index little-endian */
         CHECK(tx[6] == 1 && !memcmp(tx + 7, txid, 32) && tx[39] == (vout ^ (uint32_t)i) && !tx[40] && !tx[41] && !tx[42]);
         CHECK(gz_chp_rec_read(c, w->scope, key[i], &op[i], script[1 - i], &hp, &hw, &d, tx, sizeof tx) == 1 && !d.present);
-        CHECK(gz_chp_rec_read(c, w->scope, key[i], &op[1 - i], script[i], &hp, &hw, &d, tx, sizeof tx) == 0);   /* a key and the other's output: neither's */
+        /* this member at the neighbour's output of the same transaction: no channel, neither read nor stopped */
+        CHECK(gz_chp_rec_read(c, w->scope, key[i], &op[1 - i], script[i], &hp, &hw, &d, tx, sizeof tx) == 0);   /* kills rec-chan-any-vout */
+        CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, w->scope, key[i], &op[1 - i], &N[SCRATCH].list));
+        CHECK(!at[0]->e.p.stopped && !at[1]->e.p.stopped);
     }
     CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, w->scope, key[1], &op[1], &N[SCRATCH].list));
     CHECK(at[1]->e.p.stopped && !at[0]->e.p.stopped);
