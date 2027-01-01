@@ -1,4 +1,4 @@
-"""Each party's own wallet in the stage 1 run: what its words give, what its API says, and whether its coins can be spent.
+"""Each party's own words and wallet in the stage 1 run: what the words give, what its API says, whether its coins can be spent.
 
 Test side only, standard library only. The chain says an output exists; only its owner can say it is its own. Three
 questions, asked apart, because the answers come from three places:
@@ -7,6 +7,10 @@ questions, asked apart, because the answers come from three places:
   - the running program, over its local API as its page asks (GET /wallet): the total, and the coins;
   - Bitcoin Core, given the words' account key and nothing else: whether the coin can be spent, mined and confirmed.
 Every party of the run has words of its own, BIP 39's test phrases: no script here belongs to two of them.
+
+Words is the run's baseline of keys: every key a channel may have, derived here from the phrases the test itself made
+(docs/notes/keys.md 12.1, spec/channel.md CN-2 and 3.1), so that no program under test can choose what its own keys are
+compared with.
 """
 import functools
 import hashlib
@@ -43,15 +47,119 @@ def entropy(who):
 
 
 @functools.lru_cache(maxsize=None)
+def _seed(who):
+    return KR.bip39_seed(WORDS[who][1])
+
+
+@functools.lru_cache(maxsize=None)
+def secret(who, net, *tail):
+    """The secret at m/254315617'/net'/tail', every step hardened (keys.md 12.1)."""
+    return KR.derive(_seed(who), [x | KR.HARD for x in (KR.PURPOSE, KR.NET_LEVEL[net]) + tail])
+
+
+@functools.lru_cache(maxsize=None)
+def public(who, net, *tail):
+    return KR.ser33(KR.mul(secret(who, net, *tail)))
+
+
+LOOK_C, LOOK_F = 64, 8          # channel indexes, and factory keys, looked at: a run has one factory and a few attempts
+EPOCH = 0                       # of a wallet never restored, as every one here
+
+
+@functools.lru_cache(maxsize=None)
+def channel_keys(who, net, c):
+    """{name: key, hex}: every key of one's own in a channel of index c."""
+    own, rev, names = (6, 7, ("delayed", "htlc", "anchor", "payment")) if who == "host" else (4, 5, ("delayed", "htlc", "anchor"))
+    out = {k: public(who, net, own, EPOCH, c, i).hex() for i, k in enumerate(names)}
+    return dict(out, revocation=public(who, net, rev, EPOCH, c).hex())
+
+
+def member_point(who, net, c, txid, vout, n):
+    """A member's per-commitment point n of the channel at (txid, in a transaction's own byte order, vout): keys.md 12.3."""
+    s3 = secret(who, net, 4, EPOCH, c, 3).to_bytes(32, "big")
+    seed = KR.tagged("gazpacho/chan-pcs", s3 + txid + vout.to_bytes(4, "little"))
+    return KR.ser33(KR.mul(int.from_bytes(channel_ref.shachain(seed, (1 << 48) - 1 - n), "big")))
+
+
+@functools.lru_cache(maxsize=None)
+def channel_scripts(who, net):
+    """{script, hex: (the host's factory index, the member's)}: what a channel output of this member can be (CN-2)."""
+    return {channel_ref.bip86_script(KR.ser33(channel_ref.keyagg([public("host", net, 2, EPOCH, i), public(who, net, 0, EPOCH, j)]))).hex():
+            (i, j) for i in range(LOOK_F) for j in range(LOOK_F)}
+
+
+class Words:
+    """What a channel of the run may hold, said by the words alone."""
+
+    def __init__(self, net="regtest"):
+        self.net, self.script = net, {}
+
+    def host_key(self):
+        """The host's own key, which the terms name and every member connects to."""
+        return KR.ser33(KR.mul(KR.host(_seed("host"), self.net)[1])).hex()
+
+    def index(self, who, got):
+        """(the channel index whose keys `got`, {name: hex}, are, or are most of; the names that are not that index's)."""
+        best = None, sorted(channel_keys(who, self.net, 1))
+        for c in range(1, LOOK_C + 1):
+            want = channel_keys(who, self.net, c)
+            wrong = sorted(k for k in want if want[k] != got.get(k))
+            if len(wrong) < len(best[1]):
+                best = c, wrong
+            if not wrong:
+                break
+        return best
+
+    def pays(self, n, c, key):
+        """Whether `key`, hex, is one the host's commitment may pay member n at: a receive key of its wallet (CH-16)."""
+        return channel_ref.bip86_script(bytes.fromhex(key)).hex() in scripts(n)
+
+    def payout(self, n, script):
+        return script in scripts(n)
+
+    def node(self, n, key):
+        """Whether `key` is a node key of member n: what its invoices name as the payee."""
+        return key in {public(n, self.net, 4, EPOCH, c, 4).hex() for c in range(1, LOOK_C + 1)}
+
+    def indexes(self, n, keys):
+        """{party: its index()} of n's channel, `keys` as own_commit.keys gives them."""
+        return {who: self.index(who, {k.split(".")[1]: v for k, v in keys.items() if k.startswith(side + ".")})
+                for who, side in (("host", "host"), (n, "member"))}
+
+    def strangers(self, n, o, sat):
+        """What in the commitment `o` (own_commit.Own) of n's channel of `sat` is not by the words, as names."""
+        at = self.indexes(n, o.keys)
+        out = ["%s key %s" % ("the host's" if who == "host" else "the member's", k) for who, (_, wrong) in at.items() for k in wrong]
+        c = at[n][0]
+        if not self.pays(n, c, o.keys["member.K"]):
+            out.append("the member's key K, which the host's commitment pays")
+        if o.side == 1 and (c is None or o.point != member_point(n, self.net, c, o.outpoint[0], o.outpoint[1], o.n).hex()):
+            out.append("the member's per-commitment point %d" % o.n)
+        if o.side == 0 and (not o.secret or KR.ser33(KR.mul(int.from_bytes(o.secret, "big"))).hex() != o.point):
+            out.append("the host's per-commitment point %d, whose secret its journal does not hold" % o.n)
+        if o.tx is not None and not self.signed(n, o, sat):
+            out.append("the signature: it is by none of the channel keys the host's and the member's words give")
+        return out
+
+    def signed(self, n, o, sat):
+        """Whether `o`'s signature is by n's channel key (CN-2); the first that fits stays n's: script[n]."""
+        for s in [self.script[n]] if n in self.script else channel_scripts(n, self.net):
+            if o.signed_for(s, sat):
+                self.script[n] = s
+                return True
+        return False
+
+
+@functools.lru_cache(maxsize=None)
 def scripts(who, change=0):
     """The script, hex, at index 0, 1 and on that the party's words give on regtest."""
-    seed = KR.bip39_seed(WORDS[who][1])
+    seed = _seed(who)
     return tuple(KR.bip86(seed, "regtest", change, j)[2].hex() for j in range(LOOK))
 
 
 def descriptor(who):
     """tr() over the party's receive chain, from its words, for Bitcoin Core."""
-    k, c = KR.master(KR.bip39_seed(WORDS[who][1]))[:2]
+    k, c = KR.master(_seed(who))[:2]
     k = k if isinstance(k, bytes) else k.to_bytes(32, "big")
     raw = bytes.fromhex("04358394") + bytes(9) + c + b"\0" + k
     raw += hashlib.sha256(hashlib.sha256(raw).digest()).digest()[:4]
@@ -108,22 +216,43 @@ class Api:
             c.close()
 
     def wallet(self):
-        """(total in satoshis, {(txid, vout): amount}) as GET /wallet says, or (None, {})."""
-        s, j = self.call("GET", "/wallet")
-        if s != 200 or not isinstance(j, dict):
-            return None, {}
-        return j["free_sat"] + j["set_aside_sat"] + j["unconfirmed_sat"], {(c["txid"], c["vout"]): c["amount_sat"] for c in j["coins"]}
+        """(GET /wallet's answer, GET /status's), None for one that is no answer."""
+        return tuple(j if s == 200 and isinstance(j, dict) else None for s, j in (self.call("GET", p) for p in ("/wallet", "/status")))
+
+    def address(self):
+        """(status, code) of POST /wallet/address: a member's is refused, 501 not_in_this_release (local-api.md 18)."""
+        s, j = self.call("POST", "/wallet/address", {})
+        return s, (j or {}).get("code")
 
 
-def shows(port, coins, timeout=60):
-    """Until the wallet behind `port` lists exactly `coins`, {(txid, vout): sat}, and their sum: (it does, what it says)."""
-    api, end, said = Api(port), time.time() + timeout, None
-    while api.session:
+def says(wallet, status, coins, member):
+    """Whether these answers show exactly `coins`, {(txid, vout): sat}, and their sum.
+
+    A host's: that list, and free, set aside and unconfirmed together the sum. A member's (local-api.md 18, "A member's own
+    wallet", branch member-wallet-shown): the wallet says by name that it has read its coins (state complete), all of it is
+    free and nothing stands beside it, and the status says the same. `not_open`, `scanning`, a figure that is null and a 0
+    with no state, which is what a member's program answers before that branch, are all no."""
+    total = sum(coins.values())
+    figures = [(wallet or {}).get(k) for k in ("free_sat", "set_aside_sat", "unconfirmed_sat")]
+    if any(type(v) is not int for v in figures) or wallet.get("state", "complete") != "complete":
+        return False
+    if {(c["txid"], c["vout"]): c["amount_sat"] for c in wallet["coins"]} != coins or sum(figures) != total:
+        return False
+    st = status or {}
+    return not member or ("state" in wallet and figures == [total, 0, 0] and (st.get("coins") or {}).get("state") == "complete" and
+                          (st.get("money") or {}).get("on_chain_free_sat") == total)
+
+
+def shows(port, coins, timeout=60, member=False):
+    """Until the wallet behind `port` says() exactly `coins`: (it does, what it says)."""
+    api, end, ok, said = Api(port), time.time() + timeout, False, None
+    while api.session and not ok:
         said = api.wallet()
-        if said == (sum(coins.values()), coins) or time.time() > end:
+        ok = says(*said, coins, member)
+        if time.time() > end:
             break
-        time.sleep(0.5)
-    return said == (sum(coins.values()), coins), said
+        time.sleep(0 if ok else 0.5)
+    return ok, {k: v for k, v in (said[0] or {}).items() if k != "set_aside_for"} if said else None
 
 
 def spend(rt, who, coin, label):

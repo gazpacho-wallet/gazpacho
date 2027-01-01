@@ -9,8 +9,9 @@ on real programs, before a real factory exists.
      satoshi more, for another coin, or for no coin, the same question says no.
   3. Bitcoin Core spends that coin from the host's words alone, and a member's coin from the member's; from another
      party's words it cannot. The host's wallet then shows nothing.
-What a member's own API answers is printed, not judged: 0 and no coin, whatever it owns (program/main.c:1455 gives a host
-alone a wallet port). The run has a failing check for it. Exits 77 (skipped) without bitcoind. Test builds only."""
+A member's own API: asked as the run asks it, the same question says no, since no round has opened the wallet here (today it
+answers 0 and no coin whatever it owns; with branch member-wallet-shown, not_open), and POST /wallet/address is refused by
+name, with no index taken. The run's own check for it fails until that branch is in. Exits 77 (skipped) without bitcoind. Test builds only."""
 import os
 import sys
 
@@ -61,7 +62,12 @@ def run(exe, work, rt):
         if not check(line is not None and script_of(rt, line.group(1)) in PW.scripts("m1"), "its first address is one its words give"):
             return
         mine = pay(rt, line.group(1), MEMBER_SAT)
-        print("MEMBER-WALLET-API today: a member that owns %d sat answers %s" % (MEMBER_SAT, PW.shows(w.ports["m1"], {mine: MEMBER_SAT}, timeout=5)[1]))
+        ok, said = PW.shows(w.ports["m1"], {mine: MEMBER_SAT}, timeout=5, member=True)
+        check(not ok and not PW.shows(w.ports["m1"], {}, timeout=1, member=True)[0],
+              "MEMBER-WALLET-API a member with no round owns %d sat; its API is taken neither for that nor for nothing (%s)" % (MEMBER_SAT, said))
+        got = PW.Api(w.ports["m1"]).address()
+        check(got == (501, "not_in_this_release") and not m.count(r"payout-index-take|wallet-address"),
+              "its POST /wallet/address is refused by name, no index taken (%s)" % (got,))
         check(not PW.spend(rt, "m2", mine, "stranger")[0], "m2's words cannot spend m1's coin")
         for who, c in (("host", coin), ("m1", mine)):
             ok, why = PW.spend(rt, who, c, "own")

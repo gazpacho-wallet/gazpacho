@@ -17,9 +17,10 @@ D-solo4b-26 (channel.md CN-1d): the channel part and the locked watcher take a c
 output 0 of the transaction its id names; a line that does so again fails here (OUTPUT_ZERO), and so does one that
 asks whether a channel is over by its transaction alone (OVER, core/node/exitslot.c). The solo rebuild's switch
 (GZ_CT_SOLO) and the test library that sets it stay where they are: any other build file that names either fails (BUILD).
-The outcome test program_solo_factory_regtest needs bitcoind and is skipped without one, so no required check runs it.
-Its option --until-the-switch says that no build forms a solo factory; this check holds the option to the switch: the
-option is there exactly while every lock is (until_findings, by routes; SOLO-SWITCHES.md 7, D-switch1-3). The switch
+The outcome test program_solo_factory_regtest and the two endings of the payment run, program_solo_payments_stays_regtest
+and _gone_regtest, need bitcoind and are skipped without one, so no required check runs them. Their option
+--until-the-switch says that no build forms a solo factory; this check holds the option to the switch: in each of the
+three commands the option is there exactly while every lock is (until_findings, by routes; SOLO-SWITCHES.md 7, D-switch1-3). The switch
 counts as opened when
 (a) the builder's version is not one plain `#define ... 2` of its header, outside every condition;
 (b) a build file names that version, or the solo switch outside the test library's own two files, or the signer's outside
@@ -29,7 +30,9 @@ counts as opened when
     word without its comments, the one this check knows (BODIES), so a branch put in front of a lock fails as one put in it
     does; or such a function is defined a second time, in any source file; or a source file asks one of the three names
     more or less often than it does today (USES).
-The option's name may stand in no other build file, and its test's command is known whole (until_findings). The self-test
+The option's name may stand in no other build file and no other script, and the three commands are known whole
+(UNTIL_TESTS): a fourth use, or one word more in any of them, fails until this file is changed. Once the switch is open the
+payment run may have --until-payments in the option's place, or nothing; while it is shut, neither. The self-test
 opens the switch by each route, in copies of the real files. A change of a function in BODIES that leaves its lock shut
 gives the check the new digest, which the finding prints; the change that opens the switch takes the entry out.
 What it cannot see: a name put together from parts in a build file; a lock whose function stands while its caller is cut
@@ -125,9 +128,20 @@ USES = {
 }
 DOC = re.compile(r"\.(?:md|txt|json|png|svg|ico|gz|bin|dat|pdf|woff2?)$")   # prose and data no compiler is given
 C_FILE = re.compile(r"\.(?:c|h|cc|cpp|inc)(?:\.in)?$")
-UNTIL, UNTIL_FILE, UNTIL_TEST = "--until-the-switch", "program/CMakeLists.txt", "solo_factory_regtest.py"
-UNTIL_COMMAND = ("add_test(NAME program_solo_factory_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py "
-                 "$<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory%s)")
+UNTIL, UNTIL_FILE = "--until-the-switch", "program/CMakeLists.txt"
+# every test that may have the option: its script, its command whole (%s: the option's place), and what may stand in that
+# place once the switch is open. The rule of D-fix461b-2: a script or a command not here may not name the option.
+UNTIL_TESTS = (
+    ("solo_factory_regtest.py", "add_test(NAME program_solo_factory_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py "
+     "$<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory%s)", ("",)),
+    ("solo_payments_regtest.py", "add_test(NAME program_solo_payments_stays_regtest COMMAND ${GZP_PY} "
+     "${GZP_T}/solo_payments_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_payments_stays "
+     "--ending=stays%s)", ("", " --until-payments")),
+    ("solo_payments_regtest.py", "add_test(NAME program_solo_payments_gone_regtest COMMAND ${GZP_PY} "
+     "${GZP_T}/solo_payments_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_payments_gone "
+     "--ending=gone%s)", ("", " --until-payments")),
+)
+UNTIL_SCRIPTS = tuple(sorted({t[0] for t in UNTIL_TESTS}))
 SKIP = (".git", "node_modules", "target")
 REFUSAL = re.compile(r"if\s*\(\s*p->has_leaf_form\s*\|\|\s*p->has_slot_kinds\s*\)\s*return\s+0\s*;")
 
@@ -272,42 +286,53 @@ def opened(root):
 
 
 def until_findings(root):
-    """The outcome test's --until-the-switch against the switch itself: there while it is shut, gone once it is open."""
+    """The option --until-the-switch of the tests of UNTIL_TESTS against the switch itself: in each command while the switch
+    is shut, in none once it is open."""
     try:
         with open(os.path.join(root, *UNTIL_FILE.split("/")), encoding="utf-8", errors="replace") as f:
             cmake = "\n".join(line.split("#")[0] for line in f)
     except OSError:
         cmake = ""
-    command = [" ".join(c.split()) for c in re.findall(r"\badd_test\([^()]*%s[^()]*\)" % re.escape(UNTIL_TEST), cmake)]
-    if cmake.count(UNTIL_TEST) != 1 or command not in ([UNTIL_COMMAND % ""], [UNTIL_COMMAND % (" " + UNTIL)]):
-        return ["%s: %s is not run by exactly one test, with the command this check knows" % (UNTIL_FILE, UNTIL_TEST)]
-    given = command == [UNTIL_COMMAND % (" " + UNTIL)]
-    others = cmake.count(UNTIL) - given
+    for script in UNTIL_SCRIPTS:
+        got = [" ".join(c.split()) for c in re.findall(r"\badd_test\([^()]*%s[^()]*\)" % re.escape(script), cmake)]
+        known = [[command % word for word in (" " + UNTIL,) + after] for s, command, after in UNTIL_TESTS if s == script]
+        if cmake.count(script) != len(known) or len(got) != len(known) or \
+                any(sum(c in forms for c in got) != 1 for forms in known):
+            return ["%s: %s is not run by exactly the %d test%s, each with the command, this check knows"
+                    % (UNTIL_FILE, script, len(known), "s" * (len(known) > 1))]
+    flat = " ".join(cmake.split())
+    given = [command % (" " + UNTIL) in flat for _, command, _ in UNTIL_TESTS]
+    others = cmake.count(UNTIL) - sum(given)
     for d, sub, names in os.walk(root):
         rel = os.path.relpath(d, root).replace(os.sep, "/")
         sub[:] = [s for s in sub if s not in SKIP and not os.path.exists(os.path.join(d, s, "CMakeCache.txt"))]
         for n in names:
             name = n if rel == "." else rel + "/" + n
-            if BUILD.search(n) and name not in (SELF, UNTIL_FILE, "tests/program/" + UNTIL_TEST) and \
+            if BUILD.search(n) and name not in (SELF, UNTIL_FILE) + tuple("tests/program/" + s for s in UNTIL_SCRIPTS) and \
                     os.path.isfile(os.path.join(d, n)):
                 with open(os.path.join(d, n), encoding="utf-8", errors="replace") as f:
                     others += sum(UNTIL in line.split("#")[0] for line in f)
     if others:
-        return ["%s is named outside the one command of %s" % (UNTIL, UNTIL_TEST)]
+        return ["%s is named outside the %d commands of %s" % (UNTIL, len(UNTIL_TESTS), " and ".join(UNTIL_SCRIPTS))]
     how = opened(root)
-    if how and given:
-        return ["%s: the switch is not shut and %s still has %s: the outcome test would pass at the old refusal (%s)"
-                % (UNTIL_FILE, UNTIL_TEST, UNTIL, "; ".join(how))]
-    if not how and not given:
-        return ["%s: %s runs without %s while no build forms a solo factory" % (UNTIL_FILE, UNTIL_TEST, UNTIL)]
+    if how and any(given):
+        return ["%s: the switch is not shut and %d of the %d tests still have %s: they would pass at the old refusal (%s)"
+                % (UNTIL_FILE, sum(given), len(given), UNTIL, "; ".join(how))]
+    if not how and not all(given):
+        return ["%s: %d of the %d tests run without %s while no build forms a solo factory"
+                % (UNTIL_FILE, len(given) - sum(given), len(given), UNTIL)]
     return []
 
 
 def self_test():
     """until_findings over copies of the real files: the switch opened by each route of D-switch1-3 with the option left
     there fails, and with the option gone passes; the option gone while the switch is shut fails."""
-    on = UNTIL_COMMAND + "\n"
-    left, gone = on % (" " + UNTIL), on % ""
+    def tests(*words):
+        """The commands' file with these words in the three places; one word for all when one is given."""
+        words = words if len(words) > 1 else words * len(UNTIL_TESTS)
+        return "".join(command % (" " + w if w else "") + "\n" for (_, command, _), w in zip(UNTIL_TESTS, words))
+
+    left, gone, pays = tests(UNTIL), tests(""), "--until-payments"
     noted = "# the change that opens the switch takes --until-the-switch out here\n" + gone
     repo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
     shut = {"signer/CMakeLists.txt": HOLD_LINES["signer/CMakeLists.txt"][0] + "\n"}
@@ -400,13 +425,30 @@ def self_test():
     ]
     opens += [("(b) %s compiled out of one variant" % row, cut(row)) for row, _, _ in LOCKS]
     moved = {"CMakeLists.txt": shut["CMakeLists.txt"] + "set(SOLO_ARGS --until-the-switch)\n"}
-    by_name = on % " ${SOLO_ARGS}"
+    by_name = tests("${SOLO_ARGS}")
+    up = version(define % "3u")
+    stays, other = UNTIL_TESTS[1][1], {"tests/program/another_regtest.py": "ARGS = ['%s']\n" % UNTIL}
     cases = [("shut, the option there", {}, left, 0), ("the option gone alone", {}, gone, 1),
              ("the option in a comment only", {}, noted, 1), ("the test gone", {}, "", 1),
              ("shut, the option in a variable", moved, by_name, 1),
              ("opened, the option in a variable of another file", dict(moved, **version(define % "3u")), by_name, 1),
              ("opened, the option gone here and kept there", dict(moved, **version(define % "3u")), gone, 1),
              ("opened, and a comment names the option", version(define % "3u"), noted, 0),
+             ("shut, one more word in the payment run's command", {}, left.replace("--ending=gone", "--ending=gone --x"), 1),
+             ("shut, the payment run's ending changed", {}, left.replace("--ending=gone", "--ending=stays"), 1),
+             ("shut, one ending not run", {}, left.replace(UNTIL_TESTS[2][1] % (" " + UNTIL), ""), 1),
+             ("shut, one ending run twice and the other not", {},
+              left.replace(UNTIL_TESTS[2][1] % (" " + UNTIL), stays % (" " + UNTIL)), 1),
+             ("shut, a fourth test of the payment run", {}, left + (stays % (" " + UNTIL)).replace("NAME program", "NAME x"), 1),
+             ("shut, the payment run given the word of the next lock", {}, tests(UNTIL, pays, pays), 1),
+             ("shut, one ending without the option", {}, tests(UNTIL, UNTIL, ""), 1),
+             ("shut, another script names the option", other, left, 1),
+             ("opened, another script names the option", dict(other, **up), gone, 1),
+             ("opened, the payment run stops at the next lock", up, tests("", pays, pays), 0),
+             ("opened, the outcome test given the payment run's word", up, tests(pays, pays, pays), 1),
+             ("opened, one ending keeps the option", up, tests("", "", UNTIL), 1),
+             ("opened, the payment run alone keeps the option", up, tests("", UNTIL, UNTIL), 1),
+             ("opened, the outcome test alone keeps it", up, tests(UNTIL, pays, pays), 1),
              ("a comment names the version", add("core/tree/CMakeLists.txt", "# GZ_TREE_BUILDER_VERSION_MAX is 2\n"), left, 0),
              ("a locked function's comment changed", before("row 6", "/* a word */"), left, 0)]
     for name, change in opens:

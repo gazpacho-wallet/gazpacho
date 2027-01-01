@@ -1175,14 +1175,16 @@ if(Python3_Interpreter_FOUND)
   # The stage 1 run: payments over that factory, two ledgers (docs/design-2026-12/SOLO-PAYMENT-RUN.md). Each of its two
   # endings is a test of its own: some 290 blocks, a quarter of an hour once it is open. Both stop at the same refusal
   # today. The change that opens the switch puts --until-payments for the option here; the change that turns payments on
-  # takes that out.
+  # takes that out. tests/exit/check_solo_unreachable.py knows both commands whole.
   if(TARGET gazpacho_chain_curl)
-    foreach(ending stays gone)
-      add_test(NAME program_solo_payments_${ending}_regtest
-        COMMAND ${GZP_PY} ${GZP_T}/solo_payments_regtest.py $<TARGET_FILE:gazpacho-test>
-                ${CMAKE_CURRENT_BINARY_DIR}/solo_payments_${ending} --ending=${ending} --until-the-switch)
-      set_tests_properties(program_solo_payments_${ending}_regtest PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77)
-    endforeach()
+    add_test(NAME program_solo_payments_stays_regtest
+      COMMAND ${GZP_PY} ${GZP_T}/solo_payments_regtest.py $<TARGET_FILE:gazpacho-test>
+              ${CMAKE_CURRENT_BINARY_DIR}/solo_payments_stays --ending=stays --until-the-switch)
+    set_tests_properties(program_solo_payments_stays_regtest PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77)
+    add_test(NAME program_solo_payments_gone_regtest
+      COMMAND ${GZP_PY} ${GZP_T}/solo_payments_regtest.py $<TARGET_FILE:gazpacho-test>
+              ${CMAKE_CURRENT_BINARY_DIR}/solo_payments_gone --ending=gone --until-the-switch)
+    set_tests_properties(program_solo_payments_gone_regtest PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77)
     # What the run asks of each party's own wallet, on a node and real programs, before such a factory exists.
     add_test(NAME program_pay_wallet_regtest
       COMMAND ${GZP_PY} ${GZP_T}/pay_wallet_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_wallet)

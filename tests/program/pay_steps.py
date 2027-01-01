@@ -6,7 +6,8 @@ steps themselves are known to work. After every step check_money compares the
 expected ledger (pay_ledger.Book) with both ends of every channel, the two ends'
 commitments, the host's signed commitment, the member's own as its journal holds
 it (own_commit.py), every journal and every payment on record, and everyone()
-says that every program that should run does.
+says that every program that should run does. Whose the keys are is asked of the
+words the test made (pay_wallet.Words), from the first comparison on.
 """
 import struct
 import time
@@ -45,6 +46,16 @@ class Steps(H.Factory):
     def set_up(self, book):
         self.book, self.gone, self.hosts, self.probe = book, set(), [self.host.proc], None
         HP.check = self.check
+        self.check(self.hkey == book.words.host_key(), "the host's key, which the terms name, is the one its words give")
+
+    def identify(self):
+        """Each channel's output, as the host's first commitment names it, and by it the channel's id (the calls and the
+        journals take it) and its name in the lines. Every later commitment is held to that output."""
+        for n, m in self.members.items():
+            t = L.CL.parse_tx(bytes.fromhex(self.raw(n)))
+            at = self.book.funding[n] = (t["inputs"][0]["prev_txid"], t["inputs"][0]["prev_vout"])
+            m.id = OC.channel_id(*at)
+            self.check(m.chan == OC.name(*at, self.real), "%s's channel is named by its own output (%s)" % (n, m.chan))
 
     # ---- the programs ----------------------------------------------------
 
@@ -111,14 +122,15 @@ class Steps(H.Factory):
     def view(self):
         live, txids = {}, {}
         for n, m in self.members.items():
-            a = self.status(m.proc, m.chan) if self.up(n) else {}
-            b = self.status(self.host.proc, m.chan) if self.up("host") else {}
+            a = self.status(m.proc, m.id) if self.up(n) else {}
+            b = self.status(self.host.proc, m.id) if self.up("host") else {}
             live[n] = tuple(int(s["member_balance"]) if "member_balance" in s else None for s in (a, b))
             txids[n] = ((b.get("own_txid"), a.get("other_txid")), (a.get("own_txid"), b.get("other_txid")))
         dumps = {p.name: self.dump(p) or [] for p in self.parties()}
         said = {p.name: self.journal_money(p, dumps[p.name]) for p in self.parties()}
-        own = {n: tuple(OC.own(dumps[w], m.chan, self.real) for w in (n, "host")) for n, m in self.members.items()}
-        journal = {n: tuple((said[w][0] or {}).get(m.chan[:16]) for w in (n, "host")) for n, m in self.members.items()}
+        own = {n: tuple(OC.own(dumps[w], m.id, self.real) for w in (n, "host")) for n, m in self.members.items()}
+        held = {w: OC.balances(d) for w, d in dumps.items()}
+        journal = {n: tuple(held[w].get(m.id) for w in (n, "host")) for n, m in self.members.items()}
         return L.View(live, journal, txids, {n: self.raw(n) for n in self.members}, own,
                       {w: s[1] for w, s in said.items()}, self.gone)
 
@@ -133,8 +145,8 @@ class Steps(H.Factory):
             time.sleep(0.3)
         for b in bad:
             self.check(False, "%s: %s" % (step, b))
-        if not bad and not self.book.keys:
-            self.book.keys = {n: own[0].keys for n, own in v.own.items()}      # no payment changes them
+        if not bad:
+            self.book.settled(v)
         self.everyone(step)
         return self.check(not bad, "%s: both ends of every channel, both commitments of each, the journals and the payments on "
                           "record are the ledger's %s, the host gave %d and earned %d"
@@ -162,6 +174,8 @@ class Steps(H.Factory):
         amount, fees = struct.unpack(">Q", inv[65:73])[0], struct.unpack(">II", inv[159:167])
         self.check(amount == sat * 1000 and fees == (self.book.base, self.book.ppm),
                    "it asks %d msat (%d) and the terms' fee %s (%s)" % (sat * 1000, amount, (self.book.base, self.book.ppm), fees))
+        self.check(self.book.words.node(payee, inv[85:118].hex()) and inv[118:151].hex() == self.hkey,
+                   "it is to be paid to a node key of %s's own words, by way of the host" % payee)
         return inv
 
     def order(self, payer, inv, sat):

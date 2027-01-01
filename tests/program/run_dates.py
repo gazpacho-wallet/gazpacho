@@ -7,8 +7,13 @@ spec/exit.md 4.4a gives each member's last start of the host's recovery (force_b
 PM-2, PM-6 and PM-12 give the last height at which a payment can still be sent: its expiry, tip + c + PAY_PAD, may not be
 above the payer's force_by. Since c is 40 blocks and more, that is long before the stop dates, and before the host's
 notice lets it start. steps() is the run's own timetable: each payment once at its last height, and once refused at the
-next. problems() says why a timetable cannot be held; the test reads the constants from the sources, has the table of
-4.4a beside them, holds the timetable of every legal end date, and plants the first one this run had, which contradicted itself.
+next. problems() says why a timetable cannot be held; the test reads the constants from the sources and the lines there that
+work the dates out (FORMULAS: as text, so a line written anew must be read by a person and put here), has the table of 4.4a
+beside them, holds the timetable of every legal end date, and plants the first one this run had, which contradicted itself.
+
+When the host may start: E is its tip at the proposal + F (36) + the terms' life and wind-down + 28, and the wind-down ends
+counted from the funding's own block: with F unused the host may start from E - 63, with all of it used from E - 28. ONE block
+parts a legal plan from a red run: the last payment tried, the host to m1, is refused at E - 64, so a start there fails it.
 """
 import os
 import re
@@ -18,6 +23,26 @@ A, B, M, M_HOST, PAY_STOP, PAY_PAD, NOTICE_LEAD = 6, 3, 14, 8, 6, 3, 144       #
 FUNDING_WITHIN = 36                                                      # a member's own condition (core/node/signslot.c)
 DEPTH = {"m1": 1, "m2": 2, "m3": 2}                                      # one channel on the root, two a node below it
 BEFORE_SHUT, AFTER = "passes", "too_close_to_end"
+
+
+# the lines that work the dates out, each once in its file, blanks aside
+FORMULAS = (
+    ("core/exit/exit_force.c", "uint32_t last_safe = sub(end_height, (uint64_t)k->B - 1u, &bad);"),
+    ("core/exit/exit_force.c", "uint32_t fb = sub(last_safe, n_host * k->A + k->M_host, &bad);"),
+    ("core/exit/exit_force.c", "uint32_t sc = sub(fb, k->pay_stop, &bad);"),
+    ("core/node/chanterms.c", "before = (uint64_t)t->B - 1u + (uint64_t)t->n * t->A + t->M + GZ_CT_PAY_STOP;"),
+    ("core/node/chanterms.c", "if (member && t->stop_bound < t->stop_credit) return t->stop_bound;"),
+    ("core/payment/pay_engine.c", "return (n + 1u) * A + (B ? B - 1u : 0u) + M;"),
+    ("core/payment/pay_engine.c", "return gz_pay_final_delta(n, A, B, M_host) + A;"),
+    ("core/payment/pay_engine.c", "return gz_pay_accept_delta(n, A, B, M_host) + A;"),
+    ("core/payment/pay_payer.c", "else if (too_close(p, c, p->tip + inv->c + GZ_PAY_PAD)) w = GZ_PAY_WHY_TOO_CLOSE_TO_END;"),
+    ("core/payment/pay_hostpay.c", "if (!dates_ok(p, c, p->tip + inv->c + GZ_PAY_PAD)) return GZ_PAY_WHY_TOO_CLOSE_TO_END;"),
+)
+
+
+def changed_formulas(read):
+    """The lines of FORMULAS that are not in their file once; read(path) gives a file's text."""
+    return [line for path, line in FORMULAS if " ".join(read(path).split()).count(" ".join(line.split())) != 1]
 
 
 def force_by(e, d):
@@ -120,6 +145,16 @@ def main():
                              ("core/exit/include/gazpacho/exit_force.h", "GZ_XF_FORCE_NOTICE_LEAD", NOTICE_LEAD)):
         check(find(path, r"define %s (\d+)u" % name) == (want,), "%s is %d" % (name, want))
     check(find("core/node/signslot.c", r"cond->funding_deadline_blocks = (\d+);") == (FUNDING_WITHIN,), "a funding within %d" % FUNDING_WITHIN)
+    def read(path):
+        with open(os.path.join(src, path), encoding="utf-8") as f:
+            return f.read()
+
+    check(changed_formulas(read) == [], "the sources work the dates out by the formulas used here (%s)" % changed_formulas(read))
+    for what, old, new in (("FINAL_SLACK dropped from the invoice", "M_host) + A;   /* FINAL_SLACK", "M_host);   /* FINAL_SLACK"),
+                           ("the member's own stop counted with M_host", "t->A + t->M + GZ_CT", "t->A + t->M_host + GZ_CT"),
+                           ("a step more for the host's last start", "n_host * k->A + k->M_host, &bad);", "(n_host + 1u) * k->A + k->M_host, &bad);"),
+                           ("the expiry's pad dropped", "inv->c + GZ_PAY_PAD)) w", "inv->c)) w")):
+        check(len(changed_formulas(lambda path: read(path).replace(old, new))) >= 1, "planted in the sources, %s: refused" % what)
     # the table of exit.md 4.4a, copied: force_by, stop_credit, placement, min_final_cltv_delta for the members' own route
     for d, row in ((1, (22, 28, 22, 34)), (2, (28, 34, 28, 40)), (3, (34, 40, 34, 46)), (4, (40, 46, 40, 52))):
         check(row == (-force_by(0, d), -host_stop(0, d), (B - 1) + (d + 1) * A + M_HOST, (d + 2) * A + (B - 1) + M),

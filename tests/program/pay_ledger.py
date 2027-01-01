@@ -6,7 +6,8 @@ program what an amount should be: it is told what the test ordered, takes the
 host's fee from the terms the test wrote, and works out
 
   - what each member holds, and what the host has given and earned;
-  - what each channel's two latest commitments, the host's and the member's own, must pay, output by output;
+  - what each channel's two latest commitments, the host's and the member's own, must pay, output by output, under
+    which terms, and by keys of whom: the words the test made say that (pay_wallet.Words), never a program's first view;
   - what each channel output must become on the chain at the end.
 
 problems() compares that with what the programs say (a View), as sentences: none
@@ -25,6 +26,7 @@ ANCHOR_SAT, DUST = 240, 330
 P2A = "51024e73"
 COMMIT_VB = {1: 124, 2: 167}     # a commitment with one or two outputs beside its anchor (terms.md 4.2)
 OWN_VB = {1: 154, 2: 197}        # a member's own: its anchor is a P2TR output of DUST, 30 vB more than P2A (channel.md 4.2)
+DELAY, PENALTY_RATE = 144, 10000  # both sides' to_self_delay and the claim delay (channel.md CH-15, term 44); 10.3a's rung
 CHILD_OUT = [{"value": 0, "script": "6a03000000"}]     # an anchor-only child's one output: its whole input is fee
 
 _spec = importlib.util.spec_from_file_location(
@@ -97,15 +99,19 @@ class View:
 
 
 class Book:
-    def __init__(self, members, capacity, fee_base_msat, fee_ppm, rate=100, cap=10000):
-        """capacity: the channel output's satoshis; the fees and the rate (sat per 1,000 vB): the terms the test wrote."""
+    def __init__(self, members, capacity, fee_base_msat, fee_ppm, words, rate=100, cap=10000):
+        """capacity: the channel output's satoshis; the fees and the rate (sat per 1,000 vB): the terms the test wrote;
+        words: a pay_wallet.Words, whose keys each party's are."""
         self.capacity, self.base, self.ppm, self.rate, self.cap = capacity, fee_base_msat, fee_ppm, rate, cap
         self.bal = {n: 0 for n in members}
         self.given = self.earned = 0
         self.entries = []                 # (hash prefix, payer, payee, sat, fee, "done" or "failed")
         self.scripts = {}                 # {member: its payout script}, when the test knows it
         self.funding = {}                 # {member: (txid, vout) of its channel output}, when the test knows it
-        self.keys = {}                    # {member: its channel's public keys}, from the first comparison on
+        self.words = words
+        self.keys = {}                    # {member: its channel's public keys}, as settled() found them by the words
+        self.terms = {"funding_amount": capacity, "payout_reserve": (rate * 125 + 999) // 1000 + ANCHOR_SAT, "W": DELAY,
+                      "W_host": DELAY, "commit_feerate": rate, "penalty_rate": PENALTY_RATE, "claim_delay": DELAY}
 
     # ---- the payments ----------------------------------------------------
 
@@ -160,15 +166,30 @@ class Book:
         fee = (self.rate * OWN_VB[2 if b else 1] + 999) // 1000
         return out, self.capacity - DUST - fee - out, fee
 
+    def settled(self, v):
+        """A view without problems: its keys, each already one the words give, may not change for another that is."""
+        self.keys = self.keys or {n: own[0].keys for n, own in v.own.items()}
+
+    def _source_problems(self, n, who, o):
+        """What in a commitment is not by the words or the terms the test made: nothing here was ever a program's."""
+        out = ["%s's channel: %s own commitment holds what no words of the run give: %s" % (n, who, x)
+               for x in self.words.strangers(n, o, self.capacity)]
+        out += ["%s's channel: %s own commitment has %s %d, the terms %d" % (n, who, k, o.terms[k], v)
+                for k, v in self.terms.items() if o.terms[k] != v]
+        if n in self.funding and (flip(o.outpoint[0].hex()), o.outpoint[1]) != self.funding[n]:
+            out.append("%s's channel: %s own commitment is of another output" % (n, who))
+        return out
+
     def _own_problems(self, n, own, raw, named):
         """The member's own commitment, which it has if it must leave alone: named is its txid in the running programs."""
         mine, host = own or (None, None)
         if mine is None or host is None:
             return ["%s's channel: no commitment in the journal of %s" % (n, n if mine is None else "the host")]
-        out = ["%s's channel: a payment is pending on %s own commitment" % (n, who)
-               for who, o in (("the member's", mine), ("the host's", host)) if o.pending]
-        if out:
-            return out
+        both = (("the member's", mine), ("the host's", host))
+        out = [x for who, o in both for x in self._source_problems(n, who, o)]
+        pending = ["%s's channel: a payment is pending on %s own commitment" % (n, who) for who, o in both if o.pending]
+        if pending:
+            return out + pending
         if named is not None and named not in (mine.txid, flip(mine.txid)):
             out.append("%s's channel: the member's own commitment in its journal is not the one it names" % n)
         if raw and CL.parse_tx(bytes.fromhex(raw))["txid"] != host.txid:
@@ -219,6 +240,10 @@ class Book:
 
     def problems(self, v):
         out = []
+        out += ["%s's payout script is none its words give" % n for n, s in sorted(self.scripts.items()) if not self.words.payout(n, s)]
+        at = {n: self.words.indexes(n, own[1].keys)["host"][0] for n, own in v.own.items() if own and own[1]}
+        if len(set(at.values())) != len(at):
+            out.append("two channels have the host's keys of one index (%s)" % at)
         for n, b in sorted(self.bal.items()):
             want = (b, b)
             for what, got in (("running ends", v.live.get(n)), ("journals", v.journal.get(n))):
@@ -288,8 +313,8 @@ class Book:
         bad, burned = ["%s, by a transaction with a coin of somebody's in it" % x for x in report["anchors_taken"]], 0
         for t in report["transactions"]:
             if t["txid"] not in fees:
-                child = [x["prev"] for x in t["inputs"]], [(o["value"], o["kind"]) for o in t["outputs"]]
-                if len(child[0]) == 1 and child[0][0] in anchors and child[1] == [(0, "op_return")]:
+                child = [x["prev"] for x in t["inputs"]], [{k: o[k] for k in ("value", "script")} for o in t["outputs"]]
+                if len(child[0]) == 1 and child[0][0] in anchors and child[1] == CHILD_OUT:
                     burned += 1
                 else:
                     bad.append("transaction %s, with a fee of %d, is none the run names, and no anchor's own child" % (t["txid"], t["fee"]))

@@ -28,7 +28,8 @@ coin's script, and Bitcoin Core spends the coin from those words alone (pay_wall
 
 Two ledgers. pay_ledger.Book is kept from the payments alone, with the fee of the terms this test wrote, and compared
 after every step with both ends of every channel, both commitments of each, output by output, every journal, and every
-payment on record. tools/chain-ledger.py counts the end from the chain alone: every output in a named group with its
+payment on record. Whose each key is, each script and each signature, is asked of the words this test gave the programs
+(pay_wallet.Words), never of a program's first answer. tools/chain-ledger.py counts the end from the chain alone: every output in a named group with its
 total from the Book, every anchor, every fee. What each program says it sent is compared with what it should have sent.
 
 TODAY (--until-the-switch, as the two ctests run it): no build forms the factory. The test passes only when it stops at
@@ -90,7 +91,7 @@ class Factory(P.Steps):
             m.proc = r.ms[n]
             m.chan = m.proc.find(r"chan-resumed channel=(\w+)")[1].group(1)
         fees = dict(parse_tlv(r.t.current))
-        book = L.Book(S.MEMBERS, S.CAPACITY, *(int.from_bytes(fees[k], "big") for k in (TERM_FEE_BASE, TERM_FEE_PPM)))
+        book = L.Book(S.MEMBERS, S.CAPACITY, *(int.from_bytes(fees[k], "big") for k in (TERM_FEE_BASE, TERM_FEE_PPM)), PW.Words())
         self.set_up(book)
         self.hosts = [p for p in r.w.procs if p.name.startswith("host-")]
         book.scripts = {n: r.script[n].hex() for n in S.MEMBERS}
@@ -110,9 +111,7 @@ class Factory(P.Steps):
 
     def places(self):
         """Each channel's output from its commitment 0, and each member's depth: two of the three share a transaction."""
-        for n in self.members:
-            t = L.CL.parse_tx(bytes.fromhex(self.raw(n)))
-            self.book.funding[n] = (t["inputs"][0]["prev_txid"], t["inputs"][0]["prev_vout"])
+        self.identify()
         at = [x[0] for x in self.book.funding.values()]
         self.depth = {n: at.count(x[0]) for n, x in self.book.funding.items()}      # alone on the root 1, two below it 2
         self.check(sorted(self.depth.values()) == [1, 2, 2] and len(set(self.book.funding.values())) == 3,
@@ -194,8 +193,9 @@ def the_dates(r, f):
 
 def wallets(r, f, paid):
     """Each member's OWN wallet, all started again. paid: {member: (txid, vout, sat, script)}, the coin the end gave it.
-    The API's answer is a named check of its own: program/main.c:1455 opens a wallet port for a host alone, so a
-    member's GET /wallet is 0 and empty whatever it owns, and THIS RUN FAILS HERE until that is cured."""
+    The API's answer is a named check of its own, as branch member-wallet-shown writes it (spec/local-api.md 18): state
+    complete, the coin, its amount free, the status the same. Before that branch a member's GET /wallet is 0 and empty
+    whatever it owns, and THIS RUN FAILS HERE. An address asked of a member is refused by name, there too."""
     for n in f.members:
         if n not in f.gone and f.up(n):
             f.stop(f.members[n])
@@ -206,7 +206,9 @@ def wallets(r, f, paid):
               "%s, started again, opens its payout wallet and takes no new index" % n)
         check(p.wait_for(r"wallet-coins count=1 total_sat=%d\b" % sat, timeout=60) is not None, "%s's wallet finds the coin, %d sat, by its own scan" % (n, sat))
         check(script in PW.scripts(n), "%s's %d sat are at a script its own words give" % (n, sat))
-        ok, said = PW.shows(r.w.ports[n], {(txid, vout): sat})
+        got = PW.Api(r.w.ports[n]).address()
+        check(got == (501, "not_in_this_release"), "%s's POST /wallet/address is refused by name: a host's alone (%s)" % (n, got))
+        ok, said = PW.shows(r.w.ports[n], {(txid, vout): sat}, member=True)
         check(ok, "MEMBER-WALLET-API %s's own wallet, started again, shows %d sat and that coin alone (%s)" % (n, sat, said))
         ok, why = PW.spend(r.rt, n, (txid, vout), "end")
         check(ok, "%s's words alone spend the coin, mined and confirmed (%s)" % (n, why))
@@ -244,6 +246,8 @@ def run_1_end(r, f):
         at, vout = book.funding[n]
         if check(at in tree and r.spender(r.funding, 0).get("spent"), "%s's channel output is on the chain" % n):
             o = L.CL.parse_tx(bytes.fromhex(r.rt.esplora("/tx/%s/hex" % at)))["outputs"][vout]
+            check(o["script"] == book.words.script.get(n) and o["value"] == S.CAPACITY,
+                  "and it is %s's by the words: the key of the host's factory key and its own, %d sat" % (n, S.CAPACITY))
             check(mine[n][0].signed_for(o["script"], o["value"]), "%s's own latest commitment was signed for that output: it could have left alone" % n)
     bad = L.sent_problems(f.sent("host"), [r.funding, *sorted(x for x in tree if x), *commit.values()])
     check(not bad, "the host sent the funding, the tree and the latest commitments, and nothing else but their anchors' children (%s)" % bad)
@@ -265,6 +269,8 @@ def run_2_end(r, f):
     f.kill(f.host)
     f.gone.add("host")
     f.check_money("the host is gone")
+    bad = L.sent_problems(f.sent("host"), [r.funding])
+    check(not bad, "before it went the host sent the funding and nothing else: no tree step, no commitment (%s)" % bad)
     inv = f.invoice("m2", 100, refused="host_offline", timeout=5)
     check(inv is None, "with no host no invoice is made")
     if not r.to(r.E - 20):

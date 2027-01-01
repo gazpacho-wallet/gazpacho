@@ -6,9 +6,13 @@ decoded with a mirror of the engine's saved state (gz_che_persist_t, core/channe
 and the commitment is built from it by tools/channel_ref.py, the reference the channel's vectors come from: no code of
 the program. The caller compares its txid with the one the running program names, so a mirror that no longer fits the
 struct, or a reference that builds another transaction, can only fail a run, never pass one.
+
+What such a state holds is the program's word. Whose its keys are is asked of the words (pay_wallet.Words), its terms, its
+amounts and its output of the ledger (pay_ledger.Book).
 """
 import ctypes
 import functools
+import hashlib
 import os
 import sys
 
@@ -22,6 +26,7 @@ HOST, MEMBER = 0, 1
 SEQ = {(HOST, False): 1, (HOST, True): 1, (MEMBER, False): 0xFFFFFFFE, (MEMBER, True): 1}   # (side, solo tree): CN-1b
 REC_FIRST, REC_LAST = 0x00050006, 0x00050014     # the channel engine's records; field 6 whole, field 16 sparse
 MAX_HTLC, MAX_UPD, MAX_HELD_MORE = 24, 64, 7
+TERMS = ("funding_amount", "payout_reserve", "W", "W_host", "commit_feerate", "penalty_rate", "claim_delay")
 
 u8, u16, u32, u64 = ctypes.c_uint8, ctypes.c_uint16, ctypes.c_uint32, ctypes.c_uint64
 
@@ -96,8 +101,40 @@ def saved(record):
     return Saved.from_buffer_copy(b)
 
 
+def channel_id(txid, vout):
+    """The id, hex, of the channel on output `vout` of `txid` (as a node shows it): the transaction's own bytes, the index
+    XORed into the last two (BOLT 2; channel.md CN-6)."""
+    b = bytearray(bytes.fromhex(txid)[::-1])
+    b[30] ^= vout >> 8
+    b[31] ^= vout & 255
+    return bytes(b).hex()
+
+
+def name(txid, vout, solo):
+    """The 8 bytes a program's lines name that channel by: of its id; in a solo tree, where two channels of one
+    transaction share those, of its payment address (channel.md CN-1b)."""
+    if not solo:
+        return channel_id(txid, vout)[:16]
+    return hashlib.sha256(b"gazpacho/solo-alias" + bytes.fromhex(txid)[::-1] + vout.to_bytes(4, "big")).hexdigest()[:16]
+
+
+def balances(dump_lines):
+    """{channel id: the member's balance}, each channel's newest as the program itself decodes it: a journal-chan line
+    gives the first bytes of the id alone, which two channels share, so each is read with the record before it."""
+    out, at = {}, None
+    for line in dump_lines or ():
+        kv = dict(w.split("=", 1) for w in line.split()[1:] if "=" in w)
+        if line.startswith("journal-record "):
+            at = kv
+        elif line.startswith("journal-chan ") and at and at["type"] == kv["type"]:
+            ident = dict(parse_tlv(bytes.fromhex(at["hex"])))[2].hex()
+            if ident.startswith(kv["channel"]):
+                out[ident] = int(kv["member_balance"])
+    return out
+
+
 def newest(dump_lines, channel):
-    """The newest state of `channel` (its id or a prefix, hex) in a --test-dump-journal output."""
+    """The newest state of `channel` (its whole id, hex) in a --test-dump-journal output."""
     out = None
     for line in dump_lines or ():
         if not line.startswith("journal-record "):
@@ -106,7 +143,7 @@ def newest(dump_lines, channel):
         if not REC_FIRST <= int(kv["type"], 16) <= REC_LAST or not kv.get("hex"):
             continue
         rec = bytes.fromhex(kv["hex"])
-        if dict(parse_tlv(rec)).get(2, b"").hex().startswith(channel):
+        if dict(parse_tlv(rec)).get(2, b"").hex() == channel:
             out = saved(rec) or out
     return out
 
@@ -118,10 +155,15 @@ def keys(s):
 
 
 class Own:
-    """A commitment rebuilt: tx (channel_ref's form, signed as saved), hex, txid (as a node shows it), pending."""
+    """A commitment rebuilt: tx (channel_ref's form, signed as saved), hex, txid (as a node shows it), pending; and what
+    it was built from: keys, terms, outpoint (txid in its own byte order, vout), side, its number n, its side's
+    per-commitment point (hex) and, at the host, the secret of that point."""
 
-    def __init__(self, st, side, solo, sig):
+    def __init__(self, st, side, solo, sig, n=0, secret=None):
         self.pending, self.keys, self.hex, self.txid, self.tx = st.n_htlcs, keys(st), None, None, None
+        self.side, self.n, self.secret, self.outpoint = side, n, secret, (bytes(st.funding_txid), st.funding_vout)
+        self.point = bytes(st.pcp_host if side == HOST else st.pcp_member).hex()
+        self.terms = {k: getattr(st, k) for k in TERMS}
         if st.n_htlcs:
             return                                   # what it pays is not settled: the caller says so
         c = {k: getattr(st, k) for k in ("funding_amount", "payout_reserve", "W", "W_host", "commit_feerate", "penalty_rate")}
@@ -149,4 +191,5 @@ def own(dump_lines, channel, solo):
     s = newest(dump_lines, channel)
     if s is None:
         return None
-    return Own(s.own_state, s.role, solo, bytes(s.own_sig))
+    secret = [bytes(p.secret) for p in s.my_pt if p.used and p.n == s.own_n]
+    return Own(s.own_state, s.role, solo, bytes(s.own_sig), s.own_n, secret[0] if secret and s.role == HOST else None)

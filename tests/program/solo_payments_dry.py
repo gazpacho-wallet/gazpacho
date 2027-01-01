@@ -16,7 +16,6 @@ import threading
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import own_commit as OC  # noqa: E402
 import pay_ledger as L  # noqa: E402
 import pay_ledger_test as T  # noqa: E402
 import pay_wallet as PW  # noqa: E402
@@ -32,12 +31,7 @@ FORCE_BY = {"m1": 22, "m2": 28, "m3": 28}
 OWN_STOP, HOST_STOP = {"m1": 34, "m2": 40, "m3": 40}, {"m1": 28, "m2": 34, "m3": 34}
 ASKS = {"m1": 40, "m2": 46, "m3": 46}
 START = 36                                         # the host may begin at E - 36: the terms' wind-down
-SECRET = 7                                         # of every channel output, so that the members' signatures are real ones
-CHANNEL = "5120" + OC.R.xonly(OC.R.pub(SECRET)).hex()
-
-ROOT = ser_tx(3, [(T.txid(T.FUND), 0, 1)], [(S.CAPACITY, CHANNEL), (T.NODE_SAT, "5120" + "f2" * 32), (240, L.P2A)])
-NODE = ser_tx(3, [(T.txid(ROOT), 1, 1)], [(S.CAPACITY, CHANNEL), (S.CAPACITY, CHANNEL), (240, L.P2A)])
-T.PLACE.update({"m1": (T.txid(ROOT), 0), "m2": (T.txid(NODE), 0), "m3": (T.txid(NODE), 1)})
+ROOT, NODE = T.ROOT, T.NODE                        # each channel's output by its two parties' words: every signature is a real one
 
 
 class Said(Proc):
@@ -57,6 +51,10 @@ class World:
     def __init__(self, work, label, **wrong):
         self.wrong, self.tip, self.E, self.name = wrong, E - 100, E, label
         self.book, self.fake = T.run()
+        for e in wrong.get("alien", ()):           # m1's own money at a stranger's key, from the start, as both programs say
+            self.fake.plants[e] = {"keys": {"member.delayed": T.point("stranger")}}
+        if wrong.get("unsigned"):
+            self.fake.plants["m1", "member"] = {"secret": 8}
         self.paths, self.raws = {"/blocks/tip/height": str(E - 100)}, {}
         self.file = os.path.join(work, label.replace(" ", "-").replace(",", "") + ".json")
         for n in ("host",) + S.MEMBERS:
@@ -133,6 +131,10 @@ class World:
     def act(self):
         """What the programs do at a new tip: the host its recovery, a step a block; at E each member the distribution."""
         now = {n: self.fake.raw(n) for n in S.MEMBERS}
+        if self.wrong.get("unsigned_late") and self.tip == E - START - 1:
+            self.fake.plants["m1", "member"] = {"secret": 8}
+        if self.wrong.get("member_sent") and self.tip == E - 90:
+            self.send("m2", T.run(p11={"times": 0})[1].raw("m2"), mined=False)
         if self.wrong.get("older"):
             now["m2"] = T.run(p11={"times": 0})[1].raw("m2")
         begun = self.tip - (E - self.wrong.get("begins", START))
@@ -156,6 +158,9 @@ class World:
             share, more = divmod(S.FUNDING_SAT - 240 - S.DISTRIBUTION_FEE, 3)
             outs = [(share + (more if i == 0 else 0), s.hex()) for i, s in enumerate(self.order)]
             dist = ser_tx(3, [(self.funding, 0, 0xfffffffe)], outs + [(240, L.P2A)], E)
+            if self.wrong.get("unpaid"):
+                outs[2] = (outs[2][0], T.STRANGER)
+                dist = ser_tx(3, [(self.funding, 0, 0xfffffffe)], outs + [(240, L.P2A)], E)
             for n in S.MEMBERS:
                 if n != self.wrong.get("idle"):
                     self.send(n, dist, T.child(dist, 3))
@@ -180,11 +185,6 @@ class Dry(N.Factory):
 
     def view(self):
         v = self.r.fake.view()
-        for n, both in v.own.items():
-            tx = both[0].tx
-            msg = OC.R.sighash(tx, [(S.CAPACITY, bytes.fromhex(CHANNEL))], 0, 0)
-            sig = OC.R.schnorr_sign(msg, SECRET if not self.r.wrong.get("unsigned") else 8, bytes(32))
-            tx["ins"] = [tx["ins"][0][:3] + ([sig],)]
         v.gone = self.gone
         return v
 
@@ -195,7 +195,10 @@ class Dry(N.Factory):
         return True
 
     def check_money(self, step):
-        bad = self.book.problems(self.view())
+        v = self.view()
+        bad = self.book.problems(v)
+        if not bad:
+            self.book.settled(v)
         return self.check(not bad, "%s: the money agrees (%s)" % (step, bad))
 
     def invoice(self, payee, sat, expires=3600, refused=None, timeout=60):
@@ -229,6 +232,8 @@ class Dry(N.Factory):
 
     def kill(self, party):
         self.r.hosted = False
+        if self.r.wrong.get("gone_sent"):          # the host's last word: m2's older commitment, never mined
+            self.r.send("host", T.run(p11={"times": 0})[1].raw("m2"), mined=False)
 
     def up(self, name):
         return name not in self.gone
@@ -252,13 +257,14 @@ def go(work, label, end, **wrong):
         return bool(cond)
     N.check = rec
     r = World(work, label, **wrong)
-    real = PW.shows, PW.spend
-    PW.shows = lambda port, coins, timeout=60: (not wrong.get("api"), coins if not wrong.get("api") else (0, {}))
+    real = PW.shows, PW.spend, PW.Api
+    PW.shows = lambda port, coins, timeout=60, member=False: (member and not wrong.get("api"), "made up")
+    PW.Api = lambda port: SimpleNamespace(address=lambda: (200, None) if wrong.get("address") else (501, "not_in_this_release"))
     PW.spend = lambda rt, who, coin, label: (wrong.get("stuck") != who, "made up")
     try:
         end(r, Dry(r))
     finally:
-        PW.shows, PW.spend = real
+        PW.shows, PW.spend, PW.Api = real
     return bad
 
 
@@ -269,12 +275,26 @@ def main():
     one, two = N.run_1_end, N.run_2_end
     check(RD.steps(E, {"m1": 1, "m2": 2, "m3": 2}), "the run has a timetable")
     for label, end, wrong in (("1 right", one, {}), ("1 two steps a block late, with their anchors' children", one, {"late": 1}),
-                              ("1 the host as late as it may be told to start", one, {"start": 28, "begins": 28}), ("2 right", two, {})):
+                              ("1 the host as late as it may be told to start", one, {"start": 28, "begins": 28}),
+                              ("1 the host as early as a legal plan has it", one, {"start": 63, "begins": 63}),
+                              ("1 a start at E - 37", one, {"start": 37, "begins": 37}),
+                              ("1 the last commitments in a block at E - 2", one, {"start": 28, "begins": 5}), ("2 right", two, {})):
         bad = go(work, label, end, **wrong)
         check(not bad, "the run passes: %s (%s)" % (label, bad))
     for label, end, wrong, words in (
             ("a host that may start at E - 64", one, {"start": 64}, "before E - 64"),
             ("a host that starts before the date in its notice", one, {"begins": 50}, "nothing spends the funding"),
+            ("commitments in a block at E - 1", one, {"start": 28, "begins": 4}, "confirmed in time"),
+            ("m1's own money at a stranger's key from the start, in its own view", one, {"alien": [("m1", "member")]},
+             "no words of the run give: the member's key delayed"),
+            ("the same in both programs' views", one, {"alien": [("m1", "member"), ("m1", "host")]},
+             "no words of the run give: the member's key delayed"),
+            ("the same with the host gone", two, {"alien": [("m1", "member"), ("m1", "host")]},
+             "no words of the run give: the member's key delayed"),
+            ("m2's older state sent by m2 itself and never mined", one, {"member_sent": 1}, "m2 sent at most tree steps"),
+            ("m2's older state sent by the host before it went", two, {"gone_sent": 1}, "before it went the host sent the funding"),
+            ("a distribution that pays one member's share to a stranger", two, {"unpaid": 1}, "every satoshi"),
+            ("a member given an address by a call that is a host's alone", one, {"address": 1}, "POST /wallet/address is refused"),
             ("payments that stop a block early", one, {"early": 1}, "still pays"),
             ("a payer that is not stopped in time", one, {"late_stop": "m2"}, "m2 pays m3: refused"),
             ("a host that is not stopped in time", one, {"late_stop": "host"}, "the host pays"),
@@ -282,7 +302,8 @@ def main():
             ("m2's older state sent as a package and never mined", one, {"older_sent": 1}, "the host sent the funding"),
             ("a host that says nothing of what it sent", one, {"silent": 1}, "the host sent the funding"),
             ("m1's coin pays for the host's exit", one, {"foreign": 1}, "every satoshi"),
-            ("a member's own commitment with a bad signature", one, {"unsigned": 1}, "could have left alone"),
+            ("a member's own commitment with a bad signature, from the start", one, {"unsigned": 1}, "no words of the run give: the signature"),
+            ("the same after the last comparison", one, {"unsigned_late": 1}, "could have left alone"),
             ("a member's wallet that shows nothing", one, {"api": 1}, "MEMBER-WALLET-API m1"),
             ("a member's wallet that shows nothing, the host gone", two, {"api": 1}, "MEMBER-WALLET-API m3"),
             ("a member's wallet that does not find its coin", one, {"blind": 1}, "m1's wallet finds the coin"),

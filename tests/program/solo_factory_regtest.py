@@ -163,6 +163,9 @@ def form(r):
     addr = r.w.host_address()
     if not r.ok(addr is not None, "the host's first receive address is a regtest one"):
         return None
+    script = r.rt.cli("-rpcwallet=miner", "getaddressinfo", addr)["scriptPubKey"]
+    if not r.ok(script in PW.scripts("host"), "it is one the host's own words give: the coin goes to nobody else"):
+        return None
     r.addr, r.coin = addr, r.rt.pay(addr, COIN_SAT)
     h = r.start_host()
     if not r.ok(started(h) and h.wait_for(r"wallet-coins count=1 total_sat=%d" % COIN_SAT, timeout=30) is not None,

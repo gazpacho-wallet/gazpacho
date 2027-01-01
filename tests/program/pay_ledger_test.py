@@ -6,8 +6,9 @@ each planted error of which must make it fail. No program and no node runs.
 
 The programs here (Fake) do the run's own payments with their own arithmetic and answer as the real ones do: balances,
 commitments, journals; a commitment in a journal is a saved state of the engine, built and read by the run's own code
-(own_commit.py). The chain is a recorded set of answers read by the real tools/chain-ledger.py, through the run's own
-call of it (solo_factory_regtest.ledger) and its own reading of the answer (pay_ledger.Book.chain_end).
+(own_commit.py), its keys those the parties' words give and its signature a real one by the two factory keys. The chain is a recorded set of answers read by the real tools/chain-ledger.py, through the run's own
+call of it (solo_factory_regtest.ledger) and its own reading of the answer (pay_ledger.Book.chain_end). Every error the
+two reviews of the run planted is here or in solo_payments_dry.py and run_dates.py, each refused by name.
 """
 import copy
 import functools
@@ -40,7 +41,23 @@ def point(name):
 # the key each channel pays its member at: one of the member's own words' (pay_wallet.py), index 3
 MEMBER_K = {n: b"\x02" + PW.KR.bip86(PW.KR.bip39_seed(PW.WORDS[n][1]), "regtest", 0, 3)[0] for n in NAMES}
 SCRIPT = {n: PW.scripts(n)[3] for n in NAMES}
-HOST_SCRIPT = {n: "5120" + "%02x" % (0xc1 + i) * 32 for i, n in enumerate(NAMES)}
+NET, FACTORY = "regtest", (3, 1)                          # the factory keys' indexes, the host's and a member's
+CHANNEL_C = {n: {"host": 4 + i, n: 1} for i, n in enumerate(NAMES)}     # each side's index of n's channel
+
+
+@functools.lru_cache(maxsize=None)
+def channel_secret(n):
+    """The secret of n's channel output: what the host and the member have together (BIP 327's sum, BIP 86's tweak)."""
+    R, pks = OC.R, [PW.public("host", NET, 2, 0, FACTORY[0]), PW.public(n, NET, 0, 0, FACTORY[1])]
+    L2 = R.tagged("KeyAgg list", b"".join(pks))
+    a = int.from_bytes(R.tagged("KeyAgg coefficient", L2 + pks[0]), "big")
+    d = (a * PW.secret("host", NET, 2, 0, FACTORY[0]) + PW.secret(n, NET, 0, 0, FACTORY[1])) % R.N
+    q = R.pub(d)
+    d = d if q[1] % 2 == 0 else R.N - d
+    return (d + int.from_bytes(R.tagged("TapTweak", R.xonly(q)), "big")) % R.N
+
+
+CHANNEL = {n: "5120" + OC.R.xonly(OC.R.pub(channel_secret(n))).hex() for n in NAMES}
 STRANGER, CHANGE = "5120" + "ee" * 32, PW.scripts("host", 1)[1]
 
 
@@ -51,33 +68,53 @@ def txid(raw):
 COIN = ser_tx(2, [("77" * 32, 0, 0xfffffffd)], [(S.COIN_SAT, CHANGE)])
 FUND = ser_tx(2, [(txid(COIN), 0, 0xfffffffd)], [(S.FUNDING_SAT, "5120" + "f0" * 32), (S.COIN_SAT - S.FUNDING_SAT - 16, CHANGE)])
 NODE_SAT = 2 * S.CAPACITY + S.ANCHOR_SAT + S.TREE_TX_FEE
-ROOT = ser_tx(3, [(txid(FUND), 0, 1)], [(S.CAPACITY, "5120" + "f1" * 32), (NODE_SAT, "5120" + "f2" * 32), (S.ANCHOR_SAT, L.P2A)])
-NODE = ser_tx(3, [(txid(ROOT), 1, 1)], [(S.CAPACITY, "5120" + "f3" * 32), (S.CAPACITY, "5120" + "f4" * 32), (S.ANCHOR_SAT, L.P2A)])
+ROOT = ser_tx(3, [(txid(FUND), 0, 1)], [(S.CAPACITY, CHANNEL["m1"]), (NODE_SAT, "5120" + "f2" * 32), (S.ANCHOR_SAT, L.P2A)])
+NODE = ser_tx(3, [(txid(ROOT), 1, 1)], [(S.CAPACITY, CHANNEL["m2"]), (S.CAPACITY, CHANNEL["m3"]), (S.ANCHOR_SAT, L.P2A)])
 PLACE = {"m1": (txid(ROOT), 0), "m2": (txid(NODE), 0), "m3": (txid(NODE), 1)}
 
 
-def saved(n, balance, pending=0, stranger=False):
-    """The engine's state of n's channel, as both journals hold it; the member's own key a stranger's when asked."""
-    s = OC.State(funding_vout=PLACE[n][1], funding_amount=S.CAPACITY, payout_reserve=0, W=144, W_host=144, commit_feerate=100,
-                 penalty_rate=1000, member_balance=balance, n_htlcs=pending)
-    fields = [("funding_txid", bytes.fromhex(L.flip(PLACE[n][0])))] + [(k, point(n + k)) for k in ("pcp_host", "pcp_member")] + \
-        [("member_K", MEMBER_K[n])]
-    for k, v in fields:
+N_OWN = 5                                                 # every commitment's number here
+
+
+def saved(n, side, balance, pending=0, keys=None, terms=None):
+    """The engine's state of n's channel, as the journal of `side` holds it. keys: {name as own_commit.keys has it, or
+    "point": the key there instead}; terms: {name: the number there instead}."""
+    keys, at = keys or {}, (bytes.fromhex(L.flip(PLACE[n][0])), PLACE[n][1])
+    s = OC.State(funding_vout=at[1], member_balance=balance, n_htlcs=pending, **dict(
+        {"funding_amount": S.CAPACITY, "payout_reserve": 253, "W": 144, "W_host": 144, "commit_feerate": 100, "penalty_rate": 10000,
+         "claim_delay": 144}, **(terms or {})))
+    mine = PW.member_point(n, NET, CHANNEL_C[n][n], *at, N_OWN) if side == OC.MEMBER else OC.R.ser(OC.R.pub(HOST_SECRET))
+    for k, v in (("funding_txid", at[0]), ("pcp_host", keys.get("point", mine)), ("pcp_member", keys.get("point", mine)),
+                 ("member_K", keys.get("member.K", MEMBER_K[n]))):
         getattr(s, k)[:] = v
-    for who in ("host", "member"):
-        for k, _ in OC.Keys._fields_:
-            getattr(getattr(s, who), k)[:] = point(("stranger" if stranger and (who, k) == ("member", "delayed") else n) + who + k)
+    for who, party in (("host", "host"), ("member", n)):
+        for k, v in PW.channel_keys(party, NET, CHANNEL_C[n][party]).items():
+            getattr(getattr(s, who), k)[:] = keys.get("%s.%s" % (who, k), bytes.fromhex(v))
     return s
 
 
-def own(n, side, balance, **how):
-    return OC.Own(saved(n, balance, **how), side, True, bytes(64))
+HOST_SECRET = 0x5ec4e7
+
+
+def own(n, side, balance, secret=None, **how):
+    """That side's own commitment, signed by the channel's key, or by another `secret`."""
+    o = OC.Own(saved(n, side, balance, **how), side, True, bytes(64), N_OWN, HOST_SECRET.to_bytes(32, "big") if side == OC.HOST else None)
+    if o.tx is not None:
+        sig = OC.R.schnorr_sign(OC.R.sighash(o.tx, [(S.CAPACITY, bytes.fromhex(CHANNEL[n]))], 0, 0), secret or channel_secret(n), bytes(32))
+        o.tx["ins"] = [o.tx["ins"][0][:3] + ([sig],)]
+        o.hex = OC.R.tx_ser(o.tx).hex()
+    return o
+
+
+HOST_SCRIPT = {n: L.CL.parse_tx(bytes.fromhex(own(n, OC.HOST, 0).hex))["outputs"][0]["script"] for n in NAMES}
 
 
 class Fake:
-    """The four programs: they move the money themselves, by what they were told, and never read the ledger."""
+    """The four programs: they move the money themselves, by what they were told, and never read the ledger.
+    plants: {(member, "member" or "host"): what own() is given for that end's commitment}, from the start on."""
 
-    def __init__(self):
+    def __init__(self, plants=None):
+        self.plants = plants or {}
         self.b = {n: 0 for n in NAMES}
         self.pays = {w: {} for w in ["host"] + NAMES}
 
@@ -96,16 +133,17 @@ class Fake:
         return ser_tx(3, [(*PLACE[n], 1)], outs)
 
     def view(self):
-        both = {n: (own(n, OC.MEMBER, b), own(n, OC.HOST, b)) for n, b in self.b.items()}
+        both = {n: tuple(own(n, side, b, **self.plants.get((n, who), {})) for who, side in (("member", OC.MEMBER), ("host", OC.HOST)))
+                for n, b in self.b.items()}
         raw = {n: x[1].hex for n, x in both.items()}
         return L.View({n: (b, b) for n, b in self.b.items()}, {n: (b, b) for n, b in self.b.items()},
                       {n: ((txid(raw[n]),) * 2, (x[0].txid,) * 2) for n, x in both.items()}, raw, both, copy.deepcopy(self.pays))
 
 
 def book():
-    k = L.Book(NAMES, S.CAPACITY, BASE, PPM)
+    """As the run makes it: nothing of a program's is given to it but the channels' outputs (pay_steps.identify)."""
+    k = L.Book(NAMES, S.CAPACITY, BASE, PPM, PW.Words(NET))
     k.scripts, k.funding = dict(SCRIPT), dict(PLACE)
-    k.keys = {n: OC.keys(saved(n, 0)) for n in NAMES}
     return k
 
 
@@ -167,9 +205,11 @@ def altered(v):
             w.own[n][0].txid = txid(w.own[n][0].hex)
             w.txids[n] = (w.txids[n][0], (w.own[n][0].txid,) * 2)
             yield "the member's own commitment with %s, %s" % (what, n), w
-        w = copy.deepcopy(v)
-        w.own[n][0].keys["member.delayed"] = "02" + "ee" * 32
-        yield "the member's own commitment to another's key, %s" % n, w
+        for end in (0, 1):
+            for key in sorted(v.own[n][end].keys):
+                w = copy.deepcopy(v)
+                w.own[n][end].keys[key] = "02" + "ee" * 32
+                yield "another's key as %s in the commitment of %s, %s" % (key, "the host" if end else "the member", n), w
         w = copy.deepcopy(v)
         w.raw[n] = None
         yield "no commitment logged, %s" % n, w
@@ -255,6 +295,85 @@ def broadcast_checks(f):
         check(not known, "planted, a broadcast line of %s: not passed over" % what)
 
 
+def key_checks():
+    """Keys that are nobody's of the run, in either end's view or in both, from the first comparison on and later: each is
+    refused, and named. The ledger has no view to compare with but the words."""
+    alien, k = point("stranger"), book()
+    check(k.problems(Fake().view()) == [] and not k.keys, "every balance 0, every key by the words: taken, at the first look")
+    names = ["host." + x for x in ("anchor", "delayed", "htlc", "payment", "revocation")] + \
+            ["member." + x for x in ("anchor", "delayed", "htlc", "revocation", "K")] + ["point"]
+    later, n = run(), 0
+    later[0].settled(later[1].view())
+    for key in names:
+        says = {"member.K": "the member's key K", "point": "per-commitment point"}.get(
+            key, ("the host's key " if key[0] == "h" else "the member's key ") + key.split(".")[-1])
+        for ends in (("member",), ("host",), ("member", "host")):
+            plants = {("m1", e): {"keys": {key: alien}} for e in ends}
+            for when, (k2, f2) in (("from the start", (book(), Fake(plants))), ("later", (later[0], copy.deepcopy(later[1])))):
+                f2.plants = plants
+                bad = [p for p in k2.problems(f2.view()) if "no words of the run give: " in p and says in p]
+                n += check(len(bad) == len(ends) and all("m1's channel" in p for p in bad),
+                           "planted, a stranger's key as %s in the view of %s, %s: refused by name (%s)" % (key, " and ".join(ends), when, bad[:1]))
+    check(n == 66, "%d of 66 strangers' keys refused" % n)
+
+    def refused(what, words, k2, f2):
+        bad = k2.problems(f2.view())
+        check(any(words in p for p in bad), "planted, %s: refused by name (%s)" % (what, bad[:1]))
+
+    both = (("m1", "member"), ("m1", "host"))
+    refused("the whole of m1's side a stranger's, at both ends, from the start", "the member's key delayed", book(), Fake(
+        {e: {"keys": dict({"member." + x: point("s" + x) for x in ("anchor", "delayed", "htlc", "revocation")})} for e in both}))
+    m2 = PW.channel_keys("m2", NET, 1)["delayed"]
+    refused("m2's key in m1's commitment, from the start", "the member's key delayed", book(), Fake({e: {"keys": {"member.delayed": bytes.fromhex(m2)}} for e in both}))
+    refused("a signature by a stranger on m1's own commitment", "the signature", book(), Fake({both[0]: {"secret": 8}}))
+    for what, v in (("W_host", 65535), ("W", 1), ("claim_delay", 1), ("commit_feerate", 101), ("penalty_rate", 1), ("payout_reserve", 0)):
+        refused("%s %d in both views, from the start" % (what, v), "has %s %d, the terms" % (what, v), book(), Fake({e: {"terms": {what: v}} for e in both}))
+    k2 = book()
+    k2.scripts["m3"] = "5120" + "cc" * 32
+    refused("a payout script nobody can spend, named so by m3's own journal", "m3's payout script is none its words give", k2, Fake())
+    k2, f2 = book(), Fake()
+    k2.settled(f2.view())
+    again = {"member." + x: bytes.fromhex(v) for x, v in PW.channel_keys("m1", NET, 9).items()}
+    for e in both:
+        f2.plants[e] = {"keys": dict(again, **({"point": PW.member_point("m1", NET, 9, bytes.fromhex(L.flip(PLACE["m1"][0])), 0, N_OWN)}
+                                                if e[1] == "member" else {}))}
+    refused("m1's keys changed for others of its own words", "its keys changed", k2, f2)
+    shared = {"host." + x: bytes.fromhex(v) for x, v in PW.channel_keys("host", NET, CHANNEL_C["m1"]["host"]).items()}
+    refused("the host's keys of m1's channel in m2's too", "keys of one index", book(), Fake({("m2", e): {"keys": shared} for e in ("member", "host")}))
+    f2 = Fake()
+    PLACE["m2"], was = PLACE["m3"], PLACE["m2"]
+    v = f2.view()
+    PLACE["m2"] = was
+    check(any("is of another output" in p for p in book().problems(v)), "planted, both of m2's commitments over m3's output: refused")
+
+
+def wallet_answers():
+    """What a wallet's API may answer, and whether the run takes it for the one coin (local-api.md 18)."""
+    coin = {("ab" * 32, 1): 6619}
+    at = [{"txid": "ab" * 32, "vout": 1, "amount_sat": 6619, "confirmations": 3, "held_for": None}]
+    right = {"state": "complete", "free_sat": 6619, "unconfirmed_sat": 0, "set_aside_sat": 0, "coins": at, "as_of_height": 900}
+    status = {"coins": {"state": "complete"}, "money": {"on_chain_free_sat": 6619, "set_aside_sat": 0}}
+    none = dict.fromkeys(("free_sat", "unconfirmed_sat", "set_aside_sat", "as_of_height"))
+    old = {k: v for k, v in right.items() if k != "state"}
+    check(PW.says(right, status, coin, True) and PW.says(right, status, coin, False), "a wallet that has read its coins and shows that one: taken")
+    check(PW.says(old, {}, coin, False) and not PW.says(old, status, coin, True), "an answer with no state: a host's today, never a member's")
+    for what, w, s in (("not open, no figure", dict(right, state="not_open", coins=[], **none), {"coins": None, "money": {"on_chain_free_sat": None}}),
+                       ("0 and no coin, as a member answers today", dict(old, free_sat=0, coins=[]), status),
+                       ("still reading, no figure", dict(right, state="scanning", coins=[], **none), status),
+                       ("still reading again, the figures of the last read", dict(right, state="scanning"), status),
+                       ("read in part", dict(right, state="incomplete"), status),
+                       ("the amount, and no coin", dict(right, coins=[]), status), ("the coin, and a satoshi more", dict(right, free_sat=6620), status),
+                       ("the coin set aside", dict(right, free_sat=0, set_aside_sat=6619), status),
+                       ("the coin unconfirmed", dict(right, free_sat=0, unconfirmed_sat=6619), status),
+                       ("another output of that transaction", dict(right, coins=[dict(at[0], vout=0)]), status),
+                       ("the wallet right, the status 0", right, {"coins": {"state": "complete"}, "money": {"on_chain_free_sat": 0}}),
+                       ("the wallet right, the status not read", right, {"coins": None, "money": {"on_chain_free_sat": None}}),
+                       ("no answer", None, None)):
+        check(not PW.says(w, s, coin, True), "planted, a member's wallet that says %s: refused" % what)
+    check(not PW.says(dict(right, state="not_open", coins=[], **none), {}, {}, True) and not PW.says(dict(old, free_sat=0, coins=[]), {}, {}, True),
+          "and a wallet that is not open, or says 0 with no state, is not taken for an empty one either")
+
+
 def main():
     work = os.path.abspath(sys.argv[1])
     os.makedirs(work, exist_ok=True)
@@ -270,6 +389,14 @@ def main():
                         ("a fee one satoshi over", {"fee": 5})):
         k2, f2 = run(p4=plant)
         check(k2.problems(f2.view()), "planted, %s: refused (%s)" % (what, k2.problems(f2.view())[:1]))
+    k2, f2 = run(p4={"fee": 5}, p5={"fee": 3})
+    check(k2.problems(f2.view()), "planted, a fee one satoshi over at one payment and under at the next: refused")
+    for what, moved in (("10 sat of m3's credited to m1 at every end alike", {"m3": -10, "m1": 10}), ("m1 a satoshi over at both ends", {"m1": 1}),
+                        ("m1 a satoshi under at both ends", {"m1": -1})):
+        k2, f2 = run()
+        for m, d in moved.items():
+            f2.b[m] += d
+        check(any("ledger" in p for p in k2.problems(f2.view())), "planted, %s: refused" % what)
     k2, f2 = run(p2={"times": 2})
     check(k2.problems(f2.view()), "planted, the host's own payment sent twice: refused")
     # in the ledger itself
@@ -297,11 +424,15 @@ def main():
     for what, w in altered(f.view()):
         n += 1
         check(k.problems(w), "planted, %s: refused" % what)
-    check(n == 75, "%d alterations tried" % n)
-    v = f.view()
-    v.own["m1"] = (own("m1", OC.MEMBER, f.b["m1"], stranger=True), v.own["m1"][1])
-    v.txids["m1"] = (v.txids["m1"][0], (v.own["m1"][0].txid,) * 2)
-    check(any("its keys changed" in p for p in k.problems(v)), "planted, m1's own commitment pays m1's output to a stranger: refused")
+    check(n == 72 + 60, "%d alterations tried" % n)
+    key_checks()
+    wallet_answers()
+    for what, seq, drop in (("a relative lock on the host's commitment", 2, 0), ("no anchor on the host's commitment", 1, 1)):
+        v = f.view()
+        t = L.CL.parse_tx(bytes.fromhex(v.raw["m1"]))
+        v.raw["m1"] = ser_tx(3, [(*PLACE["m1"], seq)], [(o["value"], o["script"]) for o in t["outputs"] if not drop or o["script"] != L.P2A])
+        v.txids["m1"] = ((txid(v.raw["m1"]),) * 2, v.txids["m1"][1])
+        check(k.problems(v), "planted, %s: refused (%s)" % (what, k.problems(v)[:1]))
     v = f.view()
     v.own["m2"] = (own("m2", OC.MEMBER, f.b["m2"], pending=1), v.own["m2"][1])
     check(any("pending" in p for p in k.problems(v)), "planted, a payment pending on m2's own commitment alone: refused")
@@ -345,6 +476,10 @@ def main():
         check(ok, "%d steps a block late, each with its anchor's own child: the same money, %d of it fees (%s)" % (n, 85 + 240 * n, err))
     for what, commits, words in (
             ("one satoshi moved from the host to m1", {**plain, "m1": f.raw("m1", off=1)}, "m1 is 6620"),
+            ("m1 a satoshi short", {**plain, "m1": f.raw("m1", off=-1)}, "m1 is 6618"),
+            ("a commitment that pays a satoshi more fee", {**plain, "m3": f.raw("m3", fee=18)}, "fees is 102, expected 101"),
+            ("m1 and m2 paid each other's output", {**plain, "m1": plain["m1"].replace(SCRIPT["m1"], SCRIPT["m2"]),
+                                                    "m2": plain["m2"].replace(SCRIPT["m2"], SCRIPT["m1"])}, "m1 is 2309"),
             ("a commitment that pays a satoshi less fee", {**plain, "m3": f.raw("m3", fee=16)}, "fees is 100, expected 101"),
             ("m2's older state", {**plain, "m2": run(p11={"times": 0})[1].raw("m2")}, "m2 is 4613")):
         ok, err = chain(k, f, work, "planted", commits)
@@ -361,6 +496,11 @@ def main():
         paid = child(plain["m2"], 2, txid(coin))
         ok, err = chain(k, f, work, "foreign", extra=[(coin, 800), (paid, 860)])
         check(not ok and "somebody's" in err, "planted on the chain, a coin of %s pays a child's fee: refused (%s)" % (who, err[:120]))
+    kid = child(plain["m2"], 2)
+    for what, extra in (("an anchor taken by a stranger", [(child(plain["m2"], 2, out=(240, STRANGER)), 860)]),
+                        ("a child of a child", [(kid, 860), (child(kid, 0), 861)])):
+        ok, err = chain(k, f, work, "anchor", extra=extra)
+        check(not ok, "planted on the chain, %s: refused (%s)" % (what, err[:120]))
     ok, err = chain(k, f, work, "moved", {**plain, "m1": f.raw("m1", fee=18), "m3": f.raw("m3", fee=16)})
     check(not ok and "none the run names" in err, "planted on the chain, a satoshi of fee moved from one commitment to another: refused (%s)" % err[:120])
     k2 = book()
