@@ -1141,8 +1141,11 @@ static const char *refusal(const char *why)
         { "payouts", "exit-plan-refused-payouts" },           { "tree", "exit-plan-refused-tree" },
         { "terms", "exit-plan-refused-terms" },               { "lobby", "exit-plan-refused-no-lobby" },
     };
-    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++)
-        if (strcmp(T[i].why, why) == 0) return T[i].name;
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+        size_t n = 0;
+        while (T[i].why[n] && T[i].why[n] == why[n]) n++;
+        if (T[i].why[n] == why[n]) return T[i].name;
+    }
     return "exit-plan-refused-recovery";
 }
 
