@@ -19,9 +19,12 @@ counts as default_s) they are split by time: the fixture groups longest
 first, each to the shard whose estimated run is then the shortest (ties: the
 lower shard). A shard's estimate is what ctest -j 4 needs on a 4-core runner:
 its RUN_SERIAL tests one after another, then the larger of a quarter of the
-rest, the longest of the rest, and for each RESOURCE_LOCK the tests holding it
+rest (each test's seconds times its PROCESSORS, the places it takes of the 4),
+the longest of the rest, and for each RESOURCE_LOCK the tests holding it
 one after another (the program tests' gzp_free_port lock is about 22 minutes
-in all, so a split blind to it can leave one shard waiting on the lock). The
+in all, so a split blind to it can leave one shard waiting on the lock; until
+2027-01-01 the estimate was blind to PROCESSORS, and the six exit_mutants
+parts, two places each, put 38 minutes of tests in a shard it took for 24). The
 split must hold every test exactly once, or the tool fails.
 
 --cost-data also writes the weights of the shard's tests into
@@ -49,12 +52,12 @@ SLOW = 1.5
 
 
 def list_tests(build):
-    """The build's tests less label slow: [{name, fixtures, locks, serial}]."""
+    """The build's tests less label slow: [{name, fixtures, locks, serial, procs}]."""
     out = subprocess.run(["ctest", "--test-dir", build, "--show-only=json-v1", "-LE", "slow"],
                          check=True, capture_output=True, text=True).stdout
     tests = []
     for t in json.loads(out).get("tests", []):
-        fx, locks, serial = [], [], False
+        fx, locks, serial, procs = [], [], False, 1
         for p in t.get("properties", []):
             v = p.get("value")
             vs = v if isinstance(v, list) else [v]
@@ -64,7 +67,10 @@ def list_tests(build):
                 locks.extend(str(x) for x in vs)
             elif p.get("name") == "RUN_SERIAL":
                 serial = bool(v)
-        tests.append({"name": t["name"], "fixtures": fx, "locks": sorted(set(locks)), "serial": serial})
+            elif p.get("name") == "PROCESSORS":
+                procs = max(1, int(v))
+        tests.append({"name": t["name"], "fixtures": fx, "locks": sorted(set(locks)), "serial": serial,
+                      "procs": procs})
     return tests
 
 
@@ -103,7 +109,7 @@ class Load:
         if t["serial"]:
             self.serial += secs
             return
-        self.rest += secs
+        self.rest += secs * min(t["procs"], JOBS)
         self.longest = max(self.longest, secs)
         for lk in t["locks"]:
             self.locks[lk] = self.locks.get(lk, 0.0) + secs

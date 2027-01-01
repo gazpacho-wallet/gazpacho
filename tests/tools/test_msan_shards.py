@@ -11,9 +11,9 @@
 2. The committed weights at CI's shard count (read from ci.yml's job
    msan-shard: its name "of N", its matrix 0 to N-1, its --shard I/N and the
    aggregator's N manifests, all the same N): every shard is at most 20
-   minutes of tests on a 4-core runner (about 30 with setup and the build,
-   well inside the job's 45-minute limit), and no single test is above 20
-   minutes; when this fails, refresh the weights, split the test or add a
+   minutes of tests on a 4-core runner, and with the most setup and build
+   seen (SETUP_MINUTES) at most 70 % of the job's timeout-minutes (read from
+   ci.yml), and no single test is above 20 minutes; when this fails, refresh the weights, split the test or add a
    shard (docs/notes/ci.md). The required job keeps the name "clang
    MemorySanitizer", needs every shard, and runs when one failed.
 3. --check-manifests passes one run's good manifests and fails, naming the
@@ -40,7 +40,9 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 TOOL = os.path.join(ROOT, "tools", "msan-shard.py")
 WEIGHTS = os.path.join(ROOT, "tools", "msan-weights.json")
 CI = os.path.join(ROOT, ".github", "workflows", "ci.yml")
-SHARD_MINUTES = 20   # of tests, 4 at a time; with 6 to 10 minutes of setup and build, well under 35
+SHARD_MINUTES = 20    # of tests, 4 at a time
+SETUP_MINUTES = 15.5  # a job's time less its tests: the most in merge-queue runs 53053621621 and 53083356464
+LIMIT_SHARE = 0.7     # of the job's timeout-minutes
 failures = []
 
 
@@ -127,6 +129,12 @@ def test_committed_balance():
     worst = max(load) / 4 / 60
     check(worst <= SHARD_MINUTES, "%d shards: the heaviest is %.1f minutes of tests on 4 cores, at most %d" % (
         n, worst, SHARD_MINUTES))
+    limit = re.findall(r"\n    timeout-minutes: (\d+)\n", ci_jobs().get("msan-shard", ""))
+    check(len(limit) == 1, "the MemorySanitizer shard job has one timeout-minutes (%s)" % limit)
+    if len(limit) == 1:
+        check(worst + SETUP_MINUTES <= LIMIT_SHARE * int(limit[0]), "with %.1f minutes of setup and build that is "
+              "%.1f, at most %d %% of the %s-minute limit (%.1f)" % (
+                  SETUP_MINUTES, worst + SETUP_MINUTES, 100 * LIMIT_SHARE, limit[0], LIMIT_SHARE * int(limit[0])))
     check(max(weights.values()) / 60 <= SHARD_MINUTES, "no single test above %d minutes (%.1f)" % (
         SHARD_MINUTES, max(weights.values()) / 60))
 
