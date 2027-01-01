@@ -1613,7 +1613,10 @@ jobs:
   # the list merged with channel_ready's, the solo channel's, the solo gate's
   # and the host recovery's (29.9 minutes at worst, 50 %; 54 shards would be at
   # 80 %, over the alarm). With the host's payments and the penalties sent
-  # again it is 2,329 mutants, 32.5 minutes at worst (54 %): 92 is kept.
+  # again it is 2,329 mutants, 32.5 minutes at worst (54 %): 92 is kept. With a
+  # member's invoices paid once 2,448, 34.6 minutes at worst (58 %): kept.
+  # 96 shards with the first payments on a solo channel: 2,568 mutants, 35.5
+  # minutes at worst (59 %).
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04

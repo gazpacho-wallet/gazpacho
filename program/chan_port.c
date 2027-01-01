@@ -28,6 +28,7 @@
 
 #include "gazpacho/signer_channel.h"
 
+#include <ctype.h>
 #include <openssl/crypto.h>
 #include <stdlib.h>
 #include <string.h>
@@ -447,6 +448,61 @@ static int p_invoice(void *ctx, const uint8_t scope[32], uint32_t c, const gz_pa
     return r;
 }
 
+/* 1 if the invoice, decoded already, carries payment metadata (BOLT 11 field `m`, type 27), of any length: the payee
+ * asks for it back in the onion, which has no place for it (payment.md PM-4). The reader takes the feature as
+ * understood and drops a field it finds too long, so the string itself is asked: past the timestamp (7 characters),
+ * each field is its type, two characters of length and its data, up to the signature (104) and checksum (6). */
+static int has_metadata(const char *s)
+{
+    static const char B32[] = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    const char *sep = strrchr(s, '1');
+    size_t n = strlen(s), at = sep ? (size_t)(sep - s) + 1u + 7u : n, end = n > 110u ? n - 110u : 0;
+    while (at + 3u <= end) {
+        unsigned v[3];
+        for (int i = 0; i < 3; i++) {
+            const char *q = strchr(B32, tolower((unsigned char)s[at + (size_t)i]));
+            if (!q) return 1;   /* no such string decodes */
+            v[i] = (unsigned)(q - B32);
+        }
+        if (v[0] == 27u) return 1;
+        at += 3u + v[1] * 32u + v[2];
+    }
+    return 0;
+}
+
+/* PM-4: the string decoded and its signature checked (bolt11_decode does both), on this wallet's network. The
+ * route hint counts only when it is one hop: any other leaves the host's key zero, which no channel has. */
+static int p_read_invoice(void *ctx, const char *s, gz_pay_invoice_t *inv)
+{
+    gzp_chan_t *ch = ctx;
+    const char *net = bolt11_net(ch->cfg.keys->wnet);
+    bolt11_invoice_t *b = calloc(1, sizeof *b);
+    int r = -1;
+    memset(inv, 0, sizeof *inv);
+    if (b && net && bolt11_decode((secp256k1_context *)ch->cfg.secp, s, b) == 1) r = strcmp(b->network, net) == 0 ? 0 : -2;
+    if (r == 0 && has_metadata(s)) r = -1;
+    if (r == 0) {
+        memcpy(inv->hash, b->payment_hash, 32);
+        memcpy(inv->secret, b->payment_secret, 32);
+        inv->has_secret = b->has_payment_secret ? 1 : 0;
+        inv->amount_msat = b->has_amount ? b->amount_msat : 0;
+        inv->c = b->min_final_cltv_expiry < 0 ? UINT32_MAX : (uint32_t)b->min_final_cltv_expiry;
+        inv->expires_at = (uint64_t)b->timestamp + b->expiry;
+        memcpy(inv->payee_id, b->payee_pubkey, 33);
+        if (b->n_hints == 1 && b->hints[0].n_hops == 1) {
+            const bolt11_hop_hint_t *h = &b->hints[0].hops[0];
+            memcpy(inv->host_id, h->pubkey, 33);
+            inv->scid = h->short_channel_id;
+            inv->fee_base_msat = h->fee_base_msat;
+            inv->fee_ppm = h->fee_ppm;
+            inv->cltv_expiry_delta = h->cltv_expiry_delta;
+        }
+    }
+    if (b) OPENSSL_cleanse(b, sizeof *b);
+    free(b);
+    return r;
+}
+
 gzp_chan_t *gzp_chan_new(void)
 {
     gzp_chan_t *ch = calloc(1, sizeof *ch);
@@ -472,6 +528,7 @@ const gz_chan_port_t *gzp_chan_start(gzp_chan_t *ch, const gzp_chan_cfg_t *cfg)
     ch->port.node_id = p_node_id;
     ch->port.onion_ecdh = p_onion_ecdh;
     ch->port.invoice = p_invoice;
+    ch->port.read_invoice = p_read_invoice;
     return &ch->port;
 }
 

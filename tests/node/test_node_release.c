@@ -265,6 +265,67 @@ static void test_no_recovery(void)
     h_free(&h);
 }
 
+/* payment.md PM-4 (D-payonce-3): this build pays only an invoice string whose signature the port checks; the
+ * decoded form the tests' commands take is no field here. */
+static int R_READS;
+static int r_read_invoice(void *ctx, const char *s, gz_pay_invoice_t *inv)
+{
+    (void)ctx;
+    memset(inv, 0, sizeof *inv);
+    R_READS++;
+    return s[0] == 'y' ? 0 : s[0] == 'n' ? -2 : -1;
+}
+static int r_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c, uint8_t factory[33],
+                  gz_ch_basepoints_t *bp, uint8_t member_K[33], uint8_t payout[34])
+{
+    (void)ctx, (void)scope, (void)epoch, (void)index, (void)c, (void)factory, (void)bp, (void)member_K, (void)payout;
+    return 0;
+}
+static int r_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *signer, uint8_t funding_txid[32],
+                  uint64_t *amount)
+{
+    (void)ctx, (void)b, (void)signer, (void)funding_txid, (void)amount;
+    return 0;
+}
+static void r_unbind(void *ctx, gz_che_signer_t *signer) { (void)ctx, (void)signer; }
+static int r_index(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c)
+{
+    (void)ctx, (void)scope, (void)epoch, (void)index, (void)c;
+    return 0;
+}
+static void test_release_pays_signed(secp256k1_context *ctx, void *mem)
+{
+    static const gz_chan_port_t port = {.keys = r_keys, .bind = r_bind, .unbind = r_unbind, .index = r_index,
+                                         .read_invoice = r_read_invoice};
+    static const uint8_t decoded[GZ_PAY_CMD_INVOICE_LEN] = {1};
+    static const struct { const char *s, *want; } T[] = {
+        {"yes", "reason=no_channel"}, {"x", "reason=not_an_invoice"}, {"net", "reason=wrong_network"}};
+    static const uint16_t CODE[] = {GZ_CMD_PAY_SEND, GZ_CMD_PAY_CHECK};
+    uint8_t n8[8] = {0, 0, 0, 0, 0, 0, 0, 9};
+    h_t h;
+    size_t m;
+    h_init(&h, 0, 0);
+    h.cfg.secp = ctx;
+    h.cfg.sign_mem = mem;
+    h.cfg.sign_mem_size = gz_node_sign_size();
+    h.cfg.chan = &port;
+    h_new_node(&h);
+    CHECK(h_start(&h) == GZ_OK);
+    for (size_t k = 0; k < 2; k++) {
+        h_arg_t a[4] = {{12, decoded, sizeof decoded}, {14, n8, 8}, {16, n8, 8}, {18, n8, 8}};
+        m = h_mark(&h);
+        h_cmd(&h, CODE[k], a, 4);
+        CHECK(h_said(&h, m, "result 400 bad_value") && R_READS == (int)(3u * k));   /* Kills payonce-decoded-release */
+        for (size_t i = 0; i < 3; i++) {
+            h_arg_t b[4] = {{14, n8, 8}, {16, n8, 8}, {18, n8, 8}, {20, T[i].s, strlen(T[i].s)}};
+            m = h_mark(&h);
+            h_cmd(&h, CODE[k], b, 4);
+            CHECK(h_said(&h, m, T[i].want));   /* Kills payonce-read-answer */
+        }
+    }
+    h_free(&h);
+}
+
 int main(void)
 {
     h_t h;
@@ -353,6 +414,7 @@ int main(void)
     CHECK_NO_NODE_ERROR(&h);
     h_free(&h);
     test_release_member(ctx, mem);
+    test_release_pays_signed(ctx, mem);
     secp256k1_context_destroy(ctx);
     free(mem);
     return check_done();

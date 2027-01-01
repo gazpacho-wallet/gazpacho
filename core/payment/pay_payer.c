@@ -149,9 +149,9 @@ static uint8_t checks(const gz_pay_t *p, const gz_pay_chan_t *c, const gz_pay_in
     if (!c->design2 || !c->e->cfg.gate_passed) w = GZ_PAY_WHY_NO_CHANNEL;
     /* an amount, a payment_secret; whole satoshis (the channel's unit) */
     else if (!inv->has_secret || inv->amount_msat == 0 || inv->amount_msat % 1000u != 0) w = GZ_PAY_WHY_NOT_AN_INVOICE;
-    else if (p->now >= inv->expires_at) w = GZ_PAY_WHY_EXPIRED;
+    else w = pay_once_why(p, inv->expires_at);   /* not expired; PM-4a */
     /* the route hint names the payer's own host (PM-OP-1: no_channel) */
-    else if (memcmp(inv->host_id, c->host_id, 33) != 0) w = GZ_PAY_WHY_NO_CHANNEL;
+    if (!w && memcmp(inv->host_id, c->host_id, 33) != 0) w = GZ_PAY_WHY_NO_CHANNEL;
     *amt_in_out = 0;
     *in_delta_out = 0;
     if (w) return w;
@@ -196,6 +196,7 @@ gz_pay_err_t gz_pay_check(const gz_pay_t *p, uint32_t ch, const gz_pay_invoice_t
         }
     }
     w = checks(p, &p->cfg.ch[ch], inv, routing_limit_msat, &amt_in, &in_delta);
+    if (!w && pay_once_place(p) < 0) w = GZ_PAY_WHY_RECORDS_FULL;
     if (why) *why = w;
     if (w) return GZ_PAY_E_REFUSED;
     if (amt_in_sat) *amt_in_sat = amt_in;
@@ -206,9 +207,10 @@ gz_pay_err_t gz_pay_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[GZ_P
                          const gz_pay_invoice_t *inv, uint64_t routing_limit_msat, uint8_t *why, gz_pay_out_t *out)
 {
     const gz_pay_chan_t *c;
-    gz_pay_outp_t *o = NULL;
+    gz_pay_outp_t *o, was;
     uint64_t amt_in = 0;
     uint32_t in_delta = 0, i;
+    int at;
     gz_che_err_t ce;
     uint8_t w;
     if (why) *why = GZ_PAY_WHY_NONE;
@@ -236,11 +238,12 @@ gz_pay_err_t gz_pay_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[GZ_P
         if (why) *why = w;
         return GZ_PAY_E_REFUSED;
     }
-    for (i = 0; i < GZ_PAY_MAX_OUTP && !o; i++)
-        if (!p->p.outp[i].used) o = &p->p.outp[i];
-    for (i = 0; i < GZ_PAY_MAX_OUTP && !o; i++)   /* the oldest ended one's slot */
-        if (p->p.outp[i].state != GZ_PAY_OUT_PENDING) o = &p->p.outp[i];
-    if (!o) return GZ_PAY_E_FULL;
+    if ((at = pay_once_place(p)) < 0) {
+        if (why) *why = GZ_PAY_WHY_RECORDS_FULL;   /* PM-4a: refused rather than a paid invoice forgotten */
+        return GZ_PAY_E_FULL;
+    }
+    o = &p->p.outp[at];
+    was = *o;   /* put back when the payment is not made: a refusal forgets nothing */
     memset(o, 0, sizeof *o);
     o->ch = ch;
     memcpy(o->request_id, request_id, GZ_PAY_REQ_LEN);
@@ -253,14 +256,15 @@ gz_pay_err_t gz_pay_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[GZ_P
     o->amt_out_msat = inv->amount_msat;
     o->h_out = p->tip + inv->c + GZ_PAY_PAD;   /* PM-6 */
     o->h_in = o->h_out + in_delta;
+    pay_once_note(o, inv->expires_at, &was);
     if (!build_onion(p, o, o->onion)) {
-        memset(o, 0, sizeof *o);
+        *o = was;
         return GZ_PAY_E_STATE;
     }
     o->used = 1;
     o->state = GZ_PAY_OUT_PENDING;
     if (!add(p, o, out, &ce)) {
-        memset(o, 0, sizeof *o);
+        *o = was;
         if (why) *why = ce == GZ_CHE_E_STATE ? GZ_PAY_WHY_HOST_OFFLINE : GZ_PAY_WHY_NOT_ENOUGH_BALANCE;
         return ce == GZ_CHE_E_STATE ? GZ_PAY_E_STATE : GZ_PAY_E_REFUSED;
     }

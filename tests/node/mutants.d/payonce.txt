@@ -1,0 +1,72 @@
+# A member never pays one invoice twice (payment.md PM-4a; job payonce): the memory both payers share
+# (core/payment/pay_hostpay.c pay_once_*), its use by the member's two payments (pay_payer.c, pay_extpay.c), and what
+# the node tells it (chanpart.c, nodepart.c). Killed by core/payment/test_payment_payer (once_after_sixteen, records,
+# withheld, expiry_bound, backup), test_payment_extpay (ext_once), test_node, test_node_release and test_node_lobby,
+# each named beside the assertion that kills it. The rule's other mutants are the host's, in hostpay.txt; hostpay-glue-wait
+# (what a refusal tells to wait for), hostpay-glue-member-full (the same for a member's payment) and hostpay-glue-signature
+# (an invoice's signature, HP-D5) are killed by program_hostpay. The string's reading (program/chan_port.c p_read_invoice)
+# is outside this runner: program_chan_port changes every character of a signed invoice, its checksum made again.
+payonce-check-full	core/payment/pay_payer.c	if (!w && pay_once_place(p) < 0) w = GZ_PAY_WHY_RECORDS_FULL;	if (0) w = GZ_PAY_WHY_RECORDS_FULL;
+payonce-full-why	core/payment/pay_payer.c	if (why) *why = GZ_PAY_WHY_RECORDS_FULL;	if (0) *why = GZ_PAY_WHY_RECORDS_FULL;
+payonce-note	core/payment/pay_payer.c	    pay_once_note(o, inv->expires_at, &was);\n	
+payonce-once-why	core/payment/pay_payer.c	else w = pay_once_why(p, inv->expires_at);	else w = p->now >= inv->expires_at ? GZ_PAY_WHY_EXPIRED : GZ_PAY_WHY_NONE;
+payonce-slot-back	core/payment/pay_payer.c	    if (!add(p, o, out, &ce)) {\n        *o = was;	    if (!add(p, o, out, &ce)) {\n        memset(o, 0, sizeof *o);
+payonce-ext-once-why	core/payment/pay_extpay.c	(w = pay_once_why(p, inv->expires_at))	(w = p->now >= inv->expires_at ? GZ_PAY_WHY_EXPIRED : GZ_PAY_WHY_NONE)
+payonce-ext-full	core/payment/pay_extpay.c	if (why) *why = GZ_PAY_WHY_RECORDS_FULL;	if (0) *why = GZ_PAY_WHY_RECORDS_FULL;
+payonce-ext-note	core/payment/pay_extpay.c	    pay_once_note(o, inv->expires_at, &was);\n	
+payonce-ext-slot-back	core/payment/pay_extpay.c	            *o = was;\n            if (why)	            memset(o, 0, sizeof *o);\n            if (why)
+payonce-onion-back	core/payment/pay_payer.c	    if (!build_onion(p, o, o->onion)) {\n        *o = was;	    if (!build_onion(p, o, o->onion)) {\n        memset(o, 0, sizeof *o);
+payonce-ext-onion-back	core/payment/pay_extpay.c	    if (!pay_ext_member_onion(p, o, o->onion)) {\n        *o = was;	    if (!pay_ext_member_onion(p, o, o->onion)) {\n        memset(o, 0, sizeof *o);
+payonce-name-late	core/node/chanpart.c	return "expires_too_late";	return "not_live";
+payonce-name-maybe	core/node/chanpart.c	return "maybe_paid";	return "not_live";
+payonce-latest-load	core/node/nodepart.c	if (gz_rec_find(rec->bytes, 2, &v) == 1 && v.len == 8 && gz_get_u64(v.data) > c->np.restored_ms)	if (gz_rec_find(rec->bytes, 2, &v) == 1 && v.len == 8)
+payonce-latest-now	core/node/nodepart.c	if (gz_get_u64(v) > c->np.restored_ms) c->np.restored_ms = gz_get_u64(v);	c->np.restored_ms = gz_get_u64(v);
+payonce-ext-mark	core/payment/pay_hostpay.c	    if (o->ext) memcpy(&m, o->secret, sizeof m);\n	
+payonce-ext-expiry	core/payment/pay_hostpay.c	return o->ext ? o->scid : o->q.quote_expiry;	return o->q.quote_expiry;
+payonce-bound	core/payment/pay_hostpay.c	if (expires_at - p->now > GZ_PAY_EXPIRY_MAX_S) return	if (0) return
+payonce-bound-edge	core/payment/pay_hostpay.c	if (expires_at - p->now > GZ_PAY_EXPIRY_MAX_S) return	if (expires_at - p->now > GZ_PAY_EXPIRY_MAX_S + 1u) return
+payonce-restored	core/payment/pay_hostpay.c	    if (p->restored_at && (	    if (0 && (
+payonce-restored-edge	core/payment/pay_hostpay.c	<= GZ_PAY_EXPIRY_MAX_S + GZ_PAY_RESTORE_SLACK_S))	< GZ_PAY_EXPIRY_MAX_S + GZ_PAY_RESTORE_SLACK_S))
+payonce-restored-slack	core/payment/pay_hostpay.c	<= GZ_PAY_EXPIRY_MAX_S + GZ_PAY_RESTORE_SLACK_S))	<= GZ_PAY_EXPIRY_MAX_S))
+payonce-restored-before	core/payment/pay_hostpay.c	(expires_at <= p->restored_at ||\n 	(\n 
+payonce-restored-member	core/payment/pay_engine.c	p->cfg.role == GZ_CH_SIDE_MEMBER ? at : 0;	at;
+payonce-unknown-expiry	core/payment/pay_hostpay.c	if (expiry_of(o) == 0) return 0;	if (0) return 0;
+payonce-pending-live	core/payment/pay_hostpay.c	return o->state == GZ_PAY_OUT_DONE ? o->h_out : 0;	return o->h_out;
+payonce-mark-done	core/payment/pay_hostpay.c	was->state != GZ_PAY_OUT_FAILED && expiry_of(was) > m	was->state == GZ_PAY_OUT_DONE && expiry_of(was) > m
+payonce-mark-later	core/payment/pay_hostpay.c	was->state != GZ_PAY_OUT_FAILED && expiry_of(was) > m	was->state != GZ_PAY_OUT_FAILED
+payonce-pending-h-in	core/payment/pay_hostpay.c	return o->state == GZ_PAY_OUT_DONE ? o->h_out : 0;	return o->state == GZ_PAY_OUT_DONE ? o->h_out : o->h_in;
+payonce-wait-pending	core/payment/pay_hostpay.c	o->state == GZ_PAY_OUT_PENDING && !h) w->pending++;	0) w->pending++;
+payonce-wait-block	core/payment/pay_hostpay.c	w->block = h + 1u;	w->block = h;
+payonce-restore-now	core/node/nodepart.c	c->np.restored_ms = gz_get_u64(v);\n    c->np.restore_open = 1;	(void)0;\n    c->np.restore_open = 1;
+payonce-restore-load	core/node/nodepart.c	            c->np.restored_ms = gz_get_u64(v.data);\n        c->np.restore_open = 1;	            (void)0;\n        c->np.restore_open = 1;
+payonce-restored-told	core/node/chanpart.c	gz_pay_set_restored(&p->pay, np_restored_at(c));	gz_pay_set_restored(&p->pay, 0);
+# when a restore was: dated by the clock and the chain together (nodepart.c np_restore_tip, D-fix463-1); test_node
+# test_restore_dated and test_node_lobby's ct_restore_told
+payonce-dated-round	core/node/nodepart.c	(c->np.restored_ms % 1000u != 0);	0;
+payonce-dated-open	core/node/nodepart.c	    if (c->np.restore_open) return UINT64_MAX;\n	
+payonce-dated-batch	core/node/nodepart.c	c->np.restored_ms = gz_get_u64(v);\n    c->np.restore_open = 1;	c->np.restored_ms = gz_get_u64(v);
+payonce-dated-load-open	core/node/nodepart.c	        c->np.restore_open = 1;\n        c->np.restores_loaded++;	        c->np.restores_loaded++;
+payonce-dated-load	core/node/nodepart.c	        c->np.restore_open = 0;\n        return GZ_OK;	        return GZ_OK;
+payonce-dated-load-moment	core/node/nodepart.c	c->np.restored_ms = gz_get_u64(v.data);\n        c->np.restore_open = 0;	(void)0;\n        c->np.restore_open = 0;
+payonce-dated-corrupt	core/node/nodepart.c	 || gz_get_u64(v.data) == 0) return GZ_ERR_CORRUPT;	) return GZ_ERR_CORRUPT;
+payonce-dated-host	core/node/nodepart.c	if (!c->np.restore_open || c->cfg.host) return	if (!c->np.restore_open) return
+payonce-dated-zero	core/node/nodepart.c	if (!now || !tip || tip	if (!tip || tip
+payonce-dated-no-time	core/node/nodepart.c	if (!now || !tip || tip	if (!now || tip
+payonce-dated-behind	core/node/nodepart.c	tip > now + NP_TIP_AHEAD_S || 	
+payonce-dated-old	core/node/nodepart.c	 || now > tip + NP_TIP_OLD_S) return	) return
+payonce-dated-now	core/node/nodepart.c	    if (ms > c->np.restored_ms) c->np.restored_ms = ms;\n	
+payonce-dated-tip	core/node/nodepart.c	    if (tip * 1000u > c->np.restored_ms) c->np.restored_ms = tip * 1000u;\n	
+payonce-dated-once	core/node/nodepart.c	    c->np.restore_open = 0;\n    gz_put_u64(v	    gz_put_u64(v
+payonce-dated-called	core/node/composite.c	st = np_restore_tip(c, ev->u.chain.block_time, gz_chp_opened_since(c), out);	st = GZ_OK;
+# the chain's own proof that a tip is younger than the restore (rev463c M1): a channel made since; test_node_lobby ct_restore_since
+payonce-since	core/node/nodepart.c	if (!since) return GZ_OK;	(void)since;
+payonce-since-epoch	core/node/chanpart.c	if (k->key_epoch != c->np.epoch) continue;	(void)0;
+payonce-since-backup	core/node/chanpart.c	if (k->from_backup) continue;	(void)0;
+payonce-since-live	core/node/chanpart.c	if (op_waits(c, k)) continue;	(void)0;
+payonce-since-unsure	core/node/chanpart.c	gz_fd_payments_stopped(c, k->scope) || gz_fd_payments_unsure(c, k->scope)	gz_fd_payments_stopped(c, k->scope)
+payonce-since-stopped	core/node/chanpart.c	gz_fd_payments_stopped(c, k->scope) || gz_fd_payments_unsure(c, k->scope)	gz_fd_payments_unsure(c, k->scope)
+payonce-decoded-release	core/node/chanpart.c	    (void)decoded_t;	    if (gz_rec_find(cmd, decoded_t, &v) == 1) return NULL;
+payonce-read-answer	core/node/chanpart.c	return r == 0 ? NULL : r == -2	return r != -2 ? NULL : r == -2
+hostpay-glue-wait	core/node/chanpart.c	t_u64(&t, w.expires_at);	t_u64(&t, 1);
+hostpay-glue-member-full	core/node/chanpart.c	if (r == GZ_PAY_E_REFUSED || r == GZ_PAY_E_FULL) return pay_refused(c, out, cmd, why, k);   /* PM-4a	if (r == GZ_PAY_E_REFUSED) return pay_refused(c, out, cmd, why, k);   /* PM-4a
+hostpay-glue-signature	core/superscalar/src/bolt11.c	if (!secp256k1_ecdsa_verify(ctx, &sig, sighash, &named)) return 0;	(void)!secp256k1_ecdsa_verify(ctx, &sig, sighash, &named);

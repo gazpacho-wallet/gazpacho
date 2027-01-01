@@ -3483,6 +3483,7 @@ static void pay_env(gz_node_t *c)
             p->pay.cfg.ch[slot_of(p, &p->ch[i])].host_stop_credit = p->ch[i].lv_sync ? gz_ct_stop(&p->ch[i].ct, 0) : 0;   /* RULE-NODE:HOST_WATCH_LOST */
 #endif
     }
+    gz_pay_set_restored(&p->pay, np_restored_at(c));   /* PM-4a */
     gz_pay_set_env(&p->pay, c->tip, c->ports.clock.now_ms(c->ports.clock.ctx) / 1000u);
     /* the idle lock's freeze (local-api.md 4.10 IL-5), again before every
      * step: an engine set up again since keeps it */
@@ -4385,6 +4386,8 @@ static const char *why_name(uint8_t why, const chp_chan_t *k)
     case GZ_PAY_WHY_TOO_MANY_PENDING: return "too_many_pending";
     case GZ_PAY_WHY_CHANNEL_REFUSED: return "channel_refused";
     case GZ_PAY_WHY_RECORDS_FULL: return "records_full";
+    case GZ_PAY_WHY_EXPIRES_TOO_LATE: return "expires_too_late";
+    case GZ_PAY_WHY_MAYBE_PAID: return "maybe_paid";
     default: return "not_live";
     }
 }
@@ -4411,6 +4414,50 @@ static gz_status_t refused_as(gz_action_list_t *out, gz_bytes_t cmd, const char 
 static gz_status_t refused(gz_action_list_t *out, gz_bytes_t cmd, const char *reason)
 {
     return refused_as(out, cmd, "pay-refused reason=", reason);
+}
+
+/* A payment the engine refused, either payer's. PM-4a: with every record in use the person is told what frees one:
+ * a pending payment ending ("pending", how many), or the wait until both a time and a block ("free_at",
+ * "free_block"; absent when no wait frees one). */
+static gz_status_t pay_refused(gz_node_t *c, gz_action_list_t *out, gz_bytes_t cmd, uint8_t why, const chp_chan_t *k)
+{
+    gz_pay_wait_t w;
+    text_t t;
+    gz_status_t st;
+    if (why != GZ_PAY_WHY_RECORDS_FULL) return refused(out, cmd, why_name(why, k));
+    gz_pay_records_wait(&P(c)->pay, &w);
+    t.n = 0;
+    t_str(&t, "pay-refused reason=records_full");
+    if ((st = log_text(out, &t)) != GZ_OK) return st;
+    t.n = 0;
+    t_str(&t, "{\"reason\":\"records_full\",\"pending\":");
+    t_u64(&t, w.pending);
+    if (w.expires_at) {
+        t_str(&t, ",\"free_at\":");
+        t_u64(&t, w.expires_at);
+        t_str(&t, ",\"free_block\":");
+        t_u64(&t, w.block);
+    }
+    t_str(&t, "}");
+    return np_command_result_p(out, cmd, 409, "refused", t.s);
+}
+
+/* payment.md PM-4a, D-fix463-1: the restore batch draws a new key epoch, so a channel of the node's epoch has a member
+ * key made after the last restore, and its factory's funding, whose output commits to that key, is younger than the
+ * restore. Asked as a payment asks: the factory is Live, and the chain has shown its funding buried in this run. */
+int gz_chp_opened_since(const gz_node_t *c)
+{
+    if (!c->chp_on || c->cfg.host || !c->np.have_epoch) return 0;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        const chp_chan_t *k = &c->chp->ch[i];
+        if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER) continue;
+        if (k->key_epoch != c->np.epoch) continue;                                          /* RULE-NODE:SINCE_EPOCH */
+        if (k->from_backup) continue;   /* stopped as restored (channel.md 12.3): RULE-NODE:SINCE_BACKUP */
+        if (op_waits(c, k)) continue;                                                       /* RULE-NODE:SINCE_LIVE */
+        if (gz_fd_payments_stopped(c, k->scope) || gz_fd_payments_unsure(c, k->scope)) continue;   /* RULE-NODE:SINCE_SHOWN */
+        return 1;
+    }
+    return 0;
 }
 
 /* The reservation of round r (scope and round_id) at participant position j (host) or its own (member, j
@@ -4690,7 +4737,8 @@ static const char *pay_gate(gz_node_t *c, chp_chan_t **kp)
     return NULL;
 }
 
-/* The decoded invoice of a command (GZ_PAY_CMD_INVOICE_LEN). */
+#ifdef GZ_TEST_KINDS
+/* The decoded invoice of a test's command (GZ_PAY_CMD_INVOICE_LEN). */
 static int inv_get(gz_bytes_t cmd, uint64_t type, gz_pay_invoice_t *inv)
 {
     gz_bytes_t v;
@@ -4712,6 +4760,36 @@ static int inv_get(gz_bytes_t cmd, uint64_t type, gz_pay_invoice_t *inv)
     inv->fee_ppm = gz_get_u32(b + 163);
     inv->cltv_expiry_delta = gz_get_u32(b + 167);
     return 1;
+}
+#endif
+
+static const char BAD_VALUE[] = "bad_value";
+
+/* The invoice a command pays, NULL once it is read; else the error (payment.md PM-4; D-payonce-3): field `signed_t`,
+ * the string, its signature checked here, so that no caller can skip it. Test builds take it decoded too (`decoded_t`). */
+static const char *inv_read(gz_node_t *c, gz_bytes_t cmd, uint64_t decoded_t, uint64_t signed_t, gz_pay_invoice_t *inv)
+{
+    const gz_chan_port_t *port = c->cfg.chan;
+    char s[GZ_PAY_INV_STR];
+    gz_bytes_t v;
+    int r;
+#ifdef GZ_TEST_KINDS
+    if (gz_rec_find(cmd, decoded_t, &v) == 1) return inv_get(cmd, decoded_t, inv) ? NULL : BAD_VALUE;
+#else
+    (void)decoded_t;
+#endif
+    if (gz_rec_find(cmd, signed_t, &v) != 1 || v.len < 1 || v.len >= sizeof s || !port || !port->read_invoice)
+        return BAD_VALUE;
+    memcpy(s, v.data, v.len);
+    s[v.len] = 0;
+    if (cslen(s) != v.len) return "not_an_invoice";
+    r = port->read_invoice(port->ctx, s, inv);
+    return r == 0 ? NULL : r == -2 ? "wrong_network" : "not_an_invoice";
+}
+
+static gz_status_t inv_bad(gz_action_list_t *out, gz_bytes_t cmd, const char *bad)
+{
+    return bad == BAD_VALUE ? result(out, cmd, 400, bad) : refused(out, cmd, bad);
 }
 
 static int arg64(gz_bytes_t cmd, uint64_t type, uint64_t *v)
@@ -4742,14 +4820,15 @@ static gz_status_t cmd_pay_check(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t 
     uint64_t limit = 0, amt = 0;
     uint8_t why = 0;
     char params[64], d[24];
-    const char *gate, *a = "{\"can_pay\":true,\"total_sat\":";
+    const char *gate, *bad, *a = "{\"can_pay\":true,\"total_sat\":";
     size_t n = 0;
     int m = 0;
-    if (!inv_get(cmd, 12, &inv) || !arg64(cmd, 14, &limit)) return result(out, cmd, 400, "bad_value");
+    if (!arg64(cmd, 14, &limit)) return result(out, cmd, 400, "bad_value");
+    if ((bad = inv_read(c, cmd, 12, 20, &inv)) != NULL) return inv_bad(out, cmd, bad);
     if ((gate = pay_gate(c, &k)) != NULL) return refused(out, cmd, gate);
     pay_env(c);
     if (gz_pay_check(&p->pay, (uint32_t)slot_of(p, k), &inv, limit, &why, &amt) != GZ_PAY_OK)
-        return refused(out, cmd, why_name(why, k));
+        return pay_refused(c, out, cmd, why, k);
     while (*a) params[n++] = *a++;
     do d[m++] = (char)('0' + amt % 10u); while ((amt /= 10u) != 0);
     while (m) params[n++] = d[--m];
@@ -4767,13 +4846,14 @@ static gz_status_t cmd_pay_send(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *
     gz_pay_invoice_t inv;
     uint64_t limit = 0, confirm_amount = 0, confirm_total = 0, amt = 0;
     uint8_t why = 0, rid[GZ_PAY_REQ_LEN];
-    const char *gate;
+    const char *gate, *bad;
     const gz_pay_outp_t *o;
     gz_pay_err_t r;
     gz_status_t st;
-    if (!request_of(cmd, rid) || !inv_get(cmd, 12, &inv) || !arg64(cmd, 14, &limit) ||
-        !arg64(cmd, 16, &confirm_amount) || !arg64(cmd, 18, &confirm_total))
+    if (!request_of(cmd, rid) || !arg64(cmd, 14, &limit) || !arg64(cmd, 16, &confirm_amount) ||
+        !arg64(cmd, 18, &confirm_total))
         return result(out, cmd, 400, "bad_value");
+    if ((bad = inv_read(c, cmd, 12, 20, &inv)) != NULL) return inv_bad(out, cmd, bad);
     if ((gate = pay_gate(c, &k)) != NULL) return refused(out, cmd, gate);
     pay_env(c);
 #ifdef GZ_TEST_KINDS
@@ -4801,7 +4881,7 @@ static gz_status_t cmd_pay_send(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *
         return refused(out, cmd, "not_live");
     }
     r = gz_pay_send(&p->pay, (uint32_t)slot_of(p, k), rid, &inv, limit, &why, &p->pout);
-    if (r == GZ_PAY_E_REFUSED) return refused(out, cmd, why_name(why, k));
+    if (r == GZ_PAY_E_REFUSED || r == GZ_PAY_E_FULL) return pay_refused(c, out, cmd, why, k);   /* PM-4a: records_full */
     if (r == GZ_PAY_OK && why == GZ_PAY_WHY_ALREADY_PAID) return refused(out, cmd, "already_paid");
     if (r != GZ_PAY_OK) return result(out, cmd, 503, "node_busy");
     if ((st = pay_apply(c, out)) != GZ_OK) return st;
@@ -4822,6 +4902,7 @@ static gz_status_t log_test_invoice(gz_node_t *c, uint32_t j, gz_action_list_t *
     const gz_pay_chan_t *cc = &p->pay.cfg.ch[r->ch];
     uint8_t b[GZ_PAY_CMD_INVOICE_LEN];
     text_t t;
+    gz_status_t st;
     memcpy(b, r->hash, 32);
     memcpy(b + 32, r->secret, 32);
     b[64] = 1;
@@ -4837,6 +4918,10 @@ static gz_status_t log_test_invoice(gz_node_t *c, uint32_t j, gz_action_list_t *
     t.n = 0;
     t_str(&t, "pay-test-invoice decoded=");
     t_hex(&t, b, sizeof b);
+    if ((st = log_text(out, &t)) != GZ_OK) return st;
+    t.n = 0;
+    t_str(&t, "pay-test-invoice signed=");
+    t_str(&t, p->inv_s[j]);
     return log_text(out, &t);
 }
 #endif
@@ -7388,9 +7473,9 @@ static gz_status_t cmd_add(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     return result(out, cmd, 200, NULL);
 }
 
-/* CHP_CMD_HOSTPAY {12 channel id (or its first bytes), 14 the member's
- * invoice decoded (GZ_PAY_CMD_INVOICE_LEN, as 0x0602's field 12), the
- * request id}: the host pays the invoice of that channel's member from its
+/* CHP_CMD_HOSTPAY {12 channel id (or its first bytes), 20 the member's
+ * invoice string, or 14 that invoice decoded (GZ_PAY_CMD_INVOICE_LEN, as
+ * 0x0602's field 12), the request id}: the host pays the invoice of that channel's member from its
  * own side of the channel (payment.md 15a, HP-1 to HP-10): the payment
  * record saved, then update_add_htlc and its commitment.
  *
@@ -7409,7 +7494,9 @@ static gz_status_t cmd_hostpay(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *o
     const gz_pay_outp_t *o;
     gz_pay_err_t r;
     gz_status_t st;
-    if (!request_of(cmd, rid) || !inv_get(cmd, 14, &inv)) return result(out, cmd, 400, "bad_value");
+    const char *bad;
+    if (!request_of(cmd, rid)) return result(out, cmd, 400, "bad_value");
+    if ((bad = inv_read(c, cmd, 14, 20, &inv)) != NULL) return inv_bad(out, cmd, bad);
     if (!k || !k->active) return result(out, cmd, 404, "no_channel");
     if (k->role != GZ_CH_SIDE_HOST) return result(out, cmd, 409, "not_host");
     /* the refusals of every payment call (pay_gate), on the host's side */
@@ -7422,7 +7509,7 @@ static gz_status_t cmd_hostpay(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *o
     if (!linked(k)) return refused(out, cmd, "host_offline");                      /* 12.1: nothing before channel_reestablish */
     pay_env(c);
     r = gz_pay_host_send(&p->pay, (uint32_t)slot_of(p, k), rid, &inv, &why, &p->pout);
-    if (r == GZ_PAY_E_REFUSED || r == GZ_PAY_E_FULL) return refused(out, cmd, why_name(why, k));   /* HP-7: records_full */
+    if (r == GZ_PAY_E_REFUSED || r == GZ_PAY_E_FULL) return pay_refused(c, out, cmd, why, k);   /* HP-7: records_full */
     if (r == GZ_PAY_OK && why == GZ_PAY_WHY_ALREADY_PAID) return refused(out, cmd, "already_paid");
     if (r != GZ_PAY_OK) return result(out, cmd, 503, "node_busy");
     if ((st = pay_apply(c, out)) != GZ_OK) return st;
