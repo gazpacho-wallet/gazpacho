@@ -48,7 +48,9 @@
 
 #define GZP_WPORT_COINS 256
 #define GZP_WPORT_PLANS ((int)GZ_FUND_MAX_FACTORIES)   /* one per factory the engine keeps (M-1, review B of PR 101) */
+#define GZP_WPORT_BACKS (4 * GZP_WPORT_PLANS)          /* spend-backs kept: the last of each plan, and some it replaced */
 #define GZP_WPORT_TIP_RETRY_MS 15000   /* a tip that could not be read is asked again */
+#define GZP_WPORT_AGAIN_MS 1000        /* a read overtaken by a transaction of the wallet's own: no server failed */
 #define GZP_WPORT_RETRY_CAP_MS 600000  /* a wide read not settled is asked again at most this far apart */
 #define GZP_WPORT_RETRY_CAP_PLAIN_MS 120000 /* a scan that published nothing, with no wide read pending */
 #define GZP_WPORT_UNSETTLED_MAX 10     /* and this many times, then not until the next start */
@@ -141,14 +143,18 @@ typedef struct {
     int published;                /* a coin list has been published (scan or invent) */
     uint64_t unconfirmed, unconfirmed_read;   /* the outputs not confirmed at the tip: with the list, and of the read not yet published */
     gzp_wport_waiting_t waiting, waiting_read;   /* the change not yet buried: the same two */
-    struct {                      /* the last spend-back made for each coin: what the wallet owns once it is buried */
+    struct {                      /* the spend-backs made for each coin: what the wallet owns once the last is buried */
         int used;
+        int raised;               /* another was made for the same coin since: known, for a read that finds it */
         uint8_t in_txid[32];      /* the coin it spends */
         uint32_t in_vout;
         uint8_t txid[32];
         uint64_t amount;          /* its one output, the wallet's */
-    } back[GZP_WPORT_PLANS];
-    unsigned spends;              /* times a plan's end took coins off the list: a read begun before one is not shown */
+    } back[GZP_WPORT_BACKS];
+    unsigned spends;              /* times a transaction of the wallet's own could begin to move, or ended: one signed,
+                                   * handed back by the journal, or its plan's end with coins spent. A read that one of
+                                   * these came during is not shown */
+    int overtaken;                /* the last read was not shown for that */
     uint32_t burial;              /* the funding engine's B: change counts once this deep */
     gz_wallet_port_t port;
     /* the scan thread (gzp_wport_scan_start) */
@@ -246,8 +252,8 @@ int gzp_wport_publish(gzp_wport_t *w, const gzt_coin *coins, const uint32_t *hei
  * with the address left out: too many outputs even at the chain port's cap, or
  * refused 3 scans in a row; or more coins than the list holds); 0: the tip or
  * an address could not be asked (unreachable, a 5xx, a malformed answer), or a
- * refusal not yet repeated, or a coin of the wallet's own was spent while it
- * read, nothing is published; -1: stopped. Each call is an
+ * refusal not yet repeated, or a transaction of the wallet's own moved while it
+ * read (wport.c, own_t), nothing is published; -1: stopped. Each call is an
  * attempt of gzp_wport_coins. The scan thread's core, for tests too. */
 int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view);
 /* gzp_wport_scan_view until it publishes, and while a wide read is pending

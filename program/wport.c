@@ -269,6 +269,9 @@ static int w_sign_plan(void *ctx, const uint8_t txid[32], uint8_t *out, size_t c
                      gzt_funding_release(w->secp, &m, &w->plans[k], txid, aux, out, cap, out_len) == GZT_OK;
             gzw_wipe(&m, sizeof m);
             OPENSSL_cleanse(aux, sizeof aux);
+            pthread_mutex_lock(&w->mu);
+            w->spends++;   /* it can be sent from here on */
+            pthread_mutex_unlock(&w->mu);
             return ok;
         }
     OPENSSL_cleanse(aux, sizeof aux);
@@ -330,33 +333,48 @@ static int same_out(const uint8_t a[32], uint32_t av, const uint8_t b[32], uint3
     return av == bv && memcmp(a, b, 32) == 0;
 }
 
-/* The spend-back `tx` (without witnesses) is the last one made for its coin: a raised one takes the place of the one
- * before. With no room it is not kept, and its end is then told as a spend not known. Under the mutex. */
+/* The spend-back `tx` (without witnesses) is the last one made for its coin; the ones before it are kept, as raised, while
+ * there is room, since a read may still find one. With no room it is not kept, and its end is then told as a spend not
+ * known. From here on it can be sent. Under the mutex. */
 static void note_back_locked(gzp_wport_t *w, const uint8_t *tx, size_t len)
 {
     static gzt_tx t;
-    int at = -1;
+    uint8_t txid[32];
+    int at = -1, old = -1;
+    w->spends++;
     if (gzt_tx_parse(tx, len, &t) != GZT_OK || t.n_in != 1 || t.n_out != 1) return;
-    for (int i = 0; i < GZP_WPORT_PLANS; i++) {
-        if (w->back[i].used && same_out(w->back[i].in_txid, w->back[i].in_vout, t.in[0].prev_txid, t.in[0].prev_vout)) {
-            at = i;
-            break;
-        }
+    gz_tx_txid(tx, len, txid);
+    for (int i = 0; i < GZP_WPORT_BACKS; i++) {
+        if (w->back[i].used && memcmp(w->back[i].txid, txid, 32) == 0) w->back[i].used = 0;   /* the same one again */
+        if (w->back[i].used && same_out(w->back[i].in_txid, w->back[i].in_vout, t.in[0].prev_txid, t.in[0].prev_vout))
+            w->back[i].raised = 1;
         if (!w->back[i].used && at < 0) at = i;
+        if (w->back[i].used && w->back[i].raised && old < 0) old = i;
     }
+    if (at < 0) at = old;
     if (at < 0) return;
     w->back[at].used = 1;
+    w->back[at].raised = 0;
     memcpy(w->back[at].in_txid, t.in[0].prev_txid, 32);
     w->back[at].in_vout = t.in[0].prev_vout;
     w->back[at].amount = t.out[0].value;
-    gz_tx_txid(tx, len, w->back[at].txid);
+    memcpy(w->back[at].txid, txid, 32);
 }
 
+/* The last spend-back made for a coin, or -1. */
 static int back_of(const gzp_wport_t *w, const gzt_txin *in)
 {
-    for (int i = 0; i < GZP_WPORT_PLANS; i++)
-        if (w->back[i].used && same_out(w->back[i].in_txid, w->back[i].in_vout, in->prev_txid, in->prev_vout)) return i;
+    for (int i = 0; i < GZP_WPORT_BACKS; i++)
+        if (w->back[i].used && !w->back[i].raised &&
+            same_out(w->back[i].in_txid, w->back[i].in_vout, in->prev_txid, in->prev_vout))
+            return i;
     return -1;
+}
+
+static void drop_backs_locked(gzp_wport_t *w, const gzt_txin *in)
+{
+    for (int i = 0; i < GZP_WPORT_BACKS; i++)
+        if (same_out(w->back[i].in_txid, w->back[i].in_vout, in->prev_txid, in->prev_vout)) w->back[i].used = 0;
 }
 
 /* A spend-back from the journal, at a resume (funding.h, note_tx): its change
@@ -482,6 +500,7 @@ static int w_adopt_plan(void *ctx, const uint8_t *tx, size_t len, const gz_fund_
     if (w_adopt(ctx, tx, len, script, amount)) return 1;   /* this run's own (raises the mark too) */
     if (n_prev == 0 || n_prev > GZ_FUND_MAX_INPUTS || len > GZ_FUND_MAX_TX) return 0;
     pthread_mutex_lock(&w->mu);
+    w->spends++;   /* the engine sends it again from here on */
     if (w->published) {
         r = adopt_locked(w, tx, len, prev, n_prev, script, amount, feerate);
     } else {
@@ -603,7 +622,7 @@ static void w_forget(void *ctx, const uint8_t *tx, size_t len, const uint8_t *sp
                     wait_locked(w, t->in[i].prev_txid, t->in[i].prev_vout, amount, height);
                 else unknown = 1;
             }
-            if (b >= 0) w->back[b].used = 0;
+            drop_backs_locked(w, &t->in[i]);
         }
         if (funded && p->info.has_change) wait_locked(w, p->info.txid, 1, p->info.change, 0);
         if (unknown) behind_locked(w, "coin_spent");
@@ -1026,45 +1045,88 @@ static int history_agrees(const gz_chain *view, const gzw_bip86_output *o, int *
     return hs.confirmed_txs != 0 || hs.mempool_txs != 0;
 }
 
-/* Is `txid` a live plan's funding, or a spend-back made for one? */
-static int own_spend(gzp_wport_t *w, const uint8_t txid[32])
+/* A read asks one address after another, so a transaction of the wallet's own (a funding, a spend-back: nothing else
+ * spends its coins) that moves meanwhile can be counted on both of its sides, or on neither. Each one that could move
+ * is known before the read's first address: the plans held, those the journal gave back and the list has not checked yet,
+ * and the spend-backs. One that comes while the read runs changes `spends`, and that read is not shown. */
+typedef struct {
+    uint8_t txid[32];
+    int pays;                         /* it has an output of the wallet's */
+    int found;                        /* and the read counted one */
+    uint32_t n_in;
+    gz_outpoint_t in[GZT_MAX_INPUTS];
+    uint8_t counted[GZT_MAX_INPUTS];  /* the read counted this coin, which it spends */
+} own_t;
+#define OWN_MAX (2 * GZP_WPORT_PLANS + GZP_WPORT_BACKS)
+
+static void own_in(own_t *o, const uint8_t txid[32], uint32_t vout)
 {
-    int r = 0;
-    pthread_mutex_lock(&w->mu);
-    for (int k = 0; k < GZP_WPORT_PLANS && !r; k++)
-        r = (w->used[k] && memcmp(w->plans[k].info.txid, txid, 32) == 0) ||
-            (w->back[k].used && memcmp(w->back[k].txid, txid, 32) == 0);
-    pthread_mutex_unlock(&w->mu);
-    return r;
+    memcpy(o->in[o->n_in].txid, txid, 32);
+    o->in[o->n_in++].vout = vout;
 }
 
-static int among(const uint8_t (*ids)[32], size_t n, const uint8_t txid[32])
+static own_t *own_add(own_t *own, size_t *n, const uint8_t txid[32], int pays)
 {
-    for (size_t i = 0; i < n; i++)
-        if (memcmp(ids[i], txid, 32) == 0) return 1;
-    return 0;
+    own_t *o = &own[(*n)++];
+    memset(o, 0, sizeof *o);
+    memcpy(o->txid, txid, 32);
+    o->pays = pays;
+    return o;
 }
 
-static int found_coin(const gzt_coin *c, size_t n, const uint8_t txid[32], uint32_t vout)
+/* Under the mutex. */
+static size_t own_list_locked(const gzp_wport_t *w, own_t own[OWN_MAX])
 {
-    for (size_t i = 0; i < n; i++)
-        if (same_out(c[i].txid, c[i].vout, txid, vout)) return 1;
-    return 0;
-}
-
-/* A read's coins are of two moments: it holds both an own spend's output (`own`) and a coin that spend spends. */
-static int torn_read(gzp_wport_t *w, const uint8_t (*own)[32], size_t n_own, const gzt_coin *c, size_t n)
-{
-    int r = 0;
-    pthread_mutex_lock(&w->mu);
-    for (int k = 0; k < GZP_WPORT_PLANS && !r; k++) {
-        const gzt_tx *t = &w->plans[k].priv_tx;
-        if (w->used[k] && among(own, n_own, w->plans[k].info.txid))
-            for (uint32_t i = 0; i < t->n_in && !r; i++) r = found_coin(c, n, t->in[i].prev_txid, t->in[i].prev_vout);
-        if (!r && w->back[k].used && among(own, n_own, w->back[k].txid))
-            r = found_coin(c, n, w->back[k].in_txid, w->back[k].in_vout);
+    static gzt_tx t;
+    uint8_t txid[32];
+    size_t n = 0;
+    own_t *o;
+    for (int k = 0; k < GZP_WPORT_PLANS; k++) {
+        const gzt_tx *p = &w->plans[k].priv_tx;
+        if (w->used[k]) {
+            o = own_add(own, &n, w->plans[k].info.txid, w->plans[k].info.has_change);
+            for (uint32_t i = 0; i < p->n_in; i++) own_in(o, p->in[i].prev_txid, p->in[i].prev_vout);
+        }
+        if (w->pend[k].used && gzt_tx_parse(w->pend[k].tx, w->pend[k].len, &t) == GZT_OK) {
+            gz_tx_txid(w->pend[k].tx, w->pend[k].len, txid);
+            o = own_add(own, &n, txid, t.n_out == 2);
+            for (uint32_t i = 0; i < t.n_in; i++) own_in(o, t.in[i].prev_txid, t.in[i].prev_vout);
+        }
     }
-    pthread_mutex_unlock(&w->mu);
+    for (int i = 0; i < GZP_WPORT_BACKS; i++)
+        if (w->back[i].used) own_in(own_add(own, &n, w->back[i].txid, 1), w->back[i].in_txid, w->back[i].in_vout);
+    return n;
+}
+
+/* The read counts this output, in whichever figure. */
+static void own_seen(own_t *own, size_t n, const gz_chain_output *c)
+{
+    for (size_t k = 0; k < n; k++) {
+        if (memcmp(own[k].txid, c->txid, 32) == 0) own[k].found = 1;
+        for (uint32_t i = 0; i < own[k].n_in; i++)
+            if (same_out(own[k].in[i].txid, own[k].in[i].vout, c->txid, c->vout)) own[k].counted[i] = 1;
+    }
+}
+
+/* How often a read counted each coin that the wallet's own transactions spend: as itself, or as what one of them made of
+ * it. OWN_TWICE: one of them more than once, so the read is of two moments. OWN_MISSED: one of them not at all, though
+ * all that could have spent it pay the wallet: it fell out while the read ran, or another transaction spent the coin. */
+enum { OWN_WHOLE = 0, OWN_TWICE, OWN_MISSED };
+static int own_counts(const own_t *own, size_t n)
+{
+    int r = OWN_WHOLE;
+    for (size_t k = 0; k < n; k++)
+        for (uint32_t i = 0; i < own[k].n_in; i++) {
+            int times = own[k].counted[i], all_pay = 1;
+            for (size_t q = 0; q < n; q++)
+                for (uint32_t j = 0; j < own[q].n_in; j++)
+                    if (same_out(own[q].in[j].txid, own[q].in[j].vout, own[k].in[i].txid, own[k].in[i].vout)) {
+                        times += own[q].found;
+                        all_pay &= own[q].pays;
+                    }
+            if (times > 1) return OWN_TWICE;
+            if (times == 0 && all_pay) r = OWN_MISSED;
+        }
     return r;
 }
 
@@ -1088,14 +1150,14 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
     int recv_left = 0;        /* a receive address left out: its use is not known */
     int left_chain = -1, left_index = -1;
     unsigned attempt, spends;
-    uint8_t own[2 * GZP_WPORT_PLANS][32];   /* the wallet's own spends whose outputs this read found */
-    size_t n_own = 0;
-    int torn;
+    static own_t own[OWN_MAX];
+    size_t n_own;
+    int counts, torn;
     gz_chain_result tr;
     memset(&waiting, 0, sizeof waiting);
     pthread_mutex_lock(&w->mu);
     attempt = ++w->coin_list.attempts;
-    spends = w->spends;
+    w->overtaken = 0;
     wide = w->wide;
     {
         uint64_t fl = w->rmark > w->payout_floor ? w->rmark : w->payout_floor;
@@ -1112,6 +1174,10 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
         if (gzp_wport_log_attempt(attempt)) gzp_log("wallet-coins incomplete why=tip attempt=%u", attempt);
         return 0;
     }
+    pthread_mutex_lock(&w->mu);
+    spends = w->spends;
+    n_own = own_list_locked(w, own);
+    pthread_mutex_unlock(&w->mu);
     for (uint32_t change = 0; change < 2 && !w->stop; change++)
         /* receive: the first `gap` addresses; change: until `gap` unused in a
          * row, a gap limit, since the wallet takes change indexes one after
@@ -1305,7 +1371,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
                  * the next one goes past it, never reused (N-2) */
                 if (change == 1 && j + 1 > next_change) next_change = j + 1;
                 if (change == 0 && j + 1 > recv_next) recv_next = j + 1;   /* in the mempool too (10.5) */
-                if (change == 1 && n_own < 2 * GZP_WPORT_PLANS && own_spend(w, outs[i].txid)) memcpy(own[n_own++], outs[i].txid, 32);
+                own_seen(own, n_own, &outs[i]);
                 /* confirmed coins only (review A of PR 56, M5), at the tip this read stands at; the others are told as a sum */
                 if (!outs[i].confirmed || outs[i].height == 0 || outs[i].height > tip.height) {
                     unconfirmed += outs[i].value;
@@ -1357,7 +1423,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
         OPENSSL_cleanse(found, sizeof found);
         return -1;
     }
-    torn = torn_read(w, own, n_own, found, nf);
+    counts = own_counts(own, n_own);
     if (failed) unsettled = 1;   /* L2 of review A of PR 93 */
     /* change at the end of what a scan reads (or a mark from the journal that
      * far): settled with a warning, too_many_addresses, rather than pending for
@@ -1410,11 +1476,12 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
         }
     }
     pthread_mutex_unlock(&w->mu);
-    /* a funding of the wallet's own was sent, or ended, while this read ran: it may hold a coin and what came of it both, or
+    /* a transaction of the wallet's own moved while this read ran: it may hold a coin and what came of it both, or
      * neither. Nothing published, the figures stay as they were, and it is read again. In one hold of the mutex with the
      * publishing: a plan ends on the loop's thread */
     pthread_mutex_lock(&w->mu);
-    torn |= w->spends != spends;
+    torn = counts == OWN_TWICE || w->spends != spends;
+    w->overtaken = torn;
     if (torn) {
         set_coins_locked(w, GZP_COINS_SCANNING, "coin_spent", -1, -1, NULL);
     } else {
@@ -1425,6 +1492,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
             set_coins_locked(w, GZP_COINS_INCOMPLETE, "too_many_coins", -1, -1, NULL);
         else
             set_coins_locked(w, GZP_COINS_COMPLETE, NULL, -1, -1, NULL);
+        if (counts == OWN_MISSED) behind_locked(w, "coin_spent");   /* less than is owned, perhaps: told, not "complete" */
     }
     pthread_mutex_unlock(&w->mu);
     if (torn) {
@@ -1455,7 +1523,7 @@ uint32_t gzp_wport_failed_retry_ms(uint32_t base, unsigned n, int wide)
 
 int gzp_wport_scan_until(gzp_wport_t *w, const gz_chain *view, uint32_t wait_ms)
 {
-    unsigned unsettled = 0, failed_in_row = 0;
+    unsigned unsettled = 0, failed_in_row = 0, overtaken_in_row = 0;
     if (w->published) {   /* a re-read: its attempts are its own (reviews of #139, A L3) */
         pthread_mutex_lock(&w->mu);
         w->coin_list.attempts = 0;
@@ -1463,13 +1531,14 @@ int gzp_wport_scan_until(gzp_wport_t *w, const gz_chain *view, uint32_t wait_ms)
     }
     for (unsigned tries = 1;; tries++) {
         int r = gzp_wport_scan_view(w, view);
-        int pending, final;
+        int pending, final, overtaken;
         const char *cause;
         uint32_t ms = wait_ms;
         if (r < 0) return r;
         pthread_mutex_lock(&w->mu);
         pending = w->wide;
         final = w->wide_final;
+        overtaken = w->overtaken;
         cause = w->coin_list.change_mark;
         pthread_mutex_unlock(&w->mu);
         if (r == 1 && !pending) return 1;
@@ -1493,6 +1562,10 @@ int gzp_wport_scan_until(gzp_wport_t *w, const gz_chain *view, uint32_t wait_ms)
                 ms = gzp_wport_retry_ms(wait_ms, unsettled - 1);
             gzp_log("wallet-change-mark wide read not settled cause=%s: asked again in %u ms", cause ? cause : "unknown",
                     (unsigned)ms);
+        } else if (overtaken) {
+            /* every server answered: read again soon, and later and later if it goes on */
+            ms = gzp_wport_failed_retry_ms(wait_ms < GZP_WPORT_AGAIN_MS ? wait_ms : GZP_WPORT_AGAIN_MS, overtaken_in_row++,
+                                           pending);
         } else {
             /* nothing published (an unreachable server, a 5xx, a malformed answer,
              * a refusal not yet repeated): asked again later and later too
