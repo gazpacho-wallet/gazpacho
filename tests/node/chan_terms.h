@@ -992,6 +992,7 @@ static void ct_restore_since(gz_pay_t *pay, uint32_t ch, const np_t *was)
     const int in_round = k->in_round, live = k->live.have, shown = k->live.shown;
     gz_fund_guard_t *g = NULL;
     ct_restore(was, old * 1000u);
+    k->live.shown = 1;                                             /* shown in this run: only its epoch keeps it out (rev463f M-1) */
     CHECK(k->key_epoch != c->np.epoch && !gz_chp_opened_since(c));
     ct_tip_time((uint32_t)(old - 3600u));
     CHECK(c->np.restore_open && np_restored_at(c) == UINT64_MAX);
