@@ -716,6 +716,10 @@ gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg)
     if (gz_ch_seq_member(cfg->base.leaf_form) == 0) return GZ_CHE_E_ARG;
     /* CE-1: D, the host's HTLC-timeout's nSequence for a payment to the member; no other value */
     if (gz_ch_claim_delay(cfg->base.claim_delay) == 0) return GZ_CHE_E_ARG;
+    /* rev447a N-2: a factory's channel names its D, the one of its signed terms (terms.md 9). 0, "the default", is
+     * taken only where the zero-balance gate has not passed: a channel over no factory, which is credited nothing
+     * and so carries no payment to the member. No constant of this build stands in for a factory's D. */
+    if (cfg->gate_passed && cfg->base.claim_delay == 0) return GZ_CHE_E_ARG;
     /* CN-15: the member refuses above its own ceiling; none fails open
      * (rev2nd197 L-3) */
     if (cfg->role == GZ_CH_SIDE_MEMBER && GZ_CH_RULE(GZ_CH_RULE_FEE_BOUNDS) && cfg->fee_ceiling == 0)
@@ -766,6 +770,9 @@ gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_ch
     e->p.other_state.leaf_form = cfg->base.leaf_form;
     e->p.prev_state.leaf_form = cfg->base.leaf_form;
     e->p.held_state.leaf_form = cfg->base.leaf_form;
+    /* the later versions of held_n: of a number, and never in the layout before CE-1, which had nowhere to keep one */
+    if (e->p.n_held_more > GZ_CHE_MAX_HELD_MORE || (e->p.n_held_more && (cfg->saved_pre_ce1 || e->p.held_n == GZ_CHE_NONE)))
+        return GZ_CHE_E_ARG;
     /* CE-1 (#354, rev354d-a H1, M3): D is what each state was signed under, never the configuration's. A
      * state saved before CE-1 had no D: its host HTLC-timeouts carry nSequence 1, and its bytes here were
      * padding. A state saved since keeps its own D; a value no transaction has, or 0, stops the restore. */
@@ -887,6 +894,81 @@ gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out)
     return GZ_CHE_OK;
 }
 
+/* The highest rate in force or pending: no commitment still to come has a higher one (7.1). */
+static uint64_t highest_rate(const gz_che_t *e)
+{
+    uint64_t rate = e->p.feerate;   /* RULE-CH:AHEAD_IN_FORCE */
+    uint32_t i;
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        if (u->kind == GZ_CHE_FEE && u->amount > rate) rate = u->amount;   /* RULE-CH:AHEAD_RATE */
+    }
+    return rate;
+}
+
+/* 7.1 (rule 39, FLOOR_AHEAD): the host's floor on every commitment still to come, before this side offers a payment
+ * or raises the rate. The checks at the offer (gz_che_add, floor_holds) ask about the two next commitments as they
+ * stand; but an update not yet acknowledged is in one side's commitments and not in the other's, and updates cross, so
+ * a later commitment holds them together: a fee change with a payment of the member's it was never checked against.
+ * Neither side then signs it, and an honest channel fails. So the worst of every commitment that the log allows: the
+ * highest rate in force or pending, every payment in the log and none removed, and, at the host, one more payment with
+ * an output for each of the member's slots that holds none with an output now, as many as its side can pay for. A slot
+ * that holds a payment without an output counts as free: the host's own fulfil or fail empties it, unchecked, and the
+ * member may fill it with one that has an output before the host sees it. The host's side is the least it can be: the
+ * channel less the member's balance and every payment of the host's in the log. The member's output is there, and
+ * raised to 330 sat at the host's cost (4.5): always at the host; at the member (rule 40), which knows what it has
+ * sent, only when that could take its balance below 330 sat. */
+static int floor_ahead(gz_che_t *e)
+{
+    gz_ch_state_t *st = &e->st;
+    uint64_t most = e->p.member_base, own = 0, sum = 0, hmin = gz_ch_htlc_min(e->cfg.base.penalty_rate), k = 0;
+    uint32_t i, used = 0;
+    int ok;
+    if (!GZ_CH_RULE(GZ_CH_RULE_FLOOR_AHEAD)) return 1;
+    if (me(e) == GZ_CH_SIDE_MEMBER && !GZ_CH_RULE(GZ_CH_RULE_FLOOR_AHEAD_MEMBER)) return 1;
+    *st = e->cfg.base;
+    st->n_htlcs = 0;
+    memset(st->htlcs, 0, sizeof st->htlcs);
+    st->commit_feerate = highest_rate(e);
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        if (u->kind != GZ_CHE_ADD) continue;
+        if (refused(u)) continue;   /* RULE-CH:AHEAD_REFUSED: on no commitment still to come (7.4) */
+        if (st->n_htlcs == GZ_CH_MAX_HTLC) return 0;
+        if (u->from == GZ_CH_SIDE_HOST) most += u->amount;   /* RULE-CH:AHEAD_HOST_SIDE */
+        else own += u->amount;
+        if (u->from == GZ_CH_SIDE_MEMBER && u->amount >= hmin) used++;   /* RULE-CH:AHEAD_SLOT_USED */
+        st->htlcs[st->n_htlcs].amount = u->amount;
+        st->htlcs[st->n_htlcs].cltv_expiry = u->cltv;
+        memcpy(st->htlcs[st->n_htlcs].payment_hash, u->hash, 32);
+        st->htlcs[st->n_htlcs].offered_by_host = u->from == GZ_CH_SIDE_HOST;
+        st->n_htlcs++;
+        sum += u->amount;
+    }
+    if (most > e->cfg.base.funding_amount) return 0;
+    if (me(e) == GZ_CH_SIDE_HOST && hmin) {   /* RULE-CH:AHEAD_FREE_SLOTS */
+        k = used < GZ_CHE_MAX_EACH_WAY ? GZ_CHE_MAX_EACH_WAY - used : 0;
+        if (k > most / hmin) k = most / hmin;
+    }
+    for (; k > 0; k--) {
+        if (st->n_htlcs == GZ_CH_MAX_HTLC) return 0;
+        st->htlcs[st->n_htlcs].amount = hmin;   /* the least with an output of its own (4.6) */
+        st->htlcs[st->n_htlcs].cltv_expiry = 1;
+        st->htlcs[st->n_htlcs].payment_hash[0] = (uint8_t)k;
+        st->n_htlcs++;
+        sum += hmin;
+    }
+    /* the member's output there and raised (the fee of an output and the top-up), whenever it can hold anything */
+    st->member_balance = most ? 1 : 0;   /* RULE-CH:AHEAD_TOPUP */
+    if (me(e) == GZ_CH_SIDE_MEMBER && e->p.member_base >= own + GZ_CH_DUST) st->member_balance = GZ_CH_DUST;   /* RULE-CH:AHEAD_OWN_LEAST */
+    st->funding_amount = e->cfg.base.funding_amount - most + st->member_balance + sum;
+    ok = point_of(e, me(e), e->p.own_n, st->pcp_host);
+    memcpy(st->pcp_member, st->pcp_host, 33);
+    ok = ok && gz_ch_check_floor(e->cfg.ctx, st) == GZ_CH_OK;
+    scratch_clear(e);
+    return ok;
+}
+
 gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], uint32_t cltv, gz_che_out_t *out)
 {
     gz_che_upd_t *u;
@@ -928,6 +1010,11 @@ gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], ui
         return GZ_CHE_E_REFUSED;
     }
     scratch_clear(e);
+    if (!floor_ahead(e)) {   /* 7.1: nor on a commitment still to come (rule 39) */
+        e->p.n_upd--;
+        memset(u, 0, sizeof *u);
+        return GZ_CHE_E_REFUSED;
+    }
     e->p.next_id++;
     m = out_send(out, GZ_CHE_MSG_ADD);
     m->id = u->id;
@@ -1600,20 +1687,55 @@ static gz_che_err_t recv_fulfill(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_
     return GZ_CHE_OK;
 }
 
+/* The latest version of held_n, about to be taken back, written after the versions kept; the caller counts it
+ * once the signer has taken it back. 0, and nothing written: no room, or the state the host signed does not
+ * rebuild to the txid it signed. */
+static int ver_keep(gz_che_t *e)
+{
+    gz_che_ver_t *v;
+    uint32_t i;
+    int ok;
+    if (e->p.n_held_more >= GZ_CHE_MAX_HELD_MORE) return 0;
+    v = &e->p.held_more[e->p.n_held_more];
+    ok = gz_ch_build_commitment(e->cfg.ctx, &e->p.other_state, GZ_CH_SIDE_MEMBER, &e->commit) == GZ_CH_OK &&
+         memcmp(e->commit.txid, e->p.other_txid, 32) == 0;
+    if (ok) {
+        memset(v, 0, sizeof *v);
+        memcpy(v->txid, e->p.other_txid, 32);
+        v->n_payments = e->commit.n_untrimmed;
+        for (i = 0; i < e->commit.tx.n_out && e->commit.kind[i] != GZ_CH_OUT_TO_REMOTE; i++) { }
+        v->vout = i < e->commit.tx.n_out ? i : GZ_CHE_VER_NO_OUTPUT;
+        v->value = i < e->commit.tx.n_out ? e->commit.tx.out[i].value : 0;
+    }
+    scratch_clear(e);
+    return ok;
+}
+
 /* The host takes back its latest signature, the member's commitment n not yet answered: in its signer, then in the log,
  * and n is signed again. The member may complete the version it holds, so what was in it is marked until n is revoked
- * (7.4). 0: the signer refuses. */
+ * (7.4), and the version itself stays known. 0: the signer refuses, or the versions kept are full. */
 static int take_back(gz_che_t *e)
 {
     uint64_t n = e->p.other_n;
     uint32_t i;
     int again = GZ_CH_RULE(GZ_CH_RULE_HOLD) && held_live(e);
-    if (e->cfg.signer.rollback(e->cfg.signer.ctx, n, e->p.prev_txid) != 0) return 0;
-    /* the first version's state is kept; the payments of every version are, by their marks */
+    /* a later version is kept before anything is taken back. No room for one more, or one that is not what the
+     * host signed: nothing is taken back, and the caller fails the channel with every version it signed still
+     * known (fail closed) */
+    if (again && !ver_keep(e)) return 0;   /* RULE-CH:HELD_VERSIONS_KEPT */
+    if (e->cfg.signer.rollback(e->cfg.signer.ctx, n, e->p.prev_txid) != 0) {
+        if (again) memset(&e->p.held_more[e->p.n_held_more], 0, sizeof e->p.held_more[0]);
+        return 0;
+    }
+    /* every version stays known: the first by its state, each later one by its txid; their payments are, by their marks */
     if (GZ_CH_RULE(GZ_CH_RULE_HOLD) && !again) {
         e->p.held_n = n;
         e->p.held_state = e->p.other_state;
         memcpy(e->p.held_txid, e->p.other_txid, 32);
+        e->p.n_held_more = 0;   /* those of the number held before: revoked long since */
+        memset(e->p.held_more, 0, sizeof e->p.held_more);
+    } else if (again) {
+        e->p.n_held_more++;
     }
     for (i = 0; i < e->p.n_upd; i++) {
         if (!again) e->p.upd[i].held_var = 0;   /* RULE-CH:REFUSE_MARKS_KEPT */
@@ -1737,6 +1859,7 @@ static gz_che_upd_t *push_fee(gz_che_t *e, gz_ch_side_t from, uint64_t rate)
 gz_che_err_t gz_che_update_fee(gz_che_t *e, uint64_t rate, gz_che_out_t *out)
 {
     gz_che_msg_t *m;
+    int raised;
     if (!e || !out) return GZ_CHE_E_ARG;
     out_reset(out);
     if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */
@@ -1744,8 +1867,11 @@ gz_che_err_t gz_che_update_fee(gz_che_t *e, uint64_t rate, gz_che_out_t *out)
     if (me(e) != GZ_CH_SIDE_HOST) return GZ_CHE_E_REFUSED;   /* BOLT 2: the opener's only */
     if (rate < e->cfg.tree_rate || rate > GZ_CH_FEERATE_MAX) return GZ_CHE_E_REFUSED;   /* CN-15 */
     if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
+    /* a rate that is not above every rate in force or pending adds nothing to the worst commitment still to come: it is
+     * never refused for that one, which can fail already in a state the rule did not make (a channel older than it) */
+    raised = rate > highest_rate(e);   /* RULE-CH:AHEAD_RAISED */
     push_fee(e, me(e), rate);
-    if (!floor_holds(e)) {   /* 7.1: never an update_fee that breaks the floor */
+    if (!floor_holds(e) || (raised && !floor_ahead(e))) {   /* 7.1: no update_fee that breaks the floor, now or later */
         e->p.n_upd--;
         memset(&e->p.upd[e->p.n_upd], 0, sizeof e->p.upd[0]);
         return GZ_CHE_E_REFUSED;
@@ -1849,6 +1975,17 @@ int gz_che_may_close(const gz_che_t *e)
 /* CH-21, S3-R2 (docs/SLICE-3-PLAN.md 7.2 rule 3): the member's own close
  * request is saved. As 12.2's stop, without its save and its message: the
  * caller's request record carries this state and the caller sends. */
+/* The host's own stop (its recovery starts for this member): the mirror of gz_che_closing. */
+gz_che_err_t gz_che_host_stop(gz_che_t *e)
+{
+    if (!e || me(e) != GZ_CH_SIDE_HOST) return GZ_CHE_E_STATE;                   /* RULE-CH:HOST_STOP_HOST_ONLY */
+    if (e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;   /* not during the opening */
+    e->p.stopped = 1;                                                            /* RULE-CH:HOST_STOP_STOPS */
+    e->p.reest = 0;
+    scratch_clear(e);
+    return GZ_CHE_OK;
+}
+
 gz_che_err_t gz_che_closing(gz_che_t *e)
 {
     if (!e || me(e) != GZ_CH_SIDE_MEMBER) return GZ_CHE_E_STATE;                 /* RULE-CH:CLOSING_MEMBER_ONLY */

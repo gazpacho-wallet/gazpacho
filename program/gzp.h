@@ -105,6 +105,7 @@ typedef struct {
     int diagnostics;               /* --diagnostics=off|on|1h|24h (diag_prog.h); -1: not given */
     long test_sweep;               /* host: print the timeout sweep at this height and stop (sweep.h); 0: none */
     int test_sweep_force;          /* build the spends below their heights too (the node must refuse them) */
+    int test_host_recovery;        /* host: the design-2 recovery's engine runs (node_rec.h); no program funds such a factory */
     int test_owed;                 /* the sweep counts this member (1-based, tree order) as owed */
     int test_close_member;         /* host: the cooperative close's records say this member (1-based) ... */
     long long test_close_amount;   /* ... is owed this many sat, and the close pays it nothing (S14e) */
@@ -135,6 +136,7 @@ typedef struct {
     const char *test_key_store;    /* the key store stand-in folder: KB and the store record (pfile.h, SL2-D1) */
     int test_stay_locked;          /* stay locked (the passphrase file is not used): the locked watcher runs */
     int test_regtest;              /* --test-regtest: the local test chain (P4.6) */
+    long test_clock_ahead;         /* the wall clock this many seconds ahead, + 1; 0 not given (runclock.h; regtest) */
     int test_standin_store;        /* the journal stand-in instead of the sealed journal (its files are read) */
     const char *test_append_batch; /* save this batch (hex: type, len, bytes ...) and stop */
     int test_kill_at;

@@ -156,6 +156,7 @@ static void fit_of(const gz_terms_limits_t *l, uint32_t reserve_rate, const gz_t
             *yours = l->max_tree_feerate;
         return;
     case GZ_TT_FIT_JOIN_RATE: *yours = gz_join_min_rate(o->chain); *offered = o->tree_feerate; return;
+    case GZ_TT_FIT_CLAIM_DELAY: *yours = gz_claim_delay_bound(o); *offered = o->claim_delay; return;
     case GZ_TT_FIT_EXIT_COST: {
         /* exit.md 5.10: the limit, and max(C_E, C_leave) at the member's planning rate (0: none computed) */
         gz_exit_cost_t ec;
@@ -504,7 +505,7 @@ static gz_status_t attention(gz_node_t *c, slot_t *s, int force, gz_action_list_
          * further attempt of this lobby (an earlier one Abandoned), or a proposal of it was refused for want of
          * a place to follow its factory. The more pressing: unlocking would not help. */
         if (c->sign_on && gz_sign_lobby_abandoned(c->sign, s->scope)) which = GZ_WHICH_ABANDONED;   /* RULE-NODE:BUDGET_TOLD */
-        else if (s->budget_full) which = GZ_WHICH_ALL;
+        else if (s->budget_full || gz_op_member_full(c, s->scope)) which = GZ_WHICH_ALL;   /* no place for its factory, or its channel */
         if (which) code = GZ_ATT_WATCH_BUDGET_FULL;
     } else {
         for (int q = 0; q < s->lobby.h.n_seats; q++) count += s->lobby.h.seats[q].refused != 0;
@@ -595,6 +596,27 @@ gz_status_t gz_view_attention_gate_failed(gz_node_t *c, const uint8_t scope[32],
     return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, 0, &last, 1, out);
 }
 
+gz_status_t gz_view_attention_exit_waits(gz_node_t *c, const uint8_t scope[32], const uint8_t id8[8], int gone,
+                                         gz_action_list_t *out)
+{
+    static const char H[] = "0123456789abcdef";
+    vw_t w = {c->view.body, sizeof c->view.body, 0, 0};
+    uint64_t last = 0;
+    char id[24];
+    const char *fid = gone ? NULL : gz_api_local_id(c, scope);
+    size_t k = 0;
+    for (const char *p = "att_xn_"; *p; p++) id[k++] = *p;
+    for (int i = 0; i < 8; i++) { id[k++] = H[id8[i] >> 4]; id[k++] = H[id8[i] & 15]; }
+    id[k] = 0;
+    if (!gone) {
+        put8(&w, GZ_VAT_CODE, GZ_ATT_EXIT_NOT_STARTED);
+        put64(&w, GZ_VAT_SINCE, wall(c));
+        if (fid && fid[0]) put(&w, GZ_VAT_FACTORY_ID, fid, slen(fid));
+        if (w.bad) return gz_c_bug(c, ENG_NODE);
+    }
+    return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, gone, &last, 1, out);
+}
+
 gz_status_t gz_view_attention_funding(gz_node_t *c, const char *id, uint8_t code, const slot_t *s, const uint8_t txid[32],
                                       uint64_t lost, int gone, gz_action_list_t *out)
 {
@@ -612,6 +634,20 @@ gz_status_t gz_view_attention_funding(gz_node_t *c, const char *id, uint8_t code
         if (w.bad) return gz_c_bug(c, ENG_NODE);
     }
     return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, gone, &last, 1, out);
+}
+
+gz_status_t gz_view_attention_unswept(gz_node_t *c, const char *id, const uint8_t txid[32], uint64_t sat, gz_action_list_t *out)
+{
+    vw_t w = {c->view.body, sizeof c->view.body, 0, 0};
+    uint64_t last = 0;
+    if (sat) {
+        put8(&w, GZ_VAT_CODE, GZ_ATT_HOST_RECOVERY_UNSWEPT);
+        put64(&w, GZ_VAT_SINCE, wall(c));
+        put(&w, GZ_VAT_FUNDING_TXID, txid, 32);
+        put64(&w, GZ_VAT_AMOUNT, sat);
+        if (w.bad) return gz_c_bug(c, ENG_NODE);
+    }
+    return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, sat == 0, &last, 1, out);
 }
 
 gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,

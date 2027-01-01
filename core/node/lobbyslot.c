@@ -160,11 +160,13 @@ static size_t ls_payout_guard(void *ctx, uint32_t index, uint32_t *type, uint8_t
 
 /* The watch budget (safety-rule.md C7, "No attempt after an abandonment"; re-review B of #137, round 4): the
  * member takes part in no further attempt of a lobby an attempt of which, with its partial signatures out, is
- * Abandoned, until every such attempt is Dead or funded, not live (the signing engine's fact). */
+ * Abandoned, until every such attempt is Dead or funded, not live (the signing engine's fact). Nor in one whose
+ * channel it has no place for (B9b, d2-open.md 6): it would be named for an attempt it could not finish. */
 static int ls_budget_blocked(void *ctx, const uint8_t scope[32])
 {
     const slot_t *s = ctx;
     const gz_node_t *c = s->node;
+    if (!s->host && gz_op_member_full(c, scope)) return 1;                             /* RULE-NODE:OP_FULL_NOT_READY */
     return !s->host && c->sign_on && gz_sign_lobby_abandoned(c->sign, scope);          /* RULE-NODE:BUDGET_BLOCKS_READY */
 }
 

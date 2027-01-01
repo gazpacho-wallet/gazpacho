@@ -38,6 +38,18 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_channel_opening": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "opening"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
   "hostile_channel_terms": {
    "command": [
     "${BUILD}/test_node_lobby",
@@ -155,6 +167,18 @@
      "hostile"
     ],
     "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
+  "hostile_fee_squeeze": {
+   "command": [
+    "${BUILD}/core/channel/test_channel_feechange",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/channel"
    }
   },
   "hostile_feemarket": {
@@ -289,6 +313,40 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_hh24_penalty_reorg": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh_resend.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_hh24",
+    "reorg"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 900.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_hh25_breach_flood": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh_resend.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_hh25",
+    "flood"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 900.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
   "hostile_hh26_payout_cross_check": {
    "command": [
     "${BUILD}/core/tree/test_tree_crosscheck",
@@ -338,6 +396,69 @@
     ],
     "TIMEOUT": 300.0,
     "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_hh38_claim_delay": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "claim-delay"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "hostile_hh38_claim_offer": {
+   "command": [
+    "${BUILD}/test_lobby",
+    "claim-delay"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "hostile_hh38_claim_refusal": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh_delay.py",
+    "${BUILD}/program/gazpacho-test"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 300.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_hh38_claim_signer": {
+   "command": [
+    "${BUILD}/signer/test_signer_hold",
+    "claim-delay"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/signer"
+   }
+  },
+  "hostile_hh40_host_recovery_program": {
+   "command": [
+    "${BUILD}/test_node_hostrec",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
    }
   },
   "hostile_host_recovery": {
@@ -458,6 +579,54 @@
      "hostile"
     ],
     "WORKING_DIRECTORY": "${BUILD}/signer"
+   }
+  },
+  "hostile_solo_channel": {
+   "command": [
+    "${BUILD}/test_node_solo",
+    "solo"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "hostile_solo_gate": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "solo-gate"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "hostile_solo_leave": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_solo_walk",
+    "leave"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
+  "hostile_solo_locked": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_solo_bundle",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
    }
   },
   "hostile_solo_walk": {

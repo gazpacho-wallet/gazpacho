@@ -91,8 +91,10 @@ static const char *const ATTENTION[][2] = {
     {"host_recovery_held", "important"},    /* 15.6 (S1.5, INTERIM) */
     {"host_recovery_unplanned", "at_risk"}, /* 15.6 (S1.5, INTERIM) */
     {"host_recovery_unheld", "at_risk"},    /* 15.6 (S1.5, INTERIM): the signer refused the take-back; UX-D9 */
+    {"host_recovery_unswept", "important"}, /* HOST-RECOVERY.md part 2: brought back, and nothing moves it to the wallet yet */
     {"funded_not_live", "important"},       /* safety-rule.md section 2, C11: funded, not live for this member */
     {"gate_failed", "at_risk"},             /* safety-rule.md 12, channel.md CN-18: frozen, leaving alone */
+    {"exit_not_started", "at_risk"},        /* docs/notes/d2-open.md 6.5: past the end date, the funded attempt not known or without a plan */
 };
 
 const char *gz_attention_tier(const char *code, int at_risk_override)

@@ -250,6 +250,28 @@ gz_status_t gz_fd_host_drop(gz_node_t *c, const uint8_t scope[32], gz_action_lis
     return fd_nested(c, ENG_FUNDING, fd_host_drop_call, (void *)scope, out);
 }
 
+/* Host (B9b): can the funding of this attempt still be buried? A lobby's attempts share funding input 0 (H11), and
+ * the wallet signs only the last one's, at its Funding outcome. -1: this one was signed, or waits for the person to
+ * let it be: it can. 1: none of the lobby's can, for good: its last funding ended Failed (the plan released, never
+ * signed or sent) or Dead (an input spent elsewhere and buried), and none is planned since. 0: the funding engine
+ * cannot say. */
+int gz_fd_host_funding(const gz_node_t *c, const uint8_t scope[32], const uint8_t txid[32])
+{
+    const gz_fund_t *f = c->fund;
+    int any = 0;
+    if (!c->fund_on || !f || !c->cfg.host) return 0;
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) {
+        if (!f->fac[i].used || memcmp(f->fac[i].scope, scope, 32) != 0) continue;
+        any = 1;
+        if (txid && memcmp(f->fac[i].funding.txid, txid, 32) == 0 && (f->fac[i].state != 0 || f->fac[i].signed_len)) return -1;
+    }
+    for (size_t k = 1; !any && k <= f->n_ended; k++) {   /* the newest end of the lobby */
+        const gz_fund_ended_t *e = &f->ended[(f->ended_next + GZ_FUND_MAX_ENDED - k) % GZ_FUND_MAX_ENDED];
+        if (memcmp(e->scope, scope, 32) == 0) return e->state == GZ_FUND_ST_FAILED || e->state == GZ_FUND_ST_DEAD;
+    }
+    return 0;
+}
+
 /* ---- the member's Complete outcome --------------------------------------------- */
 
 static gz_status_t fd_acked_call(gz_node_t *c, void *a, gz_action_list_t *out)
@@ -983,6 +1005,12 @@ static gz_status_t fd_report(void *ctx, const gz_fund_report_t *rep, gz_action_l
     }
     st = fd_line(c, out, "fund-report", rep->scope, " kind=", (uint64_t)rep->kind);
     if (st != GZ_OK) return st;
+    /* Dead: the member's channel of that attempt can never exist, so its place is free (d2-open.md 6). Before the
+     * round is resolved: until that is saved the exposure is followed, and the report made again after a crash. */
+    if (rep->kind == GZ_FUND_R_DEAD && c->chp_on && !c->cfg.host) {
+        op_gone_t gone = {rep->scope, &rep->funding, have ? idbuf : NULL};
+        if ((st = fd_nested(c, ENG_CHAN, gz_op_gone, &gone, out)) != GZ_OK) return st;   /* RULE-NODE:OP_DEAD_FREES */
+    }
     /* The member's round: resolved by its own chain view (C11, C4(d)); held, or by its exposure entry. */
     if (have && (rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_DEAD || rep->kind == GZ_FUND_R_ABANDONED ||
                  rep->kind == GZ_FUND_R_FUNDED_LATE || rep->kind == GZ_FUND_R_NOT_LIVE)) {

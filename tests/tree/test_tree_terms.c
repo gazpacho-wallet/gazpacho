@@ -36,6 +36,21 @@ static const char *T5_CUR =
     "24f2040400000003400800000000000007d1420800000000000003e844080000"
     "0000000003e8";
 
+/* T9 (terms.md 11): T1 with tree_design 2 and claim_delay 144, by tools/spec-vectors.py. */
+static const char *T9_OUTER =
+    "0220f61eee3b63a380a477a063af32b2bbc97c9ff9f01f2c4225e97398810800"
+    "0000042102b8dd739a5d2b0709fec5cea4e84eb7811b904ccf871c77a1a78b1e"
+    "34733491560610c31b4b333d598e176bb883203548a5e60801020a0200080c02"
+    "00030e08000000006af501801001001204000075301404000927c016040000ea"
+    "6018090004000300100104031a04000000901c04000000241e08000000000001"
+    "86a02004000000642201002801022c0200904010000000000000000000000000"
+    "000007d04210000000000000000000000000000003e844100000000000000064"
+    "00000000000009c4";
+static const char *T9_DIGEST = "0a9af9449cbc01316380649e8c2ad61fc1635939c8b28e3e43b82300285f65da";
+static const char *T9_SIG = "c546ea5766725af5e13249acb8adcb758e03b71a598c021126d0293df4fe46af"
+                            "83be954c4535ca616e2dc9de70159bb137c2ec665f0067bc447a7bbad048b135";
+static const char *T9_145_DIGEST = "97a12637f94f528d8667086327a2eeb3d422000a64710a9a6240b2bcceebf62e";
+
 static const gz_terms_policy_t SLICE1 = {1};
 static const gz_terms_policy_t ANY = {0};
 
@@ -848,6 +863,7 @@ static void names(void)
         {GZ_TERMS_E_ARGUMENT, "argument"},
         {GZ_TERMS_E_TREE_SIZE, "tree_size"},
         {GZ_TERMS_E_TREE_DESIGN, "tree_design"},
+        {GZ_TERMS_E_CLAIM_DELAY, "claim_delay"},
     };
     size_t i;
     for (i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++) CHECK(strcmp(gz_terms_err_name(NAMES[i].e), NAMES[i].n) == 0);
@@ -879,6 +895,150 @@ static void test_tree_design(void)
     CHECK(gz_terms_check_outer(&o, &SLICE1) == GZ_TERMS_E_TREE_DESIGN);
     o.tree_design = 0;
     CHECK(gz_terms_check_outer(&o, &SLICE1) == GZ_TERMS_OK);
+}
+
+/* HH-38's rule written a second time, from terms.md 9's words and not from terms.c: `floor` the network's (0: none
+ * decided), D at least it, at most 1,008 and at most the factory's life, only for design 2. */
+static int cd_model(uint32_t floor, uint32_t design, uint32_t d, uint64_t life, uint64_t wind)
+{
+    if (design != 2) return 1;
+    if (floor == 0) return 0;
+    if (d < floor) return 0;
+    if (d > 1008) return 0;
+    return d <= life + wind;
+}
+
+/* Type 44, claim_delay (terms.md 3 and 9 "The claim delay"; D-354-9): the record, and the rule on every value a u16
+ * can hold. */
+static void test_claim_delay(void)
+{
+    static const uint32_t LIFE[][2] = {{144, 36}, {100, 36}, {107, 36}, {108, 36}, {900, 108}, {900, 107}, {4320, 432},
+                                       {UINT32_MAX, UINT32_MAX}, {UINT32_MAX, 5}};
+    rec_t r;
+    static gz_terms_outer_t o, p;
+    uint8_t v[3] = {0, 144, 0}, out[GZ_TERMS_OUTER_MAX];
+    size_t n;
+    CHECK(GZ_TT_CLAIM_DELAY == 44);
+    /* the record: with design 2 it round-trips, after record 40 and before record 64; two bytes, never 0 */
+    t1_with(&r, 0, NULL, 0, GZ_TT_TREE_DESIGN, (const uint8_t *)"\x02", 1);
+    CHECK(gz_terms_decode_outer(r.b, r.n, &SLICE1, &o) == GZ_TERMS_OK && o.claim_delay == 0);   /* a saved record without it reads */
+    p = o;
+    for (uint32_t d = 1; d <= 65535; d += d < 1100 ? 1 : 977) {
+        p.claim_delay = (uint16_t)d;
+        n = gz_terms_encode_outer(&p, out, sizeof out);
+        CHECK(n == r.n + 4);   /* Kills cd-not-encoded */
+        CHECK(gz_terms_decode_outer(out, n, &SLICE1, &o) == GZ_TERMS_OK && o.claim_delay == d && gz_terms_outer_equal(&o, &p));
+    }
+    {   /* vector T9, read and written; the same terms at 145 are another lobby; D 0 in those bytes is malformed */
+        uint8_t t9[GZ_TERMS_OUTER_MAX], dig[32], sig[64];
+        size_t k = unhex(T9_OUTER, t9, sizeof t9), at = 0;
+        CHECK(gz_terms_decode_outer(t9, k, &SLICE1, &o) == GZ_TERMS_OK && o.tree_design == 2 && o.claim_delay == 144);
+        p.claim_delay = 144;
+        CHECK(gz_terms_outer_equal(&o, &p) && gz_claim_delay_ok(&o));
+        n = gz_terms_encode_outer(&p, out, sizeof out);
+        CHECK(eqhex(out, n, T9_OUTER));
+        gz_terms_outer_digest(out, n, dig);
+        test_sign("host", dig, sig);
+        CHECK(eqhex(dig, 32, T9_DIGEST) && eqhex(sig, 64, T9_SIG));
+        p.claim_delay = 145;
+        n = gz_terms_encode_outer(&p, out, sizeof out);
+        gz_terms_outer_digest(out, n, dig);
+        CHECK(eqhex(dig, 32, T9_145_DIGEST));
+        for (size_t i = 0; i + 4 <= k; i++) if (t9[i] == 0x2c && t9[i + 1] == 2 && t9[i + 2] == 0 && t9[i + 3] == 0x90) at = i;
+        CHECK(at != 0);
+        if (at >= 3 && at + 4 + 18 <= k && k + 4 <= sizeof t9) {   /* rev447b L4: the record's own wire cases, on T9's bytes */
+            uint8_t w[GZ_TERMS_OUTER_MAX];
+            CHECK(t9[at - 3] == 0x28 && t9[at - 2] == 1 && t9[at - 1] == 2 && t9[at + 4] == 0x40 && t9[at + 5] == 0x10);
+            /* twice, with the same value and with another */
+            for (int other = 0; other < 2; other++) {
+                memcpy(w, t9, at + 4);
+                memcpy(w + at + 4, t9 + at, 4);
+                w[at + 7] = (uint8_t)(w[at + 7] + other);
+                memcpy(w + at + 8, t9 + at + 4, k - at - 4);
+                CHECK(gz_terms_decode_outer(w, k + 4, &SLICE1, &o) == GZ_TERMS_E_ORDER);
+            }
+            /* before record 40 */
+            memcpy(w, t9, k);
+            memcpy(w + at - 3, t9 + at, 4);
+            memcpy(w + at + 1, t9 + at - 3, 3);
+            CHECK(gz_terms_decode_outer(w, k, &SLICE1, &o) == GZ_TERMS_E_ORDER);
+            /* after record 64 */
+            memcpy(w, t9, at);
+            memcpy(w + at, t9 + at + 4, 18);
+            memcpy(w + at + 18, t9 + at, 4);
+            memcpy(w + at + 22, t9 + at + 22, k - at - 22);
+            CHECK(gz_terms_decode_outer(w, k, &SLICE1, &o) == GZ_TERMS_E_ORDER);
+            CHECK(gz_terms_decode_outer(t9, k, &SLICE1, &o) == GZ_TERMS_OK);   /* the bytes they were made from still read */
+        } else {
+            CHECK(0);
+        }
+        t9[at + 3] = 0;
+        CHECK(gz_terms_decode_outer(t9, k, &SLICE1, &o) == GZ_TERMS_E_CLAIM_DELAY);
+        CHECK(gz_terms_decode_outer(out, n, &SLICE1, &o) == GZ_TERMS_OK);
+    }
+    p.claim_delay = 0x0190;
+    n = gz_terms_encode_outer(&p, out, sizeof out);
+    {   /* its place and bytes: 2c 02 01 90, between record 40 and record 64 */
+        static const uint8_t want[] = {0x28, 1, 2, 0x2c, 2, 0x01, 0x90, 0x40, 0x10};
+        size_t at = 0;
+        for (size_t i = 0; i + sizeof want <= n; i++) at |= memcmp(out + i, want, sizeof want) == 0 ? i : 0;
+        CHECK(at != 0);
+    }
+    o = p;
+    o.claim_delay++;
+    CHECK(!gz_terms_outer_equal(&o, &p));   /* Kills cd-not-compared */
+    /* without design 2 the record is refused, decoded or built; 0 and another length always */
+    t1_with(&r, 0, NULL, 0, GZ_TT_CLAIM_DELAY, v, 2);
+    CHECK(dec(&r, &SLICE1) == GZ_TERMS_E_CLAIM_DELAY);   /* Kills cd-without-design2 */
+    o = p;
+    o.tree_design = 0;
+    CHECK(gz_terms_check_outer(&o, &SLICE1) == GZ_TERMS_E_CLAIM_DELAY);
+    v[1] = 0;
+    t1_with(&r, 0, NULL, 0, GZ_TT_CLAIM_DELAY, v, 2);
+    CHECK(gz_terms_parse_outer(r.b, r.n, &o) == GZ_TERMS_E_CLAIM_DELAY);   /* Kills cd-zero-taken */
+    v[1] = 144;
+    t1_with(&r, 0, NULL, 0, GZ_TT_CLAIM_DELAY, v, 1); CHECK(dec(&r, &SLICE1) == GZ_TERMS_E_LENGTH);
+    t1_with(&r, 0, NULL, 0, GZ_TT_CLAIM_DELAY, v, 3); CHECK(dec(&r, &SLICE1) == GZ_TERMS_E_LENGTH);
+
+    /* the rule: signet's floor 144, every other network none, so nothing of design 2 is joined there */
+    CHECK(gz_claim_delay_floor(p.chain) == 144 && gz_claim_delay_floor(NULL) == 0);   /* Kills cd-floor-36, cd-floor-143 */
+    for (size_t l = 0; l < sizeof LIFE / sizeof LIFE[0]; l++) {
+        p.lifetime_blocks = LIFE[l][0];
+        p.winddown_blocks = LIFE[l][1];
+        for (uint32_t d = 0; d <= 65535; d++) {
+            p.claim_delay = (uint16_t)d;
+            /* Kills cd-floor-off, cd-floor-strict, cd-ceiling-off, cd-ceiling-strict, cd-cap-1009, cd-life-lifetime-only, cd-life-wraps */
+            if (gz_claim_delay_ok(&p) != cd_model(144, 2, d, LIFE[l][0], LIFE[l][1])) {
+                CHECK(gz_claim_delay_ok(&p) == cd_model(144, 2, d, LIFE[l][0], LIFE[l][1]));
+                break;
+            }
+        }
+    }
+    p.lifetime_blocks = 144;
+    p.winddown_blocks = 36;
+    p.claim_delay = 143; CHECK(gz_claim_delay_bound(&p) == 144);   /* the bound told to the person: the one it broke */
+    p.claim_delay = 0; CHECK(gz_claim_delay_bound(&p) == 144);
+    p.claim_delay = 181; CHECK(gz_claim_delay_bound(&p) == 180);   /* Kills cd-bound-floor-always */
+    p.lifetime_blocks = 5000;
+    p.claim_delay = 65535; CHECK(gz_claim_delay_bound(&p) == 1008);
+    p.claim_delay = 144; p.chain[0] ^= 1; CHECK(gz_claim_delay_bound(&p) == 0); p.chain[0] ^= 1;   /* no floor there. Kills cd-bound-none */
+    p.claim_delay = 144;
+    CHECK(gz_claim_delay_ok(&p) && !gz_claim_delay_ok(NULL));
+    /* another network, one bit away or all zero: no floor, so no design-2 factory whatever it offers; an INTERIM
+     * lobby has no such channel and is not concerned. Kills cd-any-network, cd-undecided-passes, cd-interim-judged */
+    for (int k = 0; k < 2; k++) {
+        o = p;
+        if (k == 0) o.chain[31] ^= 1;
+        else memset(o.chain, 0, 32);
+        for (uint32_t d = 0; d <= 65535; d++) {
+            o.claim_delay = (uint16_t)d;
+            if (gz_claim_delay_ok(&o)) { CHECK(!gz_claim_delay_ok(&o)); break; }
+        }
+        CHECK(gz_claim_delay_floor(o.chain) == 0);
+        o.tree_design = 0;
+        o.claim_delay = 0;
+        CHECK(gz_claim_delay_ok(&o));
+    }
 }
 
 /* Terms no member could ever sign (review A, S3), each at its boundary. */
@@ -1465,5 +1625,6 @@ int main(void)
     test_exit_cost_solo();
     names();
     test_tree_design();
+    test_claim_delay();
     return check_done();
 }

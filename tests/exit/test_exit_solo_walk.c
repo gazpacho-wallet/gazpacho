@@ -45,10 +45,10 @@ static void test_switch(void)
     CHECK(load_all() == GZ_ERR_VERSION); CHECK(!X.have_plan);
     CHECK((n = gz_xe_held_encode(&HELD, buf, sizeof buf)) > 0);
     CHECK(!gz_xe_held_decode(buf, n, &h2));             /* a set with no leaf transaction: only the switched engine reads it */
-    /* no start by the person: it starts by itself at E */
-    restart(); hear();
-    /* mutant xsw-begin, xsw-below-e */
-    CHECK(gz_xe_begin(&X, NULL, GZ_XE_WHY_USER, 0, &L, &ref) == GZ_OK); CHECK_EQ(ref, GZ_XE_REFUSED_SOLO); CHECK(!X.started);
+    /* it starts by itself at E, and not before */
+    restart(); hear(); next();
+    /* mutant xsw-below-e */
+    CHECK(!X.started); CHECK_EQ(NPU, 0);
     /* the plan function: only for a caller that says solo, with d2, and its own member */
     in = tree_in(); in.solo = 0;
     CHECK(gz_xe_plan_member(&in, 0, MEM[0], &p2) == GZ_XE_PLAN_NOT_OURS);
@@ -105,6 +105,23 @@ static void test_switch(void)
             /* mutant xsw-plan-kind, xsw-plan-amount */
             CHECK(gz_xe_set_plan(&X, &p2, &L, &ref) == GZ_ERR_ARGUMENT);
         }
+    }
+    /* the payouts of an attempt handed in beside the plan (gz_xe_use_payouts, d2-open.md 6.4): its sibling's under the
+     * same transaction, then the same under the member's own number. Neither is this path's, so no plan is taken with
+     * them and no exit starts: the sibling's output is never this member's to pay out */
+    CHECK(gz_xe_held_make(SCOPE, &TREE, &PS, (const uint8_t(*)[34])SCR, 1, (const uint8_t(*)[64])PSIGS, NULL, verify_any,
+                          NULL, &h2) == GZ_XE_HELD_OK);
+    CHECK(TREE.leaf_state[0] == TREE.leaf_state[1] && TREE.chan_vout[0] != TREE.chan_vout[1]);
+    CHECK(gz_xe_payouts_fit(&X, &PLAN, &HELD));
+    for (int k = 0; k < 2; k++) {
+        if (k) h2.member = 0;
+        CHECK(engine_on(1) == GZ_OK);
+        gz_action_list_reset(&L);
+        CHECK(!gz_xe_payouts_fit(&X, &PLAN, &h2));
+        CHECK(gz_xe_use_payouts(&X, &h2) == 1);
+        CHECK(gz_xe_set_plan(&X, &PLAN, &L, &ref) == GZ_OK);
+        /* mutant xsw-place-vout */
+        CHECK_EQ(ref, GZ_XE_REFUSED_PAYOUTS); CHECK(!X.have_plan && !X.started); CHECK_EQ(L.count, 0);
     }
 }
 
@@ -221,6 +238,26 @@ static void hh_reorg(int confirmed)
     CHECK_EQ(pushes_now(d), 1);
     next(); next(); next();
     CHECK(ended(GZ_XE_END_DISTRIBUTION)); CHECK_EQ(got(), DIST_OWN - O_DIST_10);
+    sound();
+}
+
+/* Another block at the height of the last one, the payout in neither and still waiting: it is a new block, so the
+ * payout's turn comes again in it, as in any block. One block only by its height would be the same block twice. */
+static void hh_same_height(int keep)
+{
+    size_t d;
+    world(0, E0);
+    d = pay_on(0);
+    MARKET = 60000;                                     /* no block takes the payout as it is */
+    step();
+    CHECK_EQ(pushes_now(d), 1); CHECK_EQ(gz_xe_payout_state(&X, d), GZ_XE_ST_SENT);
+    reorg_to(TIP - 1, keep); mine(); step();
+    CHECK_EQ(TIP, E0); CHECK(!X.ended);
+    /* mutant xsw-block-by-height */
+    CHECK_EQ(pushes_now(d), 1);
+    MARKET = 0;
+    next(); next(); next(); next();
+    CHECK(ended(GZ_XE_END_DISTRIBUTION));
     sound();
 }
 
@@ -1048,11 +1085,27 @@ static void model(uint64_t seed)
     for (size_t j = 0; j < HELD.n; j++) CHECK(X.pst[j].state != GZ_XE_ST_CONFIRMED);
 }
 
+#include "solo_leave.h"
+
 int main(int argc, char **argv)
 {
     int hostile = argc > 1 && strcmp(argv[1], "hostile") == 0, only = argc > 1 && strcmp(argv[1], "model") == 0;
     unsigned worlds = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 10) : 400;
+    if (argc > 1 && strcmp(argv[1], "leave") == 0) {
+        hh_leave();
+        return check_done();
+    }
+    if (argc > 1 && strcmp(argv[1], "leavemodel") == 0) {
+        unsigned first = argc > 3 ? (unsigned)strtoul(argv[3], NULL, 10) : 1;     /* one world again: leavemodel 1 SEED */
+        for (unsigned k = 0; k < worlds; k++) leave_model(first + k);
+        CHECK(worlds < 1000 || N_HELD > 0);
+        return check_done();
+    }
     if (!hostile && !only) {
+        test_leave_begin();
+        test_leave_quiet(E0 - 300, GZ_XE_WHY_GATE_FAILED);
+        test_leave_quiet(E0 - 40, GZ_XE_WHY_DEADLINE);
+        hh_leave();
         test_switch();
         test_quiet_at_e(10000, O_DIST_10);
         test_quiet_at_e(100, 0);
@@ -1066,6 +1119,8 @@ int main(int argc, char **argv)
         hh_dropped();
         hh_reorg(0);
         hh_reorg(1);
+        hh_same_height(1);
+        hh_same_height(0);
         hh_restart();
         hh_source();
         hh_stale_depth();
@@ -1086,6 +1141,6 @@ int main(int argc, char **argv)
         hh_dear_more();
     }
     if (!hostile)
-        for (unsigned k = 0; k < worlds; k++) model(k + 1);
+        for (unsigned k = 0; k < worlds; k++) { model(k + 1); if (!only && k < 60) leave_model(k + 1); }   /* the rest: `leavemodel` */
     return check_done();
 }

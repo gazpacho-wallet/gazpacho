@@ -16,8 +16,14 @@
 #include "gazpacho/exit_bundle.h"
 #include "gazpacho/node.h"
 #include "gazpacho/runner.h"
+#include "gazpacho/tree.h"
+#include "api.h"
+#include "bunset.h"
 #include "gzp.h"
 #include "pchain.h"
+#ifdef GZP_TEST_BUILD
+#include "runclock.h"
+#endif
 
 #define S3_TYPE 0x0005000cu
 
@@ -77,7 +83,9 @@ static void hex_rev(const uint8_t txid[32], char out[65])
 
 /* One member exit engine per bundle entry (large: allocated at the start). */
 static gz_xe_t *XS[GZ_XB_MAX_FACTORIES];
+static gz_xe_solo_t *XWALK[GZ_XB_MAX_FACTORIES];   /* a solo tree's walk (test builds: gzp_bun_load), beside its engine */
 static uint32_t N_XS;
+static const gz_xe_t *XNOW;   /* the engine whose actions the runner is running */
 static gz_runner_t XRUN;
 static gz_runner_slot_t XSLOTS[2048];
 static uint8_t XRBYTES[1u << 20];
@@ -111,6 +119,15 @@ static void x_log_tx(const char *what, const uint8_t *tx, size_t len)
 #endif
 }
 
+/* A solo tree's factory: a payout it holds with that payout's own bare child, at or above E, and nothing else, whatever
+ * the engine asks (exit.md 6.6). Never expected to refuse; said when it does. */
+static int x_may_send(gz_bytes_t txs, size_t parent_len)
+{
+    if (XNOW && gz_xb_may_send(XNOW, txs.data, txs.len, parent_len)) return 1;
+    gzp_log("lwatch-exit-send-refused len=%zu parent=%zu", txs.len, parent_len);
+    return 0;
+}
+
 /* The runner's hand: what the watcher may do. Saves are its own (the log);
  * it cannot write the journal. */
 static void x_exec(void *ctx, const gz_action_t *a)
@@ -138,11 +155,13 @@ static void x_exec(void *ctx, const gz_action_t *a)
         else gzp_log("lwatch-exit-save-unconfirmed batch=%llu", (unsigned long long)a->u.save.batch.sequence);   /* never: sized */
         break;
     case GZ_ACTION_BROADCAST:
+        if (!x_may_send(a->u.broadcast.tx, 0)) break;
         x_log_tx("broadcast", a->u.broadcast.tx.data, a->u.broadcast.tx.len);
         if (gzp_chain_broadcast(w->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len, NULL) != 0)
             gzp_log("lwatch-exit-broadcast-refused");
         break;
     case GZ_ACTION_BROADCAST_PACKAGE:
+        if (!x_may_send(a->u.broadcast_package.txs, a->u.broadcast_package.parent_len)) break;
         x_log_tx("package-parent", a->u.broadcast_package.txs.data, a->u.broadcast_package.parent_len);
         x_log_tx("package-child", a->u.broadcast_package.txs.data + a->u.broadcast_package.parent_len,
                  a->u.broadcast_package.txs.len - a->u.broadcast_package.parent_len);
@@ -185,11 +204,13 @@ static void x_exec(void *ctx, const gz_action_t *a)
 
 /* Hand one call's actions to the runner; its saves are taken at once (the
  * log is written synchronously), so what waits on them goes out after. */
-static void x_submit(void)
+static void x_submit(const gz_xe_t *x)
 {
+    XNOW = x;
     if (gz_runner_submit(&XRUN, &XL) != GZ_OK) gzp_log("lwatch-exit-runner-refused");
     for (size_t i = 0; i < N_XPEND; i++) (void)gz_runner_confirm(&XRUN, XPEND[i]);
     N_XPEND = 0;
+    XNOW = NULL;
 }
 
 static void x_ended_note(uint32_t k)
@@ -225,6 +246,7 @@ static void x_start(gzp_lwatch_t *w)
             w->n_payment_deadlines = 0;
             for (size_t k = 0; k < ndl; k++)
                 if (dl[k].kind == GZ_XB_DL_PAYMENT) w->n_payment_deadlines++;
+                else w->n_step_deadlines++;
             w->unlock_by = gz_xb_unlock_by(dl, ndl);
             if (ndl) gzp_log("lwatch-deadlines n=%zu unlock_by=%u", ndl, (unsigned)w->unlock_by);
         } else {
@@ -250,7 +272,7 @@ static void x_start(gzp_lwatch_t *w)
             XS[N_XS] = malloc(sizeof(gz_xe_t));
             if (!XS[N_XS]) abort();
         }
-        r = gz_xb_load(XS[N_XS], &locked, e);
+        r = gzp_bun_load(XS[N_XS], &XWALK[N_XS], &locked, e);
         if (r != GZ_XB_OK) {
             /* a refused entry is said; the others still run */
             gzp_log("lwatch-bundle-entry refused=%u index=%zu", (unsigned)r, i);
@@ -258,14 +280,17 @@ static void x_start(gzp_lwatch_t *w)
             w->bundle_bad = 1;
             continue;
         }
-        if (XS[N_XS]->plan.n_steps > LW_EXIT_STEPS) {   /* deeper than the node plans: past the watch budget (L-2) */
+        /* deeper than the node plans: past the watch budget (L-2). A solo tree's walk over n steps has at most 3n + 2:
+         * each path output and the channel's, the payouts' txids, and the steps' */
+        if (XS[N_XS]->plan.n_steps + (XS[N_XS]->plan.solo ? 1u : 0u) > LW_EXIT_STEPS) {
             gzp_log("lwatch-bundle-entry refused=depth index=%zu steps=%u", i, (unsigned)XS[N_XS]->plan.n_steps);
             w->bundle_reason = "bundle_refused";
             w->bundle_bad = 1;
             continue;
         }
-        gzp_log("lwatch-bundle-entry index=%zu member=%u end_height=%u payouts=%u", i, (unsigned)XS[N_XS]->plan.member,
-                (unsigned)XS[N_XS]->plan.end_height, (unsigned)XS[N_XS]->held.n);
+        gzp_log("lwatch-bundle-entry index=%zu member=%u end_height=%u payouts=%u%s", i, (unsigned)XS[N_XS]->plan.member,
+                (unsigned)XS[N_XS]->plan.end_height, (unsigned)XS[N_XS]->held.n,
+                XS[N_XS]->plan.solo ? " solo=1" : "");
         gz_action_list_reset(&XL);
         if (gz_xe_resume(XS[N_XS], &XL, &more) != GZ_OK) {
             gzp_log("lwatch-bundle-entry refused=resume index=%zu", i);
@@ -273,7 +298,7 @@ static void x_start(gzp_lwatch_t *w)
             w->bundle_bad = 1;
             continue;
         }
-        x_submit();
+        x_submit(XS[N_XS]);
         N_XS++;
     }
     w->n_exits = N_XS;
@@ -293,7 +318,7 @@ static void x_event(const gz_event_t *ev)
             gzp_log("lwatch-exit-engine-failed factory=%u", (unsigned)k);
             continue;
         }
-        x_submit();
+        x_submit(XS[k]);
         if (!ended_before) x_ended_note(k);
     }
 }
@@ -491,7 +516,9 @@ void gzp_lwatch_stop(gzp_lwatch_t *w)
     memset(&J, 0, sizeof J);   /* the journal's entries were FILES': none is kept for a later start */
     for (uint32_t k = 0; k < GZ_XB_MAX_FACTORIES; k++) {
         free(XS[k]);
+        free(XWALK[k]);
         XS[k] = NULL;
+        XWALK[k] = NULL;
     }
     N_XS = 0;
     w->n_exits = 0;
@@ -730,22 +757,21 @@ static void on_event(gzp_lwatch_t *w, const gz_event_t *ev)
 size_t gzp_lwatch_pollfds(gzp_lwatch_t *w, struct pollfd *fds, size_t cap, int *timeout)
 {
     size_t n = 0;
-    if (!w->running) return 0;
-    if (cap > n && gzp_chain_fd(w->chain) >= 0) {
+    if (w->running && cap > n && gzp_chain_fd(w->chain) >= 0) {
         fds[n].fd = gzp_chain_fd(w->chain);
         fds[n].events = POLLIN;
         fds[n].revents = 0;
         n++;
     }
 #ifdef GZP_TEST_BUILD
-    if (w->test_commands && cap > n) {
+    if (w->test_commands && !w->in_eof && cap > n) {   /* also while nobody watches: the run's clock moves (test_line) */
         fds[n].fd = 0;
         fds[n].events = POLLIN;
         fds[n].revents = 0;
         n++;
     }
 #endif
-    {
+    if (w->running) {
         int t = gzp_chain_timeout(w->chain, 0);
         if (t >= 0 && (*timeout < 0 || t < *timeout)) *timeout = t;
     }
@@ -766,12 +792,22 @@ static int txid_disp(const char *s, uint8_t out[32])
  * and "tip H", as the executor's test commands give them (display order);
  * and for the design-2 engines "tip H HASH", "synced H HASH", "wsynced TXID
  * V", "txconf TXID HEIGHT CONF", "spent TXID V SPENDER HEIGHT CONF", "result
- * TXID ok". */
+ * TXID ok". "clock-ahead S", the run's clock (runclock.h), is answered as the
+ * executor answers it, by every locked program: a host, or a member nobody
+ * watches for, has no running watcher and takes no other command. */
 static void test_line(gzp_lwatch_t *w, char *line)
 {
     gz_event_t ev;
     char *sv = NULL, *word = strtok_r(line, " ", &sv), *a1 = strtok_r(NULL, " ", &sv), *a2 = strtok_r(NULL, " ", &sv),
          *a3 = strtok_r(NULL, " ", &sv), *a4 = strtok_r(NULL, " ", &sv);
+    if (word && !strcmp(word, "clock-ahead") && a1) {
+        gzp_log("test-clock ahead=%s ok=%d", a1, gzp_run_clock_word(a1));
+        return;
+    }
+    if (!w->running) {
+        if (word) gzp_log("lwatch-test-command refused why=nobody_watches command=%s", word);
+        return;
+    }
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_CHAIN;
     if (word && !strcmp(word, "chain-spend") && a1 && a2 && a3 && strlen(a1) == 64 && strlen(a3) == 64 &&
@@ -843,6 +879,7 @@ static void read_lines(gzp_lwatch_t *w)
     if (w->in_len < sizeof w->in - 1) {
         ssize_t r = read(0, w->in + w->in_len, sizeof w->in - 1 - w->in_len);
         if (r > 0) w->in_len += (size_t)r;
+        else if (r == 0) w->in_eof = 1;
     }
     while ((nl = memchr(w->in, '\n', w->in_len)) != NULL) {
         size_t n = (size_t)(nl - w->in) + 1;
@@ -858,7 +895,6 @@ static void read_lines(gzp_lwatch_t *w)
 void gzp_lwatch_dispatch(gzp_lwatch_t *w, const struct pollfd *fds, size_t n)
 {
     size_t i;
-    if (!w->running) return;
     for (i = 0; i < n; i++) {
         if (!fds[i].revents) continue;
 #ifdef GZP_TEST_BUILD
@@ -868,6 +904,7 @@ void gzp_lwatch_dispatch(gzp_lwatch_t *w, const struct pollfd *fds, size_t n)
         }
 #endif
     }
+    if (!w->running) return;
     (void)gzp_chain_retry(w->chain);
     for (;;) {
         gz_event_t ev;
@@ -904,10 +941,30 @@ int gzp_lwatch_entry_of(const gz_record_t *r, gz_chpf_entry_t *e)
     if (gz_rec_find(r->bytes, 8, &v) != 1 || v.len != 8) return -1;
     e->n = gz_get_u64(v.data);
     if (gz_rec_find(r->bytes, 2, &v) != 1 || v.len != 32) return -1;
-    memcpy(e->funding_txid, v.data, 32);   /* the channel id is the leaf transaction's txid (chanpart.c) */
-    e->funding_vout = 0;
+    /* The channel's output (channel.md CN-1a). Field 28 absent: a leaf pair's channel, output 0 of the leaf
+     * transaction, whose txid is the channel id. Present: a solo tree's, that index of the member's last tree
+     * transaction; the id is BOLT 2's, the txid with its last two bytes XORed with the index, so the txid is the
+     * id with the index taken out again (core/node/chanterms.c gz_ct_channel_id). Its neighbour's channel is
+     * another output of the same transaction: watching output 0 would watch the wrong coin (D-solo4b-26). */
+    {
+        gz_bytes_t op = {NULL, 0};
+        uint32_t vout = 0;
+        int has = gz_rec_find(r->bytes, 28, &op);
+        if (has < 0 || (has && op.len != 4)) return -1;
+        if (has) vout = gz_get_u32(op.data);
+        if (vout >= GZ_TREE_MAX_OUTPUTS - 1u) return -1;   /* as the node's terms: an index a tree transaction has */
+        memcpy(e->funding_txid, v.data, 32);
+        e->funding_txid[30] ^= (uint8_t)(vout >> 8);
+        e->funding_txid[31] ^= (uint8_t)vout;
+        e->funding_vout = vout;
+    }
     memcpy(e->trigger, e->pen[0].prev_txid, 32);
     return 1;
+}
+
+int gzp_lwatch_entry_same(const uint8_t txid[32], uint32_t vout, uint64_t n, const gz_chpf_entry_t *e)
+{
+    return n == e->n && vout == e->funding_vout && memcmp(txid, e->funding_txid, 32) == 0;
 }
 
 /* The claims of the last locked run, read at unlock and given to the node
@@ -943,4 +1000,15 @@ uint32_t gzp_lwatch_claims_n(void)
 const gz_chpf_claim_t *gzp_lwatch_claim(uint32_t i)
 {
     return i < N_CLAIMS ? &CLAIMS[i] : NULL;
+}
+
+void gzp_lwatch_to_api(const gzp_lwatch_t *w, struct gzp_api *api)
+{
+    api->lw_runs = w->status_runs;
+    api->lw_reason = w->status_reason;
+    api->lw_watching = w->n_ch > 0;
+    api->lw_take_out = w->status_take_out;
+    api->lw_unlock_by = w->unlock_by;
+    api->lw_payment_secret = w->n_payment_deadlines > 0;
+    api->lw_left_out = w->n_step_deadlines > 0;
 }

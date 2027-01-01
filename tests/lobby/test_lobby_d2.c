@@ -68,6 +68,7 @@ static void set_terms(world_t *w, uint8_t design)
     gz_terms_outer_t o;
     CHECK(gz_terms_parse_outer(w->outer, w->outer_len, &o) == GZ_TERMS_OK);
     o.tree_design = design;
+    o.claim_delay = design == 2 ? 144 : 0;   /* term 44 */
     w->outer_len = gz_terms_encode_outer(&o, w->outer, sizeof w->outer);
     CHECK(w->outer_len > 0);
     {   /* the current record names the new outer digest */

@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c rsigner.c api_recover.c api_close.c testping.c
-                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c factories.c wport.c sweep.c faults.c idlelock.c csrc.c api_chain.c spendver.c
+                pfile.c bunset.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c factories.c wport.c sweep.c faults.c idlelock.c csrc.c api_chain.c spendver.c
                 chan_port.c   # the production channel port (SL2-B9 B9-4), release and test builds
                 disc.c        # discovery's glue (disc.h), both roles
                 disc_coins.c  # discovery's coin desk (disc_coins.h): its chain view, memory only
@@ -61,7 +61,7 @@ foreach(variant ${GZP_VARIANTS})
     # The stand-ins of the test build's channel command (CHP_CMD_OPEN) over the
     # production port: K, the payout script and the stand-in hold (MT-54),
     # until the opening runs inside the creation round (SL2-B9 B9-5).
-    add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c chan_signer.c test_work.c)
+    add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c chan_signer.c test_work.c runclock.c)
     target_link_libraries(${lib} PUBLIC gazpacho_signer gazpacho_signer_test_hold)
   endif()
   target_include_directories(${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -93,6 +93,20 @@ foreach(variant ${GZP_VARIANTS})
     target_link_libraries(${lib} PUBLIC gazpacho_chain_curl gazpacho_chain_source)
     target_compile_definitions(${lib} PUBLIC GZP_HAVE_CURL=1)
   endif()
+endforeach()
+
+# The bundle and the locked watcher for a solo tree's factory (solo-4 part 2b): bunset.c and lwatch.c over the exit
+# tests' pretend chain. The test build's program pays the member; the release program's refuses the entry and carries it.
+foreach(b test release)
+  set(_lib gazpacho_program)
+  if(b STREQUAL "test")
+    set(_lib gazpacho_program_test)
+  endif()
+  add_executable(test_solo_locked_${b} ${CMAKE_SOURCE_DIR}/tests/program/test_solo_locked.c
+                 ${CMAKE_SOURCE_DIR}/tests/program/lwatch_probe.c)   # lwatch.c: included by the probe
+  target_link_libraries(test_solo_locked_${b} PRIVATE ${_lib})
+  target_compile_options(test_solo_locked_${b} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME program_solo_locked_${b} COMMAND test_solo_locked_${b} ${CMAKE_CURRENT_BINARY_DIR})
 endforeach()
 
 # Discovery in the program and its coin desk (program/disc.c, disc_coins.c; review of #404): disc.c over
@@ -409,7 +423,7 @@ gz_add_test(program_net ${CMAKE_SOURCE_DIR}/tests/program/test_net.c gazpacho_pr
 # against loopback servers over HTTP, so it needs the libcurl transport, as program_chain_stub does: a build without
 # it (the clang, MemorySanitizer and valgrind jobs) compiles the file and registers no scene, since there the program
 # refuses any chain server at its start and a scene could only fail, or pass by doing nothing. The gcc builds (OFF
-# and ON) and the nightly sanitizer builds run all twelve.
+# and ON) and the nightly sanitizer builds run all fourteen.
 add_executable(test_program_chain_real ${CMAKE_SOURCE_DIR}/tests/program/test_chain_real.c)
 target_link_libraries(test_program_chain_real PRIVATE gazpacho_program_test)
 target_compile_options(test_program_chain_real PRIVATE ${GZ_NEW_CODE_WARNINGS})
@@ -423,12 +437,17 @@ if(TARGET gazpacho_chain_curl)
   add_test(NAME program_chain_real_edges COMMAND test_program_chain_real edges)
   add_test(NAME program_chain_real_backlog COMMAND test_program_chain_real backlog)
   add_test(NAME program_chain_real_rows COMMAND test_program_chain_real rows)
+  # The last lane of the backlog at the real limits: 880 penalties sent again, a confirmed breach's 44 (pchain.h,
+  # THE LAST LANE; spec/channel.md 10.3b rule 9; reviews e and f of #427).
+  add_test(NAME program_chain_real_resends COMMAND test_program_chain_real resends)
+  # A change of chain servers while the last lane is full (gzp_chain_swap; reviews g and h of #427, Medium).
+  add_test(NAME program_chain_real_swap COMMAND test_program_chain_real swap)
   add_test(NAME program_chain_real_crowd1 COMMAND test_program_chain_real crowd1)
   add_test(NAME program_chain_real_crowd2 COMMAND test_program_chain_real crowd2)
   add_test(NAME program_chain_real_crowd3 COMMAND test_program_chain_real crowd3)
   set_tests_properties(program_chain_real_tip program_chain_real_bytes program_chain_real_hang program_chain_real_decoy
                        program_chain_real_early program_chain_real_two-slow program_chain_real_edges
-                       program_chain_real_backlog program_chain_real_rows program_chain_real_crowd1
+                       program_chain_real_backlog program_chain_real_rows program_chain_real_resends program_chain_real_swap program_chain_real_crowd1
                        program_chain_real_crowd2 program_chain_real_crowd3 PROPERTIES TIMEOUT 400)
 endif()
 # One pace per chain server for all the program's clients (signet run 2's preparation).
@@ -679,6 +698,9 @@ if(Python3_Interpreter_FOUND)
   # T15: one network per folder; signet and testnet4 never meet; mainnet refused.
   add_test(NAME program_networks
     COMMAND ${GZP_PY} ${GZP_T}/networks.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/networks)
+  # The run's clock (runclock.h): regtest only, never back, the lobby draft judged by it.
+  add_test(NAME program_run_clock
+    COMMAND ${GZP_PY} ${GZP_T}/run_clock.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/run_clock)
   # T12 (second half) and the release build: no seeded source, no test hooks,
   # kind 32767 never delivered.
   add_test(NAME program_release_build
@@ -749,6 +771,12 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME program_pchain_package
       COMMAND ${GZP_PY} ${GZP_T}/pchain_package.py $<TARGET_FILE:test_pchain_package>)
     set_tests_properties(program_pchain_package PROPERTIES TIMEOUT 300)
+    # The last lane under a flood of penalties sent again, with one server: they wait behind everything else,
+    # none is kept twice, a full lane says what it leaves out (pchain.h, THE LAST LANE; channel.md 10.3b rule 9;
+    # reviews e and f of #427).
+    add_test(NAME program_chain_backlog
+      COMMAND ${GZP_PY} ${GZP_T}/chain_backlog.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_backlog)
+    set_tests_properties(program_chain_backlog PROPERTIES TIMEOUT 300)
   endif()
   # The restart window and a stop during a restart (M6); the start queue's
   # messages under the right connection, after its connected, and the queue's
@@ -819,6 +847,17 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/slice2.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice2_regtest
             --regtest)
   set_tests_properties(program_slice2_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # The host pays a member's invoice (payment.md 15a): a host and three members opened at zero, the first balances
+  # given by the host's own payments (0 to 600 to the satoshi on both ends and in both journals), the refusals with
+  # nothing saved, the host killed after its add and the member after its fulfil, two at once, beside a forward.
+  # The regtest form follows a chain of its own (CI only: skipped without bitcoind).
+  add_test(NAME program_hostpay
+    COMMAND ${GZP_PY} ${GZP_T}/hostpay.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/hostpay)
+  set_tests_properties(program_hostpay PROPERTIES TIMEOUT 600)
+  add_test(NAME program_hostpay_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/hostpay.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/hostpay_regtest
+            --regtest)
+  set_tests_properties(program_hostpay_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # Slice 3, piece S3-4 (docs/SLICE-3-PLAN.md 7.2, 7.3): the member's close request and watch duty through the
   # programs: S3-T9 and S3-T10 in-host, S3-T6, S3-T4b, S3-T7's kill points K-M1 to K-M3, S3-T4's two branches, and
   # the host's hostile answers. The regtest form (CI only: skipped without bitcoind) runs the first three on a chain.
@@ -1051,11 +1090,28 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_spender.py $<TARGET_FILE:gazpacho-test>
             ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh22)
   set_tests_properties(hostile_hh22_spender_lie PROPERTIES TIMEOUT 900 LABELS "hostile")
+  # HH-24 and HH-25 (spec/channel.md 10.3b rules 7 and 8; the reviews of #423, M-2 and M-1): reorganisations fed to
+  # strip a penalty that rested on its own confirmation (it is sent again at the next tip), and unconfirmed revoked
+  # commitments flooded so that the one that confirms finds no place (it is answered at every tip all the same)
+  # (tests/hostile/hh_resend.py). No chain node needed.
+  add_test(NAME hostile_hh24_penalty_reorg
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_resend.py $<TARGET_FILE:gazpacho-test>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh24 reorg)
+  set_tests_properties(hostile_hh24_penalty_reorg PROPERTIES TIMEOUT 900 LABELS "hostile")
+  add_test(NAME hostile_hh25_breach_flood
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_resend.py $<TARGET_FILE:gazpacho-test>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh25 flood)
+  set_tests_properties(hostile_hh25_breach_flood PROPERTIES TIMEOUT 900 LABELS "hostile")
   # HH-32 (spec/terms.md 9 "The join rule"): two hosts and a member as processes, through their local APIs: the
   # join under the minimum R refused with both rates, the one at the minimum seated (tests/hostile/hh_rate.py).
   add_test(NAME hostile_hh32_join_refusal
     COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_rate.py $<TARGET_FILE:gazpacho-test>)
   set_tests_properties(hostile_hh32_join_refusal PROPERTIES TIMEOUT 300 LABELS "hostile")
+  # HH-38 (spec/terms.md 9 "The claim delay"): three hosts and a member as processes: the joins under the floor and
+  # over the cap refused with both values, the one at the floor seated (tests/hostile/hh_delay.py).
+  add_test(NAME hostile_hh38_claim_refusal
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_delay.py $<TARGET_FILE:gazpacho-test>)
+  set_tests_properties(hostile_hh38_claim_refusal PROPERTIES TIMEOUT 300 LABELS "hostile")
   # HH-12, the withheld fulfil: EXPECTED RED until its features land (tests/hostile/expected-red.txt). It checks
   # it was given the test build and this tree, runs its oracle, probes the sources and the test build for each
   # feature, writes its ran-marker (hostile_hh12/ran) and passes only on its EXPECTED-RED line naming what is
@@ -1096,6 +1152,16 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_d2_ready_regtest
     COMMAND ${GZP_PY} ${GZP_T}/d2_ready_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_ready)
   set_tests_properties(program_d2_ready_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # B9b (docs/notes/d2-open.md 6): the first channels opened inside the creation round, O1 to O4, by separate programs
+  # with their real signers; a member killed in the middle; no funding until the host's design-2 recovery (M4).
+  add_test(NAME program_d2_open_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/d2_open_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_open)
+  set_tests_properties(program_d2_open_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # The same, over two attempts of a lobby: the first fails with commitments 0 stored (an ack withheld; a member stopped
+  # and killed), and the next is opened and acked by the others.
+  add_test(NAME program_d2_attempts_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/d2_attempts_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_attempts)
+  set_tests_properties(program_d2_attempts_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # The opt-in host reserve through the interface's own calls (terms.md 4.2a; tests 35 to 38 up to the opening), a host
   # and three members, setting on and off, in a design-2 lobby on regtest. Skipped without bitcoind.
   add_test(NAME program_host_reserve_regtest
@@ -1112,6 +1178,13 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_chain_throttle
     COMMAND ${GZP_PY} ${GZP_T}/chain_throttle.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_throttle)
   set_tests_properties(program_chain_throttle PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # The helper that moves the run's clock (regtest_kit.py, RunClock) with real blocks: a host and a member, unlocked and
+  # locked; the clock stops at the first block a program does not see.
+  if(TARGET gazpacho_chain_curl)
+    add_test(NAME program_run_clock_regtest
+      COMMAND ${GZP_PY} ${GZP_T}/run_clock_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/run_clock_regtest)
+    set_tests_properties(program_run_clock_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  endif()
   # Slice 1.5 plan, P7: the regtest helpers (peered nodes at chosen floors and Core versions,
   # reorganisations, the mempool filler, the look-alike's package, hide, freeze and minimum
   # options, operator names) each do what they claim. Core versions from GZ_BITCOIN_BIN and
@@ -1305,7 +1378,7 @@ if(Python3_Interpreter_FOUND)
   # T14: no core probes and no old names left.
   add_test(NAME program_no_probes
     COMMAND ${GZP_PY} ${GZP_T}/no_probes.py ${CMAKE_SOURCE_DIR})
-  set_tests_properties(program_api program_api_limits program_idle_lock program_two_process program_slow_peers program_restore_counter program_networks
+  set_tests_properties(program_api program_api_limits program_idle_lock program_two_process program_slow_peers program_restore_counter program_networks program_run_clock
                        program_release_build program_storage_failure program_loop_liveness PROPERTIES TIMEOUT 300)
   # CI runs ctest in parallel (docs/notes/ci.md). These tests pick a port with
   # free_port() (tests/program/gzp_harness.py and two copies of it): it binds
@@ -1318,7 +1391,7 @@ if(Python3_Interpreter_FOUND)
   # the kernel gave them, so they need no lock.
   set_tests_properties(program_envelope program_links program_loop_liveness program_lobby program_queue_peers
                        program_refusals program_resend_on_connect program_restart_slots program_start_queue
-                       program_two_process program_api program_api_limits program_idle_lock program_conditions_start
+                       program_two_process program_api program_api_limits program_idle_lock program_run_clock program_conditions_start
                        PROPERTIES RESOURCE_LOCK gzp_free_port)
   if(GZ_LIVE_TESTS AND TARGET gazpacho_chain_curl)
     # Read-only: the public signet servers' block 0 and tip, the wallet's

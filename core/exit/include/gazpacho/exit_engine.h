@@ -486,6 +486,7 @@ typedef struct {
     gz_xe_block_t asked;                       /* the block the last watches were set at: their answers are due in it */
     uint8_t late;                              /* the watches the due payout rests on: 0 answered, 1 not, 2 not and said */
     uint32_t late_since;                       /* since which tip */
+    uint8_t waits_said;                        /* exit_waits_end_date noted this incarnation */
     uint8_t told[GZ_XE_MAX_HELD];              /* unexplained_spend noted for its output this incarnation */
     gz_xe_fact_t ptx[GZ_XE_MAX_HELD];          /* payout j's own txid, watched once its output's watch failed */
     gz_xso_state_t st[GZ_XE_MAX_HELD], was;    /* was: the state before a child that could not be signed */
@@ -530,6 +531,7 @@ typedef struct {
         int refused_tip_known;
         int bcast_known;
         uint32_t last_bcast;                   /* the tip it was last broadcast at */
+        uint64_t pkg_fee;                      /* the dearest package it was sent in, back from its exit_spend */
     } st[GZ_XE_MAX_STEPS];
     gz_xe_sweep_t sweep[GZ_XE_MAX_SWEEPS];     /* live sweeps */
     uint8_t old_sweep[GZ_XE_OLD_SWEEPS][32];   /* the txids of the last done sweeps (a ring) */
@@ -652,7 +654,9 @@ gz_status_t gz_xe_set_plan(gz_xe_t *x, const gz_xe_plan_t *plan, gz_action_list_
  * member's). *refused: 0 started, or a refusal. An exit begun at or after E
  * whose tip is back below it may be begun again, with the plan held (NULL)
  * and any reason but GZ_XE_WHY_PAYOUT (exit.md 6.4, "A tip that goes back"):
- * the person's way out, as its exit then waits for E however far below. */
+ * the person's way out, as its exit then waits for E however far below. A solo
+ * tree's plan (part 2c): GZ_XE_REFUSED_SOLO without gz_xe_solo_on,
+ * GZ_XE_REFUSED_PAYOUTS while its payouts are not held. */
 gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out,
                         int *refused);
 
@@ -765,7 +769,9 @@ int gz_xe_has_ended(const gz_xe_t *x, uint8_t *how);
  * spends, the member's own output (index, amount) and its anchor-only child;
  * and the member's leaf transaction, fully signed (the only spend of the leaf
  * kickoff's output into it). One per acked design-2 attempt, never replaced;
- * saved in the round-outcome batch before round_ack (piece G2). Fields (TLV,
+ * saved in the round-outcome batch before round_ack (piece G2). An
+ * engine holds the set of its plan's attempt; an embedding that follows a lobby with several acked attempts keeps
+ * each one's set, and gives the engine the one its plan needs (gz_xe_use_payouts). Fields (TLV,
  * big-endian): 0 scope (32); 2 funding outpoint (36: txid, index u32); 4 E
  * (u32); 6 member position (u32); 8 the payouts, one after another, each:
  * kind (u8, GZ_PAYOUT_*), spent outpoint (36), txid (32), own output index
@@ -898,6 +904,18 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
  * exit_started), or GZ_XE_REFUSED_PAYOUTS (a host plan, payouts already held,
  * or not exactly the payouts of the held member plan's path). */
 gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_t *out, int *refused);
+/* The set of the attempt whose plan is held or is about to be, read back from its own payouts_held or saved with its
+ * ack already: taken in place of the one held, which was another attempt's; NULL: none. Nothing is saved. 1, or 0 with
+ * nothing changed: of another scope, or the exit started or ended (its own set stays). gz_xe_set_plan and gz_xe_begin
+ * then judge a plan against it, as the load does. */
+int gz_xe_use_payouts(gz_xe_t *x, const gz_xe_held_t *h);
+/* A member's exit as before its first plan, for another completed creation of the same lobby (docs/notes/d2-open.md 6.5,
+ * EA-2): the plan, the payouts, the start and all that was sent are forgotten; the scope, the port, the fee cap, what is
+ * owed and the tip stay. Nothing is saved: the plan taken next is. `out` NULL: at a load, with no watch set. 1, or 0
+ * with nothing changed: ended, a host's, or a solo tree's walk. */
+int gz_xe_set_aside(gz_xe_t *x, gz_action_list_t *out, gz_status_t *st);
+/* 1 when the set is exactly the payouts of member plan `p`'s path: the same factory, funding, E, member and leaf. */
+int gz_xe_payouts_fit(const gz_xe_t *x, const gz_xe_plan_t *p, const gz_xe_held_t *h);
 /* What the channel owes the member now (b; memory, set by the channel side
  * at every change, and again after every start). W2's gain on the channel
  * output is measured from it; never told since gz_xe_init, the gain is 0 and
@@ -916,8 +934,8 @@ void gz_xe_set_owed(gz_xe_t *x, uint64_t owed_sat);
  *
  * From the first synced tip at or above E, once per block:
  *   1. one payout is due: the distribution while the funding output is unspent, else the payout of the first output
- *      down the path that no confirmed path transaction spends. Never a transaction of the path, and nothing below E,
- *      after a reorganisation too;
+ *      down the path that no confirmed path transaction spends. Never a transaction of the path, and no payout below
+ *      E, after a reorganisation too;
  *   2. gz_xso_tip decides the child; its bytes, H, its txid and its exit_spend (what 3, the person's 5) are in ONE
  *      save before its first broadcast;
  *   3. the payout is pushed, whatever was answered before: with the child the wallet holds (the same bytes), or its
@@ -926,8 +944,15 @@ void gz_xe_set_owed(gz_xe_t *x, uint64_t owed_sat);
  * is decided, what was sent is pushed again, and after GZ_XE_SOLO_LATE_SAY blocks the log says so. In the race at the
  * channel output no child goes above gz_xe_solo_race_cap, one signed before the race neither: then the anchor-only
  * one, which takes nothing from the member. A confirmed spend of a path
- * output by a transaction the plan does not know is said once and never ends the walk. */
-#define GZ_XE_REFUSED_SOLO 9   /* a solo plan without gz_xe_solo_on, or a start by the person on one (part 2c) */
+ * output by a transaction the plan does not know is said once and never ends the walk.
+ *
+ * Leaving before E (exit.md 6.3; part 2c): gz_xe_begin by the person, a deadline or the failed gate sends the path's
+ * tree transactions, root first, each once its parent is confirmed, again at every block. Nothing of the path goes, or
+ * goes again, once the steps still missing and the commitment after them would take A blocks each to E or past it (6.3
+ * step 0): the exit then waits for E, where the walk above starts at whatever output the path left unspent. With the
+ * path done the engine waits too: the member's commitment is not its to send (SOLO-TREE.md D-solo4c-1). It never ends
+ * below E. */
+#define GZ_XE_REFUSED_SOLO 9   /* a solo plan without gz_xe_solo_on */
 gz_status_t gz_xe_solo_on(gz_xe_t *x, gz_xe_solo_t *solo, const gz_xso_params_t *params, const gz_xso_setting_t *setting,
                           const gz_xe_solo_port_t *port);
 /* The race after the end date, at the channel output: the most the wallet may bid against the host's commitment, the
@@ -946,6 +971,15 @@ uint64_t gz_xe_solo_fit_cap(uint64_t max_sat, uint64_t payout_fee, uint64_t fee_
 int gz_xe_solo_preview(const gz_xe_t *x, gz_xso_preview_t *pv);
 gz_status_t gz_xe_solo_confirm(gz_xe_t *x, const gz_xso_preview_t *pv, uint64_t amount, const uint8_t request_id[16],
                                gz_action_list_t *out, int *code);
+/* Where a solo plan's early exit stands, for a screen and for whoever locks the wallet: a locked one sends no step (the
+ * bundle holds none), so an exit under way (`leaving`) stops until the unlock or E. 1, or 0: no solo plan, or ended. */
+typedef struct {
+    uint8_t steps, confirmed;                  /* the path's tree transactions, and those on chain from the root down */
+    uint8_t leaving;                           /* begun, below E, and a step is due */
+    uint8_t waits;                             /* begun, below E, and nothing more goes before E */
+    uint32_t last_start;                       /* the last tip at which a whole path is still begun: E - (steps + 1) A - 1 */
+} gz_xe_solo_leave_t;
+int gz_xe_solo_leaving(const gz_xe_t *x, gz_xe_solo_leave_t *l);
 /* Payout j's procedure state, or NULL. */
 const gz_xso_state_t *gz_xe_solo_state(const gz_xe_t *x, size_t j);
 

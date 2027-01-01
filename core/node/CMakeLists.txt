@@ -20,6 +20,7 @@ set(GZ_NODE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/fundslot.c
   ${CMAKE_CURRENT_SOURCE_DIR}/exitslot.c
   ${CMAKE_CURRENT_SOURCE_DIR}/closeslot.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/recslot.c
   ${CMAKE_CURRENT_SOURCE_DIR}/view.c ${CMAKE_CURRENT_SOURCE_DIR}/api.c ${CMAKE_CURRENT_SOURCE_DIR}/activity.c
   ${CMAKE_CURRENT_SOURCE_DIR}/zbgate.c
   ${CMAKE_CURRENT_SOURCE_DIR}/chanpart.c
@@ -28,7 +29,7 @@ set(GZ_NODE_SOURCES
   PARENT_SCOPE)
 set(GZ_NODE_SOURCES_HERE
   composite.c handoff.c route.c timers.c watches.c nodepart.c test_engine.c test_slot.c lobbyslot.c signslot.c fundslot.c view.c
-  api.c discovery.c exitslot.c closeslot.c activity.c zbgate.c chanpart.c leave.c chanterms.c)
+  api.c discovery.c exitslot.c closeslot.c recslot.c activity.c zbgate.c chanpart.c leave.c chanterms.c)
 
 foreach(variant release test)
   if(variant STREQUAL "release")
@@ -60,6 +61,19 @@ target_link_libraries(gazpacho_node_test_off28 PUBLIC gazpacho_core gazpacho_lob
 target_compile_options(gazpacho_node_test_off28 PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 target_compile_definitions(gazpacho_node_test_off28 PRIVATE GZ_TEST_KINDS GZ_CH_RULE_OFF=28 GZ_CH_TEST_RULE_OFF_BUILD)
 
+# The solo tree's channel (channel.md CN-1a; chanterms.c GZ_CT_SOLO), for the test test_node_solo alone: the test
+# library with the solo rebuild switched on. No program links it: until the switch (SOLO-TREE.md 6) every product
+# and test program refuses a solo-tree factory's channel ("solo_not_loaded").
+add_library(gazpacho_node_test_solo STATIC ${GZ_NODE_SOURCES_HERE})
+set_target_properties(gazpacho_node_test_solo PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_node_test_solo PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+                                                  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(gazpacho_node_test_solo PUBLIC gazpacho_core gazpacho_lobby gazpacho_signing gazpacho_funding
+                                                     gazpacho_tree gazpacho_exit gazpacho_close gazpacho_channel
+                                                     gazpacho_payment gazpacho_lock)
+target_compile_options(gazpacho_node_test_solo PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
+target_compile_definitions(gazpacho_node_test_solo PRIVATE GZ_TEST_KINDS GZ_CT_SOLO=1)
+
 # For the isolation check: the core and the node in one archive each, so that
 # the node's calls into the core are calls inside the library.
 foreach(variant release test)
@@ -76,6 +90,7 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/tree/checks.c ${CMAKE_SOURCE_DIR}/core/tree/exit.c
               ${CMAKE_SOURCE_DIR}/core/tree/payout.c ${CMAKE_SOURCE_DIR}/core/tree/propose.c
               ${CMAKE_SOURCE_DIR}/core/tree/gate.c ${CMAKE_SOURCE_DIR}/core/tree/crosscheck.c
+              ${CMAKE_SOURCE_DIR}/core/tree/solo.c
               ${CMAKE_SOURCE_DIR}/core/funding/setaside.c ${CMAKE_SOURCE_DIR}/core/funding/txsize.c
               ${CMAKE_SOURCE_DIR}/core/funding/funding.c
               ${CMAKE_SOURCE_DIR}/core/signing/signing.c ${CMAKE_SOURCE_DIR}/core/signing/sign_tx.c
@@ -83,6 +98,8 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/exit/exit_engine.c ${CMAKE_SOURCE_DIR}/core/exit/exit_cycle.c
               ${CMAKE_SOURCE_DIR}/core/exit/exit_request.c ${CMAKE_SOURCE_DIR}/core/exit/exit_drain.c
               ${CMAKE_SOURCE_DIR}/core/exit/exit_force.c ${CMAKE_SOURCE_DIR}/core/exit/exit_solo.c
+              ${CMAKE_SOURCE_DIR}/core/exit/exit_hostrec.c
+              ${CMAKE_SOURCE_DIR}/core/exit/exit_tdl.c ${CMAKE_SOURCE_DIR}/core/channel/chan_hostpub.c
               ${CMAKE_SOURCE_DIR}/core/funding/funding.c ${CMAKE_SOURCE_DIR}/core/funding/txsize.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_tx.c ${CMAKE_SOURCE_DIR}/core/channel/chan_script.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_commit.c ${CMAKE_SOURCE_DIR}/core/channel/chan_htlc.c
@@ -95,7 +112,7 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/payment/pay_payer.c ${CMAKE_SOURCE_DIR}/core/payment/pay_forward.c
               ${CMAKE_SOURCE_DIR}/core/payment/pay_back.c ${CMAKE_SOURCE_DIR}/core/payment/pay_state.c
               ${CMAKE_SOURCE_DIR}/core/payment/pay_onion.c ${CMAKE_SOURCE_DIR}/core/onion/onion.c
-              ${CMAKE_SOURCE_DIR}/core/payment/pay_extpay.c ${CMAKE_SOURCE_DIR}/core/payment/pay_ext.c
+              ${CMAKE_SOURCE_DIR}/core/payment/pay_extpay.c ${CMAKE_SOURCE_DIR}/core/payment/pay_hostpay.c ${CMAKE_SOURCE_DIR}/core/payment/pay_ext.c
               ${CMAKE_SOURCE_DIR}/core/payment/pay_node.c
               ${CMAKE_SOURCE_DIR}/core/lock/idle_lock.c)
   set_target_properties(${lib} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)

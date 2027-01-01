@@ -36,6 +36,58 @@ async function join(page) {
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
 }
 
+// Two live redraws can end in the wrong order: the older one's requests come
+// back last, and its page is thrown away. The message must not go with it.
+test('the outcome of asking a host stays on screen when an older redraw ends after a newer one', async ({ page }, info) => {
+  await start(info);
+  await signIn(page, fake);
+  await page.goto(fake.url + '#/lobbies');
+  await page.getByLabel('Add a host by its address').fill(HOST_KEY + '@tomato.example:9735');
+  await page.getByRole('button', { name: 'Ask this host' }).click();
+  const note = page.locator('#query-note');
+  await expect(note).toContainText('The host answered. 2 lobbies found.');
+
+  let hold = true, release;
+  const held = new Promise((ok) => { release = ok; });
+  let reached;
+  const waiting = new Promise((ok) => { reached = ok; });
+  await page.route(/\/api\/v1\/lobbies\?/, async (r) => {
+    if (hold) { hold = false; reached(); await held; }
+    await r.continue();
+  });
+  await page.evaluate(() => window.gz.app.redraw());           // the older redraw: its list is held back
+  await waiting;
+  await note.evaluate((n) => n.setAttribute('data-before', ''));
+  await page.evaluate(() => window.gz.app.redraw());           // the newer one ends first
+  await expect(page.locator('#query-note[data-before]')).toHaveCount(0);
+  await expect(note).toContainText('The host answered. 2 lobbies found.');
+  const late = page.waitForResponse(/\/api\/v1\/lobbies\?/);
+  release();
+  await (await late).finished();
+  await page.waitForTimeout(300);                              // the older page is built, then dropped
+  await expect(note).toContainText('The host answered. 2 lobbies found.');
+});
+
+// A second question that fails: a redraw keeps its error, and the first
+// question's answer does not come back in its place.
+test('the error of a second question to a host is not replaced by the first one\'s answer', async ({ page }, info) => {
+  await start(info);
+  await signIn(page, fake);
+  await page.goto(fake.url + '#/lobbies');
+  const note = page.locator('#query-note');
+  await page.getByLabel('Add a host by its address').fill(HOST_KEY + '@tomato.example:9735');
+  await page.getByRole('button', { name: 'Ask this host' }).click();
+  await expect(note).toContainText('The host answered. 2 lobbies found.');
+  await page.getByLabel('Add a host by its address').fill('not a host');
+  await page.getByRole('button', { name: 'Ask this host' }).click();
+  await expect(note.locator('[data-code="bad_host_address"]')).toBeVisible();
+  await note.evaluate((n) => n.setAttribute('data-before', ''));
+  await page.evaluate(() => window.gz.app.redraw());
+  await expect(page.locator('#query-note[data-before]')).toHaveCount(0);
+  await expect(note.locator('[data-code="bad_host_address"]')).toBeVisible();
+  await expect(note).not.toContainText('The host answered.');
+});
+
 test('find a host by its address, read the terms and the fit, join, wait, sign, funding, live', async ({ page }, info) => {
   await start(info);
   await signIn(page, fake);
@@ -792,6 +844,74 @@ test('a host that pre-pays too little: Join is off, both rates in plain words, a
   expect(posts).toBe(1);
 });
 
+test('a claim delay outside the bounds: Join is off, both numbers in plain words, and no way round it', async ({ page }, info) => {
+  await start(info);
+  await signIn(page, fake);
+  let row = { term: 'claim_delay_blocks', offered: 36, yours: 144, result: 'fails' }, posts = 0, shown = 36;
+  await page.route(/\/api\/v1\/lobbies\/lob_7k2q$/, async (r) => {
+    const res = await r.fetch();
+    const j = await res.json();
+    j.terms.outer.claim_delay_blocks = shown;
+    if (row) j.fit = { class: 'does_not_fit', compared_with: 'whole_range', counted_from: 30, conditions_version: 1, rows: [row] };
+    await r.fulfill({ response: res, json: j });
+  });
+  await page.route(/\/api\/v1\/lobbies\/lob_7k2q\/join$/, async (r) => {
+    posts++;
+    await r.fulfill({ status: 409, json: { code: 'claim_delay_out_of_bounds', message: 'x', field: null,
+      params: { bound_blocks: 1008, offered_blocks: 1009 } } });
+  });
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  const box = page.locator('#refused-claim-delay');
+  await expect(box).toContainText('gives you 36 blocks to claim a payment');
+  await expect(box).toContainText('at least 144 blocks');
+  await expect(box).toContainText('This is not one of your settings.');
+  // the term is among the lobby's terms in plain words, with its time, whether or not it is refused (rev447b L2)
+  const fact = page.locator('dl.facts div', { hasText: 'Time to claim a payment on the chain' });
+  await expect(fact).toHaveCount(1);
+  await expect(fact).toContainText('36 blocks');
+  await expect(fact).toContainText('hours');
+  await expect(page.locator('body')).not.toContainText(/claim delay/i);
+  // terms that have no such term: no row, and the refusal never says "0 blocks" (rev447b L1)
+  shown = null;
+  row = { term: 'claim_delay_blocks', offered: 0, yours: 144, result: 'fails' };
+  await page.goto(fake.url + '#/lobbies');
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  await expect(box).toContainText('do not say how long you have to claim a payment');
+  await expect(box).toContainText('at least 144 blocks');
+  await expect(box).not.toContainText('0 blocks');
+  await expect(fact).toHaveCount(0);
+  await expect(page.locator('#join')).toBeDisabled();
+  shown = 144;
+  await expect(page.locator('#join')).toBeDisabled();
+  await expect(page.locator('#review')).not.toContainText('does not fit your conditions');
+  await expect(page.locator('#review').getByRole('link', { name: 'See my conditions' })).toHaveCount(0);
+  row = null;   // an answer that comes only at the join says the same
+  await page.goto(fake.url + '#/lobbies');
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  await joinClick(page);
+  await expect(page.locator('#join-msg [data-code="claim_delay_out_of_bounds"]')).toContainText('at most 1,008 blocks');
+  await expect(page.locator('#join-msg')).toContainText('Nothing was joined.');
+  expect(posts).toBe(1);
+  const said = await page.evaluate(() => [
+    window.gz.words.claimDelayText(144, 0),
+    window.gz.words.failuresText([{ condition: 'claim_delay_blocks', yours: 144, offered: 1 }]),
+    window.gz.words.hostWarningText({ code: 'claim_delay_out_of_bounds', bound_blocks: 144, offered_blocks: 143 })]);
+  expect(said[0]).toContain('no safe number for this network yet');
+  expect(said[1]).toContain('gives you 1 block to claim');
+  expect(said[1]).not.toContain('your limit is');
+  expect(said[2]).toContain('at least 144 blocks');
+  const none = await page.evaluate(() => [
+    window.gz.words.claimDelayText(0, 144),
+    window.gz.words.failuresText([{ condition: 'claim_delay_blocks', yours: 144, offered: 0 }]),
+    window.gz.words.errorText({ code: 'claim_delay_out_of_bounds' })]);
+  expect(none[0]).toContain('do not say how long you have to claim a payment');
+  expect(none[0]).toContain('at least 144 blocks');
+  expect(none[0]).not.toContain('0 blocks');
+  expect(none[1]).toContain('do not say how long');
+  expect(none[2]).toContain('time this host gives you to claim a payment on the chain');   // no bare term (rev447b N3)
+  expect(none[2]).not.toMatch(/claim delay/i);
+});
+
 test('the join rule is never called a limit of the person\'s own, and a host under it is warned', async ({ page }, info) => {
   await start(info);
   await signIn(page, fake);
@@ -813,6 +933,13 @@ test('the join rule is never called a limit of the person\'s own, and a host und
   await expect(page.locator('#host-warnings')).toContainText('Nobody could join this lobby.');
   await expect(page.locator('#host-warnings')).toContainText('These terms pre-pay 0.099 sat/vB');
   await expect(page.locator('#host-warnings')).toContainText('only at 0.1 sat/vB or more');
+  // the claim delay's warning on the host's own preview (rev447b N5)
+  warnings = [{ field: '/claim_delay_blocks', code: 'claim_delay_out_of_bounds', bound_blocks: 144, offered_blocks: 143 }];
+  await page.getByLabel('Lobby name').fill('Short');
+  await expect(page.locator('#host-warnings')).toContainText('Nobody could join this lobby.');
+  await expect(page.locator('#host-warnings')).toContainText('These terms give members 143 blocks to claim a payment on the chain.');
+  await expect(page.locator('#host-warnings')).toContainText('only if it is at least 144 blocks');
+  await expect(page.locator('#host-warnings')).not.toContainText('pre-pay');
   warnings = [];
   await page.getByLabel('Lobby name').fill('Fair');
   await expect(page.locator('#host-warnings')).toHaveCount(0);

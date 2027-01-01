@@ -14,6 +14,10 @@
 
 **Requirement words.** MUST, MUST NOT, SHOULD and MAY as in BOLT 0. "The payer", "the payee" and "the host" are the three programs. Two members of one host pay each other through it (Part 1, sections 1 to 15). Payments to and from the wider Lightning network through the host's own node are Part 2 (sections 16 to 28, Slice 5, 2026-12-15).
 
+## Changes, 2026-12-30: the host pays a member's invoice (section 15a; job hostpay, plan piece P7)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane. A member of a real factory opens at zero: an opening balance is refused by the signer's rule and stays refused (D-chat-63). Its first balance is a payment that **starts at the host**, from the host's own side of the member's channel, for an invoice the member made. Section 15a (HP-1 to HP-10) is that payment. It adds no rule to a member, no signer purpose, no journal record code and no message: the member receives an ordinary `update_add_htlc` with an ordinary final onion layer and applies PM-14 and `channel.md` 7.3 as for any payment. The cap (`UNPROTECTED_MAX`), the zero-balance gate and every signer rule stand. It is reachable in test builds only, like every payment (HP-2).
+
 ## Changes, 2026-12-21: claim safety part 2, I-2, receiving from the wider network (CLAIM-SAFETY.md 9.6, 9.7 I-2; job claim2; fix round 1)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane. The owner's decision of 2026-12-21 (no refusals of incoming payments) applies: this change adds no refusal against `main`, and every case it cannot fit is a decision row below, not a silent refusal.
@@ -91,7 +95,7 @@ On signet round 1 is exactly the code before I-2. On a real factory the member's
   | 204, the real factory under (a), PM-2 as on main (CLAIM-SAFETY 9.6) | 204 + 26 + 144 = **374 > 288: refused** | 204 + 26 + 288 = **518 > 288: refused** |
   | 52, the real factory under (b′), after I-2 (CLAIM-SAFETY 9.6) | 52 + 26 + 144 = **222 ≤ 288: taken** | 52 + 26 + 288 = **366 > 288: refused** |
 
-  So on real factories **every external receive is refused at D = 144 too** until I-2 brings (b′); I-2 is a prerequisite of external receive at either D. At D = 288, `Δ_ext` alone is 314 > 288: every external receive is refused whatever `c_m`, I-2 or not. Each refusal is the host's `GZ_PW_REFUSE_AMOUNT` at the hold request (PW-12 step 4): nothing is sent and the node is asked for no hold; the host never takes a hold with a delta short of D. Options: raise `C_EXT_MAX` (owner only: it bounds public payers' locks, PW-D6); D = 144 and I-2 before external receive on real factories; a shorter `c_m`. Choice (tentative): **cap kept, fail closed**; D's default stays 144 (D-claim1-1); I-2 is the next piece. Tested by `test_payment_extpay.c` `hold_claim_delay` (each cell above, the edge D = 204 taken at 288 and D = 205 refused, and a refused D). Revisit with the owner's 144/288 choice and at I-2.
+  So on real factories **every external receive is refused at D = 144 too** until I-2 brings (b′); I-2 is a prerequisite of external receive at either D. At D = 288, `Δ_ext` alone is 314 > 288: every external receive is refused whatever `c_m`, I-2 or not. Each refusal is the host's `GZ_PW_REFUSE_AMOUNT` at the hold request (PW-12 step 4): nothing is sent and the node is asked for no hold; the host never takes a hold with a delta short of D. Options: raise `C_EXT_MAX` (owner only: it bounds public payers' locks, PW-D6); D = 144 and I-2 before external receive on real factories; a shorter `c_m`. Choice (tentative): **cap kept, fail closed**; D's default stays 144 (D-claim1-1); I-2 is the next piece. Tested by `test_payment_extpay.c` `hold_claim_delay` (each cell above, the edge D = 204 taken at 288 and D = 205 refused, and a refused D). Revisit with the owner's 144/288 choice and at I-2. **2026-12-29:** D is now the signed term `claim_delay` (`terms.md` 9), 144 to 1,008 blocks. A longer D changes nothing here before I-2; after it, an external receive needs D ≤ 288 − 26 − `c_m`, which is 210 at `c_m` = 52 (D-cdelay-8).
 
 ## Contents
 
@@ -110,6 +114,7 @@ On signet round 1 is exactly the code before I-2. On a real factory the member's
 13. Design decisions
 14. Open points
 15. Tests
+15a. The host pays a member's invoice
 16 to 28. Part 2, the wider network (its own contents below)
 
 ## 1. Scope and terms
@@ -136,7 +141,7 @@ Out:
 | `fwd_delta` | The host's forwarding delta, sent to each member at channel opening (`messages.md` 14, `open_channel` record 32) and written by the payee in the route hint |
 | `n(m)` | For member m at depth d: d + 3, the transactions on m's path plus the commitment (`exit.md` 4.4, H18) |
 | `D_max` | The depth of the deepest leaf in any live factory of the host |
-| `alias(ch)` | An 8-byte short channel id the host assigns at random to each member channel. The member learns it in `channel_ready` (`messages.md` 14). The channel is never announced (`channel.md` CN-6) |
+| `alias(ch)` | An 8-byte short channel id the host assigns at random to each member channel. The member learns it in `channel_ready` (`messages.md` 14). The channel is never announced (`channel.md` CN-6). As built until `channel_ready` carries it: the first 8 bytes of the `channel_id`, and for a solo tree's channel, whose neighbour shares those bytes, 8 bytes derived from its outpoint (`channel.md` CN-1d, D-solochan-1) |
 | `node_key(ch)` | The member's per-channel node key, which signs its invoices and decrypts its onions (`docs/notes/keys.md` 12) |
 | A, B, M, `M_host`, `PAY_STOP` | `exit.md` 4.3 |
 | `host_stop_credit(m)`, `host_force_by(m)`, `go_on_chain_by(h)` | `exit.md` 4.4 |
@@ -434,6 +439,77 @@ The simulator first, as `channel.md` 19. Each asserts outcomes: balances to the 
 | SIM-PM-13 | PM-3a: 17, 100 and 1,000 receipts on one channel; a late duplicate of a taken invoice and of a paid one still in its slot; a duplicate on record while a new invoice is issued; an expired invoice paid late; 16 open invoices, and 15 open with 1 held; a reconnection, and a crash and restart of the payee, at every step around the taking | Every receipt credited once, to the satoshi (payer, payee, host's fee); the 16 newest kept, paid; the duplicates and the late payment failed `incorrect_or_unknown_payment_details` with no fulfil sent; a slot with a payment on record or a held invoice never taken; the 17th of 16 open or held refused with nothing saved (`test_payment_slots`, `test_payment_slots_1000`; end to end `program_pay_slots`) |
 
 Regtest: R2-1 to R2-8, R2-13 of `docs/SLICE-2-PLAN.md` 4.1, with this document's codes.
+
+## 15a. The host pays a member's invoice
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Added 2026-12-30 (job hostpay). Not itself reviewed.
+
+**What it is.** The host pays an invoice of the member of one of its channels, over that channel, from its own side of it. There is no payer upstream, no route and no fee: one `update_add_htlc` of the invoice's amount from the host to the member, and the member's `update_fulfill_htlc`. This is how a member of a real factory gets its first balance. Sections 2, 6, 7 and 10 apply to the member unchanged: it is the payee of section 6 and cannot tell this payment from one the host forwards.
+
+**HP-1. The call and the record.** `host_pay(channel, request_id, invoice)`. The host saves the payer's record **`payment_out`** (P2 of section 8: the `request_id`, the invoice, the payment hash, the amount, the expiry, the channel and the payment's id) in one batch with the channel's own records, **before** `update_add_htlc` is sent. No new record code: the host is the payer of this payment, and no member's record changes. The amount is the invoice's, in whole satoshis; `h = tip + c + PAY_PAD` as PM-6 writes it for a payer.
+
+**HP-2. Only the host's own command.** Nothing a peer sends starts, changes or repeats a host payment: no message carries a request to pay, and an invoice is not a message. The one caller is the host's own local command. [C] That command exists in test builds only (`CHP_CMD_HOSTPAY`, `0x7e98`, behind `--test-commands`), and the engine pays nothing over a channel still locked by S-B (`design2` 0, every channel of a release build): **not reachable in a release build until payments are**; it is lifted with them, by the same switch.
+
+**HP-3. Only that channel's member, only its own invoice.** The invoice's route hint's one hop MUST be this host over this channel's alias, and it MUST carry an amount in whole satoshis and a `payment_secret` (PM-3). Where the host knows the member's node key for the channel, the invoice's payee key MUST be that key. Any other invoice is refused with nothing saved: the host pays no invoice of another member over this channel, and none that would need a route. [C] The host's program does not hold the member's `node_key(ch)` today (`core/node/chanpart.c`, the channel's payment configuration): there the host's key and the alias bind the invoice to the channel, and the onion is built for the invoice's payee key, so a payment for any other key cannot be read by that member and is failed back (HP-D6).
+
+**HP-4. The cap, the gate, the host's reserve.** Before anything is saved the host checks, in this order, and refuses with nothing saved when one fails:
+1. the channel is a design-2 factory's past the zero-balance gate (L1), not failed or stopped, and connected with `channel_reestablish` done (12.1);
+2. the invoice carries an amount in whole satoshis and a `payment_secret` (HP-3), is not expired, and expires after every mark (HP-7);
+3. HP-3's binding to this member and channel, then HP-9;
+4. PM-10 step 5's limits of the channel (`payment_min`, `payment_max`, the in-flight limit, the host's own pending payments counted with its forwards);
+5. **the cap**: what the member holds or may come to hold (`channel.md` 7.3 L5's sum: its balance, every pending payment toward it, its own pending payments) plus the amount is at most `UNPROTECTED_MAX`, whatever cap the channel's signer is configured with;
+6. at most 4 pending payments from the host (7.5);
+7. the dates (HP-6);
+8. a record is free (HP-7).
+Then the channel engine asks what it asks of every offer of the host (`channel.md` 7.1, 7.3, 7.4, CN-17): the zero-balance gate for this credit, L5, the count, **the host's floor** (its reserve and the commitment's fee stay on its side), and no offer while a version is taken back (7.4). An offer the channel engine refuses saves nothing. The member checks the same on its side, as today.
+
+**HP-5. From the host's side only.** The amount leaves the host's balance of that channel and nothing else: no other channel, no other member and no upstream payment is touched, and no forward record is made.
+
+**HP-6. The dates.** The tip MUST be before the member's `host_stop_credit`, `h` at most the host's `host_force_by` for that member, and `h ≥ tip + W + M_host + A` (the member's L8a at the host's tip, PM-10 step 7). `c + PAY_PAD` MUST be at most `CLTV_MAX`.
+
+**HP-7. Once.** A `request_id` on record returns its payment and sends nothing. An invoice (by its payment hash) with a payment on record that has not failed is not paid again (`already_paid`). The member's own rule stands beside it: an invoice is paid once (PM-14 step 2).
+
+**A paid invoice is never forgotten while it could be paid again.** The host keeps 16 records (`GZ_PAY_MAX_OUTP`), for all its members together. A new payment takes an unused one, then one of a `failed` payment (nothing was paid by it), then one of a `done` payment that may be forgotten; a `pending` one never. A `done` payment may be forgotten only when **both** hold: its invoice has expired by the host's clock, and the tip is past the payment's own expiry `h`. When it is, the record that takes its place keeps the **mark**: the latest expiry of the paid invoices that place has held, saved in the same batch as the new payment and carried on by every later record there. An invoice that expires at or before a mark is refused (`expired`), whatever the clock says. With no record free the host refuses (`records_full`) with nothing saved. A command refused at any point leaves every record as it was.
+
+*Why no invoice is paid twice.* The invoice of a pending or done payment on record is refused by its hash. One no longer on record was forgotten when its place was taken, so its expiry is at or before that place's mark, and marks only grow: it is refused as expired, also with the clock set back and after any restart, since the mark is in the journal with the record. The proof takes the expiry the member signed: the caller of `host_pay` decodes the invoice and checks its signature (HP-D5). An invoice the member makes anew with an old hash is another invoice, paid only if the host's person gives it.
+
+**HP-8. After a restart.** As section 9's payer: the record on file, the host looks at the channel. The payment in a commitment: it waits for the member. In none (the kill came between the record and the send, or a reconnection forgot the offer): offered again **once** under the same record if HP-4's checks 1, 2 (the expiry), 5 and 7 still pass, else failed; never a second `update_add_htlc` while the first is in a commitment. An offer the member refused by its own state (`update_refused`, 7.4) is failed and not offered again: the failure is in the batch of the call that takes the refusal, so only a host killed before that batch offers it once more, as if it had not been answered. The payment is `done` when the member's fulfil is irrevocably committed (the host keeps the preimage, its proof of payment), `failed` when a failure is. The last answer the channel took decides: a fulfil that a reconnection forgot before any commitment held it, followed by a failure, is `failed`, its preimage not kept.
+
+**HP-9. One payment of a hash toward a member.** While its own payment of a hash is pending, the host offers that member no other payment of that hash: a payment it would forward is failed back (`temporary_channel_failure`), a hold of the wider network waits. While another payment of the hash is on its way to the member (a forward or a hold on record and not ended, or an offer still in the channel's log), the host's own is refused with nothing saved (`already_paid`). A secret the member gives for the host's own payment settles only that payment: the host never takes a payer's money upstream with it.
+
+**HP-10. A member that does not answer.** The host signals no forced exit for its own payment (PM-13 does not apply): nothing upstream depends on it. A payment the member neither takes nor fails keeps its amount in a payment output of the commitments, on the host's side of the cap's sum, until the member answers or the channel ends; it counts in HP-4's sums meanwhile. The host's person sees it as pending, with no block by which it is back and no word that the chain is needed.
+
+**What a dishonest member can cost the host.** At most the amount of the invoice the host chose to pay, and never more than `UNPROTECTED_MAX` (10,000 sat at most) less what that member already holds, on that channel, summed over everything pending. Withholding the answer locks that amount and one of the 4 pending places of its own channel; answering late or twice takes nothing more (a second answer is no update of the channel: it fails, 13.3, with everything kept). Beyond the amount the host meant to give: 0 sat.
+
+**Decisions (tentative).**
+- **HP-D1. [OPTIONS] The record.** — (a) the payer's `payment_out`, the host as payer; (b) a new record code. — **(a)**: the same fields, the same order rule (P2 before the add), no new number, no layout change. — Revisit if the host's own payments need fields a member's do not.
+- **HP-D2. [DEVIATION] No forced exit for a withheld host payment.** — PM-13 forces every outgoing payment by `go_on_chain_by(h_out)`. — (a) force as PM-13; (b) do not. — **(b)**: PM-13 protects the host's claim upstream, and there is none; forcing would cost the host exit fees to take back an amount it meant to give. — Revisit if a withheld amount must be freed before the channel ends.
+- **HP-D3. [UNCLEAR] The cap in the host's own check.** — The channel engine already asks L5 with the signer's cap. — **The host's payer asks `UNPROTECTED_MAX` itself**, whatever cap is configured, since the rule is that no member holds more before #215 and G43. — Revisit with them.
+- **HP-D4. [OPTIONS] One payment of a hash toward a member (HP-9).** — (a) let two travel and the member fail one; (b) never offer two. — **(b)**: a member's signer refuses to sign two equal payments of one hash, which would fail the channel; and (b) makes "the host's own secret never settles a payer's payment" hold by construction. — Revisit with multi-part payments.
+- **HP-D6. [UNCLEAR] The payee key where the host does not know it.** — The host's program has no record of a member's `node_key(ch)`. — (a) refuse until it has; (b) bind by the host's key and the alias, compare the key where known. — **(b)**: the alias names one channel of this host, and a payment for a foreign key fails at the member with nothing paid; (a) would block the first balance on a record nobody writes yet. — Revisit when the host records the member's node key (then the comparison is always made).
+- **HP-D7. [CRITICAL] The memory of paid invoices (HP-7; D-fix454-1).** — 16 records, and an invoice paid once must never be paid again. — (a) never forget: after 16 payments the host pays nothing more, for ever; (b) a bigger table: the same loss later; (c) a second table of paid hashes: a new saved structure, and bounded too; (d) forget only what no clock can make payable again: expired by the clock and by the chain, its expiry kept as a mark. — **(d)**, and refuse (`records_full`) while nothing may be forgotten. The mark alone proves the rule; the two conditions keep a wrong clock from forgetting early. The cost: at most 16 host payments, over all members, in the time an invoice's expiry and `h` take to pass (`c + PAY_PAD` blocks, about 10 hours at the least depth). — Revisit when a host gives first balances to more members than that.
+- **HP-D5. [UNCLEAR] The command.** — A test command today (HP-2). It takes the invoice decoded and checks no invoice signature: with HP-D6 the payee is bound by the host's key, the alias and the onion's key only. The API call MUST check the signature (HP-7's proof rests on the signed expiry). That call and its confirmation are the product's own piece. — Revisit when payments are lifted for release.
+
+**Tests.**
+
+| # | Scenario | Pass when |
+|---|---|---|
+| SIM-HP-1 | A channel at zero; the host pays the member's invoice of 600 sat | The record saved before the add; 600 on both ends to the satoshi; the other channel untouched; `done` with the preimage |
+| SIM-HP-2 | The host, then the member, killed before each of its actions (every record, before and after each send); the command repeated, then given under a new request | Paid once or not at all at every point, both ends agreeing; in the end paid exactly once |
+| SIM-HP-3 | One satoshi above the cap; exactly the cap; each limit of HP-4 and HP-6 one past its edge and at it | Refused with nothing saved and nothing sent; at the edge, paid |
+| SIM-HP-4 | The same invoice twice (one request, two requests; pending, paid, failed) | One add; paid once; a failed payment's invoice may be paid again |
+| SIM-HP-5 | An expired invoice; one that expires, or passes HP-6, while the host is down between record and send | Refused; not offered, `failed` |
+| SIM-HP-6 | Another member's invoice, and each of its fields in turn; a host that does not know the member's node key | Refused with nothing saved; each over its own channel is paid; a foreign payee key over the right alias is failed by the member, nothing paid |
+| SIM-HP-7 | Two host payments at once (one member, two members, five on one channel, two that pass the cap together) | Each paid once; the one over the cap or the count refused with nothing saved |
+| SIM-HP-8 | A host payment beside a member's payment through the host; the cap counting both; one invoice given to both | Both paid, the fee earned; the cap holds; the member is paid once and the host never offers two of one hash |
+| SIM-HP-9 | A member that withholds through the expiry and a host restart, delays, answers twice, answers with a wrong preimage | No forced exit; never above the amount; paid once when it answers; a second answer fails the channel with everything kept |
+| SIM-HP-10 | The host's gate refuses; the member's gate refuses; a member with a lower cap refuses; a host not proved current (H22); a reconnection once and twice | Nothing saved; the member's channel fails as today; `update_refused` and `failed`, not offered again; refused; offered again once, then `failed` |
+| SIM-HP-11 | Random histories: host payments to either member, payments between the members through the host, kills of every node, reconnections, new blocks | Each member holds what its paid invoices brought less what its payments took, to the satoshi; a payment is `done` exactly when its invoice is paid; no member above the cap; every record before its send |
+| SIM-HP-12 | 16 payments, then a 17th; the first invoice again, then and after a restart; the clock or the chain alone past; both past; the clock set back; a refusal with the table full; long histories with the clock jumping, blocks and kills | `records_full` and nothing forgotten; `already_paid`; still refused; one record given up, its invoice `expired` for ever; every record byte for byte as before; no paid invoice ever offered again |
+| SIM-HP-13 | Before a second offer: the channel locked (`design2` 0), the gate failed, the cap passed, 7.4's wait; a refusal with the host killed before each action | Never offered over a lock, a failed gate or a passed cap, and `failed`; offered once the wait is over; at most one more offer, never paid |
+| SIM-HP-14 | A hold of the wider network and the host's own payment of one hash, in both orders (`test_payment_extpay`) | The host's own refused with nothing saved; the hold waits, and is cancelled once the member has been paid; the member paid once, the host's node at 0 |
+
+Rules 33 (HP-4's cap), 34 (HP-3) and 35 (HP-9) each have a build with the rule switched off that shows what it prevents and that the member still refuses what it refuses today; rule 5 (HP-7) likewise. The programs: `program_hostpay` (a host and three members opened at zero).
 
 # Part 2. The wider network (Slice 5)
 

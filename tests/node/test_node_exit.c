@@ -172,9 +172,11 @@ static void test_sizes(void)
 {
     CHECK(GZ_NODE_MAX_EXITS == 4);
     CHECK(GZ_NODE_EXIT_PLANS == 16);
-    /* The one table (GZ_NODE_EXIT_PLANS engines), then the host's part of it (P5), aligned for it: no more. */
-    CHECK(gz_node_exit_size() >= GZ_NODE_EXIT_PLANS * sizeof(gz_xe_t) + sizeof(struct xs_hmem));
-    CHECK(gz_node_exit_size() < GZ_NODE_EXIT_PLANS * sizeof(gz_xe_t) + sizeof(struct xs_hmem) + _Alignof(struct xs_hmem));
+    /* The one table (GZ_NODE_EXIT_PLANS engines), then the host's part of it (P5) or a member's acked attempts
+     * in the same place, aligned for it: no more. */
+    const size_t part = sizeof(struct xs_hmem) > XS_ATTEMPTS * sizeof(xs_att_t) ? sizeof(struct xs_hmem) : XS_ATTEMPTS * sizeof(xs_att_t);
+    CHECK(gz_node_exit_size() >= GZ_NODE_EXIT_PLANS * sizeof(gz_xe_t) + part);
+    CHECK(gz_node_exit_size() < GZ_NODE_EXIT_PLANS * sizeof(gz_xe_t) + part + _Alignof(struct xs_hmem));
     CHECK(GZ_NODE_EXIT_WATCHES == 4u * 3u * (8u + 2u));
     CHECK(GZ_NODE_MAX_WATCHES >= 2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES +
                                     GZ_NODE_FUNDING_WATCHES + GZ_NODE_EXIT_WATCHES + CHP_MAX_WATCHES);
@@ -187,9 +189,12 @@ static void test_sizes(void)
     /* qrstack M-1: a channel's slots hold its funding output and every penalty input of a breach with the most
      * payments, with the locked watcher's claims counted apart: claims never take a live penalty's slot. Under the
      * ladder profile (10.3a) a ladder's rungs share their input's slot (watch_outpoint keys on the outpoint): the
-     * to_local, and each payment's output and its HTLC transaction's. */
-    CHECK(CHP_CH_WATCHES == 1u + 1u + 2u * GZ_CH_MAX_PENDING + CHP_LWC_MAX);
-    CHECK(CHP_MAX_WATCHES == GZ_NODE_MAX_CHANNELS * (1u + 1u + 2u * GZ_CH_MAX_PENDING + CHP_LWC_MAX));
+     * to_local, and each payment's output and its HTLC transaction's.
+     * Since channel.md 10.3b rule 8: those inputs for each of the CHP_BREACHES breaches recorded and for one
+     * commitment more, the confirmed one over the table, so that none of them ever gives way to another. */
+    CHECK(CHP_CH_WATCHES == 1u + (CHP_BREACHES + 1u) * (1u + 2u * GZ_CH_MAX_PENDING) + CHP_LWC_MAX);
+    CHECK(CHP_MAX_WATCHES == GZ_NODE_MAX_CHANNELS * (1u + (CHP_BREACHES + 1u) * (1u + 2u * GZ_CH_MAX_PENDING) + CHP_LWC_MAX));
+    CHECK(CHP_RESENDS == (CHP_BREACHES + 1u) * GZ_CH_MAX_PENALTY);
     CHECK(GZ_NODE_MAX_WATCHES <= 1024);        /* the program's chain worker holds 1024 (GZP_MAX_WATCHES, P5) */
 }
 

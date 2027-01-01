@@ -91,6 +91,7 @@ typedef struct {
     void *sign_mem;              /* gz_node_sign_size() bytes, the signing engine's, made once per process */
     void *chan;                  /* the channel port's signer (chanport.h), made once per process */
     void *exit_mem;              /* gz_node_exit_size() bytes, the exit engines' (P4, P5), made once per process */
+    void *rec_mem;               /* gz_node_rec_size() bytes, the design-2 recovery's (test builds), made once per process */
     void *close_mem;             /* gz_node_close_size() bytes, the cooperative close's (closeslot.c), made once per process */
     int test_locked_once;        /* tests: --test-lock-after-drop has locked */
     gzp_pfile_t *pf;             /* the member's penalty file (pfile.h), or NULL: off */

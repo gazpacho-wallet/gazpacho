@@ -59,6 +59,7 @@ typedef struct {
      * deadlines, 0 when none; and the height of the last diagnostic line said for it */
     uint32_t n_deadlines;
     uint32_t n_payment_deadlines;  /* of them, released payments (kind 1): the headline payment_secret_released */
+    uint32_t n_step_deadlines;     /* of them, steps that need the key (kind 2): a factory with no place in the bundle */
     uint32_t unlock_by;
     uint32_t unlock_said_at;
     int status_runs;               /* what the local API says (local-api.md 4.7): watcher_runs */
@@ -72,6 +73,7 @@ typedef struct {
     uint32_t watch_refused;        /* watches the chain worker refused (rev207b L-2): said at the stop */
     char in[8192];
     size_t in_len;
+    int in_eof;                    /* test build: standard input has ended and is not polled again */
 } gzp_lwatch_t;
 
 /* Starts watching from the penalty file, when there is one to read. Sets
@@ -122,6 +124,9 @@ int gzp_lwatch_start_journal(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chai
 size_t gzp_lwatch_pollfds(gzp_lwatch_t *w, struct pollfd *fds, size_t cap, int *timeout);
 void gzp_lwatch_dispatch(gzp_lwatch_t *w, const struct pollfd *fds, size_t n);
 void gzp_lwatch_stop(gzp_lwatch_t *w);
+/* What the local API says of a watcher just started (api.h's lw_ fields): the one place they are taken from it. */
+struct gzp_api;
+void gzp_lwatch_to_api(const gzp_lwatch_t *w, struct gzp_api *api);
 
 /* ---- the unlocked node's side ---- */
 
@@ -132,6 +137,10 @@ void gzp_lwatch_stop(gzp_lwatch_t *w);
  * (spec/safety-rule.md 3b: never acted on; the locked watcher counts it
  * missed with reason "family"). */
 int gzp_lwatch_entry_of(const gz_record_t *r, gz_chpf_entry_t *e);
+/* 1 if the penalty-file key (txid, vout, n) is entry e's: the same channel OUTPUT and the same revoked number. Two
+ * channels of a solo tree are two outputs of one transaction (channel.md CN-1a), each with its own commitment
+ * numbers from 0, so the transaction alone does not tell them apart (the executor's merge of file and journal). */
+int gzp_lwatch_entry_same(const uint8_t txid[32], uint32_t vout, uint64_t n, const gz_chpf_entry_t *e);
 
 /* At unlock: every claim of the watcher's log is read and reported
  * "written while locked, not yet checked" (storage 8.7.4 rule 6). The

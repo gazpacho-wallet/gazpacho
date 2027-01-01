@@ -1078,8 +1078,10 @@ typedef enum {
     /* solo-2 (SOLO-TREE.md 2; terms.md 4.2b): design 2's bytes, every node of
      * two or more members, every output no node spends an anchor or a
      * channel, KeyAgg(host, member) BIP 86, in member order, no spare; and
-     * the payouts verified. Credited by nothing before the exit piece
-     * (solo-4): gz_tree_zb_decide treats it as it treats UNKNOWN. */
+     * the payouts verified. The bytes alone credit nothing:
+     * gz_tree_zb_decide treats it as it treats UNKNOWN, and only
+     * gz_tree_zb_decide_solo, told that the member's path is held fully
+     * signed for the live attempt (safety-rule.md 3a), allows a credit. */
     GZ_PROFILE_SOLO = 3
 } gz_tree_profile_t;
 
@@ -1639,6 +1641,103 @@ int gz_tree_held_d2_check(const gz_tree_held_d2_t *h);
  * the held set's tree (same transactions, in order) and the set passes
  * gz_tree_held_d2_check. */
 int gz_tree_held_d2_payouts(void *ctx, const gz_tree_t *t);
+
+/* ------------------- the zero-balance gate on a solo tree's held set (P4)
+ *
+ * Built on tentative owner decisions (2026-12-07). safety-rule.md 3a, "The
+ * zero-balance gate (12) for a solo-tree factory": a member is credited only
+ * when it holds, fully signed and verified, every tree transaction of its
+ * path, the distribution, every tree payout of its path and its channel
+ * payout, and the held tree passes 3a's checks when rebuilt from the saved
+ * proposal. There is no kickoff-payout condition. The gate is never lifted:
+ * these functions are what it asks of a solo tree, and each refusal names
+ * its reason. Nothing here makes a solo factory: every switch on proposing,
+ * joining, loading and binding one stays as it is (SOLO-TREE.md 6). */
+
+/* Why the gate credits nothing (GZ_ZBW_OK: it may credit). Appended to,
+ * never renumbered: a program may print the number. */
+typedef enum {
+    GZ_ZBW_OK = 0,
+    GZ_ZBW_NOT_HELD = 1,      /* no held attempt for this lobby and funding output, or two, or the engine cannot say */
+    GZ_ZBW_NOT_LIVE = 2,      /* a solo attempt held but not live (C11): its funding is not known buried */
+    GZ_ZBW_RECORDS = 3,       /* the saved proposal cannot be read, or its records name no tree, or not the tree asked */
+    GZ_ZBW_REBUILD = 4,       /* the rules give no tree or no payouts for the saved proposal, or 3a's checks refuse it */
+    GZ_ZBW_COUNT = 5,         /* the held items are not exactly the rules' transactions and payouts */
+    GZ_ZBW_BYTES = 6,         /* a held item is not, byte for byte, what the rules build (`what`, `item`) */
+    GZ_ZBW_OWN_SCRIPT = 7,    /* the payouts do not pay the member's own payout script, or two members share one */
+    GZ_ZBW_PAYOUT_RULE = 8,   /* exit.md 3.1a refuses the payouts (`item`: the payout) */
+    GZ_ZBW_PROFILE = 9,       /* the byte profile of the held tree is not the one the saved records name */
+    GZ_ZBW_PATH = 10,         /* the member's path is not d tree transactions, the distribution, a payout on every
+                               * output into a node of the path and the payout of its own channel */
+    GZ_ZBW_UNSIGNED = 11,     /* an item of the path has no final signature held (`what`, `item`) */
+    GZ_ZBW_SIGNATURE = 12,    /* its final signature is not valid for these bytes under the output it spends */
+    GZ_ZBW_KICKOFF = 13,      /* a leaf-pair factory: the kickoff payout of the member's own leaf is not held (B0-3) */
+    GZ_ZBW_NOT_DESIGN2 = 14,  /* the held tree is INTERIM, or neither */
+    GZ_ZBW_TERMS = 15,        /* solo: the saved proposal's fee rate, fixed levels or funding amount is not what the
+                               * lobby's frozen terms give (3a C8), however well the set agrees with itself */
+    GZ_ZBW_OWN_KEY = 16       /* solo: the key at the member's seat is not its own factory key for this lobby (C2) */
+} gz_zb_why_t;
+
+/* What kind of held item a reason names. */
+enum {
+    GZ_ZB_ITEM_NONE = 0,
+    GZ_ZB_ITEM_TREE_TX = 1,
+    GZ_ZB_ITEM_DISTRIBUTION = 2,
+    GZ_ZB_ITEM_TREE_PAYOUT = 3,
+    GZ_ZB_ITEM_CHANNEL_PAYOUT = 4
+};
+
+typedef struct {
+    gz_zb_why_t why;
+    uint8_t what;             /* GZ_ZB_ITEM_* */
+    int32_t item;             /* its index among the held items; -1: none */
+} gz_zb_reason_t;
+
+/* gz_tree_held_d2_check for a solo tree: `h->bi` names the solo tree (profile
+ * D2, leaf form SOLO, spare rule 0). The tree rebuilt (gz_tree_build) passes
+ * gz_tree_solo_tree_check and equals the held tree transactions byte for
+ * byte, in number and order; the payouts rebuilt at E and the tree's rate
+ * are exactly as many as held; the payout scripts, read from the held
+ * distribution, pass gz_tree_d2_scripts with the member's own; every payout
+ * rebuilt with them equals the held bytes; gz_tree_solo_payout_check passes.
+ * 1 if all hold, else 0 with the reason in *why (NULL: not wanted). */
+int gz_tree_held_solo_check(const gz_tree_held_d2_t *h, gz_zb_reason_t *why);
+
+/* gz_tree_profile_in_t.design2_payouts for a held solo set, as
+ * gz_tree_held_d2_payouts is for a leaf-pair one. */
+int gz_tree_held_solo_payouts(void *ctx, const gz_tree_t *t);
+
+/* The signatures of a held set, one place per held item. */
+typedef struct {
+    const gz_tree_held_d2_t *held;        /* the set gz_tree_held_solo_check passed: h->t and h->ps are its rebuild */
+    const uint8_t (*final_sig)[64];       /* per held item */
+    const uint8_t *have_final;            /* per held item: nonzero when its final signature is held */
+    /* 1 if `signed_tx` (the item's bytes with the signature as its one witness item) is a valid key-path spend
+     * of an output of `amount` and `script` */
+    int (*verify)(void *ctx, const uint8_t *signed_tx, size_t len, uint64_t amount, const uint8_t script[34]);
+    void *verify_ctx;
+    uint8_t *work;                        /* at least GZ_PAYOUT_TX_MAX + 68 bytes */
+    size_t work_cap;
+} gz_tree_solo_signed_t;
+
+/* The member's path in the held solo set, fully signed and verified: every
+ * tree transaction it signs (a chain from the root to the transaction that
+ * pays its channel), the distribution, the tree payout on every output into
+ * a node of that chain, and the payout of its own channel output, the
+ * outpoint gz_tree_solo_channel gives; no other payout names the member.
+ * Each one's final signature is held and `verify` accepts it for the held
+ * bytes against the output the rebuild says it spends. So a signature made
+ * for another attempt (another funding), another member, another lobby's
+ * keys or another amount is refused: none of them signs these bytes under
+ * this output. 1, or 0 with the reason. */
+int gz_tree_solo_path_signed(const gz_tree_solo_signed_t *g, gz_zb_reason_t *why);
+
+/* The decision with the solo tree's condition: a SOLO profile with
+ * `solo_signed_live` = 1 (the held set passed gz_tree_held_solo_check under
+ * the profile's verifier, gz_tree_solo_path_signed passed and the attempt is
+ * live) may be credited as DESIGN2 may; a SOLO profile without it is refused
+ * as gz_tree_zb_decide refuses it. Every other profile: gz_tree_zb_decide. */
+gz_zb_t gz_tree_zb_decide_solo(gz_tree_profile_t profile, int solo_signed_live, uint64_t owed_held, uint64_t owed_new);
 
 /* ------------------------------------------- the payout cross-check (G43; crosscheck.c)
  *

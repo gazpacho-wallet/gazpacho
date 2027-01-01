@@ -6,7 +6,10 @@
   "use strict";
   var gz = window.gz, u = gz.util, h = u.h, W = gz.words, ui = gz.ui, api = gz.api;
   var draftHost = "";          /* what is typed in "add a host", kept across live redraws */
-  var queryNote = null;        /* the last query's outcome, shown until the next one */
+  /* The last query's outcome, shown until the next one: a function that builds the
+     message. One element shared by the redraws would be moved out of the page on
+     screen by an older redraw that ends after a newer one, and be lost with it. */
+  var queryNote = null;
   var rids = {};               /* request ids, kept until their call has an outcome (7.4) */
 
   /* The same request id is sent again after "node busy" or a lost connection,
@@ -118,6 +121,7 @@
     return (fit && fit.rows ? fit.rows : []).filter(function (r) { return r.result === "fails" || r.result === "fits_now_only"; }).map(function (r) {
       if (r.term === "host_reserve_sat") return W.reserveText(r.yours, r.offered);
       if (r.term === "min_host_rate_sat_per_kvb") return W.hostRateText(r.offered, r.yours);
+      if (r.term === "claim_delay_blocks") return W.claimDelayText(r.offered, r.yours);
       return W.known(W.fitTerms, r.term) + ": the lobby offers " + ui.value(r.offered) + "; your limit is " + ui.value(r.yours) + ".";
     });
   }
@@ -125,6 +129,11 @@
   /* The join rule's row (local-api.md 13.4): the host's rate is under the network's minimum; no setting changes it. */
   function lowHostRate(fit) {
     return (fit && fit.rows ? fit.rows : []).filter(function (r) { return r.term === "min_host_rate_sat_per_kvb" && r.result === "fails"; })[0] || null;
+  }
+
+  /* The claim delay's row (13.4): D is outside the network's bounds; no setting changes it either. */
+  function badClaimDelay(fit) {
+    return (fit && fit.rows ? fit.rows : []).filter(function (r) { return r.term === "claim_delay_blocks" && r.result === "fails"; })[0] || null;
   }
 
   function fill(ready, target) {
@@ -136,7 +145,7 @@
   function addHost() {
     var f = ui.field("Add a host by its address", { type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: "false", placeholder: "host key@address:port", value: draftHost },
       "The host gives you this: its key, then @, then its address and port. Asking a host shows it this computer's network address.");
-    var msg = h("div", { id: "query-note" }, queryNote);
+    var msg = h("div", { id: "query-note" }, queryNote ? queryNote() : null);
     var go = h("button", { type: "submit", class: "btn primary" }, "Ask this host");
     var form = h("form", { novalidate: true, class: "card" }, f.wrap, msg, ui.actions(go));
     f.input.addEventListener("input", function () { draftHost = f.input.value; });
@@ -152,17 +161,22 @@
       var host = f.input.value.trim();
       ev.preventDefault();
       if (!host) { u.clear(msg); u.add(msg, ui.notice("warn", "Type the host's address first.")); return; }
+      queryNote = null;         /* an older answer never stands beside, or hides, this one's outcome */
       ui.run(go, msg, function () {
         u.add(msg, h("p", { role: "status" }, "Asking the host…"));
         return api.call("POST", "/discovery/query", { host: host }).then(function (q) { return settle(q, 0); }).then(function (r) {
           if (r.state === "answered") {
-            queryNote = ui.notice("ok", "The host answered.", u.count((r.lobbies || []).length, "lobby", "lobbies") + " found. It is now on your list of known hosts.");
+            queryNote = function () {
+              return ui.notice("ok", "The host answered.", u.count((r.lobbies || []).length, "lobby", "lobbies") + " found. It is now on your list of known hosts.");
+            };
             draftHost = "";
           } else {
-            queryNote = ui.notice("bad", "The host did not give its lobbies.",
-              r.failed_because === "key_mismatch" ? "The machine at that address has a different key from the one you typed." :
-              r.failed_because === "timed_out" ? "It did not answer within 30 seconds." :
-              r.failed_because === "host_unreachable" ? "Nothing answers at that address." : "The query is still running; look again in a moment.");
+            queryNote = function () {
+              return ui.notice("bad", "The host did not give its lobbies.",
+                r.failed_because === "key_mismatch" ? "The machine at that address has a different key from the one you typed." :
+                r.failed_because === "timed_out" ? "It did not answer within 30 seconds." :
+                r.failed_because === "host_unreachable" ? "Nothing answers at that address." : "The query is still running; look again in a moment.");
+            };
           }
           gz.app.redraw();
         });
@@ -383,7 +397,7 @@
   function joinBox(l, sg) {
     var msg = h("div", { id: "join-msg" }), cls = l.fit.class, r = l.terms.ranges || {}, ask = atJoin(sg);
     var btn = h("button", { type: "button", class: "btn primary", id: "join" }, "Join and be ready");
-    var why = failing(l.fit), lowRate = lowHostRate(l.fit);
+    var why = failing(l.fit), lowRate = lowHostRate(l.fit), badDelay = badClaimDelay(l.fit);
     btn.disabled = cls !== "fits" || l.stage !== "open";
     btn.addEventListener("click", function () {
       var key = "join:" + l.id + ":" + l.terms.current.digest;
@@ -416,11 +430,12 @@
         : ui.notice("", "Joining is your consent.", "When the lobby starts, the app signs by itself, without asking again. If anything then differs from what you see here, it refuses before sending anything."),
       ask ? h("p", { class: "small", id: "join-gate-words" }, "Joining ready asks for your password. " + W.signing.at_join) : null,
       lowRate ? h("div", { id: "refused-host-rate" }, ui.notice("bad", "Join is off: the host pre-pays too little for exits.", W.hostRateText(lowRate.offered, lowRate.yours))) : null,
-      cls === "does_not_fit" && !lowRate ? ui.notice("bad", "Join is off: this lobby does not fit your conditions.", why.join(" ")) : null,
+      badDelay ? h("div", { id: "refused-claim-delay" }, ui.notice("bad", "Join is off: the time to claim a payment is not one Gazpacho accepts.", W.claimDelayText(badDelay.offered, badDelay.yours))) : null,
+      cls === "does_not_fit" && !lowRate && !badDelay ? ui.notice("bad", "Join is off: this lobby does not fit your conditions.", why.join(" ")) : null,
       cls === "does_not_fit" ? exitRefusals(l) : null,
       cls === "fits_only_now" ? ui.notice("warn", "Join is off: this lobby fits only now.", "The host may move a value outside your limits before the start. " + why.join(" ")) : null,
       l.stage !== "open" ? ui.notice("warn", "This lobby is not open for joining any more.") : null,
-      msg, ui.actions(btn, cls !== "fits" && !lowRate ? h("a", { class: "btn", href: "#/conditions" }, "See my conditions") : null));
+      msg, ui.actions(btn, cls !== "fits" && !lowRate && !badDelay ? h("a", { class: "btn", href: "#/conditions" }, "See my conditions") : null));
   }
 
   function waiting(l, sg) {

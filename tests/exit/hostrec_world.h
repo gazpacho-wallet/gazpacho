@@ -17,8 +17,10 @@
 #include "gazpacho/tree_import.h"
 
 #define E0 300000u
+#ifndef NM                           /* a wider world: both given by the build (node_hostrec_wide) */
 #define NM 4u                       /* members */
 #define NN 3u                       /* tree transactions: the root, two below it */
+#endif
 #define NOP (NN + NM)               /* the shared outputs: the one each node spends, then each channel output */
 #define NV 3u                       /* histories a channel may have */
 #define NK 3u                       /* its commitments, by number */
@@ -53,10 +55,11 @@ typedef struct {
     uint32_t lock;
     uint8_t txid[32];
     uint32_t n_out;
-    uint64_t val[8], fee;
-    uint8_t cls[8], who[8];
+    uint64_t val[16], fee;
+    uint8_t cls[16], who[16];
 } ent_t;
-static ent_t ENT[128];
+#define MAXENT (32u * NM)
+static ent_t ENT[MAXENT];
 static uint32_t NENT;
 static gz_ch_commit_t HC[NM][NV][NK];                      /* the host's commitments */
 static uint8_t HTX[NM][NV][NK][512];
@@ -64,6 +67,10 @@ static size_t HLEN[NM][NV][NK];
 static gz_xhr_theirs_t THEIRS[NM][NV][NK];
 static const uint64_t BAL[NV][NK] = { { 0, 0, 0 }, { 0, 40000, 15000 }, { 330, 99000, 50000 } };
 static const uint64_t PEND[NV][NK] = { { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 20000 } };   /* one payment in flight, the host's offer */
+/* The claim delay D of this factory's signed terms (term 44, terms.md 9): not the 144 of a factory saved before the
+ * term, so a recovery that waited a constant in its place would show (HOST-RECOVERY.md R5). */
+#define TERMS_D 180u
+static uint16_t FACTORY_D;                                 /* read from the terms the tree is built from */
 
 static void fake_sig(const uint8_t *bare, size_t len, uint64_t amount, const uint8_t script[34], uint8_t sig[64])
 {
@@ -97,6 +104,10 @@ static void build_tree(void)
     char label[64];
     t1_terms(&t);
     t.tree_feerate = 100;
+    t.tree_design = 2;
+    t.claim_delay = TERMS_D;
+    if (!gz_claim_delay_ok(&t)) abort();                   /* terms a member would join, sign and open under */
+    FACTORY_D = t.claim_delay;
     gz_tree_secp_crypto(test_ctx(), &cr);
     test_pub("host", HOSTK);
     for (uint32_t i = 0; i < NM; i++) {
@@ -120,7 +131,7 @@ static void build_tree(void)
     in.funding_script[0] = 0x51; in.funding_script[1] = 0x20;
     memcpy(in.funding_script + 2, key, 32);
     if (gz_tree_build(&in, &cr, &TREE) != GZ_TREE_B_OK) abort();
-    if (gz_tree_payouts(&TREE, E0, 100, &PS) != GZ_PAYOUT_OK || TREE.n_nodes != NN) abort();
+    if (gz_tree_payouts(&TREE, E0, 100, &PS) != GZ_PAYOUT_OK || TREE.n_nodes != NN) { printf("tree of %u transactions, not %u\n", (unsigned)TREE.n_nodes, (unsigned)NN); abort(); }
     for (uint32_t i = 0; i < NN; i++)
         fake_sig(TREE.node[i].tx, TREE.node[i].tx_len, TREE.node[i].spent_amount, TREE.node[i].spent_script, SIGS[i]);
 }
@@ -135,7 +146,7 @@ static ent_t *new_ent(uint8_t kind, uint32_t op, uint32_t m)
 }
 static void ent_out(ent_t *e, uint64_t v, uint8_t cls, uint32_t who)
 {
-    if (e->n_out == 8) abort();
+    if (e->n_out == 16) abort();
     e->val[e->n_out] = v; e->cls[e->n_out] = cls; e->who[e->n_out++] = (uint8_t)who;
 }
 
@@ -162,8 +173,8 @@ static void chan_state(uint32_t m, uint32_t v, uint32_t k, gz_ch_state_t *st)
         st->htlcs[0].cltv_expiry = E0 - 500;
         st->htlcs[0].offered_by_host = 1;
         memset(st->htlcs[0].payment_hash, 0x31, 32);
-        st->claim_delay = 0;
     }
+    st->claim_delay = FACTORY_D;                           /* every state holds its factory's D, never 0 */
     st->commit_feerate = 100;
     st->penalty_rate = GZ_CH_PROTECT_RATE;
     st->leaf_form = GZ_CH_LEAF_FORM_SOLO;
@@ -262,8 +273,8 @@ static struct {
     uint32_t tip;
     int32_t conf[NOP];                                     /* the entry that spent each shared output, -1 none */
     uint32_t at[NOP];                                      /* and the height */
-    uint8_t pool[128];                                     /* entries in the mempool */
-    uint32_t wait[128];                                    /* blocks since each was first offered */
+    uint8_t pool[MAXENT];                                     /* entries in the mempool */
+    uint32_t wait[MAXENT];                                    /* blocks since each was first offered */
 } CH;
 
 static uint32_t parent_op(uint32_t op) { return op < NN ? (uint32_t)TREE.node[op].parent : TREE.leaf_state[op - NN]; }
@@ -439,6 +450,8 @@ static void read_view(uint32_t late, int synced)
         gz_xhr_spend_t *s = i < NN ? &H.in[i] : &H.out[i - NN];
         if (CH.conf[i] < 0 || CH.at[i] > H.view.tip) continue;
         s->height = CH.at[i];
+        s->conf = H.view.tip - CH.at[i] + 1u;                  /* the source's count, cut where its watch ends */
+        if (s->conf > GZ_XHR_FINAL_DEPTH) s->conf = GZ_XHR_FINAL_DEPTH;
         memcpy(s->txid, ENT[CH.conf[i]].txid, 32);
     }
     for (uint32_t m = 0; m < NM; m++) read_chan(m);
@@ -498,6 +511,25 @@ static uint32_t check_send(const gz_xhr_act_t *a)
     }
     CHECK_EQ(a->fee, ENT[e].fee + (a->child_len ? 240u : 0u));
     return e;
+}
+
+/* The members' payouts, pushed by whoever watches for them: in every block from E that can hold one. */
+static void push_payouts(void)
+{
+    if (CH.tip < E0) return;
+    for (uint32_t e = 0; e < NENT; e++)
+        if (ENT[e].kind == K_PAYOUT) { CH.wait[e] = 1000; (void)offer(e); }
+}
+
+/* Members who act: any transaction of theirs that could confirm, at any time. */
+static void members_act(uint32_t chance)
+{
+    for (uint32_t e = 0; e < NENT; e++) {
+        const ent_t *t = &ENT[e];
+        if (!pct(chance)) continue;
+        if (t->kind == K_NODE) (void)offer(e);
+        else if (t->kind == K_MEMBC && t->v == H.v[t->m] && t->k <= H.k[t->m]) (void)offer(e);
+    }
 }
 
 #endif

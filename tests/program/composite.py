@@ -77,6 +77,8 @@ Channels (SL2-E1a, SL2-E1b), over the stand-in leaf of the test command:
      ok), the program writes the bundle itself with the live factory alone,
      and the revoked commitment still gets its penalty. Then locked, the
      program pays the live factory at E from the bundle it wrote, as in 16.
+     17c: of two attempts of one lobby, the one whose channel index is
+     retired leaves the bundle, and no other.
 Payments (SL2-E2b):
  18. The member shows its channel (view kind 13). Its invoice, its can_pay
      and its payment are refused, not_live: no channel the program makes
@@ -1126,7 +1128,7 @@ def driver_facts(stdout):
     return held, nodes, (dist[5], int(dist[10]), int(dist[12]))
 
 
-def locked_pays_at_e(lk, case, E, own, ftxid, held, nodes, dist):
+def locked_pays_at_e(lk, case, E, own, ftxid, held, nodes, dist, exits=1):
     """The locked program's watcher loads the bundle's factory and pays the member at E (and not before)."""
     dist_txid, dist_own, dist_amount = dist
     ent = lk.wait_for(r"lwatch-bundle-entry index=0 member=(\d+) end_height=(\d+) payouts=(\d+)", timeout=20)
@@ -1135,8 +1137,8 @@ def locked_pays_at_e(lk, case, E, own, ftxid, held, nodes, dist):
     # says watcher_locked (program_locked_regtest).
     st = lk.wait_for(r"lwatch state=(\S+) reason=(\S+) .* exits=(\d+) bundle=(\S+)", timeout=20)
     check(ent is not None and ent.groups() == (str(own), str(E), str(len(held))) and st is not None and
-          st.groups() == ("nobody_locked", "no_chain", "1", "ok"),
-          "%s: locked, the watcher loads the bundle's one factory: member %d, E %d, its %d held payouts (%s %s)" %
+          st.groups() == ("nobody_locked", "no_chain", str(exits), "ok"),
+          "%s: locked, the watcher loads the bundle's factory: member %d, E %d, its %d held payouts (%s %s)" %
           (case, own, E, len(held), ent.groups() if ent else None, st.groups() if st else None))
     check(lk.count(r"wallet state=unlocked") == 0, "%s: the wallet stays locked" % case)
     watched = set()
@@ -1308,14 +1310,14 @@ class FakeChainExit:
         self.p.wait(timeout=30)
 
 
-def append_batches(exe, work, logs, key_store, waves):
+def append_batches(exe, work, logs, key_store, waves, first=0):
     """The factories' saved records into the stopped member's journal through
     --test-append-batch, as the node would have saved them: wave after wave
     (a wave's exits end before the next wave's plans, so the node never holds
     more live plans than it can), in a wave one batch per save index (each
     factory's k-th save in batch k)."""
     ok = True
-    for w, factories in enumerate(waves):
+    for w, factories in enumerate(waves, first):
         ok = append_wave(exe, work, logs, key_store, factories, w) and ok
     return ok
 
@@ -1347,7 +1349,8 @@ def many_factories_cases(exe, work, logs, start_member, key_store, breach, first
     exit records of 17 design-2 factories: 16 whose exits ended (paid by the
     distribution, as the engine saved them) and one live, with its payouts
     held. An unlocked start must still run (penalties, exits): the bundle
-    holds the live factory alone, written by the program from its journal.
+    holds the live factory alone, by each of its two attempts, written by the
+    program from its journal.
     Locked, the program pays that factory at E from the bundle it wrote."""
     E_DONE, E, own, ftxid = 700, 1000, 1, "cd" * 32
     done = []
@@ -1364,19 +1367,29 @@ def many_factories_cases(exe, work, logs, start_member, key_store, breach, first
     held, nodes, dist = driver_facts(live.facts)
     check(sorted(t for recs in live.saves.values() for t, _ in recs) == [0x00070002, 0x0007001a],
           "17: the live factory: its exit_plan and payouts_held, nothing started")
+    # a later attempt of the same lobby, completed by the member too (d2-open.md 6.4): the same scope, its own funding
+    # and E. The start takes both, and the bundle has an entry for each: either can be the one that is funded.
+    later = FakeChainExit("ce" * 32, E + 500, own)
+    later.quit()
+
+    def scope_of(x):
+        return next(iter(x.saves.values()))[0][1][:2 * (1 + 1 + 32)]   # field 0, 32 bytes: the record's first
+    was, now = scope_of(later)[4:], scope_of(live)[4:]
+    check(len(was) == len(now) == 64, "17: the two attempts' records name their scope first")
+    later.saves = {k: [(t, hx.replace(was, now, 1)) for t, hx in v] for k, v in later.saves.items()}
     bundle = os.path.join(work, "member-ch", "watch.gzw")
     if os.path.exists(bundle):
         os.remove(bundle)   # case 16's, written by the driver: this one the program must write
-    check(append_batches(exe, work, logs, key_store, [[f for f, _ in done[:8]], [f for f, _ in done[8:]], [live]]),
-          "17: the 17 factories' records saved into the member's journal")
+    check(append_batches(exe, work, logs, key_store, [[f for f, _ in done[:8]], [f for f, _ in done[8:]], [live], [later]]),
+          "17: the 17 factories' records saved into the member's journal, one of them with two attempts")
 
     un = start_member("member-ch-17")
     bw = un.wait_for(r"bundle-written factories=(\d+) counter=(\d+)", timeout=20)
     check(un.count(r"fatal") == 0 and un.count(r"penalty-file-failed") == 0 and
           un.wait_for(r"pfile state=ok", timeout=20) is not None,
           "17: with 17 factories in the journal the unlocked start runs (no fatal, the penalty file ok)")
-    check(bw is not None and bw.group(1) == "1",
-          "17: the program writes the bundle itself, with the live factory alone (ended ones left out) (%s)" %
+    check(bw is not None and bw.group(1) == "2" and un.count(r"bundle-entry-refused") == 0,
+          "17: the program writes the bundle itself, with both attempts of the live factory (ended ones left out) (%s)" %
           (bw.groups() if bw else None,))
     again = breach(un, "17 factories", entry=False)
     check(first is not None and again is not None and again[0] == first, "17: the unlocked member still sends the penalty")
@@ -1384,9 +1397,10 @@ def many_factories_cases(exe, work, logs, start_member, key_store, breach, first
     un.stop()
 
     lk = start_member("member-ch-locked-17", locked=True)
-    locked_pays_at_e(lk, "17", E, own, ftxid, held, nodes, dist)
+    locked_pays_at_e(lk, "17", E, own, ftxid, held, nodes, dist, exits=2)
     lk.stop()
     bundle_rollback_cases(bundle, start_member, exe, key_store)
+    retired_attempt_cases(exe, work, logs, key_store, start_member, later, driver_facts(later.facts)[0], held, E, own)
 
 
 def locked_api_status(exe, data_dir, key_store):
@@ -1429,6 +1443,43 @@ def locked_api_status(exe, data_dir, key_store):
     return body
 
 
+def retired_attempt_cases(exe, work, logs, key_store, start_member, later, later_held, held, E, own):
+    """Case 17c (rev439f M-1): an attempt leaves the bundle when its channel's index is retired (channel_index in
+    state 3: its funding is Dead), and only then, and only that attempt. The other one, the live factory's, stays: a
+    locked wallet is still paid by it at E."""
+    leaf = bytes.fromhex(internal(next(h for h in later_held if h[3] == "3")[7]))   # kind 3, the channel payout: what it spends
+    scope = bytes.fromhex(next(iter(later.saves.values()))[0][1])[2:34]
+
+    class Index:
+        """The attempt's channel_index in one state, as one save (journal.md 9.2; a member's)."""
+        def __init__(self, state):
+            rec = b"".join(struct.pack("BB", f, len(v)) + v for f, v in (
+                (2, leaf), (4, struct.pack(">I", 1)), (6, struct.pack(">I", 200)), (8, b"\x02"), (10, scope), (12, b"\x5e" * 32),
+                (14, struct.pack(">I", 0)), (18, bytes([state])), (20, b"\x02")))
+            self.saves = {0: [(0x0005001c, rec.hex())]}
+
+    def factories(name):
+        un = start_member(name)
+        bw = un.wait_for(r"bundle-written factories=(\d+) counter=(\d+)", timeout=20)
+        ok = un.wait_for(r"pfile state=ok", timeout=20) is not None and un.count(r"fatal") == 0
+        no_node_error(un, name)
+        un.stop()
+        return int(bw.group(1)) if bw and ok else None
+
+    check(append_batches(exe, work, logs, key_store, [[Index(2)]], first=10), "17c: the attempt's channel index, used, on record")
+    n = factories("member-ch-17c-used")
+    check(n == 2, "17c: a channel in use: both attempts stay in the bundle (%s)" % n)     # kills bun-retired-any-state
+    check(append_batches(exe, work, logs, key_store, [[Index(3)]], first=11), "17c: the same index, retired, on record")
+    n = factories("member-ch-17c-retired")
+    check(n == 1, "17c: retired: that attempt leaves the bundle, the other stays (%s)" % n)   # kills bun-retired-kept, bun-retired-any-channel
+    lk = start_member("member-ch-locked-17c", locked=True)
+    ent = lk.wait_for(r"lwatch-bundle-entry index=0 member=(\d+) end_height=(\d+) payouts=(\d+)", timeout=20)
+    check(ent is not None and ent.groups() == (str(own), str(E), str(len(held))) and
+          lk.count(r"lwatch-bundle-entry index=\d+ member=") == 1,
+          "17c: locked, the live factory's payouts are the ones kept (%s)" % (ent.groups() if ent else None,))
+    lk.stop()
+
+
 def bundle_rollback_cases(bundle, start_member, exe, key_store):
     """Case 17b (rev207b M-3, M-4, L-3): an older copy of the bundle, a damaged one and a missing one are
     refused; the locked status says nobody watches (bundle_refused) with something to take out, so the
@@ -1450,7 +1501,7 @@ def bundle_rollback_cases(bundle, start_member, exe, key_store):
 
     older = open(bundle, "rb").read()
     first = unlocked_write("member-ch-17b-unlocked")
-    check(first is not None and first[0] == 1, "17b: an unlocked start writes the bundle again, a higher counter (%s)" %
+    check(first is not None and first[0] == 2, "17b: an unlocked start writes the bundle again, a higher counter (%s)" %
           (first,))
     newer = open(bundle, "rb").read()
     # the rollback probe: the older copy put back while locked
@@ -1491,13 +1542,13 @@ def bundle_rollback_cases(bundle, start_member, exe, key_store):
     with open(bundle, "wb") as f:
         f.write(bytes(bad))
     again = unlocked_write("member-ch-17b-unlocked-2")
-    check(again is not None and first is not None and again == (1, first[1] + 1) and
+    check(again is not None and first is not None and again == (2, first[1] + 1) and
           open(bundle + ".bad", "rb").read() == bytes(bad),
           "17b: L-3: the damaged bundle kept as watch.gzw.bad, the new one at counter %s (%s)" %
           (first[1] + 1 if first else None, again))
     bs, st, ents = locked_state("member-ch-locked-17b-again")
-    check(ents == 1 and st is not None and st == ("nobody_locked", "no_chain", "1", "ok", "0"),
-          "17b: the new bundle runs again locked: its factory loads, nothing refused (%s)" % (st,))
+    check(ents == 2 and st is not None and st == ("nobody_locked", "no_chain", "2", "ok", "0"),
+          "17b: the new bundle runs again locked: both attempts load, nothing refused (%s)" % (st,))
 
 
 def main():

@@ -381,6 +381,7 @@ static void terms(gz_jw *w, const char *seed, int64_t fee_lo, int64_t fee_now, i
     gz_jw_kint(w, "step_timeout_ms", 60000);
     gz_jw_kint(w, "lifetime_blocks", 4752);
     gz_jw_kint(w, "winddown_blocks", 432);
+    gz_jw_knull(w, "claim_delay_blocks");
     gz_jw_kint(w, "channel_sat", chan);
     gz_jw_kint(w, "tree_feerate_sat_per_kvb", 100);
     gz_jw_kraw(w, "switches", "{\"names\":false,\"chat\":false,\"rule_requests\":false}");
