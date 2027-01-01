@@ -343,6 +343,14 @@ for status, more, want in (("timeout", dict(cut=True, found=False), 0), ("timeou
                                                  {x["artifact"] for x in results(shard)}] + results(shard, status, **more))
     check(rc == want and ("RED" in md) == bool(want) and ("**Not run: 1 jobs" in md) == (not want),
           "a shard that ended %s %s: exit %d" % (status, more, rc))
+for what, js, rs in (("a failed step", [job(name, failed=["Run the shard"])], results(shard)),
+                     ("a result that is not ok", [job(name)], results(shard, "survivors"))):
+    rc, out, md = summary(turn_of(last, p), [j for j in fine if j["name"] != name] + js,
+                          [r for r in fine_r if r["artifact"] != rs[0]["artifact"]] + rs)
+    check(rc == 1 and "- %s: failed" % name in md, "a job shown green (continue-on-error) with %s: red" % what)
+js = [j for u in p for j in jobs_of(u, "success", [DEADLINE])]
+rc, out, md = summary(turn_of(last, p), js)
+check(rc == 0 and "**Not run: %d jobs" % len(js) in md, "a refused job shown green: not run all the same")
 rc, out, md = summary(turn_of(last, p), [j for j in fine if j["name"] != name], fine_r)
 check(rc == 1 and "- %s: was due, and GitHub's list" % shard in md, "a picked shard missing from the run's jobs: red")
 rc, out, md = summary(turn_of(last, p), fine, fine_r, needs_red=["diag-off-wallclock"])

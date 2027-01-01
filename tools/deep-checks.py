@@ -1283,6 +1283,13 @@ def results_of(job, results):
     return [r for r in results if (r.get("artifact") or "").split("/")[0] == want]
 
 
+def settled(jobs, results):
+    """JOBS of a nightly run, one GitHub calls a success counted as failed if a step of it failed or a result.json of
+    it is not ok: what GitHub shows for a failed job with continue-on-error is not documented, so it is not relied on."""
+    return [dict(j, conclusion="failure") if j.get("conclusion") == "success" and
+            (j.get("failed") or any(r.get("status") != "ok" for r in results_of(j, results))) else j for j in jobs]
+
+
 def reached_end(job, results):
     """Did JOB run its check to the end, whatever the verdict? A failed job only if its results say so; one that was
     refused or cut short, or whose runner broke, did not. A failed regtest job skips its later parts."""
@@ -1297,7 +1304,7 @@ def read_night(jobs, results):
     """{unit: {"tried", "finished", "ok", "minutes"}} of one nightly run, from its jobs and results.json. A mutation
     unit has the run's own number of shards, which the table may no longer have."""
     out = {}
-    jobs = [j for j in jobs if j.get("conclusion") != "skipped"]
+    jobs = [j for j in settled(jobs, results) if j.get("conclusion") != "skipped"]
     def add(unit, mine):
         out[unit] = {"tried": any(not refused(j) for j in mine), "finished": all(reached_end(j, results) for j in mine),
                      "ok": all(j.get("conclusion") == "success" for j in mine), "minutes": round(sum(map(minutes_of, mine)))}
@@ -1614,6 +1621,8 @@ def job_verdicts(needs, jobs, results, event, turn=None):
     shards = {"mutation (%s %s)" % (r.get("tool"), r.get("shard")): r for r in results if r.get("kind") == "mutation"}
     red, not_run, not_due, explained = [], [], [], set()
     nightly = event == "schedule"
+    if nightly:
+        jobs = settled(jobs, results)
     for j in jobs:
         name, end, failed = j.get("name", ""), j.get("conclusion"), j.get("failed") or []
         jid = job_id(name)
