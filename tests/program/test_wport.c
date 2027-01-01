@@ -3498,6 +3498,27 @@ static void test_figures_reorg_rescan(void)
     gzp_wport_close(&w);
 }
 
+/* The program started again: nothing of the last run but the chain. The change keys it derived are the same wallet's, so
+ * they are kept for every test that starts again (4,096 of them: seconds, and minutes under memcheck). */
+static void started_again(gzp_wport_t *w, mark_store *lost)
+{
+    static uint8_t keys[GZP_WPORT_CHANGE_MAX][32];
+    static uint32_t n;
+    if (w->n_chg > n) {
+        n = w->n_chg;
+        memcpy(keys, w->chg, (size_t)n * sizeof keys[0]);
+    }
+    gzp_wport_close(w);
+    memset(lost, 0, sizeof *lost);
+    open_marked(w, lost);
+    w->gap = 4;
+    w->chg = malloc(sizeof keys);
+    CHECK(w->chg != NULL);
+    if (!w->chg) return;
+    memcpy(w->chg, keys, sizeof keys);
+    w->n_chg = n;
+}
+
 /* A restart, before and after the funding reaches the chain. */
 static void test_figures_restart(void)
 {
@@ -3506,7 +3527,6 @@ static void test_figures_restart(void)
     static fake_chain f;
     gz_chain view;
     mark_store ms, lost;
-    uint8_t (*keys)[32] = NULL;
     static uint8_t tx[GZ_FUND_MAX_TX];
     static gz_fund_prevout_t prev[GZ_FUND_MAX_INPUTS];
     gz_api_status_facts st;
@@ -3517,14 +3537,7 @@ static void test_figures_restart(void)
         CHECK(plan_prev(&w, 100000, tx, &len, prev, &np) == 1);
         if (sent) ch = fk_fund(&f, &w.plans[0], 0);  /* in the mempool: its input is spent for the server already */
         else ch = change_of(&w.plans[0], 0);
-        gzp_wport_close(&w);
-        memset(&lost, 0, sizeof lost);               /* its mark too, raised again from the journal's plan */
-        open_marked(&w, &lost);
-        w.gap = 4;
-        if (keys) {                                  /* the change keys the first round derived (seconds): the same wallet */
-            w.chg = keys;
-            w.n_chg = GZP_WPORT_CHANGE_MAX;
-        }
+        started_again(&w, &lost);                    /* its mark is gone too, raised again from the journal's plan */
         a.wport = &w;
         CHECK(shown(&a, "{\"state\":\"scanning\",\"free_sat\":null,\"unconfirmed_sat\":null,\"set_aside_sat\":null,", &st));
         CHECK(w.port.adopt_plan(w.port.ctx, tx, len, prev, np, factory, 100000, 100) == 1);   /* waits for the list */
@@ -3535,8 +3548,7 @@ static void test_figures_restart(void)
         w.port.forget(w.port.ctx, tx, len, ALL_SPENT, 1);
         CHECK(row(&a, "and then live", (long long)ch.amount, sent ? 0 : (long long)ch.amount, "complete", ""));
         CHECK(w.n_chg == GZP_WPORT_CHANGE_MAX);
-        keys = sent ? NULL : w.chg;                  /* handed on; freed by the last one's close */
-        if (!sent) w.chg = NULL;
+        if (!sent) started_again(&w, &lost);         /* keeps the keys for the ones to come */
         gzp_wport_close(&w);
     }
     /* a read that saw the funding while its plan is live (a read begun before the plan, or asked again after a failure) */
@@ -3605,20 +3617,6 @@ static void test_figures_read_running(void)
 }
 
 /* ---- a read that one of the wallet's own transactions overtakes (each row of the walk: local-api.md 18) ---------------- */
-
-/* The program started again: nothing of the last run but the chain. The change keys it derived (seconds) are handed on. */
-static void started_again(gzp_wport_t *w, mark_store *lost)
-{
-    uint8_t (*keys)[32] = w->chg;
-    uint32_t n = w->n_chg;
-    w->chg = NULL;
-    gzp_wport_close(w);
-    memset(lost, 0, sizeof *lost);
-    open_marked(w, lost);
-    w->gap = 4;
-    w->chg = keys;
-    w->n_chg = n;
-}
 
 static gz_fund_prevout_t ov_prev[GZ_FUND_MAX_INPUTS];
 static size_t ov_np;
