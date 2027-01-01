@@ -1518,11 +1518,18 @@ static void rd_reserve(const ct_world_t *w)
     rd_pump();
     if (refused) {
         CHECK(h_said(&N[SCRATCH], 0, "why=reserve") && !k->active && op_channel_sends(SCRATCH, s0) == 0);
+        /* payment.md PM-4a: nothing is paid over it, so it dates no restore either, though its funding was shown */
+        k->live.shown = 1;
+        CHECK(k->key_epoch == N[SCRATCH].n->np.epoch && !gz_chp_opened_since(N[SCRATCH].n));
+        k->live.shown = 0;
         CHECK(rd_notice(SCRATCH, "cu", &why) == ATT_NOT_USABLE && why == GZ_UNUSABLE_NOT_BOUND);
         CHECK(gz_chp_owed(N[SCRATCH].n, w->scope, NULL, &owed) == 1 && owed == 0);
     } else {
         CHECK(k->ct.host_reserve == kept[RD_WHO] && k->e.cfg.host_reserve == mine);   /* Kills hostres-larger-restart */
         rd_ready(s0, __LINE__);
+        k->live.shown = 1;
+        CHECK(gz_chp_opened_since(N[SCRATCH].n) == RD_WHO);   /* a member's with a reserve dates one like any other (PM-4a) */
+        k->live.shown = 0;
     }
     rd_end();
 
