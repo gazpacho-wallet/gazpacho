@@ -366,11 +366,18 @@ static void xs_att_use(gz_node_t *c, gz_xe_t *x, const gz_outpoint_t *funding)
 int gz_xs_hold_attempt(gz_node_t *c, const gz_xe_held_t *h)
 {
     xs_att_t *a;
+    const gz_xe_t *x;
+    int i;
     /* A solo tree's payouts (no leaf transaction beside them) are read back only by an engine whose walk is on, which
      * takes the whole exit memory (xs_new): with less, no ack, never a record the next start calls corrupt. */
     if (gz_xs_on(c) && !c->xs_att_cap && h->leaf_len == 0) return 0;                    /* RULE-NODE:SOLO_NEEDS_WALK */
     if (!gz_xs_on(c) || !c->xs_att_cap) return 1;   /* no exit engine: the record alone, as the plan */
-    if (!(a = xs_att_find(c, h->scope, &h->funding)) && !(a = xs_att_place(c))) return 0;
+    a = xs_att_find(c, h->scope, &h->funding);
+    /* Its exit runs already, for a funding Live with no payouts held: too late for the engine, and a record of them after
+     * that start is damage at the next one (AT-1). Not taken, so nothing is saved and nothing acked. */
+    x = (i = xs_find(c, h->scope)) >= 0 ? xs_at(c, (size_t)i) : NULL;
+    if (!a && x && x->started && !x->ended && xs_same_op(&x->plan.funding, &h->funding)) return 0;   /* RULE-NODE:HOLD_BEFORE_START */
+    if (!a && !(a = xs_att_place(c))) return 0;
     if (!a->used) a->watched = a->said = 0;
     a->used = 1;
     a->have_plan = 0;
@@ -398,8 +405,16 @@ static gz_status_t xs_att_load(gz_node_t *c, gz_xe_t *x, const gz_record_t *rec)
     return GZ_OK;
 }
 
+/* Whether `op` is the funding on record as Live for the lobby. */
+static int xs_live_is(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op)
+{
+    int lv = xs_live_find(c, scope);
+    return lv >= 0 && c->xs_live[lv].has_funding && xs_same_op(op, &c->xs_live[lv].funding);
+}
+
 /* A member's exit_plan read back: the engine's, with the payouts of its own attempt. After a start only another held
- * attempt's is taken, and the exit starts anew from it (6.5, EA-2). */
+ * attempt's is taken, or that of the funding on record as Live (always saved before such a plan; xs_att_at_end,
+ * EA_LIVE_UNHELD), and the exit starts anew from it (6.5, EA-2). Any other is damage. */
 static gz_status_t xs_plan_load(gz_node_t *c, gz_xe_t *x, const gz_record_t *rec, gz_batch_id_t at)
 {
     gz_status_t st;
@@ -409,7 +424,7 @@ static gz_status_t xs_plan_load(gz_node_t *c, gz_xe_t *x, const gz_record_t *rec
     if (x->started && gz_rec_find(rec->bytes, 4, &v) == 1 && v.len == 36) {
         memcpy(o.txid, v.data, 32);
         o.vout = gz_get_u32(v.data + 32);
-        if (!xs_same_op(&o, &x->plan.funding) && xs_att_find(c, x->scope, &o))
+        if (!xs_same_op(&o, &x->plan.funding) && (xs_att_find(c, x->scope, &o) || xs_live_is(c, x->scope, &o)))   /* RULE-NODE:EA_LOAD_LIVE */
             (void)gz_xe_set_aside(x, NULL, &st);                                        /* RULE-NODE:EA_LOAD_CHANGED */
     }
     (void)gz_xe_use_payouts(x, NULL);                            /* the last plan's; refused once started, as the plan is */

@@ -51,6 +51,10 @@ node-aside-old-end	core/node/exitslot.c	        if (why == GZ_XE_WHY_USER && !at
 node-aside-at-end-confirmed	core/node/exitslot.c	!at_end && begun < x->plan.end_height) why |=	!at_end && begun <= x->plan.end_height) why |=
 node-aside-end-begins	core/node/exitslot.c	        if (why == GZ_XE_WHY_USER && x->have_held) return xs_line(c, out, "exit-attempt-waits-end-date", x->scope, " begun=", begun);	        (void)0;
 node-aside-unheld-lost	core/node/exitslot.c	if (why == GZ_XE_WHY_USER && x->have_held) return xs_line(	if (why == GZ_XE_WHY_USER) return xs_line(
+node-load-live-refused	core/node/exitslot.c	        if (!xs_same_op(&o, &x->plan.funding) && (xs_att_find(c, x->scope, &o) || xs_live_is(c, x->scope, &o)))	        (void)xs_live_is;\n        if (!xs_same_op(&o, &x->plan.funding) && xs_att_find(c, x->scope, &o))
+node-load-live-any	core/node/exitslot.c	    return lv >= 0 && c->xs_live[lv].has_funding && xs_same_op(op, &c->xs_live[lv].funding);	    (void)op;\n    return lv >= 0 && c->xs_live[lv].has_funding;
+node-load-live-unsaid	core/node/exitslot.c	    return lv >= 0 && c->xs_live[lv].has_funding && xs_same_op(op, &c->xs_live[lv].funding);	    return lv >= 0 && xs_same_op(op, &c->xs_live[lv].funding);
+node-hold-after-start	core/node/exitslot.c	    if (!a && x && x->started && !x->ended && xs_same_op(&x->plan.funding, &h->funding)) return 0;	    (void)x;
 node-owed-no-flight-both	core/node/chanpart.c	static uint64_t state_owed(const gz_ch_state_t *s) { return sat_add(s->member_balance, state_flight(s)); }	static uint64_t state_owed(const gz_ch_state_t *s) { (void)state_flight; return s->member_balance; }
 node-owed-not-summed	core/node/chanpart.c	        *sat = sat_add(*sat, most);	        *sat = most;
 node-leave-unconfirmed	core/node/exitslot.c	gz_xe_begin(x, NULL, GZ_XE_WHY_USER | GZ_XE_WHY_CONFIRMED, 0, out, &refused)	gz_xe_begin(x, NULL, GZ_XE_WHY_USER, 0, out, &refused)
