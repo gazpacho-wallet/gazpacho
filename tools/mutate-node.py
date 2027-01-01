@@ -133,7 +133,7 @@ FIRST = {"rec-own-s": [("node_solo", ["solo"]), ("node_hostrec", [])],   # rows 
          "pay-unbound-": [("core/payment/payment_hostpay", ["readd"])],
          "open-slot-": [("node_solo", ["pay-on"])],
          "pay-pick-": [("node_solo", ["pay-on"])],
-         "lv-restored-": [("node_solo", ["pay-on"])],
+         "lv-since-": [("node_solo", ["pay-on"])],
          "payon-": [("node_solo", ["pay-on"])]}   # payments on (tests/node/mutants.d/pay-on.txt)
 
 

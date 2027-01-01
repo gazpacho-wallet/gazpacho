@@ -90,9 +90,9 @@ pay-pick-tie-away	core/node/chanpart.c	if (!ours) far += 3;	if (!ours) far += 1;
 pay-pick-tie-dead	core/node/chanpart.c	if (!ours) far += 3;	if (!ours) far += 2;
 pay-pick-backup	core/node/chanpart.c	    if (k->in_round && k->from_backup) return "not_live";	    (void)0;
 # D-fix462c-2: a channel opened since a restore is credited as any other; no other channel of a restored wallet is (po_restored)
-lv-restored-wallet	core/node/chanpart.c	(k->from_backup || k->key_epoch != c->np.epoch));	1);
-lv-restored-backup-only	core/node/chanpart.c	(k->from_backup || k->key_epoch != c->np.epoch));	k->from_backup);
-lv-restored-epoch-only	core/node/chanpart.c	(k->from_backup || k->key_epoch != c->np.epoch));	(k->key_epoch != c->np.epoch));
+lv-since-wallet	core/node/chanpart.c	(k->from_backup || k->key_epoch != c->np.epoch));	1);
+lv-since-backup-only	core/node/chanpart.c	(k->from_backup || k->key_epoch != c->np.epoch));	k->from_backup);
+lv-since-epoch-only	core/node/chanpart.c	(k->from_backup || k->key_epoch != c->np.epoch));	(k->key_epoch != c->np.epoch));
 # D-fix462c-3: the payments of a channel not bound again keep their records as they were (test_payment_hostpay readd, unbound; po_restored)
 pay-unbound-payer	core/payment/pay_payer.c	o->state != GZ_PAY_OUT_PENDING || !pay_ch_known(p, o->ch)) continue;	o->state != GZ_PAY_OUT_PENDING || o->ch >= p->cfg.n_ch) continue;
 pay-unbound-payer-id	core/payment/pay_payer.c	pay_ch_known(p, o->ch) && !o->committed && !present(p, o, &info))	o->ch < p->cfg.n_ch && !o->committed && !present(p, o, &info))

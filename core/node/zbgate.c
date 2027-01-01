@@ -45,7 +45,7 @@
  * saved factory does not let that member hold. The same questions of the host's own round, for the member at the
  * seat the channel is on, whose payout script is the one the signed proposal names (record 64). A host's round has
  * no Live state, so its caller says whether its own chain view found that very funding buried (channel_live). The last
- * question, the exit engine's walk, is the member's alone (D-fix462b-1): what the host's engine holds is its own
+ * question, the exit engine's walk, is the member's alone (D-fix462b-1, [OPTIONS], SOLO-SWITCHES.md): what the host's engine holds is its own
  * recovery, which pays no member, and no message tells it what a member's engine holds. The host's answer protects the
  * member twice, never instead: the member's own gate is asked on the member's own factory. */
 #include "internal.h"

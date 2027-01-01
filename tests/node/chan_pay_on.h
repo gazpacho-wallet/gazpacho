@@ -755,13 +755,15 @@ static void po_older(const ct_world_t *w)
 }
 
 /* D-fix462b-5: the slot in a saved channel_open. 0: taken out of every one, as an older program left them; 1: one no node
- * has; 2: the other channel's. The first starts, in the order of the records; the others are no journal of ours. */
+ * has; 2: the other channel's; 3: as it was. The first starts, in the order of the records; 1 and 2 are no journal of
+ * ours. From 1 on the journal ends with the second channel_open, so that no later record can be what refuses it. */
 static int PO_SLOT_BAD;
 static void po_slot_saved(const ct_world_t *w)
 {
     h_t *h = &N[PO_H];
     uint8_t *val[2] = {NULL, NULL};
     gz_bytes_t *rec[2] = {NULL, NULL};
+    size_t upto = 0;
     int got = 0;
     gz_bytes_t v;
     if (!po_ready(w)) return;
@@ -771,12 +773,19 @@ static void po_slot_saved(const ct_world_t *w)
             rec[got] = (gz_bytes_t *)(uintptr_t)&h->batches[b].recs[k].bytes;
             CHECK(gz_rec_find(*rec[got], 35, &v) == 1 && v.len == 1 && v.data == rec[got]->data + rec[got]->len - 1);
             val[got++] = (uint8_t *)(uintptr_t)v.data;
+            upto = b + 1;
         }
     CHECK(got == 2 && val[0] && val[1] && *val[0] != *val[1]);
     if (got != 2 || !val[1]) return;
     if (PO_SLOT_BAD == 0) { rec[0]->len -= 3; rec[1]->len -= 3; }   /* type, length, value: the last field */
     if (PO_SLOT_BAD == 1) *val[1] = GZ_NODE_MAX_CHANNELS;           /* kills open-slot-past-end */
     if (PO_SLOT_BAD == 2) *val[1] = *val[0];                        /* kills open-slot-twice */
+    while (PO_SLOT_BAD && h->n_batches > upto) {
+        h_batch_t *b = &h->batches[--h->n_batches];
+        for (size_t k = 0; k < b->n; k++) free((void *)(uintptr_t)b->recs[k].bytes.data);
+        free(b->recs);
+        memset(b, 0, sizeof *b);
+    }
     PO_ROUND[PO_H] = *po_round(PO_H);
     ALIVE[PO_H] = 0;
     po_cut_links(PO_H);
@@ -784,7 +793,7 @@ static void po_slot_saved(const ct_world_t *w)
     view_restart(PO_H);
     h_new_node(h);
     po_conditions(PO_H);
-    CHECK(w_start(PO_H) == (PO_SLOT_BAD ? GZ_ERR_CORRUPT : GZ_OK));
+    CHECK(w_start(PO_H) == (PO_SLOT_BAD == 1 || PO_SLOT_BAD == 2 ? GZ_ERR_CORRUPT : GZ_OK));
     if (!PO_SLOT_BAD) CHECK(po_ch(PO_H, PO_A) && po_ch(PO_H, PO_B));
 }
 
@@ -1029,11 +1038,11 @@ static void po_restored(const ct_world_t *w)
         /* and either of the two marks alone keeps it from being credited again */
         old->from_backup = 0;
         w_tip(PO_A, 1001);
-        CHECK(old->e.env.hold & GZ_CHE_HOLD_RELEASE);              /* kills lv-restored-backup-only */
+        CHECK(old->e.env.hold & GZ_CHE_HOLD_RELEASE);              /* kills lv-since-backup-only */
         old->from_backup = 1;
         old->key_epoch = c->np.epoch;
         w_tip(PO_A, 1001);
-        CHECK(old->e.env.hold & GZ_CHE_HOLD_RELEASE);              /* kills lv-restored-epoch-only */
+        CHECK(old->e.env.hold & GZ_CHE_HOLD_RELEASE);              /* kills lv-since-epoch-only */
         old->key_epoch = epoch;
     }
     /* the second factory. A host's table has four places: the third member's, whose opening never ended, goes with a start,
@@ -1052,7 +1061,7 @@ static void po_restored(const ct_world_t *w)
     CHECK(po_invoice(PO_A, 300, in) == 201 && gz_get_u64(in + 151) == k->live.alias && k->live.alias != old->live.alias);
     CHECK(po_hostpay(PO_A, in, "r-new") == 202);
     po_turns();
-    CHECK(po_bal(PO_A) == 300 && po_old_kept(old, had));   /* kills lv-restored-wallet */
+    CHECK(po_bal(PO_A) == 300 && po_old_kept(old, had));   /* kills lv-since-wallet */
     CHECK(po_walks(old_scope, 300));                               /* (e) */
     /* (a) the restore has no date: whatever is asked for may have been paid, a new invoice too */
     CHECK(c->np.restore_open && po_invoice(PO_B, 10, inv) == 201);
@@ -2206,7 +2215,7 @@ static void test_pay_on(void)
     po_run(po_pending_over);
     for (PO_OLD_AT = 0; PO_OLD_AT < 2; PO_OLD_AT++)
         for (PO_OLD = 0; PO_OLD < 4; PO_OLD++) po_run(po_older);
-    for (PO_SLOT_BAD = 0; PO_SLOT_BAD < 3; PO_SLOT_BAD++) po_run(po_slot_saved);
+    for (PO_SLOT_BAD = 0; PO_SLOT_BAD < 4; PO_SLOT_BAD++) po_run(po_slot_saved);
     for (PO_STANDIN = 1; PO_STANDIN < 3; PO_STANDIN++) po_run(po_slot_standin);
     PO_STANDIN = 0;
     for (PO_UNBOUND = 0; PO_UNBOUND < 2; PO_UNBOUND++) {
