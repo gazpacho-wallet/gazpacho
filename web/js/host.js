@@ -36,10 +36,11 @@
       });
     });
     again.id = "check-again";
-    return h("section", { class: "card", id: "host-coins", "data-free-sat": String(w.free_sat || 0) }, h("h2", {}, "Coins for hosting"), ui.facts([
+    var unknown = ui.walletUnknown(w);
+    return h("section", { class: "card", id: "host-coins", "data-free-sat": unknown ? "" : String(w.free_sat || 0) }, h("h2", {}, "Coins for hosting"), unknown || ui.facts([
       ["On chain and free", u.sats(w.free_sat)],
-      ["Set aside for lobbies you host", u.sats(w.set_aside_sat), "Free again if the lobby is cancelled."]
-    ]), w.chain_view === "in_doubt" ? ui.notice("warn", "These figures may be old.", "The chain view is in doubt.") : null,
+      ["Set aside", u.sats(w.set_aside_sat), ui.setAsideWhy(w)]
+    ]), ui.walletPartly(w), !unknown && w.chain_view === "in_doubt" ? ui.notice("warn", "These figures may be old.", "The chain view is in doubt.") : null,
     h("p", { class: "small mute" }, "To host you need test coins in this wallet. New coins show after a new block, or when you check again."),
     addr, msg, ui.actions(get, again));
   }

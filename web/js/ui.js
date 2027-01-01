@@ -188,6 +188,26 @@
     return dl;
   }
 
+  /* The wallet's figures (local-api.md 18), the same on every page that shows them. No figure yet: said in words, never
+     shown as 0; null when there are figures. */
+  function walletUnknown(w) {
+    if (w.free_sat !== null) return null;
+    return h("div", { class: "notice warn", "data-wallet-unknown": w.state || "" }, h("b", {}, "Not known yet."), h("span", {}, " ", w.state === "not_open"
+      ? "This wallet's coins are not being read, so Gazpacho cannot say what it owns. This does not mean it owns nothing."
+      : "Gazpacho is still reading this wallet's coins."));
+  }
+  /* state "incomplete": some coins could not be read, so the figures are the least it owns. */
+  function walletPartly(w) {
+    return w.state === "incomplete" && w.free_sat !== null
+      ? notice("warn", "At least this much.", "Some of this wallet's coins could not be read, so it may own more than is shown.") : null;
+  }
+  /* What is set aside, and why: for a lobby, or change that is not deep enough to use yet. */
+  function setAsideWhy(w) {
+    var wait = w.waiting_sat > 0 ? u.sats(w.waiting_sat) + " of it is change from a funding, free once it is a few blocks deep." : "";
+    if (wait && w.waiting_sat === w.set_aside_sat) return wait;
+    return (wait ? wait + " The rest is for" : "For") + " lobbies you host, and free again if the lobby is cancelled.";
+  }
+
   /* A value from a fit row or a term: a number, a word, a list or a range. */
   function value(v) {
     if (v === null || v === undefined) return "none";
@@ -283,6 +303,7 @@
   gz.ui = {
     notice: notice, factoriesIncomplete: factoriesIncomplete, error: error, toast: toast, actions: actions, button: button, run: run, holdOff: holdOff,
     field: field, passField: passField, askPassphrase: askPassphrase, dropDialogs: dropDialogs, confirm: confirm, facts: facts, value: value,
-    fitTable: fitTable, terms: terms, dates: dates, pill: pill
+    fitTable: fitTable, terms: terms, dates: dates, pill: pill,
+    walletUnknown: walletUnknown, walletPartly: walletPartly, setAsideWhy: setAsideWhy
   };
 })();

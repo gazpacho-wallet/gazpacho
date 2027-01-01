@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: MIT
+// The wallet's figures on Home, Hosting and Settings (spec/local-api.md 18,
+// `state`): what is not known is said in words, never as 0 or "?"; a partly
+// read wallet says "at least"; change from a funding that is not deep enough
+// to use is set aside with its reason. Against the fake. TEST ONLY.
+import { test, expect, startFake, allow, signIn, FAKE } from './helpers.mjs';
+
+test.skip(!FAKE, 'GZ_API_FAKE is not set');
+
+let fake;
+test.afterEach(() => fake && fake.stop());
+async function start(page, info, shows) {
+  fake = await startFake({ locked: true });
+  allow(info, fake);
+  await fake.cmd('wallet-shows ' + shows);
+  await signIn(page, fake);
+}
+async function card(page, route, id) {
+  await page.goto(fake.url + '#/' + route);
+  const c = page.locator(id);
+  await expect(c).toBeVisible();
+  return c;
+}
+const PAGES = [['host', '#host-coins'], ['settings', '#onchain']];
+
+for (const [shows, words] of [['not-open', 'This does not mean it owns nothing.'], ['scanning', 'Gazpacho is still reading this wallet\'s coins.']]) {
+  test(`${shows}: no page gives a figure, and each says it is not known`, async ({ page }, info) => {
+    await start(page, info, shows);
+    await expect(page.locator('#money-free')).toHaveText('not known yet');
+    for (const [route, id] of PAGES) {
+      const c = await card(page, route, id);
+      await expect(c.locator('[data-wallet-unknown]')).toContainText('Not known yet.');
+      await expect(c.locator('[data-wallet-unknown]')).toContainText(words);
+      await expect(c.locator('dl.facts')).toHaveCount(0);
+      await expect(c).not.toContainText('sats');
+    }
+    await page.goto(fake.url + '#/host');
+    await expect(page.locator('#host-coins')).toHaveAttribute('data-free-sat', '');
+  });
+}
+
+test('incomplete: the figures are told as the least it owns', async ({ page }, info) => {
+  await start(page, info, 'incomplete');
+  for (const [route, id] of PAGES) {
+    const c = await card(page, route, id);
+    await expect(c).toContainText('42,000,000 sats');
+    await expect(c).toContainText('At least this much.');
+  }
+});
+
+test('known: the figures alone; change not yet deep enough is set aside with its reason', async ({ page }, info) => {
+  await start(page, info, 'known');
+  for (const [route, id] of PAGES) {
+    const c = await card(page, route, id);
+    await expect(c).toContainText('42,000,000 sats');
+    await expect(c).not.toContainText('At least this much.');
+    await expect(c).not.toContainText('change from a funding');
+  }
+  await fake.cmd('wallet-shows waiting');
+  await page.goto(fake.url + '#/');
+  await expect(page.locator('#money-free')).toHaveText('41,910,000 sats');
+  await expect(page.locator('body')).toContainText('or change from a funding, free once it is a few blocks deep.');
+  for (const [route, id] of PAGES) {
+    const c = await card(page, route, id);
+    await expect(c).toContainText('41,910,000 sats');
+    await expect(c).toContainText('90,000 sats of it is change from a funding, free once it is a few blocks deep.');
+  }
+});

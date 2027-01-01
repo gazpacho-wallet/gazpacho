@@ -15,7 +15,7 @@
     if (m.set_aside_sat > 0) {
       grid.appendChild(h("div", {}, h("div", { class: "k" }, "Set aside for hosting"),
         h("div", { class: "v" }, u.number(m.set_aside_sat), " ", h("small", {}, "sats")),
-        h("div", { class: "x" }, "Held for a lobby you host, at its target. Free again if it is cancelled.")));
+        h("div", { class: "x" }, "Held for a lobby you host, at its target, and free again if it is cancelled; or change from a funding, free once it is a few blocks deep.")));
     }
     grid.appendChild(h("div", {}, h("div", { class: "k" }, "Inside factories"),
       h("div", { class: "v" }, u.number(m.inside_factories_sat), " ", h("small", {}, "sats")),
