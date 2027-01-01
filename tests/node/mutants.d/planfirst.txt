@@ -35,7 +35,9 @@ planfirst-proposal	core/node/recslot.c	 || p->end_height != r->def.end_height	/*
 planfirst-scope	core/node/recslot.c	    if (!same(r->def.outer_digest, scope) || p->n_participants < 2	    if (p->n_participants < 2
 planfirst-no-lobby	core/node/recslot.c	!c->slots[i].host) return "exit-plan-refused-no-lobby";	0) return "exit-plan-refused-no-lobby";
 planfirst-too-large	core/node/recslot.c	    if (n > GZ_REC_MAX_MEMBERS) return "exit-plan-refused-too-large";	    if (n > GZ_REC_MAX_MEMBERS + 1u) return "exit-plan-refused-too-large";
-planfirst-dates	core/node/recslot.c	    if (d.end_height <= x) return "exit-plan-refused-dates";	    if (d.end_height < x) return "exit-plan-refused-signature";
+planfirst-dates	core/node/recslot.c	    if (d.end_height <= x) return "exit-plan-refused-dates";	    (void)0;
+# equivalent planfirst-dates: with E at x or before it the wind-down is 0 or wraps past every last start, and gz_xhr_plan refuses
+# both as dates, by the same name; the check is there so that no number wraps.
 planfirst-dates-name	core/node/recslot.c	{ "dates", "exit-plan-refused-dates" }	{ "dates", "exit-plan-refused-recovery" }
 planfirst-resume-check	core/node/recslot.c	 || !same(r->check_id, check)	/**/
 planfirst-resume-attempt	core/node/recslot.c	 || r->attempt != attempt || !gz_xs	 || !gz_xs

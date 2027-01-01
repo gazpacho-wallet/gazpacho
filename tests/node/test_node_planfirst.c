@@ -746,17 +746,17 @@ static void test_hostile_rounds(void)
     }
 }
 
-/* An end too near for the host's dates: refused by name at the last height that leaves no wind-down at all, and at the
- * next, whose wind-down the plan itself refuses. */
+/* An end too near for the host's dates: refused by name one block before the last height that leaves no
+ * wind-down at all, at it, and at the next, whose wind-down the plan itself refuses. */
 static void test_dates(void)
 {
     const uint32_t far = END;
     world(13);
-    END = 2u + (PRM.D + 1u) * 6u + 8u;
-    for (int i = 0; i < 2; i++, END++) {
+    END = 2u + (PRM.D + 1u) * 6u + 8u - 1u;
+    for (int i = 0; i < 3; i++, END++) {
         world(13);
         complete(&A[0]);
-        nothing_funded("exit-plan-refused-dates", 0);         /* kills planfirst-dates, planfirst-dates-name */
+        nothing_funded("exit-plan-refused-dates", 0);         /* kills planfirst-dates-name */
     }
     END = far;
 }
