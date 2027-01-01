@@ -3299,6 +3299,7 @@ static void test_figures_funding_live(void)
     CHECK(w.rescan == 1 && gzp_wport_rescan_due(&w, 0) == 1);   /* a read is asked for. Kills fig-live-no-read */
     CHECK(gzp_wport_scan_view(&w, &view) == 1);
     CHECK(row(&a, "live, read again", (long long)ch.amount, 0, "complete", ""));
+    w.th_on = 0;
     gzp_wport_close(&w);
 
     /* the same while another lobby's plan puts the read off */
