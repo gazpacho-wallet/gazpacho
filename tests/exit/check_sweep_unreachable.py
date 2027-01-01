@@ -16,7 +16,7 @@ import re
 import subprocess
 import sys
 
-DIRS = ("core", "program", "ports", "wallet", "signer")
+DIRS = ("core", "program", "ports", "wallet", "signer", "sim", "fuzz", "web")
 OWN = {"core/exit/exit_sweep.c", "core/exit/include/gazpacho/exit_sweep.h", "wallet/sweep/src/sweep.c",
        "wallet/sweep/include/gazpacho/wallet_sweep.h", "signer/chan_sweep.c"}
 NAMES = r"(?:gz_xsw_\w+|gzs_\w+|gz_sg_ch_sweep(?:_t)?|gzst_\w+)"

@@ -315,7 +315,7 @@ def main(argv):
                      # last, so that only a mutant no other test kills waits for it
                      [os.path.join(build, "signer", "test_signer_balance")],
                      # purpose 0x0612, which is off (signer-process.md 5.8): the shipped entry's refusal, and the
-                     # operation behind it, which only this test's build compiles
+                     # operation behind it, which only this test's build and test_signer_hold_solo's compile
                      [os.path.join(build, "signer", "test_signer_msweep_off")],
                      [os.path.join(build, "signer", "test_signer_msweep")]]
     targets = ["--target", "test_signer", "--target", "test_signer_vectors", "--target", "test_signer_sweep",

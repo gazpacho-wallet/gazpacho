@@ -91,8 +91,8 @@ target_compile_options(gazpacho_signer_exit_test_keys PRIVATE ${GZ_NEW_CODE_WARN
 # drivers' way to it (tests/sweep_test_hook.h). Linked by core/exit's
 # test_sweep_build and sweep_regtest only; never shipped
 # (tests/program/release_build.py). GZ_SWEEP_TEST_HOOK is defined on this
-# target and on test_signer_msweep alone: sweep_test_hook.c refuses to compile
-# anywhere else.
+# target and on the white-box tests test_signer_msweep and test_signer_hold_solo
+# alone: sweep_test_hook.c refuses to compile anywhere else.
 add_library(gazpacho_signer_sweep_test_hook STATIC tests/sweep_test_hook.c chan_sweep.c)
 set_target_properties(gazpacho_signer_sweep_test_hook PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_signer_sweep_test_hook PUBLIC ${GZ_SIGNER_DIR}/tests
@@ -369,15 +369,17 @@ set_tests_properties(hostile_hh38_claim_signer PROPERTIES LABELS "hostile")
 # switched on (GZ_SG_SOLO_HOLD). The product build above holds no solo
 # factory before the exit piece (solo-4: GZ_TREE_BUILDER_VERSION_MAX 3), the
 # order rule, which test_signer_hold asserts; this build runs RS-6, one
-# wallet holding a rule-1 factory and a solo factory.
-add_executable(test_signer_hold_solo tests/test_signer_hold.c ${GZ_SG_CH_SRC})
+# wallet holding a rule-1 factory and a solo factory. It also compiles the
+# sweep's operation (GZ_SWEEP_TEST_HOOK, off in the product), to show that the
+# solo hold's terms and the sweep's rules each refuse alone in one signer.
+add_executable(test_signer_hold_solo tests/test_signer_hold.c ${GZ_SG_CH_SRC} chan_sweep.c)
 set_target_properties(test_signer_hold_solo PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_include_directories(test_signer_hold_solo PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
                            ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests)
-target_link_libraries(test_signer_hold_solo PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+target_link_libraries(test_signer_hold_solo PRIVATE gazpacho_wallet_sweep gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
                       gazpacho_tree_import gazpacho_channel gazpacho_onion gazpacho_superscalar gazpacho_lobby secp256k1)
 target_compile_options(test_signer_hold_solo PRIVATE ${GZ_NEW_CODE_WARNINGS})
-target_compile_definitions(test_signer_hold_solo PRIVATE GZ_SG_SOLO_HOLD=1)
+target_compile_definitions(test_signer_hold_solo PRIVATE GZ_SG_SOLO_HOLD=1 GZ_SWEEP_TEST_HOOK=1)
 add_test(NAME signer_hold_solo COMMAND test_signer_hold_solo)
 
 # The round operations and the creation checks in the signer (S1-A piece

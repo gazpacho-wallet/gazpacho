@@ -8,8 +8,8 @@
  * request with GZ_SG_E_KIND before it reads one, and the operation below is
  * not compiled into the shipped library at all. It is compiled only with
  * GZ_SWEEP_TEST_HOOK, which only the test library
- * gazpacho_signer_sweep_test_hook and the white-box test test_signer_msweep
- * define (signer/CMakeLists.txt), under the name gzst_sg_ch_sweep; ctest
+ * gazpacho_signer_sweep_test_hook and the white-box tests test_signer_msweep
+ * and test_signer_hold_solo define (signer/CMakeLists.txt), under the name gzst_sg_ch_sweep; ctest
  * signer_msweep_off checks the shipped library for both facts. Allowing the
  * purpose is the owner's decision alone, and is then a change of this file
  * reviewed by itself.
