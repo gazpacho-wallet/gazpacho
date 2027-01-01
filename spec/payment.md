@@ -16,7 +16,7 @@
 
 ## Changes, 2027-01-01: paying and being paid after a restore (job fix462c)
 
-Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. SAFE lane; not itself reviewed. Section 4: the answer to a payment call speaks of the invoice's host in every state; a channel opened since a restore is credited like any other (D-fix462c-2); a payment whose channel a start could not bind keeps its record (D-fix462c-3). The cap with two channels is put to the owner (D-fix462c-1). No message, field or number changes.
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. SAFE lane; not itself reviewed. Sections 3 and 4: the answer to a payment call speaks of the invoice's host in every state; a channel opened since a restore is credited like any other (D-fix462c-2); a payment whose channel a start could not bind keeps its record (D-fix462c-3). The cap with two channels is put to the owner (D-fix462c-1). No message, field or number changes.
 
 ## Changes, 2026-12-31: a member never pays one invoice twice (PM-4a; job payonce)
 
