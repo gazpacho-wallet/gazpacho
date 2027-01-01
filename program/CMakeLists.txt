@@ -859,6 +859,10 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/hostpay.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/hostpay_regtest
             --regtest)
   set_tests_properties(program_hostpay_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # The copy the harness takes of a running program's folder: a file of diag/ renamed in the middle of it does no
+  # harm, a file of the journal that vanishes still fails it. The order is forced; no program is run.
+  add_test(NAME program_copy_running COMMAND ${GZP_PY} ${GZP_T}/copy_running.py ${CMAKE_CURRENT_BINARY_DIR}/copy_running)
+  set_tests_properties(program_copy_running PROPERTIES TIMEOUT 60)
   # Slice 3, piece S3-4 (docs/SLICE-3-PLAN.md 7.2, 7.3): the member's close request and watch duty through the
   # programs: S3-T9 and S3-T10 in-host, S3-T6, S3-T4b, S3-T7's kill points K-M1 to K-M3, S3-T4's two branches, and
   # the host's hostile answers. The regtest form (CI only: skipped without bitcoind) runs the first three on a chain.

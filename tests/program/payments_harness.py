@@ -35,7 +35,7 @@ import subprocess
 import time
 
 import composite as C
-from gzp_harness import Proc, cmd, peer_id, unlock_args
+from gzp_harness import Proc, cmd, copy_running, peer_id, unlock_args
 
 u64 = lambda v: struct.pack(">Q", v)  # noqa: E731
 SCOPE = bytes([0x31]) * 32      # the factory every channel is in (pay_live.py's)
@@ -268,7 +268,7 @@ class Factory:
         up to the tear). None if the dump fails."""
         copy = os.path.join(self.work, "jcopy", party.name)
         shutil.rmtree(copy, ignore_errors=True)
-        shutil.copytree(self.folder(party), copy, ignore=shutil.ignore_patterns("*.sock", "lock"))
+        copy_running(self.folder(party), copy, leave_out=("*.sock", "lock"))
         with open(os.path.join(copy, "identity")) as f:
             role, network = f.read().split()
         net = ["--test-regtest"] if network == "regtest" else ["--network", network]
