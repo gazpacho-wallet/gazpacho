@@ -2152,6 +2152,26 @@ static void ct_reserve_at_start(int n, const ct_world_t *w)
     ct_replay_end();
 }
 
+/* Field 46 of the lobby in slot i of node n as the program is shown it now: its value, or UINT64_MAX for none. */
+static uint64_t ct_shown(int n, int i)
+{
+    static gz_action_t slot[16];
+    static uint8_t bytes[1 << 16];
+    gz_action_list_t l;
+    gz_bytes_t f = {NULL, 0};
+    const wview_t *vw;
+    gz_action_list_init(&l, slot, 16, bytes, sizeof bytes);
+    CHECK(gz_view_slot(N[n].n, i, 1, &l) == GZ_OK);
+    for (size_t k = 0; k < l.count; k++)
+        if (slot[k].kind == GZ_ACTION_NOTIFY && (slot[k].u.notify.code >> 16) == 1)
+            view_keep(n, (uint16_t)(slot[k].u.notify.code & 0xffff), slot[k].u.notify.bytes);
+    vw = view_of(n, GZ_VIEW_LOBBY, N[n].n->slots[i].view.local_id);
+    CHECK(vw != NULL);
+    if (!vw || !vf(vw, GZ_VLB_HOST_RESERVE, &f)) return UINT64_MAX;
+    CHECK(f.len == 8);
+    return f.len == 8 ? gz_get_u64(f.data) : UINT64_MAX;
+}
+
 static void ct_reserve_body(const ct_world_t *w)
 {
     static gz_sign_round_t dead;
@@ -2247,6 +2267,20 @@ static void ct_reserve_body(const ct_world_t *w)
         CHECK(x->lobby.m.reserve_now(x, &rate) == 1 && rate == 0);          /* Kills hostres-at-join-default */
         m->api.cond.limits.planning_feerate = 10001;
         CHECK(x->lobby.m.reserve_now(x, &rate) == 1 && rate == 10001);
+        /* what the person is shown while the join is not sent (the view's field 46): the reserve that join would
+         * declare, by the same setting and rate, not a seat's saved one; off, none (rev450g L1) */
+        m->api.cond_version = 5;
+        x->cond.limits.planning_feerate = 10000;
+        x->lobby.m.joined = 0;
+        x->lobby.m.host_reserve = 1;
+        CHECK(ct_shown(1, sm) == 2337);                                     /* Kills hostres-view-unjoined */
+        x->cond.limits.planning_feerate = 50000;
+        CHECK(ct_shown(1, sm) == 11737);                                    /* Kills hostres-view-unjoined-rate */
+        x->cond.require_host_reserve = 0;
+        CHECK(ct_shown(1, sm) == UINT64_MAX);
+        x->lobby.m.joined = 1;
+        x->lobby.m.host_reserve = 2337;
+        CHECK(ct_shown(1, sm) == 2337);                                     /* joined: its seat's own again */
         x->cond = keep_x.cond;
         x->cond_seen = keep_x.cond_seen;
         m->api.cond = ac;

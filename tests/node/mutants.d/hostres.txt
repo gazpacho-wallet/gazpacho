@@ -31,8 +31,9 @@ hostres-payee-failed-back	core/payment/pay_payee.c	if (u->from == GZ_CH_SIDE_HOS
 # Fix round 1 (rev450a L1, N1; rev450b's missing mutants): a lowered rate and the lobby's copy; the record of a
 # differing record 34 at a start and only for an accept_channel the engine took; the view's field 46. The journal's
 # known type 0x00050024 (ports/storage/journal.c) has no named list: tests/journal/mutate.py makes its faults itself,
-# and test_journal's table of known types is what meets them. The view's line for a lobby not yet joined is reached
-# by program_host_reserve_regtest (the figures before the join), not by the node's unit tests.
+# and test_journal's table of known types is what meets them. The view's line for a lobby the node holds and has not
+# joined is hostres-view-unjoined below. program_host_reserve_regtest does not reach it: its figures before the join are
+# those of a lobby only queried, which program/api_lobby.c works out itself (rev450g L1).
 hostres-at-join-lower	core/node/lobbyslot.c	if (!s->cond.require_host_reserve || ls_plan_rate(now) > ls_plan_rate(*rate))	if (1)
 hostres-at-join-higher	core/node/lobbyslot.c	if (!s->cond.require_host_reserve || ls_plan_rate(now) > ls_plan_rate(*rate))	if (!s->cond.require_host_reserve)
 hostres-at-join-default	core/node/lobbyslot.c	if (!s->cond.require_host_reserve || ls_plan_rate(now) > ls_plan_rate(*rate))	if (!s->cond.require_host_reserve || now > *rate)
@@ -61,3 +62,6 @@ hostres-fee-at-r	core/channel/chan_engine.c	st->commit_feerate > e->cfg.tree_rat
 hostres-fee-cap	core/channel/chan_engine.c	    if (keep > channel_sat(e) / 2) keep = channel_sat(e) / 2;   /* RULE-CH:AHEAD_RESERVE_CAP */\n	
 hostres-fee-cap-none	core/channel/chan_engine.c	if (keep > channel_sat(e) / 2) keep = channel_sat(e) / 2;	if (keep > channel_sat(e) / 2) keep = 0;
 hostres-fee-cap-funding	core/channel/chan_engine.c	if (keep > channel_sat(e) / 2) keep = channel_sat(e) / 2;	if (keep > e->cfg.base.funding_amount / 2) keep = e->cfg.base.funding_amount / 2;
+# The landing round: field 46 of a lobby not joined yet (chan_terms.h ct_reserve_body).
+hostres-view-unjoined	core/node/view.c	            put64(&w, GZ_VLB_HOST_RESERVE, sat);\n	            (void)sat;\n
+hostres-view-unjoined-rate	core/node/view.c	gz_lobby_member_reserve_on(m, &rate) && gz_lobby_host_reserve(&m->terms, rate, &sat, &cap)	gz_lobby_member_reserve_on(m, &rate) && gz_lobby_host_reserve(&m->terms, 0, &sat, &cap)

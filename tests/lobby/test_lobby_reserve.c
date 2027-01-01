@@ -570,6 +570,29 @@ static void test_fixed(void)
         CHECK(member_restore(&m2, &j, &c) == GZ_OK && m2.host_reserve == 50000);
         j.r[k] = was;
     }
+    {   /* a seat whose saved key is of an older epoch is no seat: its declared value goes with it, and the next join
+         * declares its own (rev450g N1) */
+        gz_record_t sk = {GZ_REC_SEAT_KEY, {NULL, 0}};
+        uint8_t key[33], u32[4], sig[64] = {0};
+        gz_lr_t w;
+        CHECK(member_restore(&m2, &j, &later[0]) == GZ_OK && m2.joined && m2.host_reserve == 2337);
+        memcpy(key, m2.factory_key, 33);
+        gz_lr_start(&w, rec, sizeof rec, SCOPE);
+        gz_lr_put(&w, 4, key, 33);
+        gz_lw_put(u32, m2.key_epoch + 1u, 4);
+        gz_lr_put(&w, 6, u32, 4);
+        gz_lw_put(u32, m2.key_index, 4);
+        gz_lr_put(&w, 8, u32, 4);
+        gz_lr_put(&w, 10, sig, 64);
+        sk.bytes.data = rec;
+        sk.bytes.len = gz_lr_done(&w);
+        CHECK(sk.bytes.len > 0);
+        member_new(&m2, 1, SCOPE, &later[0], 0);
+        for (k = 0; k < j.n; k++) CHECK(gz_lobby_member_restore(&m2, &j.r[k]) == GZ_OK);
+        CHECK(m2.joined && m2.has_host_reserve);
+        CHECK(gz_lobby_member_restore(&m2, &sk) == GZ_OK && m2.stale_seat && !m2.joined);
+        CHECK(!m2.has_host_reserve && m2.host_reserve == 0);                /* Kills hostres-stale-kept */
+    }
     journal_free(&j);
 }
 
