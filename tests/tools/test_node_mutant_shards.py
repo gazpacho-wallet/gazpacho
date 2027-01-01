@@ -137,7 +137,7 @@ def test_pick():
         flat = [m[0] for p in parts for m in p]
         check(sorted(flat) == sorted(NAMES) and len(flat) == len(set(flat)),
               "%d shards: each of %d mutants in exactly one shard" % (n, len(NAMES)))
-        check(all([m for m in MUTANTS if m in p] == p for p in parts), "%d shards: each shard in list order" % n)
+        check(all([m for m in MUTANTS if m in q] == p for p, q in [(p, set(p)) for p in parts]), "%d shards: each shard in list order" % n)
         again = [set(m[0] for m in mn.pick(shuffled, k, n, weights, default)[0]) for k in range(n)]
         check(again == [set(m[0] for m in p) for p in parts], "%d shards: the same split whatever the list order" % n)
     try:

@@ -248,10 +248,19 @@ static void ea_leave(const ct_world_t *w, uint8_t why)
     size_t mark = h_mark(&N[SCRATCH]);
     int refused = 1;
     gz_action_list_init(&al, N[SCRATCH].slots, GZ_NODE_LIST_ACTIONS, N[SCRATCH].bytes, GZ_NODE_LIST_BYTES);
+    if (why == GZ_XE_WHY_USER) why |= GZ_XE_WHY_CONFIRMED;
     CHECK(gz_xe_begin(ea_x(w), NULL, why, 0, &al, &refused) == GZ_OK && !refused);
     h_execute(&N[SCRATCH], &al);
     post(SCRATCH, mark);
     confirm(SCRATCH);
+}
+
+/* The leave as it runs on for a funding of the tag `tag` whose payouts are not held: begun at `t`, for the reason `why`. */
+static int ea_runs_unheld(const ct_world_t *w, uint8_t tag, uint8_t why, uint32_t t)
+{
+    const gz_xe_t *x = ea_x(w);
+    return x && x->have_plan && !x->have_held && x->plan.funding.txid[0] == tag && x->started && !x->ended && x->reason == why &&
+           x->started_tip == t;
 }
 
 /* ---- single lines of it --------------------------------------------------------------------------------------------- */
@@ -260,6 +269,7 @@ static void ea_cases(const ct_world_t *w)
 {
     gz_xe_t *x;
     size_t mark;
+    uint32_t far;
     /* below B, B, and gone again before the next tip: it is what holds now that counts */
     ea_begin(3);
     ea_tip(EA_E);
@@ -392,6 +402,52 @@ static void ea_cases(const ct_world_t *w)
     ea_answered(EA_E + 3);
     CHECK(ea_started(w) == -1 && ea_items() == 1);                     /* and the person is told */
     op_replay_end();
+    /* rev460e L-1: the same, and a plan can be made, since the round of that funding is held (the last one of the world,
+     * whose payouts this journal has not): nothing starts by itself at E without payouts held, so the leave the person
+     * gave at E goes on for the funding that is Live, wherever the tip is. So does one given below E (3), and the failed
+     * gate's (4). And what was saved is read back at every start (rev460f M-1), also once that funding's payouts are
+     * offered: they come after their exit's start, where no journal may have them, so they are not taken (no ack). */
+    for (int k = 0; k < 5; k++) {
+        const uint32_t t = k == 0 ? EA_E + 2 : k == 1 ? EA_E - 1 : EA_E - 60, from = k < 3 ? EA_E : EA_E - 100;
+        const uint8_t why = k == 4 ? GZ_XE_WHY_GATE_FAILED : GZ_XE_WHY_USER;
+        const uint8_t tag = op_round(1)->def.funding_txid[0];
+        int live = -1;
+        for (int i = 0; i < 4; i++) if (EA_TAG[i] == tag) live = i;
+        CHECK(live >= 2);
+        ea_begin(2);
+        *op_round(SCRATCH) = *op_round(1);
+        op_round(SCRATCH)->state = GZ_SIGN_ROUND_COMPLETE;            /* the world gave it up after its ack */
+        ea_tip(from);
+        ea_answered(from);
+        ea_leave(w, why);
+        CHECK((x = ea_x(w)) != NULL && x->reason == why && x->have_held && x->plan.funding.txid[0] == EA_TAG[1]);
+        ea_report(w, GZ_FUND_R_LIVE, live);
+        mark = h_mark(&N[SCRATCH]);
+        op_own_key(w, SCRATCH);
+        ea_tip(t);
+        ea_answered(t);
+        op_own_key(w, SCRATCH);
+        CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-changed") && !h_said(&N[SCRATCH], mark, "exit-attempt-waits-end-date"));
+        CHECK(ea_runs_unheld(w, tag, why, t));                         /* kills node-aside-unheld-lost */
+        ea_restart();
+        CHECK(ea_runs_unheld(w, tag, why, t));                         /* kills node-load-live-refused */
+        ea_tip(t + 1);
+        ea_answered(t + 1);
+        CHECK(ea_runs_unheld(w, tag, why, t));
+        {
+            gz_xe_held_t *h = malloc(sizeof *h);
+            CHECK(h != NULL && op_att(1, tag) != NULL && op_att(SCRATCH, tag) == NULL);
+            if (h && op_att(1, tag)) {
+                *h = op_att(1, tag)->held;
+                CHECK(gz_xs_hold_attempt(N[SCRATCH].n, h) == 0 && op_att(SCRATCH, tag) == NULL);   /* kills node-hold-after-start */
+            }
+            free(h);
+        }
+        ea_restart();
+        CHECK(ea_runs_unheld(w, tag, why, t));
+        CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+        op_replay_end();
+    }
     /* rev451a L-3: the certain attempt has no plan and none can be made: said once, and the exit begun stays */
     ea_begin(3);
     ea_tip(EA_E);
@@ -413,17 +469,19 @@ static void ea_cases(const ct_world_t *w)
     CHECK(ea_started(w) == 1 && !h_said(&N[SCRATCH], mark, "exit-attempt-no-plan"));  /* kills ea-no-plan-repeated */
     op_replay_end();
     /* rev451a L-4: an exit begun before E for a reason of its own and changed to another attempt begins again at
-     * once, with that reason */
+     * once, with that reason; the gate's farther from E than the path is long (ea_near_end has the rest) */
     ea_begin(3);
-    ea_tip(EA_E - 6);
-    ea_answered(EA_E - 6);
+    CHECK((x = ea_x(w)) != NULL);
+    far = EA_E - 2u - (uint32_t)(x ? x->plan.n_steps * x->plan.c.A : 0);
+    ea_tip(far);
+    ea_answered(far);
     ea_leave(w, GZ_XE_WHY_GATE_FAILED);
     CHECK(ea_started(w) == 2);
-    ea_answered(EA_E - 6);
+    ea_answered(far);
     CHECK(gz_xs_attempt_watches(N[SCRATCH].n) == 3);                   /* an exit runs: watched, also before E */
     ea_word(0, EA_B);
-    ea_tip(EA_E - 5);
-    ea_answered(EA_E - 5);
+    ea_tip(far + 1);
+    ea_answered(far + 1);
     CHECK(ea_started(w) == 0);                                         /* kills ea-reason-lost */
     CHECK((x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_GATE_FAILED);
     ea_restart();
@@ -536,7 +594,7 @@ static void ea_cases(const ct_world_t *w)
     ea_tip(EA_E + 1);
     ea_answered(EA_E + 1);
     CHECK(ea_started(w) == 0);
-    /* an exit that has ended, a host's and a solo tree's walk are never set aside */
+    /* an exit that has ended and a host's are never set aside */
     {
         gz_status_t st = GZ_OK;
         x = ea_x(w);
@@ -546,9 +604,24 @@ static void ea_cases(const ct_world_t *w)
         x->plan.host = 1;
         CHECK(gz_xe_set_aside(x, NULL, &st) == 0 && x->started && x->have_plan);   /* kills ea-aside-host */
         x->plan.host = 0;
-        x->solo = (void *)x;
-        CHECK(gz_xe_set_aside(x, NULL, &st) == 0 && x->started && x->have_plan);   /* kills ea-aside-solo */
-        x->solo = NULL;
+        /* a solo tree's walk goes with the exit it was of: the engine keeps it switched on, as new, and what that
+         * channel owed is not the next one's */
+        {
+            gz_xe_solo_t *s = calloc(1, sizeof *s);
+            if (!s) abort();
+            s->params.stuck_conflict_blocks = 77;
+            s->lim.stuck_blocks = 78;
+            s->ready = s->late = 1;
+            s->st[0].h = 9000;
+            x->solo = s;
+            gz_xe_set_owed(x, 41000);
+            CHECK(gz_xe_set_aside(x, NULL, &st) == 1 && !x->started && !x->have_plan);
+            CHECK(x->solo == s);                                       /* kills ea-aside-solo-off */
+            CHECK(s->ready == 0 && s->late == 0 && s->st[0].h == 0 && !x->owed_known && x->owed_sat == 0);   /* kills ea-aside-solo, node-solo-state-kept, node-solo-owed-kept */
+            CHECK(s->params.stuck_conflict_blocks == 77 && s->lim.stuck_blocks == 78);
+            x->solo = NULL;
+            free(s);
+        }
     }
     op_replay_end();
     /* rev451b L-3: a Dead attempt's place is not used again while it is watched; a place taken has no watch */
@@ -629,6 +702,32 @@ static void ea_cases(const ct_world_t *w)
         CHECK(gz_xs_load(N[SCRATCH].n, &p, at) == GZ_ERR_CORRUPT);     /* kills ea-load-same */
     }
     op_replay_end();
+    /* and it stays damage beside a Live funding: that one's plan is taken, no other's without payouts, nor its own twice */
+    ea_begin(3);
+    {
+        gz_node_t *c = N[SCRATCH].n;
+        gz_record_t p = *op_rec(GZ_XE_REC_PLAN, EA_TAG[0]);
+        gz_batch_id_t at = {1, 999};
+        x = ea_x(w);
+        x->started = 1;
+        CHECK(x->plan.funding.txid[0] == EA_TAG[2]);
+        for (int a = 0; a < 2; a++) op_att(SCRATCH, EA_TAG[a])->used = 0;
+        c->xs_live[0].used = c->xs_live[0].has_funding = 1;
+        memcpy(c->xs_live[0].scope, w->scope, 32);
+        memset(c->xs_live[0].funding.txid, EA_TAG[1], 32);
+        c->xs_live[0].funding.vout = x->plan.funding.vout;
+        CHECK(gz_xs_load(c, &p, at) == GZ_ERR_CORRUPT);                /* kills node-load-live-any */
+        CHECK(x->started && x->plan.funding.txid[0] == EA_TAG[2]);
+        c->xs_live[0].has_funding = 0;                                 /* Live, its funding not on record: no word of whose */
+        p = *op_rec(GZ_XE_REC_PLAN, EA_TAG[1]);
+        CHECK(gz_xs_load(c, &p, at) == GZ_ERR_CORRUPT);                /* kills node-load-live-unsaid */
+        c->xs_live[0].has_funding = 1;
+        CHECK(gz_xs_load(c, &p, at) == GZ_OK);
+        CHECK(!x->started && !x->have_held && x->plan.funding.txid[0] == EA_TAG[1]);
+        x->started = 1;
+        CHECK(gz_xs_load(c, &p, at) == GZ_ERR_CORRUPT);                /* its own, after its start */
+    }
+    op_replay_end();
 }
 
 /* ---- a member with a funded and a Dead attempt leaves before E ------------------------------------------------------ */
@@ -665,6 +764,7 @@ static int ea_leave_cmd(const ct_world_t *w)
 static void ea_leaves_early(const ct_world_t *w)
 {
     gz_xe_t *x;
+    uint32_t far;
     size_t mark;
     /* the Dead first, with the factory Live: the node's own command starts the funded attempt's exit */
     ea_begin(2);
@@ -676,7 +776,7 @@ static void ea_leaves_early(const ct_world_t *w)
     CHECK((x = ea_x(w)) != NULL && x->have_plan && x->plan.funding.txid[0] == EA_TAG[0]);   /* never the Dead one's plan */
     mark = h_mark(&N[SCRATCH]);
     CHECK(ea_leave_cmd(w) == 202);
-    CHECK(ea_started(w) == 0);                                         /* the funded attempt's, by the node's own command */
+    CHECK(ea_started(w) == 0);                                         /* the funded attempt's, by the node's own command; kills node-leave-unconfirmed */
     CHECK((x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_USER && x->started_tip == EA_E - 6);
     ea_answered(EA_E - 6);
     CHECK(gz_xe_step_state(x, 0) >= GZ_XE_ST_DUE);                     /* the path is begun, below E */
@@ -694,6 +794,46 @@ static void ea_leaves_early(const ct_world_t *w)
     CHECK(ea_started(w) == 0 && ea_items() == 0);
     CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
     op_replay_end();
+    /* D-exitreorg-6: a source said a height past E, so the exit began by itself for its payouts; the chain is really
+     * below E. The person may still leave, and the failed gate's own leave is still due: neither waits for E */
+    for (int gate = 0; gate < 3; gate++) {                             /* 2: the gate, after the person's leave at the false tip */
+        ea_begin(2);
+        ea_report(w, GZ_FUND_R_LIVE, 0);
+        ea_report(w, GZ_FUND_R_DEAD, 1);
+        ea_tip(EA_E - 60);
+        ea_answered(EA_E - 60);
+        ea_tip(EA_E + 500);
+        if (gate == 2) CHECK(ea_leave_cmd(w) == 202);                  /* before that tip's answers are in */
+        ea_answered(EA_E + 500);
+        CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == (gate == 2 ? GZ_XE_WHY_USER : GZ_XE_WHY_PAYOUT));
+        if (gate) {
+            CHECK(gz_xs_gate_failed(N[SCRATCH].n, w->scope) == 1);
+            ea_tip(EA_E + 501);                                        /* still false: not now, and not forgotten */
+            ea_answered(EA_E + 501);
+            /* one block below E, then as near as the path is long: the payouts wait for E and no kickoff voids them */
+            CHECK((x = ea_x(w)) != NULL && x->plan.n_steps * x->plan.c.A > 0);
+            for (int near_e = 0; near_e < 2 && x; near_e++) {
+                uint32_t t = EA_E - (near_e ? (uint32_t)(x->plan.n_steps * x->plan.c.A) : 1u);
+                ea_tip(t);
+                ea_answered(t);
+                CHECK((x = ea_x(w)) != NULL && x->reason == (gate == 2 ? GZ_XE_WHY_USER : GZ_XE_WHY_PAYOUT) && x->started_tip == EA_E + 500);   /* kills node-gate-near-end */
+                CHECK(x && x->st[0].state == 0 && gz_xe_step_state(x, 0) < GZ_XE_ST_SENT);   /* no kickoff sent */
+            }
+        } else {
+            CHECK(ea_leave_cmd(w) == -1);                              /* the exit runs, as far as this node knows */
+        }
+        far = EA_E - 1u - (uint32_t)(x ? x->plan.n_steps * x->plan.c.A : 0);
+        ea_tip(far);
+        if (gate) CHECK((x = ea_x(w)) != NULL && x->started_tip == EA_E + 500);   /* its answers first; kills node-gate-unsynced */
+        ea_answered(far);
+        if (!gate) CHECK(ea_leave_cmd(w) == 202);                      /* kills node-leave-after-false-tip */
+        CHECK((x = ea_x(w)) != NULL && x->started && x->reason == (gate ? GZ_XE_WHY_GATE_FAILED : GZ_XE_WHY_USER));   /* kills node-gate-after-false-tip, node-gate-lost, node-gate-lost-person */
+        CHECK(x && x->started_tip == far);
+        ea_restart();
+        CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == (gate ? GZ_XE_WHY_GATE_FAILED : GZ_XE_WHY_USER));
+        CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+        op_replay_end();
+    }
     /* the leave first, on the newest attempt, with no Live on record (an exit begun for a reason of its own, as the
      * failed gate's): that attempt is then Dead, and the exit is the funded one's from the next answered tip, still
      * below E and still the person's */
@@ -726,6 +866,393 @@ static void ea_leaves_early(const ct_world_t *w)
     CHECK(ea_started(w) == 0 && ea_items() == 0);
     CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
     op_replay_end();
+}
+
+/* What the member's node has published of attempt a's tree so far. */
+static size_t ea_kickoffs(size_t from)
+{
+    size_t n = 0;
+    for (size_t i = from; i < N[SCRATCH].n_log; i++)
+        n += N[SCRATCH].log[i].a.kind == GZ_ACTION_BROADCAST_PACKAGE || N[SCRATCH].log[i].a.kind == GZ_ACTION_BROADCAST;
+    return n;
+}
+
+static int ea_gate_done(const ct_world_t *w)
+{
+    for (int k = 0; k < GZ_NODE_EXIT_PLANS; k++)
+        if (N[SCRATCH].n->xs_gf[k].used && !memcmp(N[SCRATCH].n->xs_gf[k].scope, w->scope, 32)) return N[SCRATCH].n->xs_gf[k].done;
+    return -1;
+}
+
+/* Three more exits of this node under way, as far as its budget counts (n), or gone again. */
+static void ea_others(int n)
+{
+    gz_node_t *c = N[SCRATCH].n;
+    for (size_t k = 0, had = 0; k < c->xs_cap; k++) {
+        gz_xe_t *x = (gz_xe_t *)(void *)((uint8_t *)c->xs_mem + k * c->xs_stride);
+        uint8_t scope[32];
+        if (c->xs_used[k] && !(x->scope[0] == 0xd7 && x->scope[1] == 0xd8)) continue;
+        c->xs_used[k] = 0;
+        if (had++ >= (size_t)n) continue;
+        memset(scope, 0xd7, sizeof scope);
+        scope[1] = 0xd8;
+        scope[2] = (uint8_t)k;
+        CHECK(gz_xe_init(x, scope, NULL) == GZ_OK);
+        x->started = 1;
+        c->xs_used[k] = 1;
+    }
+}
+
+/* An exit nobody confirms now begins near E in no way (spec/exit.md 6.3 step 0; rev460a L-2, L-3): a root kickoff there
+ * voids the distribution, the one transaction that pays every member. Near: from the path's length, n x A blocks, below
+ * E up to one below it. Each caller of the node: the failed gate's first leave, and the exit begun again after another
+ * attempt's was set aside. It then waits for E, where the payouts go; and it is not forgotten, should the tip have lied. */
+static void ea_near_end(const ct_world_t *w)
+{
+    gz_xe_t *x;
+    size_t mark;
+    uint32_t reach;
+    ea_begin(2);
+    CHECK((x = ea_x(w)) != NULL);
+    reach = x ? (uint32_t)(x->plan.n_steps * x->plan.c.A) : 0;
+    CHECK(reach > 1);
+    op_replay_end();
+    for (int k = 0; k < 3; k++) {                                      /* the gate's first: E - 1, E - n A, and one more */
+        const uint32_t t = EA_E - (k == 0 ? 1u : reach + (k == 2));
+        ea_begin(2);
+        ea_report(w, GZ_FUND_R_LIVE, 0);
+        ea_report(w, GZ_FUND_R_DEAD, 1);
+        ea_tip(t - 1);
+        ea_answered(t - 1);
+        CHECK(gz_xs_gate_failed(N[SCRATCH].n, w->scope) == 1);
+        mark = h_mark(&N[SCRATCH]);
+        ea_tip(t);
+        ea_answered(t);
+        if (k == 2) {
+            CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_GATE_FAILED);   /* one farther: at once; kills node-near-end-far */
+            CHECK(ea_gate_done(w) == 1);
+            op_replay_end();
+            continue;
+        }
+        CHECK(ea_started(w) == -1);                                    /* kills node-gate-near-end */
+        CHECK(ea_kickoffs(mark) == 0 && ea_gate_done(w) == 0);         /* kills node-gate-near-forgotten */
+        CHECK(h_said(&N[SCRATCH], mark, "gate-failed-near-end-date"));
+        mark = h_mark(&N[SCRATCH]);
+        if (k == 1) {                                                  /* the tip had lied: due at once, from the true one */
+            ea_tip(EA_E - reach - 20);
+            ea_answered(EA_E - reach - 20);
+            CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_GATE_FAILED && ea_gate_done(w) == 1);
+        } else {
+            ea_tip(EA_E);
+            CHECK(!h_said(&N[SCRATCH], mark, "gate-failed-near-end-date"));   /* once */
+            ea_answered(EA_E);
+            CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->started_tip == EA_E);
+            ea_tip(EA_E - 1);                                          /* a reorganisation of one block across E */
+            ea_answered(EA_E - 1);
+            CHECK((x = ea_x(w)) != NULL && gz_xe_step_state(x, 0) < GZ_XE_ST_SENT && x->st[0].state == 0);
+        }
+        CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+        op_replay_end();
+    }
+    /* another attempt's exit set aside: begun at a tip at or above E, by the person (0) or the gate (1), or below it by
+     * the gate (2) or the person (3). Only the last was confirmed below E, and goes on as the person said. The first
+     * chose the payouts: however far below E the tip then is, no path begins for it unasked (spec/exit.md 6.4; rev460c
+     * L-1), and the person may ask again. */
+    for (int who = 0; who < 4; who++)
+        for (int far = 0; far < 2; far++) {
+            const int gate = who == 1 || who == 2, below = who >= 2;
+            const uint32_t t = EA_E - (far ? reach + 1u : 1u);
+            const uint8_t why = gate ? GZ_XE_WHY_GATE_FAILED : GZ_XE_WHY_USER;
+            ea_begin(2);
+            ea_tip(EA_E - reach - 30);
+            ea_answered(EA_E - reach - 30);
+            if (!below) ea_tip(EA_E + 40);
+            if (gate) {
+                CHECK(gz_xs_gate_failed(N[SCRATCH].n, w->scope) == 1);
+                ea_tip(below ? EA_E - reach - 29 : EA_E + 41);
+            } else {
+                ea_leave(w, GZ_XE_WHY_USER);
+            }
+            CHECK(ea_started(w) == 1 && (x = ea_x(w)) != NULL && x->reason == why);
+            ea_report(w, GZ_FUND_R_DEAD, 1);
+            mark = h_mark(&N[SCRATCH]);
+            ea_tip(t);
+            CHECK(ea_started(w) == 1);
+            ea_answered(t);
+            CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-changed"));
+            if (far && who == 0) {
+                CHECK(ea_started(w) == -1 && ea_kickoffs(mark) == 0);  /* kills node-aside-end-begins */
+                CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-waits-end-date") && (x = ea_x(w)) != NULL && x->st[0].state == 0);
+                ea_restart();
+                ea_tip(t + 1);
+                ea_answered(t + 1);
+                CHECK(ea_started(w) == -1 && ea_kickoffs(mark) == 0);  /* nor from the journal, nor at a later tip */
+                ea_report(w, GZ_FUND_R_LIVE, 0);                       /* the command asks for a live factory */
+                CHECK(ea_leave_cmd(w) == 202);                         /* asked now: at once */
+                CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_USER && x->started_tip == t + 1);
+                CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+                op_replay_end();
+                continue;
+            }
+            if (far || who == 3) {
+                CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == why && x->started_tip == t);   /* kills node-aside-person-refused */
+                op_replay_end();
+                continue;
+            }
+            CHECK(ea_started(w) == -1);                                /* kills node-gate-near-end, node-aside-always-confirmed */
+            CHECK(h_said(&N[SCRATCH], mark, gate ? "exit-attempt-begin-refused" : "exit-attempt-waits-end-date") && (x = ea_x(w)) != NULL && x->st[0].state == 0);
+            if (who == 0) {
+                ea_tip(EA_E);
+                ea_answered(EA_E);
+                CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_PAYOUT);
+            } else {                                                   /* the gate's is due again, once E is far */
+                CHECK(ea_gate_done(w) == 0);
+                ea_tip(EA_E - reach - 5);
+                ea_answered(EA_E - reach - 5);
+                CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_GATE_FAILED);   /* kills node-aside-gate-lost */
+            }
+            CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+            op_replay_end();
+        }
+    /* both attempts' own E count: a confirm at or above either one's is not one given below E. The exit set aside had an
+     * E 50 sooner (the confirm at that exit's own end), or 50 later with the confirm 3 above this one's E, or exactly at
+     * it (rev460d L1). The tip then is one below E, or farther than the path is long. */
+    for (int k = 0; k < 6; k++) {
+        static const uint32_t at[3] = {(uint32_t)-10, 3, 0};
+        const int later = k % 3 != 0;
+        const uint32_t by = later ? 50u : (uint32_t)-50, t = EA_E - (k < 3 ? 1u : reach + 1u);
+        ea_begin(2);
+        CHECK((x = ea_x(w)) != NULL && op_att(SCRATCH, EA_TAG[1]) != NULL);
+        if (x) x->plan.end_height += by;
+        if (op_att(SCRATCH, EA_TAG[1])) op_att(SCRATCH, EA_TAG[1])->plan.end_height += by;
+        ea_tip(EA_E + at[k % 3]);
+        ea_leave(w, GZ_XE_WHY_USER);
+        CHECK(ea_x(w) && ea_x(w)->started && ea_x(w)->started_tip == EA_E + at[k % 3] && gz_xe_at_end(ea_x(w)) == !later);
+        ea_report(w, GZ_FUND_R_DEAD, 1);
+        mark = h_mark(&N[SCRATCH]);
+        ea_tip(t);
+        ea_answered(t);
+        CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-waits-end-date") && ea_started(w) == -1 && ea_kickoffs(mark) == 0);   /* kills node-aside-old-end, node-aside-end-confirmed, node-aside-at-end-confirmed */
+        op_replay_end();
+    }
+    /* an exit that begins again is not one more against the budget of exits under way (rev460a L-1) */
+    for (int gate = 0; gate < 2; gate++) {
+        ea_begin(2);
+        ea_report(w, GZ_FUND_R_LIVE, 0);
+        ea_report(w, GZ_FUND_R_DEAD, 1);
+        ea_tip(EA_E - reach - 40);
+        ea_answered(EA_E - reach - 40);
+        ea_tip(EA_E + 500);
+        ea_answered(EA_E + 500);
+        CHECK(ea_started(w) == 0 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_PAYOUT);
+        if (gate) CHECK(gz_xs_gate_failed(N[SCRATCH].n, w->scope) == 1);
+        ea_tip(EA_E - reach - 39);
+        if (!gate) ea_answered(EA_E - reach - 39);
+        ea_others(GZ_NODE_MAX_EXITS);                                  /* as many as may be: refused */
+        if (gate) ea_answered(EA_E - reach - 39);
+        else CHECK(ea_leave_cmd(w) == -1);
+        CHECK((x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_PAYOUT);
+        ea_others(GZ_NODE_MAX_EXITS - 1);
+        if (gate) ea_answered(EA_E - reach - 39);
+        else CHECK(ea_leave_cmd(w) == 202);                            /* kills node-leave-counts-itself */
+        CHECK((x = ea_x(w)) != NULL && x->reason == (gate ? GZ_XE_WHY_GATE_FAILED : GZ_XE_WHY_USER));   /* kills node-gate-counts-itself */
+        ea_others(0);
+        CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+        op_replay_end();
+    }
+    /* the person's leave begun below E stands for the failed gate's: that entry is done, its place free for the next */
+    ea_begin(2);
+    ea_report(w, GZ_FUND_R_LIVE, 0);
+    ea_report(w, GZ_FUND_R_DEAD, 1);
+    ea_tip(EA_E - reach - 6);
+    ea_answered(EA_E - reach - 6);
+    CHECK(ea_leave_cmd(w) == 202);
+    CHECK(gz_xs_gate_failed(N[SCRATCH].n, w->scope) == 1 && ea_gate_done(w) == 0);
+    ea_tip(EA_E - reach - 5);
+    ea_answered(EA_E - reach - 5);
+    CHECK(ea_gate_done(w) == 1 && (x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_USER);   /* kills node-at-end-any */
+    op_replay_end();
+}
+
+/* ---- the exit and a breach's penalties in one member ------------------------------------------------------------------
+ * The exit of the funded attempt (6.5) and the penalties sent again at every tip (spec/channel.md 10.3b) leave the same
+ * node, on the same tips. A penalty spends an output of a revoked commitment, which no plan names: the two never spend
+ * one output. But both watch the channel output: the revoked commitment took it, and from E the exit pays it out itself
+ * (exit.md 6.4). So: while that commitment has it the exit leaves it alone, and claims it only once it is unspent; the
+ * penalties go out all along; and an exit set aside for another attempt ends its own watch, never the channel part's. */
+static void bk_rung(gz_ch_penalty_signed_t *q, uint8_t target, uint8_t htlc, const uint8_t prev[32], uint32_t vout,
+                    uint32_t k, uint16_t len);
+static struct {
+    uint8_t chan[32], revoked[32];
+    size_t pen, exit, both, freed;     /* inputs spent: of the revoked commitment, others, the channel output; watches freed */
+    size_t told;                       /* the breach reported */
+    uint32_t conf;                     /* how deep it is, 0: not in the chain */
+    int path;                          /* the plan's own transactions are in the chain */
+    gz_outpoint_t ask[32];             /* watches set, not answered yet */
+    size_t n_ask;
+} EB;
+
+static int eb_is_chan(const gz_outpoint_t *o) { return o->vout == 0 && memcmp(o->txid, EB.chan, 32) == 0; }
+
+static void eb_tx(const uint8_t *b, size_t len)
+{
+    size_t at = len > 5 && b[4] == 0 ? 6 : 4, n;
+    CHECK(len > at + 41);
+    if (len <= at + 41) return;
+    for (n = b[at++]; n && at + 41 <= len; n--, at += 41u + b[at + 36]) {
+        if (memcmp(b + at, EB.revoked, 32) == 0) EB.pen++;
+        else EB.exit++;
+        if (memcmp(b + at, EB.chan, 32) == 0 && memcmp(b + at + 32, "\0\0\0\0", 4) == 0) EB.both++;
+    }
+}
+
+static void eb_on_action(void *hv, const gz_action_t *a)
+{
+    (void)hv;
+    if (a->kind == GZ_ACTION_BROADCAST) eb_tx(a->u.broadcast.tx.data, a->u.broadcast.tx.len);
+    if (a->kind == GZ_ACTION_BROADCAST_PACKAGE) eb_tx(a->u.broadcast_package.txs.data, a->u.broadcast_package.parent_len);
+    if (a->kind == GZ_ACTION_UNWATCH && !a->u.unwatch.is_tx)
+        EB.freed += eb_is_chan(&a->u.unwatch.what) || memcmp(a->u.unwatch.what.txid, EB.revoked, 32) == 0;
+    if (a->kind == GZ_ACTION_WATCH_OUTPOINT) {
+        CHECK(EB.n_ask < 32);
+        if (EB.n_ask < 32) EB.ask[EB.n_ask++] = a->u.watch_outpoint.outpoint;
+    }
+}
+
+static void eb_word(const gz_outpoint_t *o, int kind, const uint8_t *by, uint32_t conf, uint32_t height)
+{
+    gz_chain_event_t c;
+    memset(&c, 0, sizeof c);
+    c.kind = kind;
+    c.outpoint = *o;
+    if (by) memcpy(c.txid, by, 32);
+    c.confirmations = conf;
+    c.height = height;
+    ea_event(&c);
+}
+
+/* What the chain has on output `o`, told to the node: the plan's own transactions, and the breach. */
+static void eb_tell(const ct_world_t *w, const gz_outpoint_t *o)
+{
+    const gz_xe_plan_t *p = ea_x(w) ? &ea_x(w)->plan : NULL;
+    if (eb_is_chan(o) && EB.conf) {
+        EB.told++;
+        eb_word(o, GZ_CHAIN_OUTPOINT_SPENT, EB.revoked, EB.conf, EA_E);
+    }
+    for (size_t i = 0; p && EB.path && i < p->n_nodes; i++) {
+        const gz_xe_node_t *nd = &p->node[i];
+        const int root = nd->parent == GZ_XE_FUNDING;
+        if (memcmp(o->txid, root ? p->funding.txid : p->node[nd->parent].txid, 32) == 0
+            && o->vout == (root ? p->funding.vout : nd->parent_vout))
+            eb_word(o, GZ_CHAIN_OUTPOINT_SPENT, nd->txid, 1, EA_E);
+    }
+}
+
+/* The plan's transactions confirmed, as the host or another member sent them. */
+static void eb_path(const ct_world_t *w)
+{
+    const gz_xe_plan_t *p = &ea_x(w)->plan;
+    EB.path = 1;
+    for (size_t i = 0; i < p->n_nodes; i++) {
+        gz_outpoint_t o = p->funding;
+        if (p->node[i].parent != GZ_XE_FUNDING) {
+            memcpy(o.txid, p->node[p->node[i].parent].txid, 32);
+            o.vout = p->node[i].parent_vout;
+        }
+        eb_tell(w, &o);
+    }
+}
+
+/* Every watch set so far answered, and what the answers make it watch. */
+static void eb_answer(const ct_world_t *w, uint32_t height)
+{
+    for (int round = 0; round < 8 && EB.n_ask; round++) {
+        gz_outpoint_t was[32];
+        size_t n = EB.n_ask;
+        memcpy(was, EB.ask, sizeof was);
+        EB.n_ask = 0;
+        for (size_t i = 0; i < n; i++) {
+            eb_tell(w, &was[i]);
+            eb_word(&was[i], GZ_CHAIN_WATCH_SYNCED, NULL, 0, height);
+        }
+    }
+    CHECK(EB.n_ask == 0);
+}
+
+/* A tip and all its answers. The breach known (`pens`): every rung once for the tip, and once for each time the breach
+ * is told again. The exit's own package goes out beside it, and takes the channel output only when `claims`. */
+static void eb_tip(const ct_world_t *w, uint32_t height, int pens, int claims)
+{
+    size_t pen = EB.pen, exit = EB.exit, both = EB.both, told = EB.told;
+    ea_tip(height);
+    eb_answer(w, height);
+    ea_answered(height);
+    eb_answer(w, height);
+    CHECK(EB.pen == pen + (pens ? GZ_CH_LADDER_RUNGS * (1 + EB.told - told) : 0));
+    CHECK(EB.exit > exit);
+    CHECK((EB.both > both) == claims);
+    CHECK(EB.freed == 0);
+}
+
+/* The channel output spent by the revoked commitment; 0: reported unspent, that commitment gone. */
+static void eb_breach(const ct_world_t *w, uint32_t conf)
+{
+    gz_outpoint_t o;
+    memset(&o, 0, sizeof o);
+    memcpy(o.txid, EB.chan, 32);
+    EB.conf = conf;
+    if (conf) eb_tell(w, &o);
+    else eb_word(&o, GZ_CHAIN_OUTPOINT_UNSPENT, EB.revoked, 0, 0);
+}
+
+static void ea_breach(const ct_world_t *w)
+{
+    static gz_ch_penalty_signed_t pen[GZ_CH_LADDER_RUNGS];
+    for (int changed = 0; changed < 2; changed++) {
+        chp_chan_t *k = NULL;
+        uint32_t h = EA_E;
+        LG_NUM[SCRATCH] = 0;                                           /* another journal: its own numbers and acts */
+        LG_NIDS[SCRATCH] = 0;
+        ea_begin(2);
+        for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
+            if (N[SCRATCH].n->chp->ch[i].used && N[SCRATCH].n->chp->ch[i].fund_op.txid[0] == EA_TAG[0]) k = &N[SCRATCH].n->chp->ch[i];
+        CHECK(k != NULL);
+        if (!k) { op_replay_end(); return; }
+        memset(&EB, 0, sizeof EB);
+        memcpy(EB.chan, k->channel_id, 32);
+        memset(EB.revoked, 0xb7, 32);
+        for (uint32_t r = 0; r < GZ_CH_LADDER_RUNGS; r++) bk_rung(&pen[r], 0, 0, EB.revoked, 0, r, 297);
+        CHECK(gz_chw_add(k->file, 0, pen, GZ_CH_LADDER_RUNGS) == GZ_CHW_OK);
+        N[SCRATCH].on_action = eb_on_action;
+        if (changed) {                                                 /* no Live on record: the chain view's word */
+            ea_tip(h);
+            ea_answered(h++);
+            ea_word(0, EA_B);
+        } else ea_report(w, GZ_FUND_R_LIVE, 0);
+        eb_tip(w, h++, 0, 0);                                          /* the funding unspent: the distribution */
+        CHECK(ea_started(w) == 0);
+        eb_path(w);
+        eb_tip(w, h++, 0, 1);                                          /* the channel output is there: paid out */
+        eb_breach(w, 1);                                               /* the host's old commitment took it instead */
+        CHECK(k->n_breach == 1 && EB.pen == GZ_CH_LADDER_RUNGS);
+        eb_tip(w, h++, 1, 0);
+        if (changed) {                                                 /* the funding was the other's: the exit changes */
+            size_t mark = h_mark(&N[SCRATCH]);
+            ea_word(0, 0);
+            ea_word(1, EA_B);
+            EB.path = 0;
+            eb_tip(w, h++, 1, 0);
+            CHECK(ea_started(w) == 1 && h_said(&N[SCRATCH], mark, "exit-attempt-changed"));
+        }
+        eb_breach(w, 0);                                               /* reorganised out: kept, and sent at every tip */
+        eb_tip(w, h++, 1, !changed);
+        eb_breach(w, 1);                                               /* and back: the report still reaches the channel */
+        eb_tip(w, h++, 1, 0);
+        CHECK(ea_started(w) == changed && k->n_breach == 1);
+        CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+        N[SCRATCH].on_action = NULL;
+        op_replay_end();
+    }
 }
 
 /* ---- the model ------------------------------------------------------------------------------------------------------ */
@@ -877,6 +1404,8 @@ static void op_at_e(const ct_world_t *w)
         for (int late = 0; late < 2; late++) ea_table_run(w, n, late);
     ea_cases(w);
     ea_leaves_early(w);
+    ea_near_end(w);
+    ea_breach(w);
 }
 
 static void ea_body(const ct_world_t *w)

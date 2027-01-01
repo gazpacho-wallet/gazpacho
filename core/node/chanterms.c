@@ -20,8 +20,12 @@ void gz_ct_constants(gz_ct_t *t)
 int gz_ct_finish(gz_ct_t *t)
 {
     gz_xf_consts_t k;
-    uint32_t notice, spare;
+    uint32_t notice, spare, fewer;
     uint64_t before;
+    /* CN-1a: the leaf pair, whose channel is its leaf's output 0, or the solo tree, whose channel is an output of
+     * the last tree transaction; no other form, and no index a tree transaction cannot have */
+    if (t->leaf_form != GZ_TREE_LEAF_FORM_PAIR && t->leaf_form != GZ_TREE_LEAF_FORM_SOLO) return 0;   /* RULE-NODE:CT_FORM */
+    if (t->leaf_form == GZ_TREE_LEAF_FORM_PAIR ? t->vout != 0 : t->vout >= GZ_TREE_MAX_OUTPUTS - 1u) return 0;   /* RULE-NODE:CT_VOUT */
     if (t->d == 0 || t->D < t->d || t->D > GZ_NODE_EXIT_MAX_DEPTH) return 0;             /* RULE-NODE:CT_DEPTH */
     if (t->path_seq1 != 1) return 0;                                                      /* RULE-NODE:CT_SEQ1 */
     if (t->end_height == 0 || t->end_height >= GZ_CT_HEIGHTS) return 0;                   /* a height, never a time */
@@ -32,13 +36,20 @@ int gz_ct_finish(gz_ct_t *t)
     if (t->rate == 0 || t->payout_reserve == GZ_TREE_FEE_INVALID || t->capacity > GZ_TREE_CAPACITY_MAX ||
         t->capacity <= t->payout_reserve + GZ_CH_DUST)
         return 0;
-    t->n = t->d + 3u;
-    t->min_expiry_delta = gz_ch_final_delta(t->d, t->A, t->B, t->M);                      /* RULE-NODE:CT_OWN_DEPTH */
-    t->accept_delta = gz_ch_accept_delta(t->d, t->A, t->B, t->M_host);
+    /* exit.md 4.4a: a solo tree's member has d tree transactions on its path and no leaf kickoff or leaf
+     * transaction, so n = d + 1 where the leaf pair's is d + 3; every delta below counts n + 1 steps of A, so the
+     * solo tree's are two steps shorter, at the member's own depth and at the deepest */
+    t->n = t->d + (t->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? 1u : 3u);                     /* RULE-NODE:CT_SOLO_N */
+    fewer = t->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? 2u * t->A : 0u;                      /* RULE-NODE:CT_SOLO_STEPS */
+    t->min_expiry_delta = gz_ch_final_delta(t->d, t->A, t->B, t->M) - fewer;              /* RULE-NODE:CT_OWN_DEPTH */
+    t->accept_delta = gz_ch_accept_delta(t->d, t->A, t->B, t->M_host) - fewer;
     if (t->accept_delta > t->min_expiry_delta) return 0;
     t->fwd_delta = gz_pay_fwd_delta_min(t->D, t->A, t->B, t->M_host, t->claim_delay);     /* RULE-NODE:CT_DEEPEST */
+    if (t->fwd_delta <= fewer) return 0;
+    t->fwd_delta -= fewer;
     /* exit.md 4.4 with the whole path missing: n - 1 tree steps, then the commitment. The spare's own date is the
-     * host's alone, so it is not worked out here (S_spare 0, the shortest notice) */
+     * host's alone, so it is not worked out here (S_spare 0, the shortest notice); a solo tree has no spare, and
+     * 4.4a's dates are these with its own n */
     memset(&k, 0, sizeof k);
     k.B = t->B;
     k.A = t->A;
@@ -69,16 +80,23 @@ uint32_t gz_ct_stop(const gz_ct_t *t, int member)
 const char *gz_ct_of_tree(const gz_tree_t *t, const gz_tree_proposal_t *p, const gz_tree_params_t *prm, uint32_t m,
                           gz_ct_t *out, int *leaf, int *kick)
 {
-    uint32_t steps = 0;
+    const int solo = t->leaf_form == GZ_TREE_LEAF_FORM_SOLO;
+    uint8_t txid[32];
+    uint32_t steps = 0, vout = 0;
+    uint64_t amount = 0;
     int at = -1;
     *leaf = *kick = -1;
     if (!p->has_distribution) return "not_design2";                                       /* RULE-NODE:CT_DESIGN2 */
     if (m >= t->n_members || m >= GZ_TREE_MAX_MEMBERS) return "member";
-    for (uint16_t i = 0; i < t->n_nodes; i++)
-        if (t->node[i].kind == GZ_NODE_LEAF_STATE && t->node[i].first == m && t->node[i].count == 1) at = (int)i;
-    if (at < 0 || t->node[at].parent < 0 || t->node[at].out_kind[0] != GZ_OUT_CHANNEL) return "leaf";
+    /* the tree's form is the signed proposal's (record 54), and the parameters were worked out for it */
+    if (solo != (p->has_leaf_form && p->leaf_form == GZ_TREE_LEAF_FORM_SOLO) ||
+        solo != (prm->leaf_form == GZ_TREE_LEAF_FORM_SOLO))
+        return "form";                                                                    /* RULE-NODE:CT_FORM_SIGNED */
+    if (!gz_ct_place(t, m, &at, txid, &vout, &amount)) return "leaf";
     *leaf = at;
-    *kick = t->node[at].parent;
+    if (!solo) *kick = t->node[at].parent;
+    out->leaf_form = solo ? GZ_TREE_LEAF_FORM_SOLO : GZ_TREE_LEAF_FORM_PAIR;
+    out->vout = (uint8_t)vout;                                                            /* RULE-NODE:CT_SOLO_VOUT */
     out->path_seq1 = 1;
     for (int i = at; i >= 0; i = t->node[i].parent) {   /* the path's own bytes, never a constant (PW-2) */
         gz_tx_info_t info;
@@ -93,21 +111,81 @@ const char *gz_ct_of_tree(const gz_tree_t *t, const gz_tree_proposal_t *p, const
     }
     out->d = prm->depth[m];
     out->D = prm->D;
-    if (steps != out->d + 2u) return "depth";                                             /* the leaf pair's path */
+    /* the leaf pair's path: d tree transactions, the leaf kickoff and the leaf; the solo tree's: d */
+    if (steps != out->d + (solo ? 0u : 2u)) return "depth";                               /* RULE-NODE:CT_SOLO_PATH */
     out->end_height = p->end_height;                                                      /* RULE-NODE:CT_END_HEIGHT */
     if (p->tree_feerate != prm->tree_feerate || p->tree_feerate > UINT32_MAX) return "rate";
     out->rate = (uint32_t)p->tree_feerate;
-    out->capacity = t->node[at].out_amount[0];                                            /* RULE-NODE:CT_CAPACITY */
+    out->capacity = amount;                                                               /* RULE-NODE:CT_CAPACITY */
     if (out->capacity != prm->capacity) return "capacity";
     return gz_ct_finish(out) ? NULL : "bounds";
 }
 
-#define CT_VERSION 1u
+#define CT_VERSION 1u        /* a leaf pair's: bytes 30 and 31 zero, as every record written before the solo tree */
+#define CT_VERSION_SOLO 2u   /* channel.md CN-1a: byte 30 the channel's output index on the last tree transaction */
+
+/* ---- which output, and its names (channel.md CN-1a, CN-6) ------------------ */
+
+int gz_ct_place(const gz_tree_t *t, uint32_t m, int *node, uint8_t txid[32], uint32_t *vout, uint64_t *amount)
+{
+    int at = -1;
+    *node = -1;
+    *vout = 0;
+    *amount = 0;
+    memset(txid, 0, 32);
+    if (m >= t->n_members || m >= GZ_TREE_MAX_MEMBERS) return 0;
+    if (t->leaf_form == GZ_TREE_LEAF_FORM_SOLO) {
+        /* CN-1a: the output the tree itself records for m on the last transaction m signs, never output 0 by habit */
+        if (!gz_tree_solo_channel(t, m, txid, vout, amount)) return 0;                    /* RULE-NODE:CT_SOLO_PLACE */
+        *node = (int)t->leaf_state[m];
+        return 1;
+    }
+    if (t->leaf_form != GZ_TREE_LEAF_FORM_PAIR) return 0;
+    for (uint16_t i = 0; i < t->n_nodes; i++)
+        if (t->node[i].kind == GZ_NODE_LEAF_STATE && t->node[i].first == m && t->node[i].count == 1) at = (int)i;
+    if (at < 0 || t->node[at].parent < 0 || t->node[at].out_kind[0] != GZ_OUT_CHANNEL) return 0;
+    gz_tx_txid(t->node[at].tx, t->node[at].tx_len, txid);
+    *amount = t->node[at].out_amount[0];
+    *node = at;
+    return 1;
+}
+
+int gz_ct_channel_id(const uint8_t txid[32], uint32_t vout, uint8_t id[32])
+{
+    if (vout > 0xffffu) {
+        memset(id, 0, 32);
+        return 0;
+    }
+    memcpy(id, txid, 32);
+    id[30] ^= (uint8_t)(vout >> 8);
+    id[31] ^= (uint8_t)vout;                                                              /* RULE-NODE:CT_ID_INDEX */
+    return 1;
+}
+
+void gz_ct_outpoint(const gz_ct_t *t, const uint8_t id[32], uint8_t txid[32], uint32_t *vout)
+{
+    *vout = t->factory && t->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? t->vout : 0u;          /* RULE-NODE:CT_OUTPOINT */
+    (void)gz_ct_channel_id(id, *vout, txid);   /* XOR again: the index out of the id */
+}
+
+uint64_t gz_ct_alias(const gz_ct_t *t, const uint8_t id[32])
+{
+    static const char TAG[] = "gazpacho/solo-alias";
+    uint8_t b[sizeof TAG - 1 + 36], h[32];
+    uint32_t vout;
+    if (!t->factory || t->leaf_form != GZ_TREE_LEAF_FORM_SOLO) return gz_get_u64(id);     /* RULE-NODE:CT_ALIAS_PAIR */
+    memcpy(b, TAG, sizeof TAG - 1);
+    gz_ct_outpoint(t, id, b + sizeof TAG - 1, &vout);
+    gz_put_u32(b + sizeof TAG - 1 + 32, vout);                                            /* RULE-NODE:CT_ALIAS_INDEX */
+    gz_ch_sha256(b, sizeof b, h);
+    return gz_get_u64(h);
+}
 
 void gz_ct_encode(const gz_ct_t *t, uint8_t b[GZ_CT_RECORD])
 {
     memset(b, 0, GZ_CT_RECORD);
-    b[0] = CT_VERSION;
+    b[0] = t->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? CT_VERSION_SOLO : CT_VERSION;
+    if (t->leaf_form == GZ_TREE_LEAF_FORM_SOLO) b[30] = t->vout;
     b[1] = t->d;
     b[2] = t->D;
     b[3] = t->path_seq1;
@@ -123,10 +201,21 @@ void gz_ct_encode(const gz_ct_t *t, uint8_t b[GZ_CT_RECORD])
     b[29] = t->M_host;
 }
 
+int gz_ct_newer(const uint8_t *b, size_t len)
+{
+    return len > 0 && b[0] > CT_VERSION_SOLO;
+}
+
 int gz_ct_decode(const uint8_t *b, size_t len, gz_ct_t *t)
 {
     memset(t, 0, sizeof *t);
-    if (len != GZ_CT_RECORD || b[0] != CT_VERSION || b[30] != 0 || b[31] != 0) return 0;
+    if (len != GZ_CT_RECORD || b[31] != 0) return 0;
+    if (b[0] == CT_VERSION_SOLO) {
+        t->leaf_form = GZ_TREE_LEAF_FORM_SOLO;                                            /* RULE-NODE:CT_SOLO_SAVED */
+        t->vout = b[30];
+    } else if (b[0] != CT_VERSION || b[30] != 0) {
+        return 0;
+    }
     t->d = b[1];
     t->D = b[2];
     t->path_seq1 = b[3];
@@ -147,6 +236,7 @@ int gz_ct_same_factory(const gz_ct_t *a, const gz_ct_t *b)
 {
     return a->factory && b->factory && a->d == b->d && a->D == b->D && a->path_seq1 == b->path_seq1 &&
            a->end_height == b->end_height && a->rate == b->rate && a->capacity == b->capacity &&
+           /* RULE-NODE:CT_SAME_PLACE */ a->leaf_form == b->leaf_form && a->vout == b->vout &&
            a->claim_delay == b->claim_delay;
 }
 
@@ -164,13 +254,58 @@ const gz_sign_round_t *gz_ct_round(const gz_node_t *c, const chp_idx_t *x)
     return NULL;
 }
 
+/* The solo tree of proposal p (terms.md 4.2b) into *t, as the signer's own rebuild makes it (signer/hold.c
+ * rebuild_solo): the records of step 1, the solo builder under c and R_S(root), step 4 on the bytes. */
+static int ct_solo_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_params_t *prm,
+                        gz_tree_t *t)
+{
+    const gz_tree_crypto_t *cr = (const gz_tree_crypto_t *)c->cfg.tree_crypto;
+    const uint32_t n = (uint32_t)p->n_participants - 1u;
+    gz_tree_build_in_t bi;
+    int32_t at = -1;
+    if (gz_tree_solo_records(p) != GZ_CHK_OK || gz_tree_params_solo(o, n, prm) != GZ_TREE_P_OK) return 0;
+    if (n > GZ_NODE_MAX_PARTICIPANTS - 1u || !p->payout_scripts || p->n_payout_scripts != n) return 0;
+    for (uint32_t i = 0; i < n; i++) memcpy(c->sg_keys[i], p->participants[i + 1].factory_key, 33);
+    memset(&bi, 0, sizeof bi);
+    bi.profile = GZ_TREE_PROFILE_D2;
+    bi.levels = prm->levels;
+    bi.n_levels = prm->n_levels;
+    bi.fixed_levels = p->fixed_levels;
+    bi.n_members = n;
+    bi.host_key = p->participants[0].factory_key;
+    bi.member_keys = (const uint8_t(*)[33])c->sg_keys;
+    bi.end_height = 0;   /* as under design 2: E enters only the payouts */
+    bi.tree_feerate = p->tree_feerate;
+    bi.lstock_csv = p->lstock_delay;
+    memcpy(bi.funding_txid, p->funding_txid, 32);
+    bi.funding_vout = p->funding_vout;
+    bi.funding_amount = p->funding_amount;
+    memcpy(bi.funding_script, p->funding_script, 34);
+    bi.spare_rule = GZ_TREE_SPARE_RULE_0;
+    bi.capacity = prm->capacity;
+    bi.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    return gz_tree_build(&bi, cr, t) == GZ_TREE_B_OK && gz_tree_solo_tree_check(t, &bi, cr, &at) == GZ_CHK_OK;
+}
+
+int gz_ct_solo_held(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t)
+{
+    gz_tree_params_t prm;
+    uint8_t form = GZ_TREE_FORM_NONE;
+    uint32_t version = 0;
+    if (!gz_tree_saved_form(p, GZ_TREE_PROFILE_D2, &form, &version) || form != GZ_TREE_FORM_SOLO) return -1;
+    if (!GZ_CT_SOLO) return 0;                                                            /* RULE-NODE:XS_SOLO_SWITCH */
+    return p->has_distribution && c->sg_d2 && c->cfg.tree_crypto && ct_solo_tree(c, o, p, &prm, t) &&
+           gz_tree_payouts(t, p->end_height, p->tree_feerate, &c->sg_d2->ps) == GZ_PAYOUT_OK;
+}
+
 /* Round r's tree rebuilt into c->sg_tree, its proposal in c->sg_d2->prop.p and its parameters in *prm. */
 static int ct_rebuild(gz_node_t *c, const gz_sign_round_t *r, gz_tree_params_t *prm, const slot_t **slot, const char **why)
 {
     const gz_terms_outer_t *o;
     const gz_tree_proposal_t *p;
     const slot_t *s;
-    uint8_t rule;
+    uint8_t rule, form = GZ_TREE_FORM_NONE;
+    uint32_t version = 0;
     int i;
     *why = "round";
     if (!r || r->proposal_len == 0) return GZ_CT_NOT_HELD;
@@ -191,11 +326,18 @@ static int ct_rebuild(gz_node_t *c, const gz_sign_round_t *r, gz_tree_params_t *
     *why = "not_design2";
     if (!p->has_distribution) return GZ_CT_WRONG;
     *why = "tree";
-    if (p->n_participants < 2 || p->n_participants > GZ_NODE_MAX_PARTICIPANTS ||
-        !gz_tree_proposal_rule(p, GZ_TREE_PROFILE_D2, &rule) ||
-        gz_tree_params_rule(o, (uint32_t)p->n_participants - 1u, GZ_TREE_PROFILE_D2, rule, prm) != GZ_TREE_P_OK ||
-        !gz_sg_tree(c, o, p, c->sg_tree))
+    if (p->n_participants < 2 || p->n_participants > GZ_NODE_MAX_PARTICIPANTS) return GZ_CT_WRONG;
+    if (gz_tree_saved_form(p, GZ_TREE_PROFILE_D2, &form, &version) && form == GZ_TREE_FORM_SOLO) {
+        /* CN-1a: the solo tree, by the saved records alone; refused until this build loads one (GZ_CT_SOLO) */
+        *why = "solo_not_loaded";
+        if (!GZ_CT_SOLO) return GZ_CT_WRONG;                                              /* RULE-NODE:CT_SOLO_SWITCH */
+        *why = "tree";
+        if (!ct_solo_tree(c, o, p, prm, c->sg_tree)) return GZ_CT_WRONG;
+    } else if (!gz_tree_proposal_rule(p, GZ_TREE_PROFILE_D2, &rule) ||
+               gz_tree_params_rule(o, (uint32_t)p->n_participants - 1u, GZ_TREE_PROFILE_D2, rule, prm) != GZ_TREE_P_OK ||
+               !gz_sg_tree(c, o, p, c->sg_tree)) {
         return GZ_CT_WRONG;
+    }
     *slot = s;
     return GZ_CT_OK;
 }
@@ -205,7 +347,16 @@ int gz_ct_leaf_id(gz_node_t *c, const gz_sign_round_t *r, uint32_t m, uint8_t id
     const slot_t *s;
     gz_tree_params_t prm;
     const char *why;
+    uint8_t txid[32];
+    uint32_t vout;
+    uint64_t amount;
+    int node;
     if (ct_rebuild(c, r, &prm, &s, &why) != GZ_CT_OK || m < 1 || m >= c->sg_d2->prop.p.n_participants) return 0;
+    if (c->sg_tree->leaf_form == GZ_TREE_LEAF_FORM_SOLO) {
+        /* CN-1a, CN-6: the id of the member's own output of its last tree transaction, never the transaction's
+         * alone, which its neighbour's channel shares */
+        return gz_ct_place(c->sg_tree, m - 1u, &node, txid, &vout, &amount) && gz_ct_channel_id(txid, vout, id);
+    }
     for (uint16_t k = 0; k < c->sg_tree->n_nodes; k++)
         if (c->sg_tree->node[k].kind == GZ_NODE_LEAF_STATE && c->sg_tree->node[k].first == m - 1u) {
             gz_tx_txid(c->sg_tree->node[k].tx, c->sg_tree->node[k].tx_len, id);
@@ -221,7 +372,7 @@ int gz_ct_from_round(gz_node_t *c, const chp_idx_t *x, gz_ct_t *out, gz_ct_leaf_
     const gz_tree_proposal_t *p;
     const slot_t *s;
     gz_tree_params_t prm;
-    uint8_t id[32];
+    uint8_t id[32], txid[32];
     uint32_t m;
     int leaf, kick, st;
     if ((st = ct_rebuild(c, r, &prm, &s, why)) != GZ_CT_OK) return st;
@@ -235,15 +386,17 @@ int gz_ct_from_round(gz_node_t *c, const chp_idx_t *x, gz_ct_t *out, gz_ct_leaf_
     *why = "member";
     if (m < 1 || m >= p->n_participants) return GZ_CT_WRONG;
     if ((*why = gz_ct_of_tree(c->sg_tree, p, &prm, m - 1u, out, &leaf, &kick)) != NULL) return GZ_CT_WRONG;
-    gz_tx_txid(c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len, id);
+    /* the reservation names this member's own output: the id of (the transaction's txid, the index the tree
+     * gives), so that the neighbour's output of the same transaction, or any other index, is not it */
+    gz_tx_txid(c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len, txid);
     *why = "leaf";
-    if (memcmp(id, x->channel_id, 32) != 0) return GZ_CT_WRONG;                           /* RULE-NODE:CT_OWN_LEAF */
+    if (!gz_ct_channel_id(txid, out->vout, id) || memcmp(id, x->channel_id, 32) != 0) return GZ_CT_WRONG;   /* RULE-NODE:CT_OWN_LEAF */
     *why = "depth";
     if (!s->host && x->d != out->d) return GZ_CT_WRONG;                                   /* RULE-NODE:CT_SAVED_DEPTH */
     lf->leaf = c->sg_tree->node[leaf].tx;
     lf->leaf_len = c->sg_tree->node[leaf].tx_len;
-    lf->kick = c->sg_tree->node[kick].tx;
-    lf->kick_len = c->sg_tree->node[kick].tx_len;
+    lf->kick = kick >= 0 ? c->sg_tree->node[kick].tx : NULL;   /* a solo tree's channel has no kickoff (CN-1a) */
+    lf->kick_len = kick >= 0 ? c->sg_tree->node[kick].tx_len : 0;
     memcpy(lf->funding.txid, r->def.funding_txid, 32);
     lf->funding.vout = r->def.funding_vout;
     *why = "payout";

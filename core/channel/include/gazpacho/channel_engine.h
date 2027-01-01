@@ -392,6 +392,11 @@ typedef struct {
 
 /* ---- the engine ---- */
 
+/* gz_che_persist_t.reest: 0 none; our channel_reestablish sent and theirs awaited; theirs taken and their
+ * channel_ready awaited (gz_che_config_t.ready_at_reest). Any but 0: no payment offered, taken or committed. */
+#define GZ_CHE_REEST_SENT 1u
+#define GZ_CHE_REEST_READY 2u
+
 typedef struct {
     gz_ch_side_t role;
     gz_ch_state_t base;              /* funding, keys, delays, rates; balances, payments and points ignored */
@@ -413,6 +418,12 @@ typedef struct {
      * route: it waits for the host to go first (CLAIM-SAFETY 1.4) */
     uint32_t accept_delta;
     uint32_t host_stop_credit;       /* L8: the height from which no payment is committed (exit.md 4.4) */
+    /* channel_ready follows channel_reestablish (channel.md 8.2, 12.1): a channel opened inside its factory's creation
+     * round says ready only once that factory is Live, long after its opening's nonces are gone. 1: at every
+     * re-establishment with both sides at commitment 0, each sends channel_ready, and until the other's has come
+     * nothing else is taken, offered or signed (gz_che_persist_t.reest at GZ_CHE_REEST_READY). 0: ready follows
+     * commitment 0 at once, and once only */
+    int ready_at_reest;
     int coinless;                    /* L7 (a): the member's wallet holds no coin */
     /* the penalty record's fixed part (CH-19, 10.2) */
     uint32_t chan_index, epoch;      /* the revocation basepoint's index and restore epoch (CH-18) */
@@ -525,7 +536,10 @@ gz_che_err_t gz_che_start(gz_che_t *e, gz_che_out_t *out);
  * opening's terms; messages.md 7.9 reason 131): the channel fails (13.3),
  * nothing more is signed. GZ_CHE_E_STATE once its commitment 0 is complete. */
 gz_che_err_t gz_che_abort(gz_che_t *e, gz_che_out_t *out);
-/* update_add_htlc. GZ_CHE_E_WAIT at the host while gz_che_offer_waits: offer it again later, nothing is refused. */
+/* update_add_htlc. GZ_CHE_E_WAIT at the host while gz_che_offer_waits: offer it again later, nothing is refused.
+ * GZ_CHE_E_REFUSED, with nothing sent, also when the host's floor would not hold on a commitment still to come
+ * (7.1, rule 39): with every update in the log and, at the host, a payment with an output for each of the member's
+ * slots that holds none. */
 gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], uint32_t cltv, gz_che_out_t *out);
 /* The host's (7.4): 1 while a member commitment it signed and took back after a refusal is not revoked. It offers
  * no payment until then; gz_che_pending is 1 meanwhile, so the caller signs the member's next commitments (at most
@@ -578,7 +592,9 @@ gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out);
  * first. */
 gz_che_err_t gz_che_fail(gz_che_t *e, uint64_t id, gz_che_out_t *out);
 /* update_fee (CN-15): the host's only, at least R, and only when the host's
- * output still holds its floor on both sides' next commitments (7.1). */
+ * output still holds its floor on both sides' next commitments and on every
+ * commitment still to come (7.1, rule 39; asked only of a rate above every one
+ * in force or pending): GZ_CHE_E_REFUSED otherwise, with nothing sent. */
 gz_che_err_t gz_che_update_fee(gz_che_t *e, uint64_t rate, gz_che_out_t *out);
 
 /* A new connection (12.1, BOLT 2 "Message Retransmission"): every secret

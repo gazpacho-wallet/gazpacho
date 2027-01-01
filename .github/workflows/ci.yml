@@ -1196,11 +1196,11 @@ jobs:
           [ "$#" = 5 ] && [ -e "$1" ] || { echo "::error::$# MemorySanitizer manifests, want 5"; exit 1; }
           python3 -I tools/msan-shard.py --check-manifests "$@"
 
-  # Every compiled test under memcheck, in ten shards over the same list
-  # (tools/valgrind-tests.py --shard I/10: split by the measured times in
+  # Every compiled test under memcheck, in fourteen shards over the same list
+  # (tools/valgrind-tests.py --shard I/14: split by the measured times in
   # tools/valgrind-weights.json, longest first to the least loaded shard), so
   # each test runs under valgrind exactly once. The job "valgrind" below is the
-  # required check: it passes only if all ten shards did and their manifests
+  # required check: it passes only if all fourteen shards did and their manifests
   # show every selected test run exactly once.
   # Ten, not eight (2026-12-24): eight left 22.6 of the 28 minutes of tests a
   # shard may hold, and the compiled tests the pending pull requests add
@@ -1238,7 +1238,7 @@ jobs:
   # at a time, longest first) plus 8.7 minutes of setup passes 70 % of the
   # limit.
   valgrind-shard:
-    name: valgrind (shard ${{ matrix.shard }} of 10)
+    name: valgrind (shard ${{ matrix.shard }} of 14)
     runs-on: ubuntu-24.04
     # Raised from 35 to 60 on 2026-12-12, when name-order shards took up to
     # 34.9 minutes; by 2026-12-17 one took 51 to 60 (signing_wide_items, 46
@@ -1258,7 +1258,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1277,7 +1277,7 @@ jobs:
         # code at more memory); agent-run.yml uses the same list. The manifest
         # (the selection, this shard's tests and the ones that ran) goes to the
         # job "valgrind", which checks that the shards ran each test once.
-        run: python3 -I tools/ci-valgrind.py build --shard ${{ matrix.shard }}/10 --manifest valgrind-manifest-${{ matrix.shard }}.json
+        run: python3 -I tools/ci-valgrind.py build --shard ${{ matrix.shard }}/14 --manifest valgrind-manifest-${{ matrix.shard }}.json
       - name: Keep the shard's manifest
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1359,7 +1359,7 @@ jobs:
       contains(github.event.pull_request.labels.*.name, 'full-ci'))
     timeout-minutes: 5
     steps:
-      - name: All ten shards passed
+      - name: All fourteen shards passed
         env:
           RESULT: ${{ needs.valgrind-shard.result }}
         run: |
@@ -1378,13 +1378,13 @@ jobs:
           path: manifests
           merge-multiple: true
       - name: Every test ran under memcheck exactly once
-        # The shards' manifests: one selection, shards 0 to 7 once each, and
+        # The shards' manifests: one selection, shards 0 to 13 once each, and
         # between them each selected test run once (tools/valgrind-tests.py
         # --check-manifests). A shard missing, a test run twice or not at all,
         # or two shards that saw different selections fail the check.
         run: |
           set -- manifests/valgrind-manifest-*.json
-          [ "$#" = 10 ] && [ -e "$1" ] || { echo "::error::$# valgrind manifests, want 10"; exit 1; }
+          [ "$#" = 14 ] && [ -e "$1" ] || { echo "::error::$# valgrind manifests, want 14"; exit 1; }
           python3 -I tools/valgrind-tests.py --check-manifests "$@"
 
   fuzz:
@@ -1609,6 +1609,11 @@ jobs:
   # in 36 shards, 71 %, over the alarm. 54 is the count --plan names (the
   # smallest within half the limit): 17.7 to 17.8 minutes in each shard,
   # 29.8 at worst (50 %). No weight, factor, alarm or limit is changed.
+  # 92 shards since 2026-12-31: the count --plan names for the 2,195 mutants of
+  # the list merged with channel_ready's, the solo channel's, the solo gate's
+  # and the host recovery's (29.9 minutes at worst, 50 %; 54 shards would be at
+  # 80 %, over the alarm). With the host's payments and the penalties sent
+  # again it is 2,329 mutants, 32.5 minutes at worst (54 %): 92 is kept.
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
@@ -1626,7 +1631,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

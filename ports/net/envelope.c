@@ -130,7 +130,8 @@ static const rule_t R_CH_ACCEPT[] = {FIX(2, 32, 1),  FIX(4, 33, 1),  FIX(8, 33, 
                                      FIX(20, 2, 1),  FIX(24, 2, 1),  FIX(26, 8, 1),
                                      RANGE(30, 5, 41, 1, CHK_NONE),  FIX(34, 8, 1),  FIX(36, 33, 1)};
 static const rule_t R_CH_PSIG[] = {FIX(2, 32, 1), FIX(4, 98, 1)};
-static const rule_t R_CH_READY[] = {FIX(2, 32, 1), FIX(6, 66, 1)};
+/* 8, the payment address: the host's has it, a member's has not (the node judges which: its decode) */
+static const rule_t R_CH_READY[] = {FIX(2, 32, 1), FIX(4, 33, 1), FIX(6, 66, 1), FIX(8, 8, 0)};
 /* rev206b M-2: the payment part's extras (chanpart.c send_msg): an add's BOLT 4
  * onion (12, 1,366 bytes, messages.md 14.4) and the stand-in fail's failure
  * code (6, u16; messages.md 14.4's encrypted reason comes with SL2-C4a). Not

@@ -239,7 +239,7 @@ Where it stands:
 - **Spec:**
   - `spec/channel.md` 8 (opening inside the creation round), 4 (keys and scripts) and 7 (limits and reserves);
   - `spec/exit.md` CH-1 to CH-25 (10.1).
-- **Code on main:** none. `core/node/exitslot.c` `gz_c_channel_state` reports "no channel" in release builds.
+- **Code on main:** none. `core/node/exitslot.c` `gz_c_channel_state` reports the channel part's channels (2026-12-30), and a release build opens none in a factory that is loaded.
 - **Built in:**
   - #190: commitments, HTLC transactions and channel keys (SL2-B1a, B1b, B2);
   - #192: B3, B4a;

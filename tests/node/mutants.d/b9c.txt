@@ -13,7 +13,7 @@ b9c-interim-terms	core/node/chanterms.c	if (!p->has_distribution) return "not_de
 b9c-path-constant	core/node/chanterms.c	if (info.n_in != 1 || seq != GZ_TREE_D2_NSEQUENCE) out->path_seq1 = 0;	if (0) out->path_seq1 = 0;
 b9c-end-height	core/node/chanterms.c	out->end_height = p->end_height;	out->end_height = p->end_height + 1u;
 b9c-capacity-unchecked	core/node/chanterms.c	if (out->capacity != prm->capacity) return "capacity";	if (0) return "capacity";
-b9c-own-leaf	core/node/chanterms.c	if (memcmp(id, x->channel_id, 32) != 0) return GZ_CT_WRONG;	if (0) return GZ_CT_WRONG;
+b9c-own-leaf	core/node/chanterms.c	if (!gz_ct_channel_id(txid, out->vout, id) || memcmp(id, x->channel_id, 32) != 0) return GZ_CT_WRONG;	if (0) return GZ_CT_WRONG;
 b9c-saved-depth	core/node/chanterms.c	if (!s->host && x->d != out->d) return GZ_CT_WRONG;	if (0) return GZ_CT_WRONG;
 b9c-dead-round	core/node/chanterms.c	q->state == GZ_SIGN_ROUND_ABORTED || q->state == GZ_SIGN_ROUND_DEAD ||	q->state == GZ_SIGN_ROUND_ABORTED ||
 b9c-ack-depth-any	core/node/chanterms.c	        return x->d == depth;	        return 1;
@@ -65,13 +65,13 @@ b9c-pay-env-tip	core/node/chanpart.c	int known = c->tip != 0;	int known = 1;
 # fix round 2 (rev435c M1): a member that knows no tip holds its channel_reestablish (channel.md 12.1)
 b9c-reest-no-wait	core/node/chanpart.c	if (k->role == GZ_CH_SIDE_MEMBER && !k->e.env_set) {	if (0) {
 b9c-reest-asks-tip	core/node/chanpart.c	if (k->role == GZ_CH_SIDE_MEMBER && !k->e.env_set) {	if (k->role == GZ_CH_SIDE_MEMBER && c->tip == 0) {
-b9c-reest-not-at-tip	core/node/chanpart.c	if ((st = reest_go(c, out)) != GZ_OK) return st;	(void)reest_go;
-b9c-reest-kept-dropped	core/node/chanpart.c	if (!k->reest_msg.have || !k->e.p.reest) continue;	if (1) continue;
+b9c-reest-not-at-tip	core/node/chanpart.c	if ((st = reest_go(c, 0, out)) != GZ_OK) return st;	(void)reest_go;
+b9c-reest-kept-dropped	core/node/chanpart.c	if (!k->reest_msg.have || k->e.p.reest != GZ_CHE_REEST_SENT) goto ready;	goto ready;
 b9c-reest-kept-link	core/node/chanpart.c	        k->reest_msg.have = 0;     /* what came	        /* what came
 b9c-reest-wait-kept	core/node/chanpart.c	                k->reest_wait = 0;\n	
 b9c-reest-takes-any	core/node/chanpart.c	if (m->type != GZ_CHE_MSG_REESTABLISH) {                                        /* RULE-NODE:REEST_WAIT	if (0) {                                        /* RULE-NODE:REEST_WAIT
 b9c-reest-not-kept	core/node/chanpart.c	    if (k->reest_wait) {\n        if (m->type	    if (0) {\n        if (m->type
 b9c-reest-wait-sends	core/node/chanpart.c	    if (k->reest_wait)\n        return	    if (0)\n        return
-b9c-reest-wait-linked	core/node/chanpart.c	return k->have_link && !k->reest_wait;	return k->have_link;
+b9c-reest-wait-linked	core/node/chanpart.c	return k->have_link && !k->reest_wait && 	return k->have_link && 
 b9c-state-other	core/node/chanpart.c	(k->snap.other_n != GZ_CHE_NONE && !ct_state_same(&k->ct, &k->snap.other_state, k->snap_pre_ce1))	0
 b9c-path-inputs	core/node/chanterms.c	if (info.n_in != 1 || seq != GZ_TREE_D2_NSEQUENCE)	if (seq != GZ_TREE_D2_NSEQUENCE)

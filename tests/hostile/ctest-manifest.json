@@ -50,6 +50,18 @@
     "WORKING_DIRECTORY": "${BUILD}"
    }
   },
+  "hostile_channel_ready": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "ready"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
   "hostile_channel_terms": {
    "command": [
     "${BUILD}/test_node_lobby",
@@ -167,6 +179,18 @@
      "hostile"
     ],
     "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
+  "hostile_fee_squeeze": {
+   "command": [
+    "${BUILD}/core/channel/test_channel_feechange",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/channel"
    }
   },
   "hostile_feemarket": {
@@ -292,6 +316,40 @@
     "${SOURCE}/tests/hostile/hh_spender.py",
     "${BUILD}/program/gazpacho-test",
     "${BUILD}/program/hostile_hh22"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 900.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_hh24_penalty_reorg": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh_resend.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_hh24",
+    "reorg"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 900.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_hh25_breach_flood": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh_resend.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_hh25",
+    "flood"
    ],
    "properties": {
     "LABELS": [
@@ -535,6 +593,30 @@
     "WORKING_DIRECTORY": "${BUILD}/signer"
    }
   },
+  "hostile_solo_channel": {
+   "command": [
+    "${BUILD}/test_node_solo",
+    "solo"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "hostile_solo_gate": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "solo-gate"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
   "hostile_solo_leave": {
    "command": [
     "${BUILD}/core/exit/test_exit_solo_walk",
@@ -557,6 +639,18 @@
      "hostile"
     ],
     "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
+  "hostile_solo_node": {
+   "command": [
+    "${BUILD}/test_node_solo",
+    "solo-walk"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
    }
   },
   "hostile_solo_walk": {

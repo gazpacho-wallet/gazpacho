@@ -16,8 +16,8 @@ ea-watch-always	core/node/exitslot.c	due && B && !live && !x->ended && n && held
 ea-no-watch	core/node/exitslot.c	due && B && !live && !x->ended && n && held > 1, B, out)	0, B, out)
 ea-live-watched	core/node/exitslot.c	due && B && !live && !x->ended && n && held > 1, B, out)	due && B && !x->ended && n && held > 1, B, out)
 ea-load-changed	core/node/exitslot.c	            (void)gz_xe_set_aside(x, NULL, &st); 	            (void)st; 
-ea-load-unheld	core/node/exitslot.c	        if (!xs_same_op(&o, &x->plan.funding) && xs_att_find(c, x->scope, &o))\n	        if (!xs_same_op(&o, &x->plan.funding))\n
-ea-load-same	core/node/exitslot.c	        if (!xs_same_op(&o, &x->plan.funding) && xs_att_find(c, x->scope, &o))\n	        if (xs_att_find(c, x->scope, &o))\n
+ea-load-unheld	core/node/exitslot.c	        if (!xs_same_op(&o, &x->plan.funding) && (xs_att_find(c, x->scope, &o) || xs_live_is(c, x->scope, &o)))	        if (!xs_same_op(&o, &x->plan.funding))
+ea-load-same	core/node/exitslot.c	        if (!xs_same_op(&o, &x->plan.funding) && (xs_att_find(c, x->scope, &o) || xs_live_is(c, x->scope, &o)))	        if (xs_att_find(c, x->scope, &o) || xs_live_is(c, x->scope, &o))
 ea-budget	core/node/watches.c	               gz_xs_attempt_watches(c) + 	               0u + 
 ea-aside-watches	core/exit/exit_engine.c	    if (out && (*st = unwatch_all(x, out)) != GZ_OK) return 0;\n	    (void)out;\n
 ea-aside-no-tip	core/exit/exit_engine.c	    x->tip = tip;\n    x->tip_known = tip_known;	    x->tip = tip;
@@ -37,7 +37,7 @@ ea-wait-kept	core/node/exitslot.c	        if ((st = xs_waits(c, i, 0, name, n, o
 ea-live-unheld	core/node/exitslot.c	            if (!live || xs_same_op(&x->plan.funding, &c->xs_live[lv].funding)) return GZ_OK; 	            return GZ_OK; 
 ea-no-plan-silent	core/node/exitslot.c	                return xs_line(c, out, "exit-attempt-no-plan", x->scope, " started=", 1); 	                return GZ_OK; 
 ea-no-plan-repeated	core/node/exitslot.c	                if (c->xs_wait[i].no_plan) return GZ_OK;	                if (0) return GZ_OK;
-ea-reason-lost	core/node/exitslot.c	        if (!*wait && (why == GZ_XE_WHY_USER || why == GZ_XE_WHY_GATE_FAILED) &&	        if (0 && (why == GZ_XE_WHY_USER || why == GZ_XE_WHY_GATE_FAILED) &&
+ea-reason-lost	core/node/exitslot.c	        if (*wait || (why != GZ_XE_WHY_USER && why != GZ_XE_WHY_GATE_FAILED)) return GZ_OK;	        if (1) return GZ_OK;
 ea-orphan-watch	core/node/exitslot.c	        if (ev->u.chain.kind == GZ_CHAIN_TIP_SYNCED && (st = xs_att_orphans(c, out)) != GZ_OK) return st;\n	
 # A Dead attempt whose funding the view says is buried stays watched and is said once (review A of #451, the missing row).
 ea-dead-unwatched	core/node/exitslot.c	        want = on; 	        want = on && !xs_att_over(c, a); 
@@ -49,9 +49,10 @@ ea-dead-counted	core/node/exitslot.c	        if (was >= a->depth || a->conf < a-
 ea-place-watched	core/node/exitslot.c	        if (!xs_att(c, k)->watched && xs_att_over(c, xs_att(c, k))) {	        if (xs_att_over(c, xs_att(c, k))) {
 ea-place-fresh	core/node/exitslot.c	    if (!a->used) a->watched = a->said = 0;\n	
 ea-said-again	core/node/exitslot.c	        if (was >= a->depth || a->conf < a->depth || xs_att_over(c, a)) return GZ_OK; 	        if (a->conf < a->depth || xs_att_over(c, a)) return GZ_OK; 
-ea-aside-ended	core/exit/exit_engine.c	    if (x->ended || x->solo || (x->have_plan && x->plan.host)) return 0;	    if (x->solo || (x->have_plan && x->plan.host)) return 0;
-ea-aside-solo	core/exit/exit_engine.c	    if (x->ended || x->solo || (x->have_plan && x->plan.host)) return 0;	    if (x->ended || (x->have_plan && x->plan.host)) return 0;
-ea-aside-host	core/exit/exit_engine.c	    if (x->ended || x->solo || (x->have_plan && x->plan.host)) return 0;	    if (x->ended || x->solo) return 0;
+ea-aside-ended	core/exit/exit_engine.c	    if (x->ended || (x->have_plan && x->plan.host)) return 0;	    if (x->have_plan && x->plan.host) return 0;
+ea-aside-solo	core/exit/exit_engine.c	    solo_forget(x);                                                             /* RULE-EXIT:SOLO_ASIDE_FORGETS */	    (void)0;
+ea-aside-solo-off	core/exit/exit_engine.c	    x->solo = solo;                                                             /* RULE-EXIT:SOLO_ASIDE_KEEPS_WALK */	    (void)solo;
+ea-aside-host	core/exit/exit_engine.c	    if (x->ended || (x->have_plan && x->plan.host)) return 0;	    if (x->ended) return 0;
 ea-load-not-started	core/node/exitslot.c	    if (x->started && gz_rec_find(rec->bytes, 4, &v) == 1 && v.len == 36) {	    if (gz_rec_find(rec->bytes, 4, &v) == 1 && v.len == 36) {
 ea-load-len	core/node/exitslot.c	    if (x->started && gz_rec_find(rec->bytes, 4, &v) == 1 && v.len == 36) {	    if (x->started && gz_rec_find(rec->bytes, 4, &v) == 1 && v.len >= 32) {
 # untested ea-load-not-started: with the fault, an engine that has not started and is given another held attempt's plan at a load is set aside first, so it also forgets what it had read back for the first plan (a child's spend verdict); the plan and payouts it ends with are the same. No node test's journal has such a record between two plans of a lobby that has not started; the started case is ea-load-changed.

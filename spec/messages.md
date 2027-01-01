@@ -1255,7 +1255,7 @@ Decoders are generated from the tables in this document (`DESIGN.md` section 8),
 ### 14.1 Carrier, scope and the rules every channel message follows
 
 - **Kinds** 1024 to 1052, even, in the native channel range of `PROTOCOL.md` 10.1 ("Channel inside a factory, native carrier"). Kinds 1054 to 1060, even, are the wider-network messages (14.11, Slice 5); 1062 is `claim_rung_sigs` (14.12, release gates, TENTATIVE: D-ce2-8); 1053, 1061 and 1063 to 1151 stay reserved. They travel in type 52791 like every factory message, on the member's per-lobby connection (its contribution key, 2).
-- **`scope`** is the lobby identifier of the factory the channel is in. Record 2 of every channel message is `channel_id`. In 1.0.0 that is the leaf transaction's txid, since BOLT 2's "funding txid XOR output index" with index 0 is the txid itself (`channel.md` CN-1, CN-6). A receiver refuses a channel message whose `channel_id` is not a channel of that scope.
+- **`scope`** is the lobby identifier of the factory the channel is in. Record 2 of every channel message is `channel_id`. In 1.0.0 that is the leaf transaction's txid, since BOLT 2's "funding txid XOR output index" with index 0 is the txid itself (`channel.md` CN-1, CN-6). A solo tree's channel can be another output of its transaction: its `channel_id` is then not a txid (`channel.md` CN-1a, CN-1d). A receiver refuses a channel message whose `channel_id` is not a channel of that scope.
 - **Unsigned as messages** (no record 240): the BOLT 8 link authenticates the sender, as in BOLT 2. The signatures inside (`partial_signature_with_nonce`, `htlc_signatures`, the revocation secret) are what the channel relies on.
 - **Never split** (5): the largest, `update_add_htlc` with its 1,366-byte onion and `commitment_signed` with 24 HTLC signatures, are below 2 KB.
 - **Direction.** A kind sent in the wrong direction is refused (4.1). "Either" kinds go both ways.
@@ -1279,7 +1279,7 @@ Decoders are generated from the tables in this document (`DESIGN.md` section 8),
 | 1046 | `revoke_and_ack` | either | 9.1, 10.1 |
 | 1048 | `channel_reestablish` | either | 12.1 |
 | 1050 | `update_refused` | member → host | 7.4 |
-| 1052 | `close_request` | member → host | 13.1; `exit.md` CH-21 |
+| 1052 | `close_request` | member → host; host → member only after the host's restore (14.9) | 13.1; 12.3; `exit.md` CH-21 |
 
 BOLT 2's `shutdown`, `closing_complete`, `closing_sig`, `tx_*` and splicing messages have no kind: there is no channel-level close or splice in 1.0.0 (`channel.md` 13.1, D21).
 
@@ -1351,6 +1351,8 @@ Commitment 0 has no payment, so no HTLC signature. The member journals S5 (`chan
 
 Sent when `channel.md` 8.2 allows. Payments start after both sides have sent it.
 
+**When, and how often** (2026-12-30, SL2-B9 B9b; tentative, D-openpart2-1). For a channel opened in its creation round, `channel_ready` answers the other side's `channel_reestablish` (1048) at every re-establishment where both sides are at commitment 0: first once the factory is Live, and again on a later connection until commitment 1. Each side sends its 1048 once a connection, as soon as its own factory is Live. A 1048 that comes before that is kept, the latest only, and taken after the own one. A 1032 is kept in the same way when the own 1048 is out and the funding was reorganised away before the 1032 came; it is taken once the funding is buried again. Everything else that comes before is dropped, but for `close_request` (14.9). Record 4 is the point, and record 6 the nonce, that the sender's 1048 of the same connection stands for; another point or nonce, or a second 1032 for one 1048, is not taken. Record 8 is the same for the life of the channel: a member keeps the first one it takes, and does not take a 1032 with another, with 0, or with one another channel of its has. Record 8 from a member is malformed.
+
 ### 14.4 Updates
 
 | Kind | Type | Field | Size | Required |
@@ -1388,7 +1390,7 @@ A receiver refuses a count that differs from the number of untrimmed payment out
 | 2 | `channel_id` | 32 | Yes |
 | 4 | `per_commitment_secret` | 32 | Yes. The secret of the sender's commitment being revoked |
 | 6 | `next_per_commitment_point` | `point` | Yes |
-| 8 | `next_local_nonce` | `nonce` | Yes. The verification nonce for the sender's next commitment (`channel.md` 9.1: one entry; the funding txid is `channel_id`) |
+| 8 | `next_local_nonce` | `nonce` | Yes. The verification nonce for the sender's next commitment (`channel.md` 9.1: one entry; the funding txid is `channel_id`, or in a solo tree the transaction of `channel.md` CN-1d) |
 
 ### 14.7 `channel_reestablish` (1048), either
 
@@ -1414,13 +1416,15 @@ A restored wallet never sends it for a pre-restore channel (`channel.md` 12.3, C
 
 The host removes the update from both commitments and re-sends `commitment_signed` for the same number (`channel.md` 7.4). It is not sent again after a reconnection: the refused payment is reversed with the connection, and is offered again (`channel.md` 12.1). It is informational for the host: the member's safety is that it never signs the refused update.
 
-### 14.9 `close_request` (1052), member → host
+### 14.9 `close_request` (1052), member → host, and a restored host → member
 
 | Type | Field | Size | Required |
 |---|---|---|---|
 | 2 | `channel_id` | 32 | Yes |
 
 Nothing else, by design: CH-21 forbids any commitment or revocation number in it, so the message alone does not say whether the wallet is behind. The host answers by publishing the member's path and its current commitment and pays for it (register row 184; `channel.md` 13.1; `payment.md` 11). Sent again at every connection until a spend of the channel output is confirmed. The member saves it (tip T_req) before telling the person it is accepted, and saves the tip T_sent once, before the first send on a live connection; neither is ever moved. A commitment of that channel the member has not revoked is due confirmed by the tip it received the request at plus `CLOSE_ANSWER_BLOCKS` (`exit.md` 4.3, 4.4, CH-21; Slice 3, 2026-12-12, proposed). No answer message exists: the answer is the confirmed commitment, which the member sees on chain.
+
+**From the host** (2026-12-31, fix458; tentative, D-fix458-1): a host that came back from a backup sends the same message, once a connection, for each channel opened in its creation round that existed before the restore (`channel.md` 12.3). It asks for nothing and sets no date: it says only that the host has stopped the channel. The member stops the channel, saves that and why, pays nothing more into it, shows `channel_not_usable`, and answers nothing. The host publishes nothing because of its own message (`safety-rule.md` H22). Either side takes a 1052 for such a channel at any time after commitment 0, also before `channel_reestablish`, and while the funding is not buried or was reorganised away. When it comes for a channel the signer has not bound yet (an earlier attempt's), it is kept, and the channel is stopped as it is bound. A second one changes nothing.
 
 ### 14.10 Test vectors and tests owed
 

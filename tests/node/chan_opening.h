@@ -86,7 +86,7 @@ static int op_reserve(void)
 }
 
 /* Both rounds as at R5: every partial signature in at the host, the member's given, no final signature anywhere. */
-static void op_world(const ct_world_t *w)
+static void op_rounds(const ct_world_t *w)
 {
     lt_key_t hk;
     int next = 2;
@@ -124,6 +124,12 @@ static void op_world(const ct_world_t *w)
     OP_HR = *hr;
     OP_MR = *mr;
     memcpy(CT_K_SPK, N[1].n->slots[gz_route_slot_by_scope(N[1].n, w->scope)].lobby.m.payout_script, 34);
+}
+
+/* The same, and the member's reservation saved with its partial signatures. */
+static void op_world(const ct_world_t *w)
+{
+    op_rounds(w);
     CHECK(op_reserve() == 1 && op_idx(1) && op_idx(1)->state == 1);
 }
 
@@ -833,7 +839,8 @@ static void op_next(const ct_world_t *w, uint8_t tag)
     uint8_t id[32];
     memset(id, tag, 32);
     memset(w->pr->funding_txid, tag, 32);
-    CHECK(gz_tree_d2_propose(w->di, w->pr) == GZ_D2H_OK);
+    if (ZD_SOLO) zd_solo_propose(w->pr, w->prm, w->di->crypto, w->pr->participants, w->scripts, w->di->outer);
+    else CHECK(gz_tree_d2_propose(w->di, w->pr) == GZ_D2H_OK);
     w->in->distribution = w->pr->distribution;
     w->in->distribution_len = w->pr->distribution_len;
     w->in->round_id = id;
@@ -935,18 +942,22 @@ static void op_pay_one_live(void)
     CHECK(r != NULL);
     if (!r) return;
     r->state = GZ_SIGN_ROUND_LIVE;
+    live->live.have = 1;                                           /* as its own funding's report saves it (gz_op_live) */
+    live->live.alias = 0x51;
     live_c = live->c;
     file = live->file + (k - live);                                /* the slots' files, side by side (take_slot) */
     *y = *x;
     *k = *live;
     k->file = file;
+    memset(&k->live, 0, sizeof k->live);
     y->scope[0] ^= 1;
     k->scope[0] ^= 1;
     k->leaf[k->leaf_len - 4] ^= 1;                                 /* another leaf, by its lock time */
     gz_tx_txid(k->leaf, k->leaf_len, k->channel_id);
     memcpy(y->channel_id, k->channel_id, 32);
+    memcpy(k->chan_txid, k->channel_id, 32);                       /* a leaf pair's: output 0 of the leaf its id names */
     y->c = k->c = 200;
-    gz_chw_init(k->file, k->channel_id, 0);
+    gz_chw_init(k->file, k->chan_txid, k->chan_vout);
     op_member_restart();
     CHECK(live->active && k->active && p->pay_ready);              /* the Live one bound before any newer attempt; kills b9b3-start-live-last */
     CHECK(p->pcfg.ch[live - p->ch].e == &live->e && p->pcfg.ch[k - p->ch].e == &p->dead);   /* kills b9b3-pay-setup */

@@ -237,6 +237,64 @@ static void test_status_round4(void)
     gzp_view_clear(&V);
 }
 
+/* The two items of a Live factory's channel that carries no payment (11.4), as the node makes them (core/node/view.c
+ * gz_view_attention_channel): no lobby, the factory's id, and channel_not_usable's reason; -1: without one. */
+static void channel_item(const char *id, uint8_t code, int why, uint64_t since)
+{
+    uint8_t b[256], v[8], y = (uint8_t)why;
+    size_t at = 0;
+    char out[GZP_VIEW_ID_MAX + 1];
+    gz_rec_put(b, sizeof b, &at, GZ_VIEW_REC_ID, (const uint8_t *)id, strlen(id));
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_CODE, &code, 1);
+    gz_put_u64(v, since);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_SINCE, v, 8);
+    if (why >= 0) gz_rec_put(b, sizeof b, &at, GZ_VAT_WHY, &y, 1);
+    gz_rec_put(b, sizeof b, &at, GZ_VAT_FACTORY_ID, (const uint8_t *)"fac_00000000000000c1", 20);
+    CHECK(gzp_view_apply(&V, GZ_VIEW_ATTENTION, b, at, out) == 1);
+}
+
+static void test_channel_items(void)
+{
+    /* local-api.md 11.4's words, by the core's numbers (gazpacho/view.h GZ_UNUSABLE_*) */
+    static const struct { uint8_t why; const char *word; } W[] = {
+        {GZ_UNUSABLE_RESTORED, "restored"}, {GZ_UNUSABLE_OTHER_SIDE, "other_side"}, {GZ_UNUSABLE_UNGUARDED, "unguarded"},
+        {GZ_UNUSABLE_NO_ADDRESS, "no_address"}, {GZ_UNUSABLE_NOT_BOUND, "not_bound"}};
+    static const int none[] = {-1, 0, 6};   /* no reason, and two that are none */
+    static gzp_attention_t a;
+    gz_json_doc d;
+    const gz_json *list, *x, *p;
+    char id[40];
+    gzp_view_clear(&V);
+    for (size_t i = 0; i < sizeof W / sizeof W[0]; i++) {
+        snprintf(id, sizeof id, "att_cu_%016x", (unsigned)i);
+        channel_item(id, GZ_ATT_CHANNEL_NOT_USABLE, W[i].why, 10 + i);
+    }
+    channel_item("att_rc_00000000000000c1", GZ_ATT_RESTORED_CHANNEL_AT_RISK, -1, 90);
+    CHECK(status_attention(&d, &list) == 0 && list && list->len == 6);
+    for (size_t i = 0; i < sizeof W / sizeof W[0]; i++) {
+        snprintf(id, sizeof id, "att_cu_%016x", (unsigned)i);
+        x = att_by_id(list, id);
+        p = x ? gz_json_get(x, "params") : NULL;
+        CHECK(x && jstr(x, "code") && !strcmp(jstr(x, "code"), "channel_not_usable") && jstr(x, "tier") && !strcmp(jstr(x, "tier"), "important"));
+        CHECK(p && jstr(p, "why") && !strcmp(jstr(p, "why"), W[i].word));
+        CHECK(p && jstr(p, "factory_id") && !strcmp(jstr(p, "factory_id"), "fac_00000000000000c1") && !gz_json_get(p, "lobby_id"));
+    }
+    x = att_by_id(list, "att_rc_00000000000000c1");
+    p = x ? gz_json_get(x, "params") : NULL;
+    CHECK(x && x == list->child);                                   /* at risk: first, though the newest */
+    CHECK(x && jstr(x, "code") && !strcmp(jstr(x, "code"), "restored_channel_at_risk") && jstr(x, "tier") && !strcmp(jstr(x, "tier"), "at_risk"));
+    CHECK(p && jstr(p, "factory_id") && !strcmp(jstr(p, "factory_id"), "fac_00000000000000c1") && !gz_json_get(p, "why"));
+    gz_json_free(&d);
+    /* without a reason it is left out, named for the log, never shown with a made-up one */
+    for (size_t i = 0; i < sizeof none / sizeof none[0]; i++) {
+        gzp_view_clear(&V);
+        channel_item("att_cu_00000000000000c2", GZ_ATT_CHANNEL_NOT_USABLE, none[i], 1);
+        gzp_view_attention(&V, &a);
+        CHECK(a.n == 0 && a.skipped == 1 && !strcmp(a.dropped[0], "att_cu_00000000000000c2 no_reason"));
+    }
+    gzp_view_clear(&V);
+}
+
 #include "api_lobby.h"
 
 /* you.outcome (local-api.md 14.1), the whole object for each code (reviews of #139, A M5). */
@@ -323,6 +381,7 @@ int main(void)
     gzp_view_clear(&V);
     test_attention_order();
     test_status_round4();
+    test_channel_items();
     if (failures) fprintf(stderr, "%d failures\n", failures);
     else printf("program_view: ok\n");
     return failures != 0;
