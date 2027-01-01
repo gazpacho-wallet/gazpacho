@@ -2227,6 +2227,114 @@ static void test_gate_failed_host(void)
     h_free(&h);
 }
 
+/* ---- an INTERIM factory whose tree_profile and proposal do not agree (journal.md 9.4; SOLO-SWITCHES.md 9 rows a to c
+ * and o): kept to its exit at a start. It signs no close with its host, which is answered not ready for reason 8; no exit
+ * begins by itself; the person's leave-alone publishes the same transactions, byte for byte, as the sound factory's. ---- */
+static void vc_save(h_t *h, uint64_t seq, int form, uint8_t profile, uint32_t version)
+{
+    static uint8_t b1[sizeof PROP + 64];
+    static const uint8_t pin[20] = {0x50, 0xf7, 0xfa, 0x13, 0x8b, 0x43, 0x7a, 0xf9, 0xb7, 0xa1,
+                                    0x0a, 0xca, 0xe8, 0xcd, 0x65, 0x98, 0x63, 0x56, 0x81, 0x0f};
+    uint8_t b2[256], id[32], op[36] = {0}, one = 1, none = 0, att[2] = {0, 1}, item[4] = {0}, key[33], v[4];
+    gz_rmsg_wr_t w;
+    if (form) {                                                /* the proposal and its round_started, in one batch */
+        gz_record_t *r;
+        h_batch_t *b;
+        size_t n = make_proposal();
+        memset(id, 0x11, 32);
+        memset(key, 0x3c, 33);
+        key[0] = 2;
+        memcpy(op, fund_op().txid, 32);
+        gz_rmsg_wr_init(&w, b1, sizeof b1);
+        gz_rmsg_put(&w, 2, id, 32); gz_rmsg_put(&w, 4, PROP, n);
+        CHECK(n > 0 && gz_rmsg_wr_ok(&w));
+        h_add_batch(h, h->incarnation, seq, GZ_SIGN_REC_ROUND_PROPOSAL, b1, w.n);
+        b = &h->batches[h->n_batches - 1];
+        gz_rmsg_wr_init(&w, b2, sizeof b2);
+        gz_rmsg_put(&w, 2, id, 32); gz_rmsg_put(&w, 4, op, 36); gz_rmsg_put(&w, 6, &one, 1); gz_rmsg_put(&w, 8, att, 2);
+        gz_rmsg_put(&w, 10, &none, 1); gz_rmsg_put(&w, 12, item, 4); gz_rmsg_put(&w, 14, key, 33);
+        h_add_batch(h, h->incarnation, seq + 1, GZ_SIGN_REC_ROUND_STARTED, b2, w.n);
+        r = realloc(b->recs, 2 * sizeof *r);
+        if (!r) abort();
+        b->recs = r;
+        b->recs[b->n++] = b[1].recs[0];
+        free(b[1].recs);
+        h->n_batches--;
+    }
+    if (!profile) return;
+    memcpy(op, fund_op().txid, 32);
+    gz_rmsg_wr_init(&w, b2, sizeof b2);
+    gz_rmsg_put(&w, 2, SCOPE, 32); gz_rmsg_put(&w, 4, op, 36); gz_rmsg_put(&w, 6, &profile, 1); gz_rmsg_put(&w, 8, pin, 20);
+    gz_put_u32(v, version);
+    gz_rmsg_put(&w, 10, v, 4);
+    gz_put_u32(v, 290000);
+    gz_rmsg_put(&w, 12, v, 4);
+    h_add_batch(h, h->incarnation, seq + 2, GZ_FUND_REC_PROFILE, b2, w.n);
+}
+
+static uint64_t VC_SENT;                                       /* the packages sent, as one number */
+static size_t VC_N;
+static void vc_on_action(void *hv, const gz_action_t *a)
+{
+    (void)hv;
+    if (a->kind != GZ_ACTION_BROADCAST_PACKAGE) return;
+    VC_N++;
+    for (size_t i = 0; i < a->u.broadcast_package.txs.len; i++) VC_SENT = (VC_SENT ^ a->u.broadcast_package.txs.data[i]) * 1099511628211u;
+}
+
+static void test_version_locked(void)
+{
+    static const struct { int form; uint8_t profile; uint32_t version; int locked; } row[] = {
+        {1, 1, 1, 0}, {1, 0, 0, 0},                            /* b and a: loads */
+        {1, 1, 2, 1}, {1, 2, 1, 1}, {1, 2, 2, 1},              /* c */
+        {0, 1, 1, 1}};                                         /* o: no proposal, and a plan */
+    uint64_t sent[sizeof row / sizeof row[0]];
+    build(4);
+    int m0 = member_at_depth2();
+    CHECK(m0 >= 0);
+    if (m0 < 0) return;
+    for (size_t i = 0; i < sizeof row / sizeof row[0]; i++) {
+        h_t h;
+        size_t m;
+        h_batch_t last;
+        int fails = check_failures;
+        cl_member(&h, (uint32_t)m0, 0, NULL, 0);
+        go_live(&h, (uint32_t)m0);
+        last = h.batches[h.n_batches - 1];
+        vc_save(&h, last.id.sequence + 1, row[i].form, row[i].profile, row[i].version);
+        m = h_mark(&h);
+        CHECK(h_restart(&h) == GZ_OK);
+        CHECK(h_said(&h, m, "kept=exit_only") == row[i].locked);
+        chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
+        m = h_mark(&h);
+        cl_check(&h, 0x41);
+        CHECK(h_said(&h, m, row[i].locked ? "close-answer not-ready scope=5c5c5c5c reason=8" : "close-answer not-ready scope=5c5c5c5c reason=3"));
+        CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 0 && h_count(&h, 0, GZ_ACTION_BROADCAST_PACKAGE) == 0);
+        leave(&h, GZ_CMD_LEAVE_ALONE);
+        CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 1 && started_reason(&h) != GZ_XE_WHY_GATE_FAILED);
+        for (size_t k = 0; k < h.n_log; k++) {
+            gz_event_t s;
+            if (h.log[k].a.kind != GZ_ACTION_WATCH_OUTPOINT) continue;
+            memset(&s, 0, sizeof s);
+            s.kind = GZ_EVENT_CHAIN;
+            s.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+            s.u.chain.outpoint = h.log[k].a.u.watch_outpoint.outpoint;
+            h_event(&h, &s);
+        }
+        VC_SENT = 14695981039346656037u;
+        VC_N = 0;
+        h.on_action = vc_on_action;
+        chain_ev(&h, GZ_CHAIN_TIP_SYNCED, 290000);
+        h.on_action = NULL;
+        CHECK(VC_N == 1);
+        sent[i] = VC_SENT;
+        CHECK(sent[i] == sent[0]);
+        CHECK_NO_NODE_ERROR(&h);
+        if (check_failures > fails) printf("  version locked: row %u\n", (unsigned)i);
+        h_free(&h);
+    }
+}
+
 int main(void)
 {
     test_sizes();
@@ -2261,6 +2369,7 @@ int main(void)
     test_gate_failed_leave();
     test_gate_failed_full();
     test_gate_failed_host();
+    test_version_locked();
     free(EXIT_MEM);
     free(CL_MEM);
     free(CL_SIGN_MEM);

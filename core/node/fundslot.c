@@ -353,7 +353,12 @@ static const char *fd_acked_of(gz_node_t *c, const gz_sign_round_t *r, gz_fund_a
         gz_tree_profile_t p = GZ_PROFILE_UNKNOWN;
         (void)gz_c_zb_credit(c, in->scope, &in->funding, 0, 0, &p);
         in->profile = (p == GZ_PROFILE_INTERIM || p == GZ_PROFILE_DESIGN2) ? (uint8_t)p : 0;
+        if (p == GZ_PROFILE_SOLO) in->profile = GZ_PROFILE_DESIGN2;   /* saved as 2; the version says solo (journal.md 9.4) */   /* RULE-NODE:VS_SOLO_IS_2 */
     }
+    /* Which tree, for the version its tree_profile saves. A solo tree that saved none could not be told from a damaged
+     * one at the next start, so without a profile it is not followed to Live at all. */
+    if (gz_vs_acked(c, in->scope, &in->funding, &c->fd_prop.p) == GZ_TREE_FORM_SOLO && !in->profile)
+        return "fund-acked-no-profile";                                                 /* RULE-NODE:VS_SOLO_NEEDS_PROFILE */
     return NULL;
 }
 
@@ -1327,6 +1332,7 @@ gz_status_t gz_fd_init(gz_node_t *c)
     fc.hooks.seat_open = fd_seat_open;
     fc.hooks.output_closed = fd_output_closed;
     fc.hooks.lost = fd_lost;
+    fc.hooks.builder_version = gz_vs_version;
     if (gz_fund_init(c->fund, &fc, &c->ports) != GZ_OK) return GZ_ERR_ARGUMENT;
     gz_fund_member_set_drop_needed(c->fund, gz_fd_drop_needed, c);   /* before the load: the drops cache (round 6) */
     c->fund_on = 1;

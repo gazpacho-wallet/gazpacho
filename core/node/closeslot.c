@@ -625,6 +625,8 @@ static void view_of(gz_node_t *c, cl_t *e, gz_close_member_t *m)
     /* CCL-7 (B-L1; channel.md CN-18): a member's channel frozen because the factory failed the gate with a balance
      * held: no close is signed, the member leaves alone */
     m->gate_failed_with_balance = !b->host && gz_chp_gate_failed(c, b->scope);       /* RULE-NODE:CN18_CLOSE */
+    /* a factory locked down to its exit, with a channel or without one: a close would be a new signature (verstart.c) */
+    if (!b->host && gz_vs_locked(c, b->scope, &b->funding)) m->gate_failed_with_balance = 1;   /* RULE-NODE:VS_NO_CLOSE */
     m->other_round = other_round(c, b->scope);
     /* the close's gate: AUTO, or WHEN_UNLOCKED while unlocked; AT_JOIN has no close gate yet (locked) */
     m->gate_open = c->cfg.member_signing == GZ_MEMBER_SIGNING_AUTO ||

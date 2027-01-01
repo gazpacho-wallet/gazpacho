@@ -700,6 +700,8 @@ static void *CT_XMEM;   /* the restarted node's exit memory; NULL: none, as chan
 static void *CT_RMEM;   /* and a restarted host's recovery memory (hostrec_solo.h), beside it; NULL: none */
 static int CT_RESTORED;   /* 1: the storage says it was just restored from a backup (the program's word at the start) */
 static const void *CT_XSOLO;    /* what it gives a solo tree's walk (gz_node_exit_solo_t); NULL: nothing */
+static void (*CT_JOURNAL)(h_t *h);   /* the copied journal before it is started, for a test that changes it; NULL: as it is */
+static int VT_PAY_LIVE;              /* 1: the started node's test gate passes (node.h test_pay_live) */
 static gz_status_t ct_replay(int n, size_t upto, chp_chan_t **chan)
 {
     gz_status_t st;
@@ -724,6 +726,8 @@ static gz_status_t ct_replay(int n, size_t upto, chp_chan_t **chan)
             d->recs[k].bytes.len = s->recs[k].bytes.len;
         }
     }
+    if (CT_JOURNAL) CT_JOURNAL(&N[SCRATCH]);
+    if (VT_PAY_LIVE) N[SCRATCH].cfg.test_pay_live = 1;
     LG_AT[SCRATCH] = 0;
     if (CT_XMEM) {
         memset(CT_XMEM, 0, gz_node_exit_size());

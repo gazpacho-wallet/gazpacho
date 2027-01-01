@@ -156,12 +156,11 @@ _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engi
  * builder pin (the import's commit, 20 bytes), 10 the builder's version
  * (u32), 12 the tip (u32). One per live factory, never replaced. */
 #define GZ_FUND_REC_PROFILE 0x00030008u
-#define GZ_FUND_BUILDER_VERSION 1u         /* Gazpacho's design-2 payout builder (core/tree/payout.c) */
-/* The highest builder version a start loads (journal.md 9.4; gz_tree.h's
- * GZ_TREE_BUILDER_VERSION_MAX): a record above it is "this factory needs
- * newer software", refused and nothing written. 2 until the solo tree's exit
- * piece (solo-4) loads its version 3. */
-#define GZ_FUND_BUILDER_VERSION_MAX 2u
+#define GZ_FUND_BUILDER_VERSION 1u         /* INTERIM's, and design 2's before spare rule 1 (core/tree/payout.c) */
+/* Which versions a start loads is not this engine's to say: it cannot see the
+ * proposal. The node compares the two before it loads either (journal.md 9.4;
+ * core/node/verstart.c), and a version above GZ_TREE_BUILDER_VERSION_MAX
+ * refuses the start there ("newer"), never as damage here. */
 /* funding_guard (journal.md 9; spec/exit.md C-9; register row 232), both roles: the live-funding guard's entry
  * for one Live factory, saved at each change. Fields: 2 scope (32), 4 the funding outpoint (36), 6 state (u8,
  * GZ_FUND_G_*), 8 the watched inputs (36 each, 1 or 2), 10 the burial depth (u32), 12 the tip (u32), 14 the
@@ -346,6 +345,9 @@ typedef struct {
     /* Optional (NULL: 0): what this side stands to lose in factory `scope` if its tree is void, sat (a member: its
      * channel balances there). Asked once, when the guard finds the funding void, and saved with it. */
     uint64_t (*lost)(void *ctx, const uint8_t scope[32]);
+    /* Member, optional (NULL: GZ_FUND_BUILDER_VERSION): the builder version tree_profile saves for the factory going
+     * live, as its signed proposal's records give it (journal.md 9.4). 0: not known, and no tree_profile is saved. */
+    uint32_t (*builder_version)(void *ctx, const uint8_t scope[32], const gz_outpoint_t *funding, uint8_t profile);
     /* (UNWATCH is an action now: the engine appends it, step P4.5.) */
 
 } gz_fund_hooks_t;

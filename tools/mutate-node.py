@@ -114,7 +114,7 @@ TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 # holds the hostile cases of the member's close request as a mode of its own (the ctest hostile_leave), and
 # some of leave.c's mutants are killed only there.
 # test_channel_feechange holds its random histories as a mode of its own (the ctests channel_feechange_histories_*).
-MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"], ["solo-gate"]],
+MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"], ["solo-gate"], ["verstart"]], "node_lobby": [[], ["verstart"]],
          "core/channel/channel_feechange": [[], ["histories", "40", "0"]],
          # test_payment_hostpay part by part, the quick ones first (its random histories and the member's kill
          # matrix kill no listed mutant the other parts do not)
@@ -126,6 +126,7 @@ MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"],
 # through still meets every run of TESTS.
 FIRST = {"rec-own-seat": [("node_solo", ["solo"])], "rec-own-stop": [("node_solo", ["solo"])],   # row 16, the node's own channels
          "rec-notice-tree": [("node_solo", ["solo"])],
+         "vs-": [("node_lobby", ["verstart"]), ("node_solo", ["verstart"])],   # the builder version at a start
          "rec-": [("node_release", []), ("node_lobby", ["terms"]), ("node_hostrec", [])]}   # HOST-RECOVERY.md part 2
 
 

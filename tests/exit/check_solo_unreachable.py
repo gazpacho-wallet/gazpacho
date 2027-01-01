@@ -126,6 +126,7 @@ USES = {
     "core/node/chanterms.c": (0, 2, 0),
     "core/node/exitslot.c": (0, 4, 0),
     "core/node/signslot.c": (0, 1, 0),
+    "core/node/verstart.c": (0, 1, 0),
     "signer/hold.c": (1, 0, 3),
 }
 DOC = re.compile(r"\.(?:md|txt|json|png|svg|ico|gz|bin|dat|pdf|woff2?)$")   # prose and data no compiler is given

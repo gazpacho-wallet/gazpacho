@@ -648,6 +648,18 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
     z = chp_zb(c, k, held, k->funding_amount > held ? k->funding_amount : held + 1u);
     cfg->gate_passed = z == GZ_ZB_OK;
     cfg->gate_failed = k->role == GZ_CH_SIDE_MEMBER && z == GZ_ZB_GATE_FAILED;   /* RULE-NODE:CN18_START */
+    /* A factory locked down to its exit (verstart.c): frozen as a failed gate freezes it, with a balance or without one.
+     * Not a failed gate: nothing says its money is in danger, so it is not left on its own. */
+    k->vs_only = 0;
+    if (k->role == GZ_CH_SIDE_MEMBER) {
+        gz_outpoint_t op;
+        chp_factory(c, k, &op);
+        if (gz_vs_locked(c, k->scope, &op)) {                                            /* RULE-NODE:VS_FREEZES */
+            k->vs_only = !cfg->gate_failed;
+            cfg->gate_passed = 0;
+            cfg->gate_failed = 1;
+        }
+    }
     cfg->gate = chp_gate;
     cfg->gate_ctx = k;
     cfg->signer = *sg;
@@ -7860,6 +7872,7 @@ static gz_status_t gate_failed_check(gz_node_t *c, gz_action_list_t *out)
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
         chp_chan_t *k = &p->ch[i];
         if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER || !gz_che_frozen(&k->e)) continue;
+        if (k->vs_only) continue;   /* locked down to its exit, told by its own notice */   /* RULE-NODE:VS_NOT_LEFT */
         /* asked again at every event until the exit slot has room (revcna L-2) */
         if (!k->gf_queued) k->gf_queued = gz_xs_gate_failed(c, k->scope);           /* RULE-NODE:CN18_LEAVE */
         if (k->gf_raised) continue;

@@ -6463,6 +6463,23 @@ static void zd_solo_propose(gz_tree_proposal_t *pr, const gz_tree_params_t *prm,
     pr->tier_sizes[0] = (uint32_t)ZD_T.n_nodes + ZD_PS.n;
 }
 
+/* 1: the funding transaction is one (verstart.h), so that a funding engine takes the factory; else bytes and an id made up. */
+static int ZD_REAL;
+static uint8_t ZD_RTX[94];
+static void zd_real_tx(gz_tree_proposal_t *pr)
+{
+    uint8_t *p = ZD_RTX;
+    memset(ZD_RTX, 0, sizeof ZD_RTX);
+    p[0] = 2; p += 4;
+    *p++ = 1; memset(p, 0x6a, 32); p += 37; memset(p, 0xff, 4); p += 4;
+    *p++ = 1; for (int k = 0; k < 8; k++) *p++ = (uint8_t)(pr->funding_amount >> (8 * k));
+    *p++ = 34; memcpy(p, pr->funding_script, 34); p += 34 + 4;
+    CHECK((size_t)(p - ZD_RTX) == sizeof ZD_RTX);
+    pr->funding_tx = ZD_RTX;
+    pr->funding_tx_len = sizeof ZD_RTX;
+    gz_tx_txid(ZD_RTX, sizeof ZD_RTX, pr->funding_txid);
+}
+
 static void zd_gate_at(uint32_t seat)
 {
     terms_t t;
@@ -6528,6 +6545,7 @@ static void zd_gate_at(uint32_t seat)
     for (size_t k = 0; k < sizeof ZD_FTX; k++) ZD_FTX[k] = (uint8_t)k;
     pr.funding_tx = ZD_FTX; pr.funding_tx_len = sizeof ZD_FTX;
     memset(pr.funding_txid, 0x3d, 32);
+again:
     pr.funding_vout = 0;
     pr.funding_amount = prm.funding_amount;
     pr.funding_script[0] = 0x51; pr.funding_script[1] = 0x20;
@@ -6547,6 +6565,12 @@ static void zd_gate_at(uint32_t seat)
     di.buf = ZD_BUF; di.buf_cap = sizeof ZD_BUF;
     if (ZD_SOLO) zd_solo_propose(&pr, &prm, &cr, parts, (const uint8_t(*)[34])scripts, &s->lobby.m.terms);
     else CHECK(gz_tree_d2_propose(&di, &pr) == GZ_D2H_OK);
+    if (ZD_REAL == 1) {   /* the transaction of that output; the tree again, over its id */
+        zd_real_tx(&pr);
+        ZD_REAL = 2;
+        goto again;
+    }
+    if (ZD_REAL) ZD_REAL = 1;
     /* the held round, as the member holds it once acked */
     gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
     memset(r, 0, sizeof *r);
@@ -10428,6 +10452,7 @@ static void test_chan_commit0_hook(void)
 #include "chan_solo.h"    /* CN-1a: a solo tree's channel on its own output of the last tree transaction */
 #include "solo_walk.h"    /* exit.md 6.4a: that member's end date in the whole node */
 #include "hostrec_solo.h" /* rows 15 and 16: the host's recovery over its own channels, its plan saved by the node */
+#include "verstart.h"     /* journal.md 9.4: the builder version at a start (HH-49) */
 #include "solo_gate.h"    /* P4: the zero-balance gate on a held solo round (HH-42) */
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
@@ -14452,6 +14477,11 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcmp(argv[1], "solo-walk")) {   /* the ctests hostile_solo_node (HH-45) and node_solo_walk_locked */
         RUN_COUNTED(test_solo_walk);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
+    if (argc > 1 && !strcmp(argv[1], "verstart")) {   /* the ctests hostile_version_start (HH-49) and hostile_version_start_solo */
+        RUN_COUNTED(test_version_start);
         CHECK(LG_ERRORS == 0);
         return check_done();
     }

@@ -685,13 +685,18 @@ static gz_status_t save_status_g(gz_fund_t *f, gz_fund_factory_t *x, int state, 
 {
     gz_record_t r[3];
     gz_status_t st;
+    uint32_t version = 0;
     size_t nr = 1, n = enc_status(x, state, f->tip, first, f->scratch, sizeof f->scratch, &st);
     if (st != GZ_OK) return st;
     r[0].type = GZ_FUND_REC_STATUS;
     r[0].bytes.data = f->scratch;
     r[0].bytes.len = n;
     /* C4: a member's factory going live carries its tree_profile in the same batch (journal.md 9). */
-    if (!f->cfg.host && x->profile && (state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE)) {
+    if (!f->cfg.host && x->profile && (state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE))
+        version = f->cfg.hooks.builder_version
+                      ? f->cfg.hooks.builder_version(f->cfg.hooks.ctx, x->scope, &x->funding, x->profile)
+                      : GZ_FUND_BUILDER_VERSION;                                         /* RULE:BUILDER_VERSION_ASKED */
+    if (version) {                                                                       /* RULE:BUILDER_UNKNOWN_NOT_SAVED */
         enc_t e = { f->scratch + n, sizeof f->scratch - n, 0, GZ_OK };
         uint8_t op[36];
         memcpy(op, x->funding.txid, 32);
@@ -700,7 +705,7 @@ static gz_status_t save_status_g(gz_fund_t *f, gz_fund_factory_t *x, int state, 
         put(&e, 4, op, 36);
         put_u8(&e, 6, x->profile);
         put(&e, 8, BUILDER_PIN, 20);
-        put_u32(&e, 10, GZ_FUND_BUILDER_VERSION);
+        put_u32(&e, 10, version);
         put_u32(&e, 12, f->tip);
         if (e.st != GZ_OK) return e.st;
         r[1].type = GZ_FUND_REC_PROFILE;
@@ -1511,8 +1516,7 @@ static gz_status_t load_profile(gz_fund_t *f, gz_bytes_t s)
         return GZ_ERR_CORRUPT;
     if (pr.data[0] < 1 || pr.data[0] > 2 || memcmp(pin.data, BUILDER_PIN, 20) != 0 || gz_get_u32(ver.data) == 0)
         return GZ_ERR_CORRUPT;
-    /* solo-1: a version above this software's own needs newer software (journal.md 9.4): not loaded */
-    if (gz_get_u32(ver.data) > GZ_FUND_BUILDER_VERSION_MAX) return GZ_ERR_CORRUPT;      /* RULE:BUILDER_NEWER */
+    /* a version above this software's own is not damage: the node has judged it before this load (journal.md 9.4) */
     return GZ_OK;
 }
 

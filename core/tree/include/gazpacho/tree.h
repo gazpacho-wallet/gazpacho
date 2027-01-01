@@ -582,16 +582,11 @@ typedef enum {
     GZ_TREE_V_MISMATCH          /* the saved version is not the one the saved records give: refused */
 } gz_tree_version_t;
 /* A start's check of the saved `tree_profile` version against the version
- * the saved records give (gz_tree_saved_form). Either way nothing is
- * written and the factory is not loaded unless GZ_TREE_V_OK.
- * NOT WIRED (D-solocode-17, [CRITICAL] for solo-4): today's writer
- * (funding.c, GZ_FUND_BUILDER_VERSION) saves 1 for every design-2 factory,
- * rule 1 included, while gz_tree_saved_form gives 2 for record 52 = 1, so
- * wiring this check as it stands refuses every rule-1 factory saved before
- * the writer is fixed. solo-4 must first make the writer save the version
- * the records give (2 for rule 1, 3 for solo) and accept a saved 1 beside
- * record 52 = 1 as the pre-fix legacy row, with a load test of such a
- * factory, before it wires this at start. */
+ * the saved records give (gz_tree_saved_form). The node asks it at every
+ * start, before a record is acted on (core/node/verstart.c, which says what
+ * each answer leads to). A rule-1 factory saved before the writer said 2
+ * carries 1 and is loaded all the same: that row is the node's, not this
+ * function's (D-solocode-17, D-switch2-3). */
 gz_tree_version_t gz_tree_builder_version_check(uint32_t saved, uint32_t from_records);
 
 /* The spare rule a proposal's tree is built under (messages.md 7.2 record

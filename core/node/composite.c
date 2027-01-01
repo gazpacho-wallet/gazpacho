@@ -185,6 +185,12 @@ static gz_status_t load(gz_node_t *c, const gz_storage_reader_t *storage)
      * member key is given while it loads; otherwise only the journal's final epoch's (signslot.c,
      * gz_sg_keys; lobbyslot.c, gz_ls_load_opened). */
     c->restored = storage->restored;
+    /* Which tree each factory is, by its two saved records, before one of them is acted on (journal.md 9.4) */
+    if (!c->vs.done) {
+        gz_status_t st = gz_vs_scan(c, storage);                                        /* RULE-NODE:VS_BEFORE_LOAD */
+        if (st != GZ_OK) return st;
+        storage->rewind(storage->ctx);
+    }
     if (c->sign_on) gz_sign_load_begin(c->sign);
     while (storage->next(storage->ctx, &batch)) {
         if (!id_after(previous, batch.id) || batch.id.sequence == 0 || batch.id.incarnation > storage->incarnation)
@@ -216,7 +222,7 @@ static gz_status_t load(gz_node_t *c, const gz_storage_reader_t *storage)
 /* Phase 2's order (10): the restore batch, the node part, the test engines,
  * then the view (each engine emits its own view objects in its resume). */
 enum { R_RESTORE = 0, R_NODE, R_SIGN, R_SLOT0, R_SLOT_LAST = R_SLOT0 + GZ_NODE_MAX_SLOTS - 1, R_FUND, R_EXIT, R_CHAN, R_TEST0,
-       R_TEST1, R_VIEW, R_DONE };
+       R_TEST1, R_VERSION, R_VIEW, R_DONE };
 
 static gz_status_t resume_step(gz_node_t *c, gz_action_list_t *out, int *finished)
 {
@@ -338,6 +344,13 @@ static gz_status_t resume_step(gz_node_t *c, gz_action_list_t *out, int *finishe
         }
         return GZ_OK;
     }
+    case R_VERSION: {
+        /* What the comparison of the builder versions found (verstart.c): said, one factory a call. */
+        int done = 0;
+        if ((st = gz_vs_resume(c, out, &done)) != GZ_OK) return st;
+        if (done) c->resume_at++;
+        return GZ_OK;
+    }
     case R_VIEW: {
         /* 9. View (node rule 7): every object, over several calls. */
         int done = 0;
@@ -356,15 +369,16 @@ gz_status_t gz_node_version_scan(gz_node_t *c, const gz_storage_reader_t *storag
     gz_stored_batch_t batch;
     gz_status_t st = GZ_OK;
     if (!c || !storage || !storage->next || !storage->rewind) return GZ_ERR_ARGUMENT;
-    if (!c->chp_on) return GZ_OK;
     storage->rewind(storage->ctx);
-    gz_chp_version_scan_begin(c);
-    while (st == GZ_OK && storage->next(storage->ctx, &batch))
-        for (size_t i = 0; i < batch.n_records && st == GZ_OK; i++)
-            st = gz_chp_version_scan(c, &batch.records[i]);
-    gz_chp_version_scan_end(c);
-    storage->rewind(storage->ctx);
-    return st;
+    if (c->chp_on) {
+        gz_chp_version_scan_begin(c);
+        while (st == GZ_OK && storage->next(storage->ctx, &batch))
+            for (size_t i = 0; i < batch.n_records && st == GZ_OK; i++)
+                st = gz_chp_version_scan(c, &batch.records[i]);
+        gz_chp_version_scan_end(c);
+        storage->rewind(storage->ctx);
+    }
+    return st == GZ_OK ? gz_vs_scan(c, storage) : st;                                   /* RULE-NODE:VS_IN_PASS */
 }
 
 gz_status_t gz_node_start(gz_node_t *c, const gz_storage_reader_t *storage, gz_action_list_t *out, int *more)

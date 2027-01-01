@@ -1586,6 +1586,18 @@ static long c4_find(const ft_t *t, uint32_t type, size_t from)
     return -1;
 }
 
+/* The node's answer to "which builder version is this factory's" (hook builder_version). */
+static uint32_t C4_VER, C4_ASKED;
+static gz_outpoint_t C4_FUNDING;
+static uint32_t c4_version(void *ctx, const uint8_t scope[32], const gz_outpoint_t *funding, uint8_t profile)
+{
+    (void)ctx;
+    C4_ASKED++;
+    CHECK(memcmp(scope, SCOPE_A, 32) == 0 && profile == 2 && funding->vout == C4_FUNDING.vout &&
+          memcmp(funding->txid, C4_FUNDING.txid, 32) == 0);
+    return C4_VER;
+}
+
 static void test_tree_profile_c4(void)
 {
     static const uint8_t pin[20] = { 0x50, 0xf7, 0xfa, 0x13, 0x8b, 0x43, 0x7a, 0xf9, 0xb7, 0xa1,
@@ -1658,14 +1670,12 @@ static void test_tree_profile_c4(void)
                 memcpy(bad, u->jrec[pr].bytes.data, L);
                 memset(bad + (f10.data - u->jrec[pr].bytes.data), 0, 4);         /* version 0 */
                 CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
-                /* solo-1 (journal.md 9.4): a builder version above this software's own is "needs newer software":
-                 * refused, nothing loaded; version 3 (the solo tree) until solo-4, and 4. Version 2 (rule 1) loads. */
-                gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), 2);
-                CHECK(GZ_FUND_BUILDER_VERSION_MAX == 2 && gz_fund_load(&w->f, &r, b) == GZ_OK);
-                gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), 3);
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
-                gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), 4);
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                /* journal.md 9.4: no other version is damage to this engine. The node judges it before this load, beside
+                 * the factory's proposal, and refuses there what needs newer software (tests/node/verstart.h). */
+                for (uint32_t ver = 2; ver <= 5; ver++) {
+                    gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), ver == 5 ? UINT32_MAX : ver);
+                    CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);
+                }
                 r.bytes.len = L - 1;                                               /* cut short */
                 memcpy(bad, u->jrec[pr].bytes.data, L);
                 CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
@@ -1677,6 +1687,36 @@ static void test_tree_profile_c4(void)
             }
         }
         free(u);
+        free(t);
+    }
+    /* The version saved is the one the node gives for the factory (journal.md 9.4), asked once, for it alone; with none
+     * known no tree_profile is saved, and Live is saved as ever. */
+    for (uint32_t ver = 0; ver <= 3; ver++) {
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        uint8_t tx[400];
+        size_t len;
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+        gz_event_t e;
+        gz_bytes_t v;
+        long pr;
+        a.profile = 2;
+        C4_VER = ver;
+        C4_ASKED = 0;
+        C4_FUNDING = a.funding;
+        t->f.cfg.hooks.builder_version = c4_version;
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+        ft_after(t);
+        CHECK(C4_ASKED == 0);
+        e = ev_tip(1005);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_conf(a.funding.txid, 3, 1003);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(C4_ASKED == 1 && gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
+        pr = c4_find(t, GZ_FUND_REC_PROFILE, 0);
+        CHECK((pr >= 0) == (ver != 0));
+        if (pr >= 0) CHECK(gz_rec_find(t->jrec[pr].bytes, 10, &v) == 1 && v.len == 4 && gz_get_u32(v.data) == ver);
         free(t);
     }
     {   /* no such profile given: refused at the ack */
