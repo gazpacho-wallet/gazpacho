@@ -3627,7 +3627,7 @@ static uint8_t ov_sb[2][GZ_FUND_MAX_TX];             /* its spend-backs, without
 static size_t ov_sbl[2];
 static gzt_coin ov_back[2];
 
-static void ov_adopt(void)
+static void ov_adopt(void)                           /* kills pend-twice-refused, pend-wait-unsaid */
 {
     CHECK(mid_w->port.adopt_plan(mid_w->port.ctx, mid_tx, mid_len, ov_prev, ov_np, factory, 100000, 100) == 1);
 }
@@ -3907,6 +3907,11 @@ static void test_overtaken_no_change(void)
     CHECK(gzp_wport_scan_view(&w, &view) == 1);
     CHECK(row(&a, "and after a start", 0, 0, "complete", ""));   /* kills own-pend-change */
     gzp_wport_close(&w);
+    ev_open(&a, &w, &f, &view, &ms, 1);
+    CHECK(plan_prev(&w, amount, mid_tx, &mid_len, ov_prev, &ov_np) == 1);
+    w.port.forget(w.port.ctx, mid_tx, mid_len, ALL_SPENT, 1);
+    CHECK(row(&a, "and live: no change to wait for", 0, 0, "complete", "") && w.waiting.n == 0);   /* kills fig-live-no-change */
+    gzp_wport_close(&w);
 }
 
 /* A read that was overtaken is made again soon, not as after a server that failed. */
@@ -3944,6 +3949,142 @@ static void test_overtaken_read_again_soon(void)
     CHECK(gzp_wport_scan_view(&w, &view) == 0 && w.overtaken == 1);
     f.tip_fails = 1;
     CHECK(gzp_wport_scan_view(&w, &view) == 0 && w.overtaken == 0);   /* that one a server failed. Kills own-again-stuck */
+    gzp_wport_close(&w);
+}
+
+static void ov_ended(fake_chain *f, uint8_t how)
+{
+    uint8_t spent[GZ_FUND_MAX_INPUTS];
+    memset(spent, 0, sizeof spent);
+    spent[0] = how;
+    f->n = 0;
+    mid_w->port.forget(mid_w->port.ctx, mid_tx, mid_len, spent, 1);
+}
+static void ov_ended_live(fake_chain *f) { ov_ended(f, GZ_FUND_SPENT_FUNDED); }
+static void ov_ended_elsewhere(fake_chain *f) { ov_ended(f, GZ_FUND_SPENT_ELSEWHERE); }
+
+static int pends_kept(const gzp_wport_t *w)
+{
+    int n = 0;
+    for (int k = 0; k < GZP_WPORT_PLANS; k++) n += w->pend[k].used != 0;
+    return n;
+}
+
+/* A plan of the journal whose lobby ends before the first coin list (rev466d, L-2): nothing holds its coins after that. */
+static void test_journal_plan_ended_early(void)
+{
+    static gzp_api_t a;
+    static gzp_wport_t w;
+    static fake_chain f;
+    gz_chain view;
+    mark_store ms, lost;
+    static uint8_t t2[GZ_FUND_MAX_TX];
+    static const uint8_t none[GZ_FUND_MAX_INPUTS];
+    uint8_t spent[GZ_FUND_MAX_INPUTS];
+    size_t l2 = 0;
+    gzt_coin c;
+    ev_open(&a, &w, &f, &view, &ms, 2);
+    mid_w = &w;
+    CHECK(plan_prev(&w, 100000, mid_tx, &mid_len, ov_prev, &ov_np) == 1);
+    ov_plan = w.plans[0];
+    ov_make_back(0, 200);
+    for (int how = 0; how < 3; how++) {
+        /* 0: never sent, its lobby ended; 1: released for the lobby's next attempt, which failed: held as before;
+         * 2: given back at two resumes before the list */
+        started_again(&w, &lost);
+        a.wport = &w;
+        ov_adopt();
+        if (how == 2) ov_adopt();
+        w.port.release(w.port.ctx, mid_tx, mid_len);
+        if (how == 1) (void)w.port.adopt(w.port.ctx, mid_tx, mid_len, factory, 100000);
+        if (how == 0) w.port.forget(w.port.ctx, mid_tx, mid_len, none, 1);
+        CHECK(gzp_wport_scan_view(&w, &view) == 1);
+        if (how == 0) {
+            CHECK(row(&a, "its lobby ended before the first list", 1000000, 0, "complete", ""));   /* kills pend-kept */
+            CHECK(gzp_wport_rescan_due(&w, 1) == 1);     /* and no later read waits for it */
+            CHECK(plan(&w, 600000, t2, &l2) == 1);       /* both coins are to be used */
+        } else {
+            CHECK(row(&a, "its lobby lives: held", 1000000, 500000, "complete", ""));   /* kills pend-released */
+            CHECK(gzp_wport_rescan_due(&w, 1) == 2);
+            w.port.forget(w.port.ctx, mid_tx, mid_len, none, 1);
+            CHECK(figures(&a).aside == 0 && gzp_wport_rescan_due(&w, 1) == 1);   /* kills pend-twice */
+        }
+    }
+    gzp_wport_close(&w);
+
+    /* its funding was buried, or its coin spent elsewhere: a read begun before that end may have the coin, and is dropped.
+     * The funding has no change, so that read holds nothing else of it */
+    ev_open(&a, &w, &f, &view, &ms, 1);
+    mid_w = &w;
+    CHECK(plan_prev(&w, 499900, mid_tx, &mid_len, ov_prev, &ov_np) == 1 && !w.plans[0].info.has_change);
+    for (int how = 0; how < 2; how++) {
+        fake_chain before = f;
+        started_again(&w, &lost);
+        a.wport = &w;
+        CHECK(w.port.adopt_plan(w.port.ctx, mid_tx, mid_len, ov_prev, ov_np, factory, 499900, 100) == 1);
+        CHECK(ov_read(&w, &f, &view, how ? ov_ended_elsewhere : ov_ended_live, 3) == 0);   /* kills pend-spent-unsaid */
+        CHECK(!w.published && w.n_coins == 0);
+        CHECK(gzp_wport_scan_view(&w, &view) == 1 && w.n_coins == 0);
+        CHECK(row(&a, "ended while the first read ran", 0, 0, "complete", ""));
+        f = before;
+    }
+    gzp_wport_close(&w);
+
+    /* given up, its spend-back noted from the journal: that goes with it (rev466d, N-2) */
+    ov_open(&a, &w, &f, &view, &ms);
+    ov_make_back(0, 200);
+    started_again(&w, &lost);
+    a.wport = &w;
+    ov_adopt();
+    w.port.note_tx(w.port.ctx, ov_sb[0], ov_sbl[0]);
+    CHECK(backs_kept(&w) == 1);
+    memset(spent, 0, sizeof spent);
+    spent[0] = GZ_FUND_SPENT_BACK;
+    w.port.forget(w.port.ctx, mid_tx, mid_len, spent, 1);
+    CHECK(backs_kept(&w) == 0);                      /* kills pend-not-read */
+    gzp_wport_close(&w);
+
+    /* refused by the list (its coin is change that a reorganisation made less deep than B): no later read waits for it, but
+     * the engine sends it all the same, and a read it overtakes is not shown */
+    ev_open(&a, &w, &f, &view, &ms, 0);
+    mid_w = &w;
+    c = coin(&w, 1, 1, 500000, 0xe1);
+    fk_add(&f, &c, 108);
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(plan_prev(&w, 100000, mid_tx, &mid_len, ov_prev, &ov_np) == 1);
+    ov_plan = w.plans[0];
+    for (int late = 0; late < 2; late++) {           /* given back before the list, or after it */
+        fake_chain before = f;
+        started_again(&w, &lost);
+        a.wport = &w;
+        f.tip_before = f.tip_later = 109;
+        if (!late) ov_adopt();
+        CHECK(gzp_wport_scan_view(&w, &view) == 1);
+        if (late) CHECK(w.port.adopt_plan(w.port.ctx, mid_tx, mid_len, ov_prev, ov_np, factory, 100000, 100) == 0);
+        CHECK(w.used[0] == 0 && row(&a, "refused by the list", 500000, 500000, "complete", ""));
+        CHECK(gzp_wport_rescan_due(&w, 1) == 1);     /* kills pend-refused-waits, pend-late-waits */
+        w.coin_list.attempts = 0;
+        CHECK(ov_read(&w, &f, &view, ov_sent, 7) == 0);   /* kills pend-refused-lost */
+        CHECK(row(&a, "and overtaken by it", 500000, 500000, "scanning", "coin_spent"));
+        w.coin_list.state = GZP_COINS_COMPLETE;      /* its end, before another read: as of a plan that is held */
+        w.coin_list.reason = NULL;
+        w.port.forget(w.port.ctx, mid_tx, mid_len, ALL_SPENT, 1);
+        CHECK(row(&a, "and live", 399984, 399984, "complete", ""));   /* kills pend-not-read */
+        CHECK(pends_kept(&w) == 0);
+        f = before;
+    }
+    /* refused, and held at a later resume once its coin is deep enough: one plan, and its end frees it */
+    started_again(&w, &lost);
+    a.wport = &w;
+    f.tip_before = f.tip_later = 109;
+    ov_adopt();
+    CHECK(gzp_wport_scan_view(&w, &view) == 1 && pends_kept(&w) == 1);
+    CHECK(w.port.adopt_plan(w.port.ctx, mid_tx, mid_len, ov_prev, ov_np, factory, 100000, 100) == 0);
+    CHECK(pends_kept(&w) == 1);
+    f.tip_before = f.tip_later = 110;
+    CHECK(gzp_wport_scan_view(&w, &view) == 1 && w.used[0] == 0);   /* kills pend-retried */
+    ov_adopt();
+    CHECK(w.used[0] == 1 && pends_kept(&w) == 0);    /* kills pend-held-twice */
     gzp_wport_close(&w);
 }
 
@@ -4087,6 +4228,7 @@ int main(void)
     test_overtaken_no_change();
     test_overtaken_read_again_soon();
     test_overtaken_by_payments();
+    test_journal_plan_ended_early();
     test_member_asks_refused();
     test_unsent_index_handed_back();
     test_sent_index_kept();

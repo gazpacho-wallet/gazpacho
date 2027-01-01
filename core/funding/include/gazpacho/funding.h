@@ -285,7 +285,8 @@ typedef struct {
      * of PR 101). spent[i], for each of the plan's n_in inputs, is a
      * GZ_FUND_SPENT_*: any but NOT and its coin leaves the wallet's list
      * (F-1, review B of PR 101, round 2); which one says what the wallet may
-     * own instead. A plan it does not hold is ignored. */
+     * own instead. A plan the wallet was given back and does not hold yet
+     * is dropped with it; one it does not know is ignored. */
     void (*forget)(void *ctx, const uint8_t *tx, size_t tx_len, const uint8_t *spent, size_t n_in);
     void *ctx;
 } gz_wallet_port_t;

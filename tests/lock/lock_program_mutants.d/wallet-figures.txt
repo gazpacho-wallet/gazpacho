@@ -2,11 +2,11 @@
 # given up, a read put off, a read that a funding overtook. Each is named in tests/program/test_wport.c, test_figures_*.
 # tests: ^program_wport$
 #
-fig-live-change-lost	program/wport.c	    if (funded && p->info.has_change) wait	    if (funded && 0) wait
+fig-live-change-lost	program/wport.c	if (funded && t->n_out == 2) {	if (funded && 0) {
 fig-live-change-sum	program/wport.c	    q->sat += amount;	    (void)0;
 fig-live-change-one	program/wport.c	    q->sat += amount;	    q->sat = amount;
 fig-live-change-unlisted	program/wport.c	    q->height[q->n++] = height;	    q->height[q->n] = height;
-fig-live-change-vout	program/wport.c	wait_locked(w, p->info.txid, 1, 	wait_locked(w, p->info.txid, 0, 
+fig-live-change-vout	program/wport.c	wait_locked(w, txid, 1, 	wait_locked(w, txid, 0, 
 fig-live-no-read	program/wport.c	            w->rescan = 1;\n        }	            (void)0;\n        }
 fig-live-twice	program/wport.c	take_off_locked(w, &t->in[i], &amount, &height)) {	(take_off_locked(w, &t->in[i], &amount, &height) || 1)) {
 fig-none-spent	program/wport.c	if (spent[i] != GZ_FUND_SPENT_NOT && take_off	if (take_off
@@ -67,3 +67,18 @@ own-again-late	program/wport.c	w->overtaken = torn;	(void)torn;
 own-again-slow	program/wport.c	(wait_ms < GZP_WPORT_AGAIN_MS ? wait_ms : GZP_WPORT_AGAIN_MS, overtaken	(wait_ms, overtaken
 own-again-often	program/wport.c	GZP_WPORT_AGAIN_MS, overtaken_in_row++,	GZP_WPORT_AGAIN_MS, overtaken_in_row,
 own-again-stuck	program/wport.c	    w->overtaken = 0;	    (void)0;
+# A plan of the journal that is not held: its lobby ends before the first list, or the list refuses it (job fix466d):
+# test_journal_plan_ended_early.
+fig-live-no-change	program/wport.c	if (funded && t->n_out == 2) {	if (funded) {
+pend-kept	program/wport.c	    if (at >= 0) memset(&w->pend[at], 0, sizeof w->pend[at]);	    (void)0;
+pend-released	program/wport.c	    int k;\n    if (!by_tx(w, tx, len, &k)) return;	    int k = pend_of(w, tx, len);\n    if (k >= 0) w->pend[k].used = 0;\n    if (!by_tx(w, tx, len, &k)) return;
+pend-twice	program/wport.c	    at = pend_of(w, tx, len);\n    if (r && at	    at = -1;\n    if (r && at
+pend-twice-refused	program/wport.c	r = !w->published;      /*	r = 0;      /*
+pend-wait-unsaid	program/wport.c	            r = !w->published;\n            if (r) gzp_log	            r = 0;\n            if (r) gzp_log
+pend-spent-unsaid	program/wport.c	if (spent[i] != GZ_FUND_SPENT_NOT) off = 1;	(void)0;
+pend-not-read	program/wport.c	GZT_OK) t = &from_journal;	GZT_OK) t = NULL;
+pend-refused-waits	program/wport.c	w->pend[k].used == 1) return 1;	w->pend[k].used) return 1;
+pend-late-waits	program/wport.c	w->pend[at].used = w->published ? 2 : 1;	w->pend[at].used = 1;
+pend-refused-lost	program/wport.c	w->pend[k].feerate) ? 0 : 2;	w->pend[k].feerate) ? 0 : 0;
+pend-retried	program/wport.c	        if (w->pend[k].used == 1)\n	        if (w->pend[k].used)\n
+pend-held-twice	program/wport.c	        w->pend[at].used = 0;   /* refused before, and held now */	        (void)0;

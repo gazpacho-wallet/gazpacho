@@ -131,8 +131,8 @@ typedef struct {
     gzt_funding plans[GZP_WPORT_PLANS];
     uint8_t used[GZP_WPORT_PLANS];
     uint64_t plan_feerate[GZP_WPORT_PLANS];   /* the engine's rate it was planned or adopted at */
-    struct {                      /* plans from the journal waiting for the coin list (F2) */
-        int used;
+    struct {                      /* plans from the journal not held: until they are, or their factory ends */
+        int used;                 /* 1: waiting for the coin list (F2); 2: refused by it, and the engine may send it still */
         size_t len, n_prev;
         uint8_t tx[GZ_FUND_MAX_TX];
         gz_fund_prevout_t prev[GZ_FUND_MAX_INPUTS];
