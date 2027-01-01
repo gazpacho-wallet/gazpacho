@@ -53,7 +53,7 @@ json-lone-high-surrogate	ports/api/json.c	if (lo < 0xdc00 || lo > 0xdfff) return
 json-encoded-surrogate	ports/api/json.c	if (c == 0xed && p[1] >= 0xa0) return 0;         /* surrogate */	
 text-format-chars-kept	ports/api/json.c	|| gz_json_is_format_char(cp)) {	) {
 secret-in-url-allowed	ports/api/route.c	if (name_is_secret(part)) {	if (0) {
-reserved-served	ports/api/route.c	if (r->route->release != R_S1) {	if (0) {
+reserved-served	ports/api/route.c	if (r->route->release != R_S1 && !(r->route->call && srv->cfg.payment_calls)) {	if (0) {
 setup-scope-open	ports/api/route.c	if (s->kind == SK_SETUP && !(rt->flags & F_SETUP)) return answer(srv, c, 403, "not_setup_call", NULL);	
 files-behind-scope-open	ports/api/route.c	if (s->kind == SK_FILES_BEHIND && !(rt->flags & F_FB))	if (0)
 bearer-on-tcp	ports/api/route.c	if (!c->is_unix) return answer(srv, c, 400, "bearer_not_on_tcp", NULL);	

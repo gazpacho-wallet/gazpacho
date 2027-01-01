@@ -3205,6 +3205,26 @@ All **1.0.0** (Slice 2), except buying receiving room (**Later-1.0 reserved**).
 - The routing limit (most the member pays to route one payment) is in Settings, Wallet. The host's payment fee is a condition. The two never share a field name.
 - The interface must say that receiving needs the app open; `POST /invoices` returns `needs: ["app_running"]`.
 
+### 17.1 As built, in test builds (2027-01-01, job payapi)
+
+[MILESTONE-ONLY] MT-89, Payment calls served by test builds only. Here: a test build serves the six calls of payments and invoices; a release program answers each `501`, `not_in_this_release`, as before. Real 1.0: every program serves them. Designed: `docs/notes/d2-open.md` 10.
+
+[MILESTONE-ONLY] MT-90, The routing limit fixed in the program. Here: 1 % of the amount, at least 10 sat and at most 5,000 sat (`spec/payment.md` PW-D11), the same for everyone. Real 1.0: the setting of 20.1. Designed: `spec/local-api.md` 20.1.
+
+`program/api_pay.c` serves them on the payment engine as it is; the receiving-room calls stay `501`. What the table above leaves open, or the engine does otherwise, each tentative:
+
+- **[DEVIATION] D-payapi-1, a review is kept in memory.** A `review_id` lives 10 minutes, in the program's memory, for one invoice, amount and total, and is used up when the payment is handed to the node, whatever the node answers. 7.4 would save that it was used; a restart forgets every review instead, so none can be used again. Other option: a journal record for each.
+- **[OPTIONS] D-payapi-2, a request sent again.** A `POST /payments` whose review is used up, or that lacks the passphrase, may be a payment already made. The node's own table of request ids says so, asked with the command that checks an invoice and pays nothing. Known: that payment, with `replayed: true`. Not known: the missing thing's own error. Other option: a second table in the API, which could disagree with the node's.
+- **[OPTIONS] D-payapi-3, no note on an invoice.** The engine writes no description into an invoice and its record has no place for one, so a `note` that is not empty is refused, `501` at `/note`, rather than dropped without a word. Other options: a field in the invoice's record (a journal change); a note kept outside the invoice, which the payer never sees.
+- **[DEVIATION] D-payapi-4, more in the list.** `GET /payments` also gives `open_invoices`, for there is no call that lists invoices, and `as_of`; `channel` also gives `balance_sat`, `sending_sat`, `receiving_sat` and `live`. A received payment is its invoice's object, under its `inv_` id. `at` is when the wallet was asked, or `null` when the program no longer knows.
+- **[OPTIONS] D-payapi-5, the routing limit** is MT-90's until the setting is built.
+- **[UNCLEAR] D-payapi-6, the balance is what can be sent.** The engine keeps no part of a member's balance back, so `balance_sat` equals `can_send_sat`; what is on its way is out of both, and told once, in `sending_sat`.
+- **[OPTIONS] D-payapi-7, the cursor** is the last item's id, so it is good after a restart; one that names no payment is `400`, `bad_value`.
+- **[UNCLEAR] D-payapi-8, an invoice this host cannot reach.** The engine pays inside one host and answers `not_live` for an invoice of another host's member, which reads as if the person's own channel were at fault. Options: a reason of its own (`no_way_to_payee`) from the engine; the API telling it from the invoice. Left as the engine says it, for its words are not this change's.
+- **[UNCLEAR] D-payapi-9, numbers the engine does not give.** `below_payment_min` and `above_payment_max` come without the smallest and the largest payment, and an invoice above the largest is `bad_amount`, not `above_receivable`. Options: two fields in the channel's view; the numbers from the terms. Left without numbers.
+
+`POST /payments/decode` answers `200` with `can_pay: false`, the `reason`, its `message` and `params` (both numbers where there are two) for an invoice that cannot be paid. The same codes are errors of `POST /payments`.
+
 ---
 
 ## 18. On-chain wallet

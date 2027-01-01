@@ -1,0 +1,7 @@
+# The payment calls' routes (spec/local-api.md 17; job payapi), killed by api_server, test_payment_calls: each call is
+# 501 without gz_api_config.payment_calls (payapi-served-always; test_reserved too), every other reserved call stays 501
+# with it (payapi-reserved-served), and a state or direction of no list is 400 (the last two).
+payapi-served-always	ports/api/route.c	!(r->route->call && srv->cfg.payment_calls)	!r->route->call
+payapi-reserved-served	ports/api/route.c	!(r->route->call && srv->cfg.payment_calls)	!srv->cfg.payment_calls
+payapi-state-any	ports/api/route.c	(r->route->call == GZ_API_C_PAYMENTS && strcmp(n, "state") == 0) list = "pending,done,failed,stuck";	(0) list = NULL;
+payapi-direction-any	ports/api/route.c	(r->route->call == GZ_API_C_PAYMENTS && strcmp(n, "direction") == 0) list = "sent,received";	(0) list = NULL;

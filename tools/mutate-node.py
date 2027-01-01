@@ -153,7 +153,9 @@ def test_runs(build, name=""):
 #   (core/node/chanpart.c, closeslot.c), whose rules are reached through the programs only.
 PROGRAM = {"lv-glue-": ("program_close_request", "gazpacho-test", "tests/program/close_request.py"),
            # hostpay-glue-: the host's local command for its own payment (core/node/chanpart.c cmd_hostpay)
-           "hostpay-glue-": ("program_hostpay", "gazpacho-test", "tests/program/hostpay.py")}
+           "hostpay-glue-": ("program_hostpay", "gazpacho-test", "tests/program/hostpay.py"),
+           # payapi-: the payment calls of the local API (program/api_pay.c)
+           "payapi-": ("program_pay_api", "gazpacho-test", "tests/program/pay_api.py")}
 PROGRAM_TIMEOUT = 900   # seconds, one run of a program test (about 2.5 minutes when it passes)
 
 
