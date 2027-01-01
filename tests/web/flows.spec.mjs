@@ -429,7 +429,7 @@ test('the host reserve: turned on after joining, the seat is said to have none, 
   await page.goto(fake.url + '#/lobby/lob_7k2q');
   await joinClick(page);
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
-  await expect(page.locator('#cost-room')).toContainText('You can require one in Conditions');
+  await expect(page.locator('#reserve-after-join')).toHaveCount(0);   // not required: nothing to say
   await page.goto(fake.url + '#/conditions');
   await page.getByLabel('Require a host reserve').check();
   await page.waitForTimeout(600);
@@ -438,17 +438,19 @@ test('the host reserve: turned on after joining, the seat is said to have none, 
 
   await page.goto(fake.url + '#/lobby/lob_7k2q');
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
-  await expect(page.locator('#cost-who-pays')).toContainText('The host keeps no reserve for them.');
-  await expect(page.locator('#cost-room')).toHaveText('You can receive up to 500,000 sats in this channel. You joined here before you required a host reserve, so there is none in this channel; the setting applies to lobbies you join after turning it on. If you leave this lobby before its factory is signed and join it again, the host is told that you require one, and you can receive up to 497,663 sats.');
-  await expect(page.locator('#cost-room')).not.toHaveAttribute('data-reserve-sat');
+  await expect(page.locator('#reserve-after-join')).toContainText('No host reserve in this lobby.');
+  await expect(page.locator('#reserve-after-join')).toContainText('You can receive up to 500,000 sats in this channel. You joined here before you required a host reserve, so there is none in this channel; the setting applies to lobbies you join after turning it on. If you leave this lobby before its factory is signed and join it again, the host is told that you require one, and you can receive up to 497,663 sats.');
   // a lobby not joined follows the setting
   await page.goto(fake.url + '#/lobby/lob_b19d');
   await expect(page.locator('#cost-room')).toHaveAttribute('data-reserve-sat', '2337');
+  await expect(page.locator('#reserve-after-join')).toHaveCount(0);
 
   await page.goto(fake.url + '#/lobby/lob_7k2q');
   await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
   for (let i = 0; i < 5; i++) await fake.cmd('step');
   await expect(page.locator('#lobby')).toHaveAttribute('data-stage', 'funding');
+  await expect(page.locator('#reserve-after-join')).toContainText('so there is none in this channel');
+  await expect(page.locator('#reserve-after-join')).not.toContainText('If you leave this lobby');   // too late for it
   await page.locator('#funding').getByRole('link', { name: 'Open the factory' }).click();
   for (let i = 0; i < 3; i++) await fake.cmd('step');
   await expect(page.locator('#factory')).toHaveAttribute('data-state', 'live');

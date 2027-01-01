@@ -291,6 +291,13 @@
     return kvb % 1000 === 0 ? u.number(kvb / 1000) : String(kvb / 1000);
   }
 
+  /* terms.md 4.2a: a seat joined before the reserve was required has none; `open`: it can still leave and join again. */
+  function reserveAfterJoin(e, open) {
+    return "You can receive up to " + u.sats(e.receiving_room_sat) + " in this channel. You joined here before you required a host reserve, so there is none in this channel; " +
+      "the setting applies to lobbies you join after turning it on." + (open ? " If you leave this lobby before its factory is signed and join it again, the host is told that you require one, and you can receive up to " +
+      u.sats(e.receiving_room_with_reserve_sat) + "." : "");
+  }
+
   /* exit.md 5.10 (UX plan SC-13) and owner decision OD-16 (b), 2026-12-13: what
      getting out could cost this person in fees, before it joins (and, in the
      wallet, in its live factory), at its own planning rate and at 1, 10 and 50
@@ -335,9 +342,7 @@
         h("p", { id: "cost-room", "data-reserve-sat": String(e.host_reserve_sat) }, "You can receive up to " + u.sats(e.receiving_room_with_reserve_sat) + " in this channel, instead of " +
           u.sats(e.receiving_room_sat) + ", because of the host reserve you require. It is fixed when you join, and the host is told that you require it.") :
       e.host_reserve_after_join ?
-        h("p", { id: "cost-room" }, "You can receive up to " + u.sats(e.receiving_room_sat) + " in this channel. You joined here before you required a host reserve, so there is none in this channel; " +
-          "the setting applies to lobbies you join after turning it on." + (live ? "" : " If you leave this lobby before its factory is signed and join it again, the host is told that you require one, and you can receive up to " +
-          u.sats(e.receiving_room_with_reserve_sat) + ".")) :
+        h("p", { id: "cost-room" }, reserveAfterJoin(e, !live)) :
         h("p", { id: "cost-room" }, "You can receive up to " + u.sats(e.receiving_room_sat) + " in this channel. A host reserve, which would make the host carry about " + ownLeaf +
           " of these fees, would lower that to " + u.sats(e.receiving_room_with_reserve_sat) + ". You can require one in Conditions; it applies to lobbies you join after that, and the host is told."),
       live && !e.now ? h("p", { id: "cost-now-missing", class: "small" }, "The app has no current fee estimate yet, so only the fixed rates are shown.") : null,
@@ -523,6 +528,8 @@
             " Host: ", u.quoted(l.host && l.host.alias), " · ", l.host ? String(l.host.address) : ""),
           outcome(l),
           inIt ? waiting(l, sg) : null,
+          inIt && l.exit_cost && l.exit_cost.host_reserve_after_join ?      /* the figures below are shown before joining only */
+            h("div", { id: "reserve-after-join" }, ui.notice("warn", "No host reserve in this lobby.", reserveAfterJoin(l.exit_cost, l.stage === "open"))) : null,
           signing(l),
           fundingCard(l),
           accountability(l.accountability),
