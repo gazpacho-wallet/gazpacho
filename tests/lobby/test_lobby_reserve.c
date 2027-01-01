@@ -671,6 +671,7 @@ int main(void)
     gz_terms_outer_digest(I1, I1N, ISCOPE);
     CHECK(gz_terms_parse_outer(I1, I1N, &o) == GZ_TERMS_OK);
     o.tree_design = 2;
+    o.claim_delay = 144;   /* as a real host's terms: without term 44 no design-2 lobby fits (terms.md 9 "The claim delay") */
     T1N = gz_terms_encode_outer(&o, T1, sizeof T1);
     gz_terms_outer_digest(T1, T1N, SCOPE);
     CHECK(T1N > 0 && gz_terms_decode_current(I2, I2N, NULL, &c) == GZ_TERMS_OK);
