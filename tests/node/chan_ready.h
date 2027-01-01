@@ -1541,7 +1541,7 @@ static void rd_first_balance(const ct_world_t *w)
     static const uint8_t mark[3] = {3, 1, 0};
     uint8_t b[GZ_PAY_CMD_INVOICE_LEN], amt[8], exp[8], hash[32], sec[32], close[34] = {2, 32};
     const gz_pay_outp_t *o;
-    const gz_pay_inv_t *v = NULL;
+    const gz_pay_inv_t *v;
     size_t s0;
     RD_MSAT = 600000;
     rd_open(w);
@@ -1566,9 +1566,10 @@ static void rd_first_balance(const ct_world_t *w)
         N[n].n->chp->pay.cfg.onion.peel = rd_peel;
     }
     (void)w_cmd(1, GZ_CMD_PAY_INVOICE, i, 2);                      /* on record; this world's keys sign no string of it */
+    v = &N[1].n->chp->pay.p.inv[0];
     for (uint32_t j = 0; j < GZ_PAY_MAX_INV; j++) if (N[1].n->chp->pay.p.inv[j].used) v = &N[1].n->chp->pay.p.inv[j];
-    CHECK(v && v->amount_msat == 600000);
-    if (!v) return;
+    CHECK(v->used && v->amount_msat == 600000);
+    if (!v->used) return;
     memcpy(hash, v->hash, 32);
     rd_bill(b, v->hash, v->secret, v->c, gz_ct_alias(&ct_chan(0)->ct, CT_ID));
     CHECK(rd_hostpay(b, "not_live"));                            /* the address part one derived */
