@@ -2308,6 +2308,7 @@ static void test_version_locked(void)
         chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
         m = h_mark(&h);
         cl_check(&h, 0x41);
+        /* kills vs-closed-together */
         CHECK(h_said(&h, m, row[i].locked ? "close-answer not-ready scope=5c5c5c5c reason=8" : "close-answer not-ready scope=5c5c5c5c reason=3"));
         CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 0 && h_count(&h, 0, GZ_ACTION_BROADCAST_PACKAGE) == 0);
         leave(&h, GZ_CMD_LEAVE_ALONE);
