@@ -3,7 +3,7 @@ name: Deep checks
 # mutation runs split into shards, valgrind and MemorySanitizer on the full
 # test sets, the sanitizer builds with the long tests, and a regtest run
 # against Bitcoin Core 29.2 (the hostile-host suite, ctest -L hostile, included). Started by hand on any branch or commit, and
-# nightly on main, one share of the suites a night. Never required for a
+# nightly on main, the suites finished longest ago first. Never required for a
 # merge. How to start it and read the results: docs/notes/ci.md, "Deep checks".
 #
 # Mutation: every tool's mutants, split into shards (select=all, nightly), or
@@ -33,27 +33,28 @@ name: Deep checks
 # OpenSSL then msan) and the fuzz lane (fuzz, then the onion differential
 # beside mutation, then regtest). A lane's stage holds at most the run's
 # budget: 3 runners in the nightly run, 2 in a dispatched run and 1 in a pull
-# request's smoke set. When both lanes run (the nightly checks share, or
-# suite=all), the fuzz lane's matrices (fuzz, mutation) get one runner less
-# (nightly: 2), so the run holds the two lanes' sum (see concurrency below).
-# One deep-checks run goes at a time, in the order they were made.
+# request's smoke set; regtest and the onion differential take one runner each
+# beside it. When both lanes run (suite=all), the fuzz lane's matrices (fuzz,
+# mutation) get one runner less, and the run holds the two lanes' sum (see
+# concurrency below). One deep-checks run goes at a time, in the order they
+# were made.
 #
 # The nightly run is due at 05:17 UTC (00:17 in New York in winter), but
-# GitHub often starts scheduled runs hours late. It runs one share of the
-# suites, chosen by the day it was due (days since 1970-01-01 of the start
-# time less 05:17, modulo 4), whenever it starts:
-#   0: mutation, the signing tool (its 16 long shards);
-#   2: mutation, every other tool (signing-rules, node, net, ...);
-#   1 and 3: sanitizers and tsan, valgrind, msan, fuzz, the onion differential and
-#      regtest, in the two lanes above. In one lane, in series, they outgrew
-#      the deadline: on 2026-12-17 the memory checks ended 5 h 22 min after
-#      the plan and 21 of 27 fuzz targets, the onion differential and regtest were
-#      refused at the deadline.
+# GitHub often starts scheduled runs hours late. What it runs is its turn
+# (tools/deep-checks.py nightly), read from the nights before as GitHub keeps
+# them, never a fixed calendar: one kind of suite a night, the memory checks or
+# fuzz and mutation, whichever holds the part finished longest ago, and as many
+# parts of it, oldest first, as 3 runners end in 5 h 30 min by their last
+# measured times. A mutation tool's part is one shard. regtest runs beside
+# either every second night. node and signer mutants are not run again when the
+# merge queue (or CI's nightly run) ran them whole on the same commit.
 # It first waits, up to an hour, while merge-queue runs wait for a runner.
-# Every job of it stops 6 h 30 min after the plan: a job with under 30
-# minutes left fails at once, saying so, and a running check's time budget
-# ends there (its result says timeout). The mutation shards' order turns by
-# one place every four nights, so no shard is always the one cut short.
+# Every job of it stops 6 h 30 min after the plan. A job with under 30 minutes
+# left does not start, and a check cut short there with nothing found did not
+# finish: both are "not run" in the summary, keep their age and come first
+# next time. The timed jobs have continue-on-error in the nightly run, so the
+# summary job alone makes it red: for a real failure, and for a suite not
+# finished for more than 10 nights (STALE_NIGHTS).
 on:
   workflow_dispatch:
     inputs:
@@ -128,12 +129,10 @@ permissions:
 # run and for every open run whose attempt started before its own (so a
 # re-run of an old run queues as a new one). The nightly run has its own lane
 # and never waits, so it always runs, beside at most the one run already
-# going. A run holds at most 3 runners (nightly), 2 (dispatch) or 1 (smoke)
-# once it starts, plus one per run waiting. A run with both lanes (see Runners)
-# holds both: the nightly checks share 4 runners most of the time (2 sanitizer
-# or valgrind shards, 2 fuzz targets, or the onion differential and regtest)
-# and 5 at most (a single job beside the shards, or msan's 3); a dispatch of
-# suite=all 4 at most. "Re-run failed jobs" does not
+# going. A run's lane holds at most 3 runners (nightly), 2 (dispatch) or 1
+# (smoke) once it starts, plus one each for regtest and the onion differential
+# while they run, plus one per run waiting. The nightly run has one lane a
+# night. A dispatch of suite=all has both (see Runners) and holds both. "Re-run failed jobs" does not
 # re-run the plan, so it skips the queue: use "Re-run all jobs".
 # Revert: the group expression before this change, and drop that step.
 concurrency:
@@ -212,11 +211,26 @@ jobs:
             echo "$n merge-queue runs wait; checking again in 2 minutes"; sleep 120
           done
           echo "::notice::merge-queue runs still waited after an hour; the nightly run starts anyway"
+      - name: Tonight's turn (the suites and shards finished longest ago)
+        id: turn
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: python3 -I ci/tools/deep-checks.py nightly --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --out "$RUNNER_TEMP/nightly"
+      - name: Keep the turn for the summary
+        if: github.event_name == 'schedule'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deep-nightly
+          path: ${{ runner.temp }}/nightly
+          retention-days: 30
+          if-no-files-found: error
       - name: Check the inputs
         id: inputs
         env:
           EVENT: ${{ github.event_name }}
-          REF: ${{ github.event.pull_request.head.sha || inputs.ref || 'main' }}
+          REF: ${{ github.event.pull_request.head.sha || inputs.ref || steps.turn.outputs.sha || 'main' }}
           SUITE: ${{ inputs.suite || 'all' }}
           TOOLS: ${{ inputs.tools || 'all' }}
           SHARDS: ${{ inputs.shards || '0' }}
@@ -224,35 +238,21 @@ jobs:
           SELECT: ${{ inputs.select || 'all' }}
           BASE: ${{ inputs.base || 'main' }}
           NAMES: ${{ inputs.names || '' }}
-          GH_TOKEN: ${{ github.token }}
+          TURN: ${{ toJSON(steps.turn.outputs) }}
         run: |
           # The smoke set: a short fuzz run, one small mutation tool, regtest; 1 runner at a time.
           DEADLINE=
           if [ "$EVENT" = pull_request ]; then SUITE=smoke; TOOLS=exit; SHARDS=2; FUZZ_SECONDS=30; SELECT=all; NAMES=; PAR=1
           elif [ "$EVENT" = schedule ]; then
-            # The nightly run: 3 runners, one share of the suites, 6 h 30 min at most.
-            # GitHub often starts it hours late (8 to 11 h, once 22 h), so the
-            # share is that of the day the run was due: the day of (now - 05:17),
-            # and the deadline counts from the start, not from the clock.
-            PAR=3; SHARDS=0; FUZZ_SECONDS=600; SELECT=all; NAMES=
-            now=$(date -u +%s)
-            # The share counts from when GitHub made the run, not from the end of
-            # the plan's waits (the merge-queue wait above).
-            made=$(gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --json createdAt --jq .createdAt 2>/dev/null) \
-              && made=$(date -u -d "$made" +%s 2>/dev/null) && [ "$made" -le "$now" ] || made=$now
-            due=$(( made - (5 * 3600 + 17 * 60) ))
-            night=$(( due / 86400 % 4 ))
-            DEADLINE=$(( now + 390 * 60 ))
-            case $night in
-              0) SUITE=mutation; TOOLS=signing ;;
-              2) SUITE=mutation; TOOLS=except-signing ;;   # the helper's table less signing; see Mutation shards
-              *) SUITE=checks; TOOLS=all ;;   # nights 1 and 3: every second night, regtest included
-            esac
-            echo "NIGHT=$night" >> "$GITHUB_ENV"; echo "CYCLE=$(( due / 86400 / 4 ))" >> "$GITHUB_ENV"
-            echo "Nightly run due $(date -u -d "@$due" +%F), started $(date -u +%H:%M) UTC: night $night of 0 to 3, suite $SUITE, tools $TOOLS; every job stops at $(date -u -d "@$DEADLINE" +%H:%M) UTC" >> "$GITHUB_STEP_SUMMARY"
+            # The nightly run: 3 runners, 6 h 30 min at most from here (the plan's waits take none of it), on
+            # what the turn chose (deep-checks.py nightly); the suites' run_ outputs are the turn's own.
+            PAR=3; SHARDS=0; FUZZ_SECONDS=600; SELECT=all; NAMES=; SUITE=nightly
+            TOOLS=$(jq -r .tools <<< "$TURN")
+            DEADLINE=$(( $(date -u +%s) + 390 * 60 ))
+            echo "Nightly run, started $(date -u +%H:%M) UTC; every job stops at $(date -u -d "@$DEADLINE" +%H:%M) UTC" >> "$GITHUB_STEP_SUMMARY"
           else PAR=2; fi
           echo "$REF" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._/-]{0,199}' || { echo "::error::bad ref: $REF"; exit 1; }
-          echo "$SUITE" | grep -Eqx 'all|smoke|checks|fuzz|mutation|valgrind|msan|sanitizers|regtest' || { echo "::error::bad suite: $SUITE"; exit 1; }
+          echo "$SUITE" | grep -Eqx 'all|smoke|nightly|fuzz|mutation|valgrind|msan|sanitizers|regtest' || { echo "::error::bad suite: $SUITE"; exit 1; }
           echo "$TOOLS" | grep -Eqx '[a-z0-9,-]{1,200}' || { echo "::error::bad tools: $TOOLS"; exit 1; }
           echo "$SHARDS" | grep -Eqx '[0-9]{1,2}' && [ "$SHARDS" -le 16 ] || { echo "::error::shards must be 0 to 16"; exit 1; }
           echo "$FUZZ_SECONDS" | grep -Eqx '[0-9]{1,5}' && [ "$FUZZ_SECONDS" -ge 10 ] && [ "$FUZZ_SECONDS" -le 18000 ] \
@@ -270,7 +270,9 @@ jobs:
           for x in fuzz mutation valgrind msan sanitizers regtest; do
             case "$SUITE:$x" in
               all:*|"$x:$x"|smoke:fuzz|smoke:mutation|smoke:regtest) echo "run_$x=true" ;;
-              checks:fuzz|checks:valgrind|checks:msan|checks:sanitizers|checks:regtest) echo "run_$x=true" ;;
+              nightly:*)
+                v=$(jq -r ".run_$x" <<< "$TURN" | grep -Ex 'true|false') || { echo "::error::the turn does not say whether $x runs" >&2; exit 1; }
+                echo "run_$x=$v" ;;
               *) echo "run_$x=false" ;;
             esac
           done >> "$GITHUB_OUTPUT"
@@ -282,7 +284,7 @@ jobs:
             # Two lanes side by side (the memory checks; fuzz, onion, mutation, regtest)
             # when a run has both: the fuzz lane's matrices get one runner less.
             case "$SUITE" in
-              all|checks) echo "parz=$(( PAR > 1 ? PAR - 1 : 1 ))" ;;
+              all) echo "parz=$(( PAR > 1 ? PAR - 1 : 1 ))" ;;
               *) echo "parz=$PAR" ;;
             esac
           } >> "$GITHUB_OUTPUT"
@@ -322,15 +324,6 @@ jobs:
           NAMES: ${{ steps.inputs.outputs.names }}
         run: |
           mkdir -p "$RUNNER_TEMP/selection"
-          if [ "$RUN" = true ] && [ "$TOOLS" = except-signing ]; then
-            # Every mutation tool but signing, read from the helper's own table,
-            # so a tool added there is in the nightly run too.
-            TOOLS=$(python3 -I -c 'import importlib.util as u, sys
-          s = u.spec_from_file_location("deep_checks", sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m)
-          print(",".join(t for t in m.TOOLS if t != "signing"))' ci/tools/deep-checks.py) \
-              && echo "$TOOLS" | grep -Eqx '[a-z0-9,-]{1,200}' || { echo "::error::cannot list the mutation tools"; exit 1; }
-            echo "Mutation tools: $TOOLS" >> "$GITHUB_STEP_SUMMARY"
-          fi
           if [ "$RUN" = true ]; then
             a=(--tools "$TOOLS" --shards "$SHARDS" --select "$SELECT" --selection "$RUNNER_TEMP/selection/selection.json")
             if [ "$SELECT" = changed ]; then
@@ -341,22 +334,8 @@ jobs:
               a+=(--base "$mb")
             fi
             if [ "$SELECT" = names ]; then a+=(--names "$NAMES"); fi
-            if [ -n "${CYCLE:-}" ]; then
-              # Nightly: the matrix order turns by one place per cycle of four
-              # nights, so the shards that run last (with the least time left) are
-              # not always the same ones. The list check stays first.
-              GITHUB_OUTPUT="$RUNNER_TEMP/plan-out" python3 -I ci/tools/deep-checks.py plan src "${a[@]}"
-              python3 -I -c 'import json, sys
-          out, cycle = sys.argv[1], int(sys.argv[2])
-          kv = dict(l.rstrip("\n").split("=", 1) for l in open(out) if "=" in l)
-          inc = json.loads(kv["mutation"])["include"]
-          head, rest = [m for m in inc if m["tool"] == "lists"], [m for m in inc if m["tool"] != "lists"]
-          k = cycle % len(rest) if rest else 0
-          kv["mutation"] = json.dumps({"include": head + rest[k:] + rest[:k]}, separators=(",", ":"))
-          sys.stdout.write("".join("%s=%s\n" % i for i in kv.items()))' "$RUNNER_TEMP/plan-out" "$CYCLE" >> "$GITHUB_OUTPUT"
-            else
-              python3 -I ci/tools/deep-checks.py plan src "${a[@]}"
-            fi
+            if [ -f "$RUNNER_TEMP/nightly/nightly.json" ]; then a+=(--nightly "$RUNNER_TEMP/nightly/nightly.json"); fi
+            python3 -I ci/tools/deep-checks.py plan src "${a[@]}"
           else
             echo 'mutation={"include":[]}' >> "$GITHUB_OUTPUT"
             echo "mutation_count=0" >> "$GITHUB_OUTPUT"
@@ -399,6 +378,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.outputs.run_fuzz == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    continue-on-error: ${{ needs.plan.outputs.deadline != '' }}   # nightly: the summary judges (see Runners)
     env:
       CC: clang-18
     outputs:
@@ -460,6 +440,7 @@ jobs:
     if: ${{ !cancelled() && needs.fuzz-build.result == 'success' && needs.fuzz-build.outputs.count != '0' && needs.fuzz-build.outputs.count != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 330
+    continue-on-error: ${{ needs.plan.outputs.deadline != '' }}   # nightly: the summary judges (see Runners)
     strategy:
       fail-fast: false
       max-parallel: ${{ fromJSON(needs.plan.outputs.parz) }}   # the fuzz lane's share of the run's runner budget (see Runners)
@@ -526,6 +507,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.outputs.run_fuzz == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    continue-on-error: ${{ needs.plan.outputs.deadline != '' }}   # nightly: the summary judges (see Runners)
     steps:
       - name: The nightly run's deadline (6 h 30 min from its start)
         env:
@@ -584,6 +566,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.outputs.mutation_count != '0' && needs.plan.outputs.mutation_count != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 355
+    continue-on-error: ${{ needs.plan.outputs.deadline != '' }}   # nightly: the summary judges (see Runners)
     strategy:
       fail-fast: false
       max-parallel: ${{ fromJSON(needs.plan.outputs.parz) }}   # the fuzz lane's share of the run's runner budget (see Runners)
@@ -662,6 +645,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.outputs.run_valgrind == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 355
+    continue-on-error: ${{ needs.plan.outputs.deadline != '' }}   # nightly: the summary judges (see Runners)
     strategy:
       fail-fast: false
       max-parallel: ${{ fromJSON(needs.plan.outputs.par1) }}   # with valgrind-ctime, the run's runner budget (see concurrency)
@@ -727,6 +711,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.outputs.run_valgrind == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 200
+    continue-on-error: ${{ needs.plan.outputs.deadline != '' }}   # nightly: the summary judges (see Runners)
     steps:
       - name: The nightly run's deadline (6 h 30 min from its start)
         env:
@@ -786,6 +771,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.outputs.run_msan == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    continue-on-error: ${{ needs.plan.outputs.deadline != '' }}   # nightly: the summary judges (see Runners)
     outputs:
       digest: ${{ steps.pack.outputs.digest }}
     env:
@@ -843,6 +829,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.outputs.run_msan == 'true' && needs.openssl-msan.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
+    continue-on-error: ${{ needs.plan.outputs.deadline != '' }}   # nightly: the summary judges (see Runners)
     strategy:
       fail-fast: false
       max-parallel: ${{ fromJSON(needs.plan.outputs.par) }}   # the run's runner budget (see concurrency)
@@ -926,6 +913,7 @@ jobs:
     if: needs.plan.outputs.run_sanitizers == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
+    continue-on-error: ${{ needs.plan.outputs.deadline != '' }}   # nightly: the summary judges (see Runners)
     strategy:
       fail-fast: false
       max-parallel: ${{ fromJSON(needs.plan.outputs.par1) }}   # with tsan, the run's runner budget (see concurrency)
@@ -1000,6 +988,7 @@ jobs:
     if: needs.plan.outputs.run_sanitizers == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    continue-on-error: ${{ needs.plan.outputs.deadline != '' }}   # nightly: the summary judges (see Runners)
     steps:
       - name: The nightly run's deadline (6 h 30 min from its start)
         env:
@@ -1034,10 +1023,11 @@ jobs:
   # --- regtest: a real Bitcoin Core 29.2 node, verified before it is run ------------
   regtest:
     name: regtest (Bitcoin Core 29.2)
-    needs: [plan, mutation]   # last in the fuzz lane (after fuzz on the checks night, where mutation is skipped)
+    needs: [plan, fuzz]   # beside mutation: behind it, the nightly deadline refused it on a long mutation night
     if: ${{ !cancelled() && needs.plan.outputs.run_regtest == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240   # the node tests' 110-minute budget, the hostile-host suite's 75, the build and set-up
+    continue-on-error: ${{ needs.plan.outputs.deadline != '' }}   # nightly: the summary judges (see Runners)
     env:
       # The floor is 29.2 (CVE-2025-62861: mempool corruption on reorg; exits rely on sibling
       # eviction): tools/core-floor.py refuses an older node below.
