@@ -6,6 +6,8 @@
 
 **2027-01-01, jobs fix464 and fix464b (the last rounds of the preparation).** They open nothing. The branch now holds the heads of #463 (8edf7d0d) and #465 (a68306cf), and with them #458, #460 and all of main (#427, #449, #453 to #457). The line numbers are fix464's, but row 11's.
 
+**2027-01-01, job verstart (P5b, step 5: row 22).** Row 22 is built and waits for the owner's answer to D-switch2-2: section 9 says what was built, what it found, and which line changes with the answer. No switch opens.
+
 The test that says when it is done: `tests/program/solo_factory_regtest.py` (ctest `program_solo_factory_regtest`). Today it stops at row 13.
 
 ## Where it stands: closed, left, and whose
@@ -36,7 +38,7 @@ The test that says when it is done: `tests/program/solo_factory_regtest.py` (cte
 
 | Row | What is left | Piece |
 |---|---|---|
-| 22 | The builder version at a start; **a release runs it** | P5b, step 5, a pull request of its own; the owner answers D-switch2-2 first |
+| 22 | The builder version at a start; **a release runs it** | **Built (job verstart), waits for the answer** to D-switch2-2; not merged before it |
 | 13, 14 | The host's plan made from the round before its funding is signed; **a release runs the branch** | P5b, step 6, a pull request of its own |
 | 3, 4, 5, 6, 7, 9, 10 | Proposing, accepting, loading, the shared rebuild, the reservation's name, the signer's shape | P5b, step 7, one change; the owner answers D-switch1-3 first |
 | 25, 32, 44, 45 | The two checks' lists, and the three figures a person sees | P5b, step 7, the same change |
@@ -106,7 +108,7 @@ Rows 3 to 11 open in **one change** (SOLO-TREE.md 6). Any one alone fails closed
 | 21 | `gzp_bun_load`, `program/bunset.c:41` (MT-87) | A release's locked wallet does not claim to watch a solo factory | Stays. In a test build the locked wallet runs the walk already | #446, built |
 | 34 | The walk's wallet and servers: `cfg.exit_solo` (`core/node/exitslot.c:138`), which no program sets | Nothing: without it each payout goes with its anchor-only child | The program gives the port and the servers' answers (D-enddatewalk-2). At the tree's own rate the test can run without; in a dearer market the payout waits | Not needed for P5b on regtest; before a real run |
 | 35 | The member's payout wallet, `program/main.c:213` `payout_wport_get`: opened at the first payout take of a run, never at a start | An INTERIM member opens no wallet port | A member with a design-2 factory reopens it after a restart; else the wallet never sees the coin the end date paid it, though the chain has it | **Built in test builds** (job switch2), its run owed (`program_d2_open_regtest`): the node says at its start whether a design-2 channel of the member was opened in a round not given up (`gz_node_payout_held`, `core/node/chanpart.c`; `node_lobby`), and the program then opens the wallet. The function is in the test builds' node library only. The program's own run: `program_d2_open_regtest` step 4, a member started again after its (leaf pair) channel was opened, opens the wallet once and takes no index; `program_d2_ready_regtest` step 2, one whose reservation was retired, opens none. That the coin of an end date is then seen is step 3 of section 10 |
-| 22 | The factory's profile: `core/node/fundslot.c:355` saves none for a solo tree; `core/funding/funding.c:1502` on calls profile 3 corrupt; `:701` on always writes builder version 1; `GZ_FUND_BUILDER_VERSION_MAX`, `funding.h:164` | An older program does not start over a tree it does not know | At Live the member saves profile 2 and version 3, as `spec/journal.md` 9.4 says, and `gz_tree_builder_version_check` is called at the start. Today's writer says 1 for a rule-1 factory too, so wiring the check first needs an answer for those (D-solocode-17) | **Nobody yet: P5b** |
+| 22 | The factory's profile and the builder version at a start: `core/node/verstart.c` (`gz_vs_scan`, called by `gz_node_version_scan` and by `load`, `core/node/composite.c`), the writer's hook `builder_version` (`core/funding/funding.c`, `save_status_g`) | A factory whose saved record does not fit its proposal is kept to its exit; a tree of newer software refuses the start | At Live the member saves profile 2 and version 3, as `spec/journal.md` 9.4 says, and every start compares it with the saved proposal. In the library with the switch on, both are tested on a solo factory; the other library's maximum is 2, and a solo tree refuses the start there (`hostile_version_start_solo`, `hostile_version_start`) | **Built** (job verstart); **waits for the owner's answer** to D-switch2-2 |
 | 38 | One source ends the walk: a server that shows a false spend of the channel output (`core/exit/exit_engine.c:4217`), D-solo4b-6 | Nothing yet. **This one touches money:** the walk ends, and while the host is gone the member's payout is not sent | A second source is asked before the channel output's spend ends the walk | Not for the test: its one server is its own node. **Before a real run**, and before the load refusal lifts in a release |
 | 39 | The alerts of the end date and the late source, D-solo4b-18; the fee help setting stored (2d, the rest) | The person hears of a payout that waits | The program shows them, each once | Not for a test build; **before a real run** |
 | 40 | Part 2e: `GET exit/held`, the preview, `end-hold` (`spec/local-api.md` 16.3a), the setting's API, the screens | The person sees and may raise a payout's fee | The handlers answer from the walk | Not for a test build; **before a real run** |
@@ -174,7 +176,7 @@ Rows 3 to 11 open in **one change** (SOLO-TREE.md 6). Any one alone fails closed
 - **(c)** keeps an honest release out, but the signer then signs a solo round because a node asked, and row 10's "whatever the node says" is gone.
 - **(b), recommended, keeps a release out in every layer, and costs:**
   1. It is not one constant. Rows 3, 4, 5, 6 and 10 are code (`core/tree/propose.c`; `core/tree/checks.c:523`, `:1006`, `:1160`, `:1284`; `signer/round.c:174`; `signer/rebuild.c:100`). Each needs the same compile-time switch, or (b) is (a).
-  2. Two builds of `gazpacho_tree`, of `gazpacho_signer` and, with row 22's `GZ_FUND_BUILDER_VERSION_MAX`, of `gazpacho_funding`. Every program target links the right one, and a check proves that `gazpacho` links the shut ones.
+  2. Two builds of `gazpacho_tree`, of `gazpacho_signer` and, with row 22's maximum (`vs_check`, `core/node/verstart.c`; the funding engine has none any more), of the node, which has two builds already. Every program target links the right one, and a check proves that `gazpacho` links the shut ones.
   3. A second variant of signer code. The boundary scan, the signer's mutants and its vectors run on both, or the open one is unproven: the owner's yes for the signer.
   4. `check_solo_unreachable.py` proves the release variant unreachable by the preprocessor, not by one constant in one header.
   5. CI time: the node, tree and signer suites and their mutants for both variants, on a mutant job already at 92 shards.
@@ -207,7 +209,16 @@ Rows 3 to 11 open in **one change** (SOLO-TREE.md 6). Any one alone fails closed
 
 ## 9. The builder version at a start: the design of row 22
 
-**Not built.** Release code: a pull request of its own, before the switch.
+**Built (job verstart, 2027-01-01), by the recommended answer of D-switch2-2, option (d); waits for the owner's answer and is not merged before it.** Release code: every start runs it. The text of the writer, the reader and the table below is the design as it was written; where the build differs, this list says so.
+
+- **Where the choice is.** One function, `vs_refuses` in `core/node/verstart.c`. Built: `finding == VS_NEWER`. Option (a): `finding >= VS_MISMATCH && finding != VS_NO_PLAN`. Option (b): `finding == VS_NEWER || (finding == VS_MISMATCH && form == GZ_TREE_FORM_SOLO)`. With (a) or (b) the program's message for a refused start (`version_stop`, `program/executor.c`) also needs a sentence for a mismatch: today's says newer software is needed. The tests' table (`vt_row`, `tests/node/verstart.h`) changes with it.
+- **The reader is the node's, not the funding engine's.** The node walks the journal before the load, twice, and keeps a table of the member's factories that are not over (64; the engine follows 16). So nothing is acted on before the comparison, a refusal is told apart from damage, and the walk that looks for records of another layout (`gz_node_version_scan`) finds both before the keys are dropped. `load_profile` no longer knows a maximum; `GZ_FUND_BUILDER_VERSION_MAX` is gone.
+- **The storage did not know the record.** `gz_journal_type_known` (`ports/storage/journal.c`) had no `0x00030008`: a journal with one `tree_profile` in it refused every later start as `unknown_record`, before the node was made. No release wrote one, because its INTERIM factories get no profile at the ack (row a is every real folder so far); the first design-2 member to go Live would have been shut out of its wallet. The type is in the list now.
+- **Kept to its exit, in code.** The member's channel of that factory is frozen as a failed gate freezes it (`CN-18`), without saying that the gate failed and without leaving by itself; the cooperative close answers as `CCL-7` does; the invoice says `not_live`. Penalties, the watch, leaving alone and the payout at the end date run unchanged: the whole suites of the end date run again with the factory locked down, and every transaction is the same byte for byte. The lock is not saved: each start finds it again.
+- **The person's notice**: `factory_exit_only` (`spec/local-api.md` 11.4).
+- **Leaving alone through the interface did not work**, so the notice's own advice could not be followed: `POST /factories/{id}/leave-alone/preview` answered 404 for the id `GET /factories` lists, and 500 for the lobby's id, since the call was not held for the node's answer. Both are cured (`program/api_lobby.c`, `ports/api/route.c`).
+- **Row j and k** are kept to their exit, as D-switch2-2 (d) says. **Rows c and g with a version above the maximum** are row m: refused.
+- **Row e** is a folder the software before this one wrote (`tests/node/verstart_old.h`, made from commit cc0649477); this version's records on the same way to Live are compared with it byte for byte, and only the number in `tree_profile` differs.
 
 **The writer.** At Live the member saves in `tree_profile` the profile (1 INTERIM; 2 design 2, a solo tree included) and the version the saved proposal gives (`gz_tree_proposal_rule`: INTERIM 1, rule 0 1, rule 1 2, solo 3), not the constant 1. `core/node/fundslot.c:355` keeps `GZ_PROFILE_SOLO` as 2. A solo factory with no profile derived does not become Live. Saved bytes of an INTERIM factory do not change.
 
@@ -235,7 +246,7 @@ Rows 3 to 11 open in **one change** (SOLO-TREE.md 6). Any one alone fails closed
 
 A host saves no `tree_profile` (one in a host's journal stays damage). Its version is its records' alone: above the maximum is row m, else it loads.
 
-**Its tests.** One start per row, on the journal bytes each writer really wrote (a and e from a journal of today's main, kept as a file), each asserting the name, that no record was appended for the refusals, and for c, e and g that the exit sends the same transactions as before. A mutant for each comparison. A restore (`journal.md` 9.4, Backups) runs the same function.
+**Its tests.** HH-49 (`THREAT-MODEL-2.md`): `hostile_version_start` and `hostile_version_start_solo` (`tests/node/verstart.h`): every form with every record in every state, member and host; a folder the node wrote itself started again in each of them, and after a stop at each save; a locked-down member beside its live host; the end-date suites again, byte for byte. `node_exit` (`test_version_locked`): the rows of an INTERIM factory, its close refused, its leave the same. `program_builder_version_regtest`: one wallet with two live factories on a regtest node, one of them damaged. Mutants: `tests/node/mutants.d/verstart.txt`. A restore (`journal.md` 9.4, Backups) runs the same function.
 
 ## 10. What the outcome test must assert once a solo factory can end
 

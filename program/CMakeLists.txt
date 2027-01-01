@@ -994,7 +994,14 @@ if(Python3_Interpreter_FOUND)
                        PASS_REGULAR_EXPRESSION "PASS: the walkthrough in the interface")
   # Both pick their ports by binding port 0 and letting go, as the tests above do: one such test at a time,
   # or another test's client can reach a party on a port it picked first (a wallet made on a fresh folder).
-  set_tests_properties(program_slice1_life program_slice1_walkthrough PROPERTIES RESOURCE_LOCK gzp_free_port)
+  # spec/journal.md 9.4 (HH-49): one wallet with two live factories on a regtest node, the saved record of one of them
+  # damaged, or naming newer software: kept to its exit with the other as before, or the whole start refused.
+  add_test(NAME program_builder_version_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/builder_version_regtest.py $<TARGET_FILE:gazpacho-test>
+            ${CMAKE_CURRENT_BINARY_DIR}/builder_version_regtest)
+  set_tests_properties(program_builder_version_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
+  set_tests_properties(program_slice1_life program_slice1_walkthrough program_builder_version_regtest
+                       PROPERTIES RESOURCE_LOCK gzp_free_port)
   # The host's timeout sweep of a Live factory (exit.md 3.2, H15; the signet run's recovery), on regtest.
   add_test(NAME program_sweep
     COMMAND ${GZP_PY} ${GZP_T}/sweep.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/sweep)

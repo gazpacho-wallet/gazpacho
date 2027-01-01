@@ -1,0 +1,6 @@
+# Which builder version a member's tree_profile saves (spec/journal.md 9.4), and that this engine judges none at its load.
+# Format: funding_mutants.txt. Killed by test_funding (the C4 cases and the hook's).
+fund-version-not-asked ## funding.c ## ? f->cfg.hooks.builder_version(f->cfg.hooks.ctx, x->scope, &x->funding, x->profile) ## ? GZ_FUND_BUILDER_VERSION
+fund-version-constant ## funding.c ## put_u32(&e, 10, version); ## put_u32(&e, 10, GZ_FUND_BUILDER_VERSION);
+fund-version-unknown-saved ## funding.c ##     if (version) {      ##     if (version || (!f->cfg.host && x->profile && (state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE))) {
+fund-version-judged ## funding.c ##     /* a version above this software's own is not damage: the node has judged it before this load (journal.md 9.4) */ ##     if (gz_get_u32(ver.data) > 2u) return GZ_ERR_CORRUPT;

@@ -295,6 +295,44 @@ static void test_channel_items(void)
     gzp_view_clear(&V);
 }
 
+/* A factory kept to its exit (11.4; journal.md 9.4), as the node makes it (core/node/view.c gz_view_attention_exit_only):
+ * important, its funding in display order, the factory's id when one is kept, and nothing else; left out without a funding. */
+static void test_exit_only_item(void)
+{
+    gz_json_doc d;
+    const gz_json *list, *x, *p;
+    static gzp_attention_t a;
+    gzp_view_clear(&V);
+    for (int fid = 0; fid <= 1; fid++)
+        for (int tx = 0; tx <= 1; tx++) {
+            uint8_t b[256], v[8], txid[32], code = GZ_ATT_FACTORY_EXIT_ONLY;
+            size_t at = 0;
+            char out[GZP_VIEW_ID_MAX + 1], id[24];
+            snprintf(id, sizeof id, "att_xo_%016x", (unsigned)(2 * fid + tx));
+            memset(txid, 0x11, 32);
+            txid[31] = 0xab;
+            gz_rec_put(b, sizeof b, &at, GZ_VIEW_REC_ID, (const uint8_t *)id, strlen(id));
+            gz_rec_put(b, sizeof b, &at, GZ_VAT_CODE, &code, 1);
+            gz_put_u64(v, 5);
+            gz_rec_put(b, sizeof b, &at, GZ_VAT_SINCE, v, 8);
+            if (tx) gz_rec_put(b, sizeof b, &at, GZ_VAT_FUNDING_TXID, txid, 32);
+            if (fid) gz_rec_put(b, sizeof b, &at, GZ_VAT_FACTORY_ID, (const uint8_t *)"fac_00000000000000c1", 20);
+            CHECK(gzp_view_apply(&V, GZ_VIEW_ATTENTION, b, at, out) == 1);
+        }
+    gzp_view_attention(&V, &a);
+    CHECK(a.n == 2 && a.skipped == 2);
+    CHECK(status_attention(&d, &list) == 0 && list && list->len == 2);
+    for (int fid = 0; fid <= 1; fid++) {
+        x = att_by_id(list, fid ? "att_xo_0000000000000003" : "att_xo_0000000000000001");
+        p = x ? gz_json_get(x, "params") : NULL;
+        CHECK(x && jstr(x, "code") && !strcmp(jstr(x, "code"), "factory_exit_only") && jstr(x, "tier") && !strcmp(jstr(x, "tier"), "important"));
+        CHECK(p && p->len == (size_t)fid + 1u && jstr(p, "funding_txid") && !strncmp(jstr(p, "funding_txid"), "ab1111", 6));
+        CHECK(p && (fid ? jstr(p, "factory_id") && !strcmp(jstr(p, "factory_id"), "fac_00000000000000c1") : !gz_json_get(p, "factory_id")));
+    }
+    gz_json_free(&d);
+    gzp_view_clear(&V);
+}
+
 #include "api_lobby.h"
 
 /* you.outcome (local-api.md 14.1), the whole object for each code (reviews of #139, A M5). */
@@ -382,6 +420,7 @@ int main(void)
     test_attention_order();
     test_status_round4();
     test_channel_items();
+    test_exit_only_item();
     if (failures) fprintf(stderr, "%d failures\n", failures);
     else printf("program_view: ok\n");
     return failures != 0;

@@ -745,20 +745,24 @@ int gzp_api_scope_of(gzp_api_t *a, const char *id, int host, uint8_t scope[32], 
     return 1;
 }
 
-int gzp_api_factory_scope(gzp_api_t *a, const char *id, uint8_t scope[32])
+/* The factory object of a factory id, or of its lobby's. The node names the object by the lobby's local id (exitslot.c);
+ * GET /factories lists that factory as "fac_" and the rest of it (factories.c), the id a person's Leave alone carries. */
+static const gzp_view_obj_t *factory_of(gzp_api_t *a, const char *id)
 {
     const gzp_view_obj_t *o = gzp_api_find(a, GZ_VIEW_FACTORY, id);
+    char lob[GZ_LOCAL_ID_MAX + 1];
+    if (o || !id || strncmp(id, "fac_", 4) != 0 || strlen(id) > GZ_LOCAL_ID_MAX) return o;
+    snprintf(lob, sizeof lob, "lob_%s", id + 4);
+    return gzp_api_find(a, GZ_VIEW_FACTORY, lob);
+}
+
+int gzp_api_factory_scope(gzp_api_t *a, const char *id, uint8_t scope[32])
+{
+    const gzp_view_obj_t *o = factory_of(a, id);
     gz_bytes_t v;
     if (!o || !field(o, GZ_VFA_FINGERPRINT, &v) || v.len != 32) return 0;
     memcpy(scope, v.data, 32);
     return 1;
-}
-
-/* The factory object of a lobby id, or of its own id. */
-static const gzp_view_obj_t *factory_of(gzp_api_t *a, const char *id)
-{
-    const gzp_view_obj_t *o = gzp_api_find(a, GZ_VIEW_FACTORY, id);
-    return o;
 }
 
 /* The names come from the API's list (api_exit.h), indexed by the engine's

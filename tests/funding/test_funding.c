@@ -1674,7 +1674,7 @@ static void test_tree_profile_c4(void)
                  * the factory's proposal, and refuses there what needs newer software (tests/node/verstart.h). */
                 for (uint32_t ver = 2; ver <= 5; ver++) {
                     gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), ver == 5 ? UINT32_MAX : ver);
-                    CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);
+                    CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);       /* kills fund-version-judged */
                 }
                 r.bytes.len = L - 1;                                               /* cut short */
                 memcpy(bad, u->jrec[pr].bytes.data, L);
@@ -1713,10 +1713,11 @@ static void test_tree_profile_c4(void)
         e = ev_conf(a.funding.txid, 3, 1003);
         CHECK(ft_ev(t, &e) == GZ_OK);
         drain(t);
+        /* kills fund-version-not-asked */
         CHECK(C4_ASKED == 1 && gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
         pr = c4_find(t, GZ_FUND_REC_PROFILE, 0);
-        CHECK((pr >= 0) == (ver != 0));
-        if (pr >= 0) CHECK(gz_rec_find(t->jrec[pr].bytes, 10, &v) == 1 && v.len == 4 && gz_get_u32(v.data) == ver);
+        CHECK((pr >= 0) == (ver != 0));                         /* kills c4-profile-unsaved, fund-version-unknown-saved */
+        if (pr >= 0) CHECK(gz_rec_find(t->jrec[pr].bytes, 10, &v) == 1 && v.len == 4 && gz_get_u32(v.data) == ver);   /* kills fund-version-constant */
         free(t);
     }
     {   /* no such profile given: refused at the ack */

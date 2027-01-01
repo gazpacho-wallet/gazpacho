@@ -10,6 +10,8 @@
   "channel_refusals_broken5",
   "node_hostrec",
   "hostile_hh46_paid_twice",
+  "hostile_version_start",
+  "hostile_version_start_solo",
   "test_payment_payer"
  ],
  "tests": {
@@ -188,6 +190,8 @@
   "hostile_solo_locked": 3,
   "hostile_solo_node": 60,
   "hostile_solo_walk": 4,
+  "hostile_version_start": 510,
+  "hostile_version_start_solo": 260,
   "journal": 6,
   "journal_alloc": 2,
   "journal_crash": 15,

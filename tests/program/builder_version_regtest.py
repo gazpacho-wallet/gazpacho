@@ -147,8 +147,9 @@ class VersionStart(L.Life):
             self.chain.mine(1)
             return re.search(r"exit_ended", m1.text())
         self.wait(left, "factory A's exit runs to its end")
-        self.expect(len(set(re.findall(r"broadcast-queued id=\d+ txid=([0-9a-f]{64})", m1.text()))) > 0 and
-                    "unexplained_spend" not in m1.text(), "its own transactions went out, and nothing else spent it")
+        sent = set(re.findall(r"chain-broadcast-result txid=(\w+) outcome=accepted package=parent", m1.text()))
+        self.expect(len(sent) == pv["blocks"] == 3 and not re.search(r"unexplained", m1.text()),
+                    "its three signed transactions went out and were taken (%d)" % len(sent))
         nowb = self.factory_of(m1, txb)
         self.expect(nowb["state"] == "live" and nowb.get("exit_progress") is None, "factory B is not left: live")
         m1.stop()

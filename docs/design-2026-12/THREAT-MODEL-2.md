@@ -18,6 +18,8 @@ Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and 
 
 **Changes, 2026-12-28** (job fixc7): new case HH-27, a host that has a member sign a second tree on a funding output that was buried too late to be live, green with C7's record kept for good (`spec/safety-rule.md` section 2, C7); its row in 5.5. HH-24 to HH-26 are taken by open pull requests (#427, #430), so this one is 27.
 
+**Changes, 2027-01-01** (job verstart): new case HH-49, a start over a factory whose saved builder version does not fit its proposal, green in `hostile_version_start` and `hostile_version_start_solo`; its row in 5.5. Built on the recommended answer to D-switch2-2, which the owner has not given. HH-47 and HH-48 are taken by open branches, so this one is 49.
+
 **Changes, 2026-12-31** (job payonce): new case HH-46, one invoice handed out again to be paid twice, green in `hostile_hh46_paid_twice`; its row in 5.5. HH-41 to HH-45 are taken by open branches, so this one is 46.
 
 **Changes, 2026-12-30** (solo-4 part 2d, first half): new case HH-45, a solo-tree member's end date in a whole node, green in `hostile_solo_node`; its row in 5.5. HH-40 to HH-43 are taken by open branches, and HH-44 by the branch below this one, so this one is 45.
@@ -817,6 +819,14 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-45g, two creations of the lobby**, the chain holding either, and a source that first says the other: the funded one's payouts, and b of its own channel only. Defence off: `node-owed-vout-only`, `solo-over-output-zero`.
 - **HH-45h, the host's latest state on chain by E**: ended as forced by the host, at exactly b. A start with b risen and that commitment in the mempools: b is known at the first block, and no child leaves the member less than b. Defence off: `node-owed-not-told`, `node-owed-told-after`. The same race with a channel the signer did not bind, its balance in the saved snapshot alone: the commitment is never bid away. Defence off: `node-owed-inactive-reads-engine`.
 
+**HH-49. A factory whose saved records disagree, at a start.** Before balances (`spec/journal.md` 9.4; added 2027-01-01, job verstart). Nobody gains by it: a damaged disk, a record written by other software, or an edited folder. What is at stake is the rest: a start that is refused for one factory stops the watch, the penalties and the exits of every other one in the wallet. In every case: nothing written, sent or signed before the comparison; the saved bytes of every record unchanged.
+- **HH-49a, a damaged version or profile**: every form of proposal with every `tree_profile`, in every state of its funding, member and host, each against the table of `SOLO-SWITCHES.md` 9 written a second time. Defence off: `vs-profile-unread`, `vs-not-compared`, `vs-solo-without-loads`, `vs-old-writer-any-form`.
+- **HH-49b, a proposal from another factory**, or a later round or a close on the same funding, put in its place: the factory's own is the one it acked. Defence off: `vs-by-lobby-only`, `vs-by-funding-only`, `vs-acked-round-replaced`, `vs-close-taken`.
+- **HH-49c, two factories of which one is damaged**: that one is kept to its exit, the other works as before. Defence off: `vs-locks-the-lobby`, `vs-locks-the-funding`.
+- **HH-49d, kept to its exit, with its host live**: no signature, no revocation and no new state for the host's offer, no invoice, no close; the host's old state is punished; the whole end-date suites send the same transactions, byte for byte. Defence off: `vs-not-frozen`, `vs-closed-together`, `vs-left-by-itself`.
+- **HH-49e, a tree of newer software**, in the record or in the proposal: the whole start refused, nothing written, and the message says to install the newest version and not to restore a backup. Defence off: `vs-choice-never`, `vs-newer-records-read`, `vs-newer-saved-read`.
+- **HH-49f, more old records than the table holds**: a live factory is never let go for one that is not, and what was not compared is said. Defence off: `vs-live-let-go`, `vs-lost-uncounted`.
+
 **HH-46. One invoice, handed out again.** Before balances (`spec/payment.md` PM-4a; added 2026-12-31, job payonce). The payee and the host know an invoice's secret once it is paid, so a second payment of it is theirs to keep: nobody else loses, and nobody has to break a rule. They hand the member an old invoice again, after many payments, after the clock went wrong, after the wallet stopped or was restored. In every case the member pays each invoice at most once, by the payee's record of what was paid and by both balances, and its records are unchanged by a refusal.
 - **HH-46a, after enough other payments** that the first is off a wallet's list: invoice A, 16 more, A again. Defence off: `hostpay-keep-paid`, `payonce-note`, `payonce-ext-note`.
 - **HH-46b, the clock**: set forward so that old payments are forgotten, then back so that their invoices are valid again. Defence off: `hostpay-forget-mark`, `hostpay-mark-carried`.
@@ -1036,6 +1046,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-44 | green | `hostile_solo_channel` | before balances | — (green from its first commit: the channel's own output lands with it) |
 | HH-45 | green | `hostile_solo_node` | before balances | — (green from its first commit: the walk in the node lands with it) |
 | HH-46 | green | `hostile_hh46_paid_twice` | before balances | — (green from its first commit: the rule lands with it) |
+| HH-49 | green | `hostile_version_start`, `hostile_version_start_solo` | before balances | — (green from its first commit: the comparison lands with it) |
 
 ## 6. The unknowns, as experiments
 

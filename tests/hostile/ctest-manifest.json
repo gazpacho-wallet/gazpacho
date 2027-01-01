@@ -677,6 +677,30 @@
     "WORKING_DIRECTORY": "${BUILD}/core/exit"
    }
   },
+  "hostile_version_start": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "verstart"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "hostile_version_start_solo": {
+   "command": [
+    "${BUILD}/test_node_solo",
+    "verstart"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
   "hostile_withhold_complete": {
    "command": [
     "${PYTHON}",
