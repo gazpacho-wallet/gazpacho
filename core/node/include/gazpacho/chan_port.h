@@ -114,6 +114,10 @@ typedef struct {
     int (*node_id)(void *ctx, const uint8_t scope[32], uint32_t c, uint8_t id[33]);
     int (*onion_ecdh)(void *ctx, const uint8_t scope[32], uint32_t c, const uint8_t point[33], uint8_t ss[32]);
     int (*invoice)(void *ctx, const uint8_t scope[32], uint32_t c, const gz_pay_invoice_t *inv, char *out, size_t cap);
+    /* payment.md PM-4's first two checks (D-payonce-3): the invoice string `s` read into `inv`, once its signature
+     * verifies under the payee key it names or gives. 0; -1 it does not read, or is not signed; -2 another
+     * network's. NULL: no invoice string is taken. */
+    int (*read_invoice)(void *ctx, const char *s, gz_pay_invoice_t *inv);
 } gz_chan_port_t;
 
 #ifdef __cplusplus

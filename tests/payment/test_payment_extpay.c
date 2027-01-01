@@ -611,6 +611,85 @@ static void payer_kill(void)
     }
 }
 
+/* ---- PM-4a for a payment to the wider network: A paid, every record used, A's record given up in the end, and A
+ * never paid again. The engine reads A's expiry as the member's codec gives it; here A expires early ---- */
+static gz_pay_err_t ext_give(uint8_t req, gz_pay_invoice_t *inv, const gz_pw_quote_t *q, uint8_t *why)
+{
+    uint8_t rid[GZ_PAY_REQ_LEN];
+    gz_pay_err_t r;
+    memset(rid, req, sizeof rid);
+    r = gz_pay_ext_send(X->S.payer.pay, 0, rid, inv, q, 200000, 0, why, X->S.out);
+    if (r == GZ_PAY_OK) sp_run(&X->S, &X->S.payer);
+    return r;
+}
+
+/* An onion port that fails */
+static int no_onion1(void *ctx, const uint8_t id[33], const gz_pay_hop_t *h, const uint8_t hash[32],
+                     uint8_t onion[GZ_PAY_ONION_LEN])
+{
+    (void)ctx; (void)id; (void)h; (void)hash; (void)onion;
+    return -1;
+}
+
+static void ext_once(void)
+{
+    gz_pw_quote_t qa, qb;
+    gz_pay_invoice_t a, b, late;
+    gz_pay_outp_t *p, was;
+    uint8_t refusal = 0, why = 0, pre[32];
+    uint32_t i;
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    CHECK(host_quote(&qa, &refusal));
+    a = member_inv();
+    a.expires_at = X->S.now + 100u;
+    late = a;
+    late.expires_at = X->S.now + GZ_PAY_EXPIRY_MAX_S + 1u;
+    CHECK(ext_give(1, &late, &qa, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_EXPIRES_TOO_LATE);   /* Kills payonce-ext-once-why */
+    CHECK(ext_give(1, &a, &qa, &why) == GZ_PAY_OK && sp_sync(&X->S) == 0);
+    paid_once();
+    p = X->S.payer.pay->p.outp;
+    CHECK(p[0].ext && p[0].state == GZ_PAY_OUT_DONE);
+    for (i = 1; i < GZ_PAY_MAX_OUTP; i++) {   /* the other records: longer kept */
+        p[i] = p[0];
+        p[i].hash[0] ^= (uint8_t)i;
+        p[i].h_out += 1000u;
+        memset(p[i].request_id, (int)(i + 1u), sizeof p[i].request_id);
+    }
+    /* another invoice, B: refused, nothing forgotten. Kills payonce-ext-full */
+    memset(pre, 0x5b, sizeof pre);
+    sha(pre, X->hash);
+    CHECK(fn_add_payee(&X->f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 100, FN_SUCCEED, GZ_HN_NO_ROUTE, &X->inv) >= 0);
+    CHECK(host_quote(&qb, &refusal));
+    b = member_inv();
+    was = p[0];
+    CHECK(ext_give(100, &b, &qb, &why) == GZ_PAY_E_FULL && why == GZ_PAY_WHY_RECORDS_FULL && X->S.out->n == 0);
+    CHECK(ext_give(101, &a, &qa, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ALREADY_PAID);
+    CHECK(memcmp(&was, &p[0], sizeof was) == 0);
+    /* A expired by the clock and the chain: B takes its record; not when the channel refuses it after that */
+    set_now(a.expires_at);
+    set_tip(p[0].h_out + 1u);
+    CHECK(host_quote(&qb, &refusal));
+    X->S.payer.e[0]->p.reest = 1;
+    CHECK(ext_give(100, &b, &qb, &why) != GZ_PAY_OK && memcmp(&was, &p[0], sizeof was) == 0);   /* Kills payonce-ext-slot-back */
+    X->S.payer.e[0]->p.reest = 0;
+    {   /* nor when its onion cannot be built. Kills payonce-ext-onion-back (rev463b L-3) */
+        gz_pay_onion_t *n = &X->S.payer.pay->cfg.onion, works = *n;
+        n->build1 = no_onion1;
+        CHECK(ext_give(100, &b, &qb, &why) == GZ_PAY_E_STATE && memcmp(&was, &p[0], sizeof was) == 0);
+        *n = works;
+    }
+    CHECK(ext_give(100, &b, &qb, &why) == GZ_PAY_OK && sp_sync(&X->S) == 0);   /* Kills payonce-ext-expiry */
+    CHECK(payment(1) == NULL && payment(100) && payment(100)->state == GZ_PAY_OUT_DONE);
+    /* the clock back before A's expiry, a restart: A is refused. Kills payonce-ext-note, payonce-ext-mark */
+    set_now(a.expires_at - 50u);
+    CHECK(ext_give(101, &a, &qa, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_MAYBE_PAID);
+    X->S.payer.crashed = 1;
+    CHECK(sp_restart(&X->S, &X->S.payer) && sp_sync(&X->S) == 0);
+    CHECK(ext_give(101, &a, &qa, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_MAYBE_PAID);
+    CHECK(fn_paid_count(&X->f, a.hash) == 1 && no_violation());
+    xs_free();
+}
+
 /* ---- H22 (D-s5p2-9, as built): a host restored unproven pays nothing ---- */
 
 static void h22_blocked(void)
@@ -2014,6 +2093,7 @@ int main(int argc, char **argv)
         RUN_COUNTED(sim_w2);
         RUN_COUNTED(refusals);
         RUN_COUNTED(payer_kill);
+        RUN_COUNTED(ext_once);
         RUN_COUNTED(h22_blocked);
         RUN_COUNTED(sim_w7);
         RUN_COUNTED(sim_w7_kills);

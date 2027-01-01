@@ -18,6 +18,8 @@ Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and 
 
 **Changes, 2026-12-28** (job fixc7): new case HH-27, a host that has a member sign a second tree on a funding output that was buried too late to be live, green with C7's record kept for good (`spec/safety-rule.md` section 2, C7); its row in 5.5. HH-24 to HH-26 are taken by open pull requests (#427, #430), so this one is 27.
 
+**Changes, 2026-12-31** (job payonce): new case HH-46, one invoice handed out again to be paid twice, green in `hostile_hh46_paid_twice`; its row in 5.5. HH-41 to HH-45 are taken by open branches, so this one is 46.
+
 **Changes, 2026-12-30** (solo-4 part 2d, first half): new case HH-45, a solo-tree member's end date in a whole node, green in `hostile_solo_node`; its row in 5.5. HH-40 to HH-43 are taken by open branches, and HH-44 by the branch below this one, so this one is 45.
 
 **Changes, 2026-12-29** (solo-4 part 2c): new case HH-39, a member leaving a solo tree before its end date, for the leaver and for every sibling, green in `hostile_solo_leave`; its row in 5.5. Not built: leaving brings no money before E, since the commitment is not sent (`SOLO-TREE.md` D-solo4c-1), and a wallet that locks half way is not told so (D-solo4c-7). HH-38 is taken by an open branch, so this one is 39. Merged with the host's recovery (HH-35) on 2026-12-29: HH-39k runs both engines on one chain.
@@ -815,6 +817,14 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-45g, two creations of the lobby**, the chain holding either, and a source that first says the other: the funded one's payouts, and b of its own channel only. Defence off: `node-owed-vout-only`, `solo-over-output-zero`.
 - **HH-45h, the host's latest state on chain by E**: ended as forced by the host, at exactly b. A start with b risen and that commitment in the mempools: b is known at the first block, and no child leaves the member less than b. Defence off: `node-owed-not-told`, `node-owed-told-after`. The same race with a channel the signer did not bind, its balance in the saved snapshot alone: the commitment is never bid away. Defence off: `node-owed-inactive-reads-engine`.
 
+**HH-46. One invoice, handed out again.** Before balances (`spec/payment.md` PM-4a; added 2026-12-31, job payonce). The payee and the host know an invoice's secret once it is paid, so a second payment of it is theirs to keep: nobody else loses, and nobody has to break a rule. They hand the member an old invoice again, after many payments, after the clock went wrong, after the wallet stopped or was restored. In every case the member pays each invoice at most once, by the payee's record of what was paid and by both balances, and its records are unchanged by a refusal.
+- **HH-46a, after enough other payments** that the first is off a wallet's list: invoice A, 16 more, A again. Defence off: `hostpay-keep-paid`, `payonce-note`, `payonce-ext-note`.
+- **HH-46b, the clock**: set forward so that old payments are forgotten, then back so that their invoices are valid again. Defence off: `hostpay-forget-mark`, `hostpay-mark-carried`.
+- **HH-46c, the wallet killed** at any action of a payment, and started again. Defence off: `payonce-slot-back`.
+- **HH-46d, the records filled for good**: an invoice that never expires, 16 payments withheld. The first is refused; for the second the person is told that payments on their way must end; none is given up, its channel ended or not, for the host can still claim it. Defence off: `payonce-bound`, `payonce-pending-live`, `payonce-wait-pending`.
+- **HH-46e, a restored backup** from before the payment, also on a machine whose clock is a day behind, says 0, or disagrees with the chain: refused as perhaps paid, and every invoice refused until the clock and the chain agree and the chain has shown a channel made since; a clock and a chain that are both a month behind agree, and date nothing. Nor do they once the new channel's funding is 100 blocks deep and no longer watched, after a restart: that run's chain has not shown it (rev463d L1); the price is a wallet that may need another channel before it pays. Defence off: `payonce-since`, `payonce-since-epoch`, `payonce-since-let-go`, `payonce-restored`, `payonce-restore-load`, `payonce-dated-open`, `payonce-dated-behind`, `payonce-dated-zero`.
+- `hostile_hh46_paid_twice` is a long random history of a, b and c (new invoices, old ones given again, the clock moving both ways, blocks, kills); d and e are cases of `test_payment_payer`. Not covered: a data folder copied back by hand, which no wallet can tell from a start.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -1025,6 +1035,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-42 | green | `hostile_solo_gate` | before balances | — (green from its first commit: the gate's solo answer lands with it) |
 | HH-44 | green | `hostile_solo_channel` | before balances | — (green from its first commit: the channel's own output lands with it) |
 | HH-45 | green | `hostile_solo_node` | before balances | — (green from its first commit: the walk in the node lands with it) |
+| HH-46 | green | `hostile_hh46_paid_twice` | before balances | — (green from its first commit: the rule lands with it) |
 
 ## 6. The unknowns, as experiments
 

@@ -165,8 +165,9 @@ def append_batch(path, records):
         with open(os.path.join(folder, "identity")) as fh:
             role, network = fh.read().split()
         hexs = "".join(struct.pack(">II", t, len(b)).hex() + b.hex() for t, b in records)
-        r = subprocess.run(unlock_args([LAST_TEST_EXE, "--data-dir", folder, "--role", role, "--network", network,
-                                        "--no-chain", "--no-interface", "--test-append-batch", hexs]),
+        net = ["--test-regtest"] if network == "regtest" else ["--network", network]   # as gzp_harness.dump_journal
+        r = subprocess.run(unlock_args([LAST_TEST_EXE, "--data-dir", folder, "--role", role] + net +
+                                       ["--no-chain", "--no-interface", "--test-append-batch", hexs]),
                            capture_output=True, text=True, timeout=120)
         assert r.returncode == 0, r.stdout + r.stderr
         return
