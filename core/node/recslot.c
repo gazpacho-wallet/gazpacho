@@ -954,8 +954,8 @@ gz_status_t gz_rec_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *o
         return run(c, 0, 1, out);
     }
     if (e->kind == GZ_CHAIN_TIP_SYNCED) {
-        c->rec->synced = e->height == c->rec->tip && same(e->block_hash, c->rec->tip_hash);   /* not a block replaced at that
-                                                                * height (funding.c G-2) */  /* RULE-NODE:REC_SYNCED_THIS_BLOCK */
+        /* not a block replaced at that height (funding.c G-2) */
+        c->rec->synced = e->height == c->rec->tip && same(e->block_hash, c->rec->tip_hash);   /* RULE-NODE:REC_SYNCED_THIS_BLOCK */
         return run(c, 1, 0, out);
     }
     st = GZ_OK;
