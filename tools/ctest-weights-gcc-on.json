@@ -1,5 +1,5 @@
 {
- "about": "Seconds each test takes in CI's job(s) for this build (ctest -LE slow, 4 at a time on a 4-core runner): the larger time of the merge-queue runs 53053621621 (green) and 53083356464 (cancelled late; all its build, clang and MemorySanitizer shards had finished). Refresh: python3 -I tools/ctest-weights.py gcc-on --run RUN_ID [--run RUN_ID ...] (read job by job); read by tools/ctest-shard.py --weights, which counts a test with PROCESSORS 2 (exit_mutants_1 to 6) as two. A test missing here counts as default_s. 'estimated' lists the weights not yet measured in CI: channel_refusals_broken0 to 5, six parts of what those runs ran as three: each the old part's time times the new part's share of it under memcheck (tools/valgrind-weights.json). Refresh them from the first green run with the six parts.",
+ "about": "Seconds each test takes in CI's job(s) for this build (ctest -LE slow, 4 at a time on a 4-core runner): the larger time of the merge-queue runs 53053621621 (green) and 53083356464 (cancelled late; all its build, clang and MemorySanitizer shards had finished). Refresh: python3 -I tools/ctest-weights.py gcc-on --run RUN_ID [--run RUN_ID ...] (read job by job); read by tools/ctest-shard.py --weights, which counts a test with PROCESSORS 2 (exit_mutants_1 to 6) as two. A test missing here counts as default_s. 'estimated' lists the weights not yet measured in CI: channel_refusals_broken0 to 5, six parts of what those runs ran as three: each the old part's time times the new part's share of it under memcheck (tools/valgrind-weights.json). Refresh them from the first green run with the six parts. program_pay_api and hostile_pay_api: estimated from one run on a development machine, 79 s and 40 s in a plain build.",
  "default_s": 18,
  "estimated": [
   "channel_refusals_broken0",
@@ -7,7 +7,9 @@
   "channel_refusals_broken2",
   "channel_refusals_broken3",
   "channel_refusals_broken4",
-  "channel_refusals_broken5"
+  "channel_refusals_broken5",
+  "hostile_pay_api",
+  "program_pay_api"
  ],
  "tests": {
   "action": 1,
@@ -258,6 +260,7 @@
   "hostile_host_recovery": 12,
   "hostile_leave": 1,
   "hostile_never_fund": 1,
+  "hostile_pay_api": 50,
   "hostile_reorg_buried": 1,
   "hostile_reorg_unburied": 1,
   "hostile_replace_funding": 1,
@@ -490,6 +493,7 @@
   "program_p6a_views": 1,
   "program_packages": 1,
   "program_partials_hold": 47,
+  "program_pay_api": 100,
   "program_pay_live": 23,
   "program_pay_reorg": 20,
   "program_pay_slots": 58,

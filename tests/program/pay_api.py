@@ -427,7 +427,9 @@ def racing(webs, ledger):
     [t.start() for t in ts]
     [t.join() for t in ts]
     made = {j["id"] for s, j in got if s in (200, 202) and j}
-    check(len(made) == 1 and all(s in (200, 202) or j.get("code") == "already_paid" for s, j in got),
+    # Every other one is refused as already paid; the repeat of a request refused so has no review left.
+    no = [j.get("code") for s, j in got if s not in (200, 202)]
+    check(len(made) == 1 and "already_paid" in no and set(no) <= {"already_paid", "review_expired"},
           "two request ids and a repeat at the same time: one payment (%s)" % got)
     a.wait_state(next(iter(made), ""), "done")
     ledger["a"] -= 170
