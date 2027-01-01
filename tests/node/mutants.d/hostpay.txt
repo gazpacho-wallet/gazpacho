@@ -1,0 +1,75 @@
+# The host pays a member's invoice (payment.md 15a, HP-1 to HP-10; job hostpay): core/payment/pay_hostpay.c and its
+# hooks in pay_engine.c, pay_forward.c, pay_state.c and pay_extpay.c; killed by core/payment/test_payment_hostpay (tools/mutate-node.py TESTS,
+# run part by part: MODES), each named beside the assertion that kills it. Rules 33, 34 and 35 are also proved by
+# its rule-off builds. The hostpay-glue- ones change the node's command (core/node/chanpart.c cmd_hostpay), which no
+# unit test reaches: killed by the program test program_hostpay (PROGRAM). hostpay-one-hold and hostpay-one-hold-own
+# (HP-9 toward a hold of the wider network) are killed by core/payment/test_payment_extpay.
+hostpay-role	core/payment/pay_hostpay.c	!out || p->cfg.role != GZ_CH_SIDE_HOST || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;	!out || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;
+hostpay-ch-range	core/payment/pay_hostpay.c	p->cfg.role != GZ_CH_SIDE_HOST || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;	p->cfg.role != GZ_CH_SIDE_HOST || ch > p->cfg.n_ch) return GZ_PAY_E_ARG;
+hostpay-h22	core/payment/pay_hostpay.c	if (p->p.h22_stale) return GZ_PAY_E_STATE;	if (0) return GZ_PAY_E_STATE;
+hostpay-request-once	core/payment/pay_hostpay.c	if (GZ_PAY_RULE(GZ_PAY_RULE_REQUEST) && by_request(p, request_id)) return GZ_PAY_OK;	if (0 && by_request(p, request_id)) return GZ_PAY_OK;
+hostpay-invoice-once	core/payment/pay_hostpay.c	if (x->used && x->state != GZ_PAY_OUT_FAILED && memcmp(x->hash, inv->hash, 32) == 0) {	if (x->used && x->state == GZ_PAY_OUT_PENDING && memcmp(x->hash, inv->hash, 32) == 0) {
+hostpay-saved-first	core/payment/pay_hostpay.c	    pay_save(p, out, o->ch, GZ_PAY_REC_PAYMENT);   /* HP-1: before the add */\n    pay_take(p, o->ch, 0, out);	    pay_take(p, o->ch, 0, out);\n    pay_save(p, out, o->ch, GZ_PAY_REC_PAYMENT);
+hostpay-own-payee	core/payment/pay_hostpay.c	(key_known(c->node_id) && memcmp(inv->payee_id, c->node_id, 33) != 0)))	(key_known(c->node_id) && 0)))
+hostpay-own-key-known	core/payment/pay_hostpay.c	(key_known(c->node_id) && memcmp(inv->payee_id, c->node_id, 33) != 0)))	((key_known(c->node_id) || 1) && memcmp(inv->payee_id, c->node_id, 33) != 0)))
+hostpay-own-alias	core/payment/pay_hostpay.c	|| inv->scid != c->alias ||\n	||\n
+hostpay-own-host	core/payment/pay_hostpay.c	(memcmp(inv->host_id, c->host_id, 33) != 0 || inv->scid	(inv->scid
+hostpay-cap	core/payment/pay_hostpay.c	(!under_cap(e, amt) || !gz_che_offer_fits(e, amt)))	(!gz_che_offer_fits(e, amt)))
+hostpay-cap-engine	core/payment/pay_hostpay.c	(!under_cap(e, amt) || !gz_che_offer_fits(e, amt)))	(!under_cap(e, amt)))
+hostpay-cap-edge	core/payment/pay_hostpay.c	return held <= umax && amount <= umax - held;	return held <= umax && amount < umax - held;
+hostpay-cap-over	core/payment/pay_hostpay.c	return held <= umax && amount <= umax - held;	return held <= umax && amount <= umax - held + 1u;
+hostpay-cap-pending	core/payment/pay_hostpay.c	            in += u->amount;\n            continue;	            continue;
+hostpay-expired	core/payment/pay_hostpay.c	if (p->now >= expires_at) return GZ_PAY_WHY_EXPIRED;	if (p->now > expires_at) return GZ_PAY_WHY_EXPIRED;
+hostpay-secret	core/payment/pay_hostpay.c	if (!inv->has_secret || inv->amount_msat == 0 ||	if (inv->amount_msat == 0 ||
+hostpay-whole-sat	core/payment/pay_hostpay.c	inv->amount_msat == 0 || inv->amount_msat % 1000u != 0) return GZ_PAY_WHY_NOT_AN_INVOICE;	inv->amount_msat == 0) return GZ_PAY_WHY_NOT_AN_INVOICE;
+hostpay-min	core/payment/pay_hostpay.c	if (amt < c->payment_min_sat) return GZ_PAY_WHY_BELOW_PAYMENT_MIN;	if (amt + 1u < c->payment_min_sat) return GZ_PAY_WHY_BELOW_PAYMENT_MIN;
+hostpay-max	core/payment/pay_hostpay.c	if (amt > c->payment_max_sat) return GZ_PAY_WHY_ABOVE_PAYMENT_MAX;	if (amt > c->payment_max_sat + 1u) return GZ_PAY_WHY_ABOVE_PAYMENT_MAX;
+hostpay-inflight	core/payment/pay_hostpay.c	if (amt > c->max_in_flight_sat || pay_offered	if (amt > c->max_in_flight_sat + 1u || pay_offered
+hostpay-inflight-own	core/payment/pay_forward.c	    uint64_t sum = pay_host_offered(p, ch);	    uint64_t sum = 0;
+hostpay-count	core/payment/pay_hostpay.c	if (gz_che_pending_way(e, GZ_CH_SIDE_HOST) >= GZ_CHE_MAX_EACH_WAY) return GZ_PAY_WHY_TOO_MANY_PENDING;	if (gz_che_pending_way(e, GZ_CH_SIDE_HOST) > GZ_CHE_MAX_EACH_WAY) return GZ_PAY_WHY_TOO_MANY_PENDING;
+hostpay-cltv-max	core/payment/pay_hostpay.c	if ((uint64_t)inv->c + GZ_PAY_PAD > GZ_PAY_CLTV_MAX) return GZ_PAY_WHY_NOT_AN_INVOICE;	if ((uint64_t)inv->c + GZ_PAY_PAD >= GZ_PAY_CLTV_MAX) return GZ_PAY_WHY_NOT_AN_INVOICE;
+hostpay-stop-date	core/payment/pay_hostpay.c	if (p->tip >= c->host_stop_credit || h_out > c->host_force_by) return 0;	if (p->tip > c->host_stop_credit || h_out > c->host_force_by) return 0;
+hostpay-force-by	core/payment/pay_hostpay.c	if (p->tip >= c->host_stop_credit || h_out > c->host_force_by) return 0;	if (p->tip >= c->host_stop_credit || h_out >= c->host_force_by) return 0;
+hostpay-l8a	core/payment/pay_hostpay.c	return (uint64_t)h_out >= (uint64_t)p->tip + gz_pay_accept_delta(	return (uint64_t)h_out > (uint64_t)p->tip + gz_pay_accept_delta(
+hostpay-l1	core/payment/pay_hostpay.c	if (!c->design2 || !e->cfg.gate_passed || e->p.failed || e->p.stopped) return GZ_PAY_WHY_NO_CHANNEL;	if (!e->cfg.gate_passed || e->p.failed || e->p.stopped) return GZ_PAY_WHY_NO_CHANNEL;
+hostpay-gate-open	core/payment/pay_hostpay.c	if (!c->design2 || !e->cfg.gate_passed || e->p.failed || e->p.stopped) return GZ_PAY_WHY_NO_CHANNEL;	if (!c->design2 || e->p.failed || e->p.stopped) return GZ_PAY_WHY_NO_CHANNEL;
+hostpay-offline	core/payment/pay_hostpay.c	if (!c->connected || !pay_ch_live(p, ch)) return GZ_PAY_WHY_HOST_OFFLINE;	if (!pay_ch_live(p, ch)) return GZ_PAY_WHY_HOST_OFFLINE;
+hostpay-readd-once	core/payment/pay_hostpay.c	if (o->readded) w = GZ_PAY_WHY_FAILED;	if (0) w = GZ_PAY_WHY_FAILED;
+hostpay-readd-expiry	core/payment/pay_hostpay.c	else if (p->now >= o->q.quote_expiry) w = GZ_PAY_WHY_EXPIRED;	else if (0) w = GZ_PAY_WHY_EXPIRED;
+hostpay-readd-dates	core/payment/pay_hostpay.c	else if (!dates_ok(p, c, o->h_out)) w = GZ_PAY_WHY_TOO_CLOSE_TO_END;	else if (0) w = GZ_PAY_WHY_TOO_CLOSE_TO_END;
+hostpay-refused-once	core/payment/pay_hostpay.c	        o->readded = 1;\n        o->fail_code = GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE;	        o->fail_code = GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE;
+hostpay-fulfil-own	core/payment/pay_engine.c	        else if (pay_host_on_fulfill(p, ch, w)) break;	        else if (0) break;
+hostpay-done-preimage	core/payment/pay_hostpay.c	if (o->has_preimage) end(p, o, GZ_PAY_OUT_DONE, GZ_PAY_WHY_NONE, out);	if (1) end(p, o, GZ_PAY_OUT_DONE, GZ_PAY_WHY_NONE, out);
+hostpay-one-forward	core/payment/pay_forward.c	    if (pay_host_pays(p, o, r->hash)) return GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE;	    if (0) return GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE;
+hostpay-one-own	core/payment/pay_hostpay.c	if (GZ_PAY_RULE(GZ_PAY_RULE_HOST_ONE) && offered_already(p, ch, inv->hash)) return GZ_PAY_WHY_ALREADY_PAID;	if (GZ_PAY_RULE(GZ_PAY_RULE_HOST_ONE) && offered_already(p, ch, inv->hash) && 0) return GZ_PAY_WHY_ALREADY_PAID;
+hostpay-glue-not-host	core/node/chanpart.c	    if (k->role != GZ_CH_SIDE_HOST) return result(out, cmd, 409, "not_host");\n    /* the refusals of every payment call (pay_gate), on the host's side */	    /* the refusals of every payment call (pay_gate), on the host's side */
+hostpay-glue-already	core/node/chanpart.c	    if (r == GZ_PAY_OK && why == GZ_PAY_WHY_ALREADY_PAID) return refused(out, cmd, "already_paid");\n    if (r != GZ_PAY_OK) return result(out, cmd, 503, "node_busy");\n    if ((st = pay_apply(c, out)) != GZ_OK) return st;\n    if (!(o = gz_pay_payment(&p->pay, rid))) return gz_c_bug(c, ENG_CHAN);\n    hex8(c->api.object, "pay_", o->request_id);\n    if ((st = pay_commit_all(c, out)) != GZ_OK) return st;   /* the add signed now, not at the next block */\n    return np_command_result_o(out, cmd, 202, NULL, NULL, c->api.object);\n}\n\n/* CHP_CMD_GATE	    if (r != GZ_PAY_OK) return result(out, cmd, 503, "node_busy");\n    if ((st = pay_apply(c, out)) != GZ_OK) return st;\n    if (!(o = gz_pay_payment(&p->pay, rid))) return gz_c_bug(c, ENG_CHAN);\n    hex8(c->api.object, "pay_", o->request_id);\n    if ((st = pay_commit_all(c, out)) != GZ_OK) return st;   /* the add signed now, not at the next block */\n    return np_command_result_o(out, cmd, 202, NULL, NULL, c->api.object);\n}\n\n/* CHP_CMD_GATE
+hostpay-one-hold	core/payment/pay_extpay.c	           !pay_host_pays(p, h->ch, h->hash) &&   /* HP-9: not beside the host's own payment of this hash */\n	
+hostpay-one-hold-own	core/payment/pay_hostpay.c	        if (h->used && h->state != GZ_PAY_XH_END && h->ch == ch && memcmp(h->hash, hash, 32) == 0) return 1;	        if (h->used && 0) return 1;
+hostpay-keep-paid	core/payment/pay_hostpay.c	if (h && p->now >= expiry_of(o) && p->tip > h) return i;	if (o->state == GZ_PAY_OUT_DONE) return i;
+hostpay-keep-pending	core/payment/pay_hostpay.c	return o->state == GZ_PAY_OUT_DONE ? o->h_out : 0;	return o->state != GZ_PAY_OUT_FAILED ? o->h_out : 0;
+hostpay-forget-clock	core/payment/pay_hostpay.c	if (h && p->now >= expiry_of(o) && p->tip > h) return i;	if (h && p->tip > h) return i;
+hostpay-forget-height	core/payment/pay_hostpay.c	if (h && p->now >= expiry_of(o) && p->tip > h) return i;	if (h && p->now >= expiry_of(o)) return i;
+hostpay-forget-height-edge	core/payment/pay_hostpay.c	if (h && p->now >= expiry_of(o) && p->tip > h) return i;	if (h && p->now >= expiry_of(o) && p->tip >= h) return i;
+hostpay-forget-mark	core/payment/pay_hostpay.c	if (forgotten(p, expires_at)) return GZ_PAY_WHY_MAYBE_PAID;	if (0) return GZ_PAY_WHY_MAYBE_PAID;
+hostpay-mark-edge	core/payment/pay_hostpay.c	expires_at <= mark_of(&p->p.outp[i])) return 1;	expires_at < mark_of(&p->p.outp[i])) return 1;
+hostpay-mark-carried	core/payment/pay_hostpay.c	uint64_t m = was->used ? mark_of(was) : 0;	uint64_t m = 0;
+hostpay-failed-first	core/payment/pay_hostpay.c	if (p->p.outp[i].state == GZ_PAY_OUT_FAILED) return i;	if (0) return i;
+hostpay-slot-back	core/payment/pay_hostpay.c	*o = was;                         /* nothing	memset(o, 0, sizeof *o);          /* nothing
+hostpay-full-why	core/payment/pay_hostpay.c	if (why) *why = GZ_PAY_WHY_RECORDS_FULL;	if (0) *why = GZ_PAY_WHY_RECORDS_FULL;
+hostpay-not-now	core/payment/pay_hostpay.c	if (ce != GZ_CHE_E_REFUSED) return GZ_PAY_E_STATE;	if (0) return GZ_PAY_E_STATE;
+hostpay-failed	core/payment/pay_hostpay.c	!e->cfg.gate_passed || e->p.failed || e->p.stopped) return GZ_PAY_WHY_NO_CHANNEL;	!e->cfg.gate_passed || e->p.stopped) return GZ_PAY_WHY_NO_CHANNEL;
+hostpay-stopped	core/payment/pay_hostpay.c	!e->cfg.gate_passed || e->p.failed || e->p.stopped) return GZ_PAY_WHY_NO_CHANNEL;	!e->cfg.gate_passed || e->p.failed) return GZ_PAY_WHY_NO_CHANNEL;
+hostpay-live	core/payment/pay_hostpay.c	if (!c->connected || !pay_ch_live(p, ch)) return GZ_PAY_WHY_HOST_OFFLINE;	if (!c->connected) return GZ_PAY_WHY_HOST_OFFLINE;
+hostpay-total-refused	core/payment/pay_hostpay.c	if (u->kind != GZ_CHE_ADD || u->refused) continue;\n        if (u->from	if (u->kind != GZ_CHE_ADD) continue;\n        if (u->from
+hostpay-total-paid	core/payment/pay_hostpay.c	paid += u->amount;	paid += 0;
+hostpay-readd-lock	core/payment/pay_hostpay.c	else if (!c->design2 || !c->e->cfg.gate_passed) w = GZ_PAY_WHY_NO_CHANNEL;	else if (!c->e->cfg.gate_passed) w = GZ_PAY_WHY_NO_CHANNEL;
+hostpay-readd-gate	core/payment/pay_hostpay.c	else if (!c->design2 || !c->e->cfg.gate_passed) w = GZ_PAY_WHY_NO_CHANNEL;	else if (!c->design2) w = GZ_PAY_WHY_NO_CHANNEL;
+hostpay-readd-cap	core/payment/pay_hostpay.c	else if (GZ_PAY_RULE(GZ_PAY_RULE_HOST_CAP) && !under_cap(c->e, o->amt_in)) w	else if (0) w
+hostpay-readd-wait	core/payment/pay_hostpay.c	if (ce == GZ_CHE_E_WAIT) continue;	if (0) continue;
+hostpay-present-hash	core/payment/pay_hostpay.c	return memcmp(info->hash, o->hash, 32) == 0;	return 1;
+hostpay-last-fail	core/payment/pay_hostpay.c	    o->has_preimage = 0;   /* a fulfil	    /* a fulfil
+hostpay-last-fail-wiped	core/payment/pay_hostpay.c	    memset(o->preimage, 0, sizeof o->preimage);\n	
+hostpay-last-fulfil	core/payment/pay_hostpay.c	    o->has_preimage = 1;\n    o->fail_code = 0;	    o->has_preimage = 1;
+hostpay-view	core/payment/pay_state.c	} else if (p->cfg.role == GZ_CH_SIDE_HOST) {	} else if (0) {
+hostpay-glue-full	core/node/chanpart.c	if (r == GZ_PAY_E_REFUSED || r == GZ_PAY_E_FULL) return pay_refused(c, out, cmd, why, k);   /* HP-7	if (r == GZ_PAY_E_REFUSED) return pay_refused(c, out, cmd, why, k);   /* HP-7

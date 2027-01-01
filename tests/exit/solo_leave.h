@@ -65,6 +65,7 @@ static int leave_as(int m, uint8_t why)
     CI = m;
     LEAVERS |= 1u << m;
     gz_action_list_reset(&L);
+    if (why == GZ_XE_WHY_USER) why |= GZ_XE_WHY_CONFIRMED;   /* the person, now */
     CHECK(gz_xe_begin(&X, NULL, why, 0, &L, &ref) == GZ_OK);
     run_list(); answer(); results();
     while (DEAD) { restart(); hear(); }
@@ -690,7 +691,8 @@ static void hh_leave_false_tip(uint8_t why, uint32_t truth)
     CHECK(standing(0).waits && !standing(0).leaving);   /* mutant xsl-leaving-waits-end */
     /* mutant xsl-waits-end-off */
     CHECK_EQ(NPU ? steps_sent(0, 0) : 0, 0);            /* it began by itself at E: it waits */
-    CHECK_EQ(leave_as(0, why), 0);
+    /* within its path's length of E, two steps, the gate's and a deadline's are refused: the exit begun at E waits for it */
+    CHECK_EQ(leave_as(0, why), TIP + 2u * L_A >= E0 && why != GZ_XE_WHY_USER ? GZ_XE_REFUSED_NEAR_END : 0);
     CHECK_EQ(steps_sent(0, 1), TIP + 3u * L_A < E0 ? 1 : 0);
     while (TIP < E0 - 1) nx();
     nxs(7);
@@ -1344,8 +1346,12 @@ static void leave_model(uint64_t seed)
         for (int m = 0; m < NCX && t0 < E0 && !calm; m++)
             if (!begun[m] && rnd(12) == 0 && !CX[m].x.ended) {
                 static const uint8_t why[3] = { GZ_XE_WHY_USER, GZ_XE_WHY_GATE_FAILED, GZ_XE_WHY_DEADLINE };
-                CHECK_EQ(leave_as(m, why[rnd(3)]), 0);
-                begun[m] = 1;
+                const uint8_t y = why[rnd(3)];
+                const gz_xe_t *x = &CX[m].x;
+                /* nobody confirms a deadline's or the gate's: refused near E, and after a start at E until a tip is whole */
+                const int no = y != GZ_XE_WHY_USER && ((x->started && !x->tip_synced) || x->tip + MM[m].depth * L_A >= E0);
+                CHECK_EQ(leave_as(m, y), no ? GZ_XE_REFUSED_NEAR_END : 0);
+                begun[m] = !no;
             }
         CUT = 0;
         for (size_t i = NPU; i-- > 0 && PU[i].fork == FORK;) {

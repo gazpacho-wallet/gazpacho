@@ -106,6 +106,23 @@ static void test_switch(void)
             CHECK(gz_xe_set_plan(&X, &p2, &L, &ref) == GZ_ERR_ARGUMENT);
         }
     }
+    /* the payouts of an attempt handed in beside the plan (gz_xe_use_payouts, d2-open.md 6.4): its sibling's under the
+     * same transaction, then the same under the member's own number. Neither is this path's, so no plan is taken with
+     * them and no exit starts: the sibling's output is never this member's to pay out */
+    CHECK(gz_xe_held_make(SCOPE, &TREE, &PS, (const uint8_t(*)[34])SCR, 1, (const uint8_t(*)[64])PSIGS, NULL, verify_any,
+                          NULL, &h2) == GZ_XE_HELD_OK);
+    CHECK(TREE.leaf_state[0] == TREE.leaf_state[1] && TREE.chan_vout[0] != TREE.chan_vout[1]);
+    CHECK(gz_xe_payouts_fit(&X, &PLAN, &HELD));
+    for (int k = 0; k < 2; k++) {
+        if (k) h2.member = 0;
+        CHECK(engine_on(1) == GZ_OK);
+        gz_action_list_reset(&L);
+        CHECK(!gz_xe_payouts_fit(&X, &PLAN, &h2));
+        CHECK(gz_xe_use_payouts(&X, &h2) == 1);
+        CHECK(gz_xe_set_plan(&X, &PLAN, &L, &ref) == GZ_OK);
+        /* mutant xsw-place-vout */
+        CHECK_EQ(ref, GZ_XE_REFUSED_PAYOUTS); CHECK(!X.have_plan && !X.started); CHECK_EQ(L.count, 0);
+    }
 }
 
 /* ---- the quiet end date ------------------------------------------------------------ */
@@ -341,6 +358,17 @@ static void hh_source(void)
     /* mutant xsw-late-unsaid, xsw-late-repeats */
     CHECK_EQ(NPU, 0); CHECK_EQ(logs("exit_payout_source_late"), 1);                 /* not in silence, and said once */
     LATE = 0; answer(); CHECK_EQ(pushes_now(d), 1);
+    /* late since a height far above the chain's, which the source said and took back: said by the chain's own blocks */
+    world(0, E0 + 600);
+    LATE = 1;
+    step(); next();
+    CHECK(X.started && NPU == 0);
+    TIP = E0; FORK++;
+    step(); next(); next(); CHECK_EQ(logs("exit_payout_source_late"), 0);
+    /* mutant xsw-late-false-tip */
+    next(); CHECK_EQ(logs("exit_payout_source_late"), 1);
+    LATE = 0; answer(); CHECK_EQ(pushes_now(d), 1);
+    sound();
     /* one watch lower on the path unanswered: the distribution needs the funding output's alone */
     world(0, E0);
     MUM_ON = 1; memcpy(MUM_OP.txid, PLAN.node[0].txid, 32); MUM_OP.vout = PLAN.node[1].parent_vout;

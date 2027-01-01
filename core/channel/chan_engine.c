@@ -885,6 +885,81 @@ gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out)
     return GZ_CHE_OK;
 }
 
+/* The highest rate in force or pending: no commitment still to come has a higher one (7.1). */
+static uint64_t highest_rate(const gz_che_t *e)
+{
+    uint64_t rate = e->p.feerate;   /* RULE-CH:AHEAD_IN_FORCE */
+    uint32_t i;
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        if (u->kind == GZ_CHE_FEE && u->amount > rate) rate = u->amount;   /* RULE-CH:AHEAD_RATE */
+    }
+    return rate;
+}
+
+/* 7.1 (rule 39, FLOOR_AHEAD): the host's floor on every commitment still to come, before this side offers a payment
+ * or raises the rate. The checks at the offer (gz_che_add, floor_holds) ask about the two next commitments as they
+ * stand; but an update not yet acknowledged is in one side's commitments and not in the other's, and updates cross, so
+ * a later commitment holds them together: a fee change with a payment of the member's it was never checked against.
+ * Neither side then signs it, and an honest channel fails. So the worst of every commitment that the log allows: the
+ * highest rate in force or pending, every payment in the log and none removed, and, at the host, one more payment with
+ * an output for each of the member's slots that holds none with an output now, as many as its side can pay for. A slot
+ * that holds a payment without an output counts as free: the host's own fulfil or fail empties it, unchecked, and the
+ * member may fill it with one that has an output before the host sees it. The host's side is the least it can be: the
+ * channel less the member's balance and every payment of the host's in the log. The member's output is there, and
+ * raised to 330 sat at the host's cost (4.5): always at the host; at the member (rule 40), which knows what it has
+ * sent, only when that could take its balance below 330 sat. */
+static int floor_ahead(gz_che_t *e)
+{
+    gz_ch_state_t *st = &e->st;
+    uint64_t most = e->p.member_base, own = 0, sum = 0, hmin = gz_ch_htlc_min(e->cfg.base.penalty_rate), k = 0;
+    uint32_t i, used = 0;
+    int ok;
+    if (!GZ_CH_RULE(GZ_CH_RULE_FLOOR_AHEAD)) return 1;
+    if (me(e) == GZ_CH_SIDE_MEMBER && !GZ_CH_RULE(GZ_CH_RULE_FLOOR_AHEAD_MEMBER)) return 1;
+    *st = e->cfg.base;
+    st->n_htlcs = 0;
+    memset(st->htlcs, 0, sizeof st->htlcs);
+    st->commit_feerate = highest_rate(e);
+    for (i = 0; i < e->p.n_upd; i++) {
+        const gz_che_upd_t *u = &e->p.upd[i];
+        if (u->kind != GZ_CHE_ADD) continue;
+        if (refused(u)) continue;   /* RULE-CH:AHEAD_REFUSED: on no commitment still to come (7.4) */
+        if (st->n_htlcs == GZ_CH_MAX_HTLC) return 0;
+        if (u->from == GZ_CH_SIDE_HOST) most += u->amount;   /* RULE-CH:AHEAD_HOST_SIDE */
+        else own += u->amount;
+        if (u->from == GZ_CH_SIDE_MEMBER && u->amount >= hmin) used++;   /* RULE-CH:AHEAD_SLOT_USED */
+        st->htlcs[st->n_htlcs].amount = u->amount;
+        st->htlcs[st->n_htlcs].cltv_expiry = u->cltv;
+        memcpy(st->htlcs[st->n_htlcs].payment_hash, u->hash, 32);
+        st->htlcs[st->n_htlcs].offered_by_host = u->from == GZ_CH_SIDE_HOST;
+        st->n_htlcs++;
+        sum += u->amount;
+    }
+    if (most > e->cfg.base.funding_amount) return 0;
+    if (me(e) == GZ_CH_SIDE_HOST && hmin) {   /* RULE-CH:AHEAD_FREE_SLOTS */
+        k = used < GZ_CHE_MAX_EACH_WAY ? GZ_CHE_MAX_EACH_WAY - used : 0;
+        if (k > most / hmin) k = most / hmin;
+    }
+    for (; k > 0; k--) {
+        if (st->n_htlcs == GZ_CH_MAX_HTLC) return 0;
+        st->htlcs[st->n_htlcs].amount = hmin;   /* the least with an output of its own (4.6) */
+        st->htlcs[st->n_htlcs].cltv_expiry = 1;
+        st->htlcs[st->n_htlcs].payment_hash[0] = (uint8_t)k;
+        st->n_htlcs++;
+        sum += hmin;
+    }
+    /* the member's output there and raised (the fee of an output and the top-up), whenever it can hold anything */
+    st->member_balance = most ? 1 : 0;   /* RULE-CH:AHEAD_TOPUP */
+    if (me(e) == GZ_CH_SIDE_MEMBER && e->p.member_base >= own + GZ_CH_DUST) st->member_balance = GZ_CH_DUST;   /* RULE-CH:AHEAD_OWN_LEAST */
+    st->funding_amount = e->cfg.base.funding_amount - most + st->member_balance + sum;
+    ok = point_of(e, me(e), e->p.own_n, st->pcp_host);
+    memcpy(st->pcp_member, st->pcp_host, 33);
+    ok = ok && gz_ch_check_floor(e->cfg.ctx, st) == GZ_CH_OK;
+    scratch_clear(e);
+    return ok;
+}
+
 gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], uint32_t cltv, gz_che_out_t *out)
 {
     gz_che_upd_t *u;
@@ -926,6 +1001,11 @@ gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], ui
         return GZ_CHE_E_REFUSED;
     }
     scratch_clear(e);
+    if (!floor_ahead(e)) {   /* 7.1: nor on a commitment still to come (rule 39) */
+        e->p.n_upd--;
+        memset(u, 0, sizeof *u);
+        return GZ_CHE_E_REFUSED;
+    }
     e->p.next_id++;
     m = out_send(out, GZ_CHE_MSG_ADD);
     m->id = u->id;
@@ -1042,7 +1122,7 @@ static int send_ready(gz_che_t *e, gz_che_out_t *out)
     if (e->cfg.signer.vnonce(e->cfg.signer.ctx, 1, vn) != 0) return 0;
     rd = out_send(out, GZ_CHE_MSG_READY);
     memcpy(rd->vnonce, vn, 66);
-    return 1;
+    return point_of(e, me(e), 1, rd->point);
 }
 
 /* O3 at the member: its commitment 0 completed with the host's partial
@@ -1769,6 +1849,7 @@ static gz_che_upd_t *push_fee(gz_che_t *e, gz_ch_side_t from, uint64_t rate)
 gz_che_err_t gz_che_update_fee(gz_che_t *e, uint64_t rate, gz_che_out_t *out)
 {
     gz_che_msg_t *m;
+    int raised;
     if (!e || !out) return GZ_CHE_E_ARG;
     out_reset(out);
     if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */
@@ -1776,8 +1857,11 @@ gz_che_err_t gz_che_update_fee(gz_che_t *e, uint64_t rate, gz_che_out_t *out)
     if (me(e) != GZ_CH_SIDE_HOST) return GZ_CHE_E_REFUSED;   /* BOLT 2: the opener's only */
     if (rate < e->cfg.tree_rate || rate > GZ_CH_FEERATE_MAX) return GZ_CHE_E_REFUSED;   /* CN-15 */
     if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
+    /* a rate that is not above every rate in force or pending adds nothing to the worst commitment still to come: it is
+     * never refused for that one, which can fail already in a state the rule did not make (a channel older than it) */
+    raised = rate > highest_rate(e);   /* RULE-CH:AHEAD_RAISED */
     push_fee(e, me(e), rate);
-    if (!floor_holds(e)) {   /* 7.1: never an update_fee that breaks the floor */
+    if (!floor_holds(e) || (raised && !floor_ahead(e))) {   /* 7.1: no update_fee that breaks the floor, now or later */
         e->p.n_upd--;
         memset(&e->p.upd[e->p.n_upd], 0, sizeof e->p.upd[0]);
         return GZ_CHE_E_REFUSED;
@@ -1867,7 +1951,7 @@ gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out)
     m->id = e->p.own_n + 1;
     m->amount = e->p.other_revoked == GZ_CHE_NONE ? 0 : e->p.other_revoked + 1;
     memcpy(m->secret, e->p.their_last_secret, 32);
-    e->p.reest = 1;
+    e->p.reest = GZ_CHE_REEST_SENT;
     out_done(e, out);
     return GZ_CHE_OK;
 }
@@ -1974,8 +2058,9 @@ static gz_che_err_t recv_reestablish(gz_che_t *e, const gz_che_msg_t *m, gz_che_
 {
     uint64_t nc = m->id, nr = m->amount;
     int need_rev = 0, need_commit = 0, anew;
+    const int ready = e->cfg.ready_at_reest && e->p.own_n == 0 && nc == 1;   /* both at commitment 0: RULE:CH_READY_AT_0 */
     gz_che_err_t r;
-    if (!e->p.reest) return GZ_CHE_E_STATE;
+    if (e->p.reest != GZ_CHE_REEST_SENT) return GZ_CHE_E_STATE;
     /* their next revocation: of our own commitment */
     if (nr > e->p.own_n) {
         /* they hold our secret for nr - 1, above anything we revoked: if it
@@ -2025,6 +2110,13 @@ static gz_che_err_t recv_reestablish(gz_che_t *e, const gz_che_msg_t *m, gz_che_
         return GZ_CHE_OK;
     }
     anew = need_commit && !need_rev && version_overtaken(e);   /* RULE-CH:REFUSE_OVERTAKEN */
+    if (ready) {
+        /* channel_ready, before anything resent: its nonce is the one just sent in channel_reestablish, the only one
+         * held for commitment 1 (CN-9) */
+        gz_che_msg_t *rd = out_send(out, GZ_CHE_MSG_READY);
+        memcpy(rd->vnonce, e->p.reest_vnonce, 66);
+        if (!point_of(e, me(e), 1, rd->point)) return fail(e, out);
+    }
     if (need_rev && (!need_commit || e->p.rev_seq < e->p.commit_seq)) {
         r = resend_revoke(e, out);
         if (r != GZ_CHE_OK) return fail(e, out);
@@ -2076,7 +2168,7 @@ static gz_che_err_t recv_reestablish(gz_che_t *e, const gz_che_msg_t *m, gz_che_
             memcpy(x->preimage, u->preimage, 32);
         }
     }
-    e->p.reest = 0;
+    e->p.reest = ready ? GZ_CHE_REEST_READY : 0;   /* RULE:CH_READY_AWAITED */
     if (out->n == 1) out_reset(out);   /* nothing to resend: no batch */
     out_done(e, out);
     return GZ_CHE_OK;
@@ -2093,6 +2185,16 @@ static gz_che_err_t recv_close(gz_che_t *e, gz_che_out_t *out)
 
 static gz_che_err_t recv_ready(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
 {
+    if (e->cfg.ready_at_reest) {
+        /* one for each re-establishment, after it, with the nonce and the point it already gave: nothing new to take */
+        uint8_t pt[33];
+        if (e->p.reest != GZ_CHE_REEST_READY) return GZ_CHE_E_STATE;                         /* RULE:CH_READY_ONCE */
+        if (memcmp(m->vnonce, e->p.their_vnonce, 66) != 0) return GZ_CHE_E_STATE;            /* RULE:CH_READY_NONCE */
+        if (!point_of(e, them(e), 1, pt) || memcmp(m->point, pt, 33) != 0) return GZ_CHE_E_STATE;   /* RULE:CH_READY_POINT */
+        e->p.reest = 0;
+        out_done(e, out);
+        return GZ_CHE_OK;
+    }
     if (e->p.other_n != 0 || e->p.have_vnonce) return GZ_CHE_E_STATE;
     memcpy(e->p.their_vnonce, m->vnonce, 66);
     e->p.have_vnonce = 1;
@@ -2121,7 +2223,7 @@ gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
      * member still waits for the host's re-establishment first (rev421b L-1). The host that takes it has NOT
      * compared its numbers with the member's: it stops, and before it publishes or forces on that request it
      * MUST pass gz_pay_may_publish / gz_pay_may_force (safety-rule.md H22; rev421a M-5) */
-    if (e->p.reest && m->type != GZ_CHE_MSG_REESTABLISH &&
+    if (e->p.reest && m->type != (e->p.reest == GZ_CHE_REEST_READY ? GZ_CHE_MSG_READY : GZ_CHE_MSG_REESTABLISH) &&
         !(m->type == GZ_CHE_MSG_CLOSE && me(e) == GZ_CH_SIDE_HOST)) return GZ_CHE_E_STATE;   /* RULE-CH:CLOSE_WITHOUT_REEST */
     switch (m->type) {
     case GZ_CHE_MSG_OPEN: r = recv_open(e, m, out); break;

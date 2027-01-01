@@ -581,6 +581,28 @@ gz_status_t gz_view_attention_gate_failed(gz_node_t *c, const uint8_t scope[32],
     return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, 0, &last, 1, out);
 }
 
+gz_status_t gz_view_attention_channel(gz_node_t *c, const uint8_t scope[32], const uint8_t name[32], uint8_t code, uint8_t why,
+                                      int gone, gz_action_list_t *out)
+{
+    static const char H[] = "0123456789abcdef";
+    vw_t w = {c->view.body, sizeof c->view.body, 0, 0};
+    uint64_t last = 0;
+    char id[24];
+    const char *fid = gone ? NULL : gz_api_local_id(c, scope);
+    size_t k = 0;
+    for (const char *p = code == GZ_ATT_RESTORED_CHANNEL_AT_RISK ? "att_rc_" : "att_cu_"; *p; p++) id[k++] = *p;
+    for (int i = 0; i < 8; i++) { id[k++] = H[name[i] >> 4]; id[k++] = H[name[i] & 15]; }
+    id[k] = 0;
+    if (!gone) {
+        put8(&w, GZ_VAT_CODE, code);
+        put64(&w, GZ_VAT_SINCE, wall(c));
+        if (why) put8(&w, GZ_VAT_WHY, why);
+        if (fid && fid[0]) put(&w, GZ_VAT_FACTORY_ID, fid, slen(fid));
+        if (w.bad) return gz_c_bug(c, ENG_NODE);
+    }
+    return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, gone, &last, 1, out);
+}
+
 gz_status_t gz_view_attention_exit_waits(gz_node_t *c, const uint8_t scope[32], const uint8_t id8[8], int gone,
                                          gz_action_list_t *out)
 {

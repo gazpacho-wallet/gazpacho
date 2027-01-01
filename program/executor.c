@@ -901,7 +901,9 @@ static void execute_one(void *ctx, const gz_action_t *a)
             break;
         }
 #endif
-        chain_answer(ex, gzp_chain_broadcast(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len, NULL),
+        chain_answer(ex, a->u.broadcast.again
+                             ? gzp_chain_broadcast_again(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len)
+                             : gzp_chain_broadcast(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len, NULL),
                      "chain-backlog-full");
 #ifdef GZP_TEST_BUILD
         if (!ex->fatal) gzp_fault_after_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len);
@@ -1318,8 +1320,8 @@ static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, 
  *   chain-tx TXID-HEX CONF [H]    a GZ_CHAIN_TX_CONFIRMED report (in the block at height H when given)
  *   chain-unconf TXID-HEX         a GZ_CHAIN_TX_UNCONFIRMED report (reorganised out)
  *   tip HEIGHT                    a GZ_CHAIN_NEW_TIP
- *   chain-broadcast TX-HEX        bytes straight to the chain adapter's broadcast (pchain.c), as a
- *                                 BROADCAST action would; the result comes back as an event
+ *   chain-broadcast TX-HEX [again]  bytes straight to the chain adapter's broadcast (pchain.c), as a
+ *                                 BROADCAST action would (with "again": one marked so); the result comes back as an event
  *   chain-package TXS-HEX PLEN    the same for a package: TXS the parent's PLEN bytes, then the child's
  *   raw-kind KIND [zero]          a raw factory message of KIND on every connection
  *   sync-fail-ping                the next batch that holds a ping record is written and its sync fails
@@ -1460,7 +1462,9 @@ static void test_line(gzp_exec_t *ex, char *line)
         if (!tx) abort();
         if (gzp_unhex(a1, strlen(a1), tx, n)) {
             gzp_log("test-chain-broadcast len=%zu", n);
-            chain_answer(ex, gzp_chain_broadcast(ex->chain, tx, n, NULL), "chain-backlog-full");
+            chain_answer(ex, a2 && !strcmp(a2, "again") ? gzp_chain_broadcast_again(ex->chain, tx, n)
+                                                        : gzp_chain_broadcast(ex->chain, tx, n, NULL),
+                         "chain-backlog-full");
         } else {
             gzp_log("test-command bad line");
         }
@@ -1730,6 +1734,7 @@ static int pf_on_save(gzp_exec_t *ex, const gz_action_t *a)
  * never lowered, and the journal is reported behind. */
 static struct pf_key {
     uint8_t txid[32];
+    uint32_t vout;      /* two channels of a solo tree are two outputs of one transaction (channel.md CN-1a) */
     uint64_t n;
     int in_journal;
 } *pf_keys;
@@ -1746,17 +1751,18 @@ static void pf_key(void *ctx, const gz_chpf_entry_t *e)
         pf_cap_keys = cap;
     }
     memcpy(pf_keys[pf_n_keys].txid, e->funding_txid, 32);
+    pf_keys[pf_n_keys].vout = e->funding_vout;
     pf_keys[pf_n_keys].n = e->n;
     pf_keys[pf_n_keys].in_journal = 0;
     pf_n_keys++;
 }
 
-/* Marks every file entry of the same (channel, n); 1 if there was one. */
+/* Marks every file entry of the same (channel output, n); 1 if there was one. */
 static int pf_held(const gz_chpf_entry_t *e)
 {
     int found = 0;
     for (uint32_t i = 0; i < pf_n_keys; i++)
-        if (pf_keys[i].n == e->n && memcmp(pf_keys[i].txid, e->funding_txid, 32) == 0) {
+        if (gzp_lwatch_entry_same(pf_keys[i].txid, pf_keys[i].vout, pf_keys[i].n, e)) {
             pf_keys[i].in_journal = 1;
             found = 1;
         }

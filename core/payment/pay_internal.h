@@ -52,6 +52,29 @@ void pay_back_on_refused(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w);
 void pay_back_late(gz_pay_t *p, gz_pay_out_t *out);
 void pay_back_step(gz_pay_t *p, gz_pay_out_t *out);
 
+/* The host pays a member's invoice (pay_hostpay.c; payment.md 15a) */
+void pay_host_step(gz_pay_t *p, gz_pay_out_t *out);
+int pay_host_on_fulfill(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w);
+int pay_host_on_fail(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w);
+int pay_host_on_refused(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w);
+int pay_host_onion(gz_pay_t *p, uint32_t ch, uint64_t id, uint8_t onion[GZ_PAY_ONION_LEN]);
+/* Whether the host is paying `hash` itself toward `ch` (HP-9) */
+int pay_host_pays(const gz_pay_t *p, uint32_t ch, const uint8_t hash[32]);
+/* The pending value of the host's own payments toward `ch`, sat */
+uint64_t pay_host_offered(const gz_pay_t *p, uint32_t ch);
+/* The pending value the host offers on `ch`, forwards and its own payments, sat (PM-10 step 5) */
+uint64_t pay_offered(const gz_pay_t *p, uint32_t ch);
+
+/* One invoice is paid once (PM-4a, HP-7; pay_hostpay.c): the memory of the
+ * payments of either payer, a member or the host. pay_once_why: the reason an
+ * invoice expiring at `expires_at` is not paid, or GZ_PAY_WHY_NONE.
+ * pay_once_place: the record a new payment may take, -1 when there is none.
+ * pay_once_note: the new record `o` (its `ext` set) keeps its invoice's expiry
+ * and the mark of `was`, what the place held before. */
+uint8_t pay_once_why(const gz_pay_t *p, uint64_t expires_at);
+int pay_once_place(const gz_pay_t *p);
+void pay_once_note(gz_pay_outp_t *o, uint64_t expires_at, const gz_pay_outp_t *was);
+
 /* Slice 5 piece 3, Part 2 (pay_extpay.c) */
 void pay_ext_begin(gz_pay_t *p);
 void pay_ext_host_step(gz_pay_t *p, gz_pay_out_t *out);

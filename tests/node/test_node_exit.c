@@ -189,9 +189,12 @@ static void test_sizes(void)
     /* qrstack M-1: a channel's slots hold its funding output and every penalty input of a breach with the most
      * payments, with the locked watcher's claims counted apart: claims never take a live penalty's slot. Under the
      * ladder profile (10.3a) a ladder's rungs share their input's slot (watch_outpoint keys on the outpoint): the
-     * to_local, and each payment's output and its HTLC transaction's. */
-    CHECK(CHP_CH_WATCHES == 1u + 1u + 2u * GZ_CH_MAX_PENDING + CHP_LWC_MAX);
-    CHECK(CHP_MAX_WATCHES == GZ_NODE_MAX_CHANNELS * (1u + 1u + 2u * GZ_CH_MAX_PENDING + CHP_LWC_MAX));
+     * to_local, and each payment's output and its HTLC transaction's.
+     * Since channel.md 10.3b rule 8: those inputs for each of the CHP_BREACHES breaches recorded and for one
+     * commitment more, the confirmed one over the table, so that none of them ever gives way to another. */
+    CHECK(CHP_CH_WATCHES == 1u + (CHP_BREACHES + 1u) * (1u + 2u * GZ_CH_MAX_PENDING) + CHP_LWC_MAX);
+    CHECK(CHP_MAX_WATCHES == GZ_NODE_MAX_CHANNELS * (1u + (CHP_BREACHES + 1u) * (1u + 2u * GZ_CH_MAX_PENDING) + CHP_LWC_MAX));
+    CHECK(CHP_RESENDS == (CHP_BREACHES + 1u) * GZ_CH_MAX_PENALTY);
     CHECK(GZ_NODE_MAX_WATCHES <= 1024);        /* the program's chain worker holds 1024 (GZP_MAX_WATCHES, P5) */
 }
 

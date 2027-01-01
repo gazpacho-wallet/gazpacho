@@ -270,9 +270,36 @@ set_tests_properties(hostile_channel_terms PROPERTIES LABELS hostile)
 # HH-33 (SL2-B9 B9b): the first channel's opening inside its creation round, both roles attacked, alone
 add_test(NAME hostile_channel_opening COMMAND test_node_lobby opening)
 set_tests_properties(hostile_channel_opening PROPERTIES LABELS hostile)
+# HH-33, its second part: channel_ready once the factory is Live, both roles attacked and killed, alone
+add_test(NAME hostile_channel_ready COMMAND test_node_lobby ready)
+set_tests_properties(hostile_channel_ready PROPERTIES LABELS hostile)
+# HH-42 (P4; safety-rule.md 3a): the zero-balance gate on a held solo round: an item of the path withheld or damaged,
+# a signature of another attempt, member, lobby or amount, alone (node_lobby runs it with everything else; the deeper
+# trees are tree_zero_balance_gate's)
+add_test(NAME hostile_solo_gate COMMAND test_node_lobby solo-gate)
+set_tests_properties(hostile_solo_gate PROPERTIES LABELS hostile)
 # Whose exit starts at the end date, of several completed attempts of one lobby (docs/notes/d2-open.md 6.5): every line of
 # the rule's table and 400 random runs of a member over a late, silent, wrong or reorganised chain view.
 add_test(NAME node_exit_choice COMMAND test_node_lobby exit-choice)
+# The solo tree's channel in the node (channel.md CN-1a; tests/node/chan_solo.h): the same whole nodes on one real
+# solo tree, each member's channel on its own output of its last tree transaction. hostile_solo_channel (HH-44) runs over the
+# test library with the solo rebuild switched on (gazpacho_node_test_solo); node_solo_locked over the library every
+# program links, where a solo-tree factory gives a channel no terms (the order rule, SOLO-TREE.md 6).
+add_executable(test_node_solo tests/node/test_node_lobby.c program/view.c)
+target_link_libraries(test_node_solo PRIVATE gazpacho_node_test_solo secp256k1 gazpacho_tree_import gazpacho_api)
+target_include_directories(test_node_solo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node ${secp256k1-zkp_SOURCE_DIR}/include
+                           ${CMAKE_CURRENT_SOURCE_DIR}/ports/api/include)
+target_compile_options(test_node_solo PRIVATE ${GZ_NEW_CODE_WARNINGS})
+target_compile_definitions(test_node_solo PRIVATE GZ_TEST_KINDS GZ_CT_SOLO=1)
+add_test(NAME hostile_solo_channel COMMAND test_node_solo solo)
+set_tests_properties(hostile_solo_channel PROPERTIES LABELS hostile)
+add_test(NAME node_solo_locked COMMAND test_node_lobby solo)
+# Its member's end date in the whole node (exit.md 6.4a; tests/node/solo_walk.h): paid once at E over kills, a lying
+# source, a reorganisation, a full journal, a locked wallet and a second attempt; and that the library every program
+# links holds no payouts and no plan for a solo tree.
+add_test(NAME hostile_solo_node COMMAND test_node_solo solo-walk)
+set_tests_properties(hostile_solo_node PROPERTIES LABELS hostile)
+add_test(NAME node_solo_walk_locked COMMAND test_node_lobby solo-walk)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)
@@ -665,7 +692,7 @@ set(GZ_LOBBY_TREE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/shape.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/model.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/checks.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/exit.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/payout.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/gate.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/crosscheck.c)
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/crosscheck.c ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/solo.c)
 add_library(gazpacho_lobby STATIC ${GZ_LOBBY_SOURCES})
 set_target_properties(gazpacho_lobby PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_lobby PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core/lobby/include)
@@ -805,20 +832,23 @@ if(Python3_FOUND)
   add_test(NAME memcheck_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_memcheck_shards.py)
   # CI's MemorySanitizer shards by measured time (tools/msan-shard.py, tools/msan-weights.json): each test in
   # exactly one shard, a fixture's tests together, the manifests checked, the committed weights within 20 minutes
-  # of tests a shard at ci.yml's shard count, the required "clang MemorySanitizer" aggregating them; a stand-in
+  # of tests a shard at ci.yml's shard count and, with the setup, 70% of the job's limit, the required "clang
+  # MemorySanitizer" aggregating them; a stand-in
   # ctest, nothing built
   add_test(NAME msan_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_msan_shards.py)
   # CI's gcc and clang ctest shards (tools/ctest-shard.py, tools/ctest-weights-*.json): each test in exactly one
   # shard, a fixture's tests together, the old name-order split unchanged without weights, the split by time
   # within its greedy bound and spreading the program tests' port lock, each build's weights wired to ci.yml at
-  # its matrix's shard count and within 70% of the job's limit; a stand-in ctest, nothing built
+  # its matrix's shard count and within 70% of the job's limit, a PROCESSORS 2 test counted as two; the weights
+  # refreshed from a run's logs job by job; a stand-in ctest and gh, nothing built
   add_test(NAME ctest_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ctest_shards.py)
   # A test's time in a CI run against its own limit and its weight (tools/check-test-times.py, run by ci.yml
   # after every sharded ctest run): over 80 % fails, over 60 % or twice the weight warns, the exception file is
   # checked and empty; nothing built
   add_test(NAME check_test_times COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_test_times.py)
-  # A CI job's time in a run against its own timeout-minutes (tools/ci-job-headroom.py, run by hand on a run id,
-  # docs/notes/ci.md): over 80 % fails, over 60 % is listed, every job of ci.yml has a limit; made-up runs and a
+  # A CI job's time in a run against its own timeout-minutes (tools/ci-job-headroom.py, run by
+  # nightly-alarm.yml after each merge-queue and nightly run,
+  # docs/notes/ci.md): over 70 % fails, over 60 % is listed, every job of ci.yml has a limit; made-up runs and a
   # stand-in gh, nothing built
   add_test(NAME ci_job_headroom COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_job_headroom.py)
   # The exit mutants' parts (tools/mutate-exit.py --part, exit_mutants_1 to _6): every mutant in exactly one part,

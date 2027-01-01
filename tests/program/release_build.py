@@ -51,7 +51,7 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"--t
                 b"--test-close-bad-answer", b"--test-close-skip-h23", b"--test-close-answer-balance",
                 b"--test-spend-coin", b"sweep-spend", b"spend-coin",
                 # rev206b M-2: the design-2 payment switch and its decoded-invoice log (test builds only)
-                b"--test-pay-live", b"--test-pay-refuse", b"pay-test-invoice decoded=",
+                b"--test-pay-live", b"--test-pay-refuse", b"pay-test-invoice decoded=", b"pay-test-invoice signed=",
                 # SL2-E4, SL2-E5: the payer's short final expiry, the kill after a channel message, the
                 # journal dump's money lines (test builds only)
                 b"--test-final-cltv-short", b"--test-kill-after-send", b"test-kill after-send kind=",
@@ -77,7 +77,8 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"--t
                 b"test-abort-after-partials retry", b"in0=%s:%u must=%s txid=%s",
                 b"--test-abort-reuse-outpoint",
                 # SL2-E1a, E1b: the channel port, the test channel commands and the chain-spend line
-                b"test-broadcast-raw len=", b"test-chain-spend vout=", b"chan-keys role=", b"chan-opened",
+                b"test-broadcast-raw len=", b"test-chain-spend vout=", b"test-chain-unspend vout=", b"chan-keys role=",
+                b"chan-opened",
                 b"chan-status",
                 # Slice 1.5 P0: every other --test-* name the test build knows (program/options.c)
                 b"--test-ping-ms", b"--test-crash-at-ping", b"--test-crash-after-save", b"--test-crash-after-record",

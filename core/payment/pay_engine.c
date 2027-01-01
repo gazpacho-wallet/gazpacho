@@ -111,6 +111,7 @@ static int attach(gz_pay_t *p, uint32_t ch, gz_pay_wire_t *w)
 {
     w->has_onion = 1;
     if (p->cfg.role == GZ_CH_SIDE_MEMBER) return pay_payer_onion(p, ch, w->m.id, w->onion);
+    if (pay_host_onion(p, ch, w->m.id, w->onion)) return 1;       /* the host's own payment (HP-1) */
     if (pay_ext_hold_onion(p, ch, w->m.id, w->onion)) return 1;   /* Part 2: an offer of a held payment (PW-14) */
     return pay_forward_onion(p, ch, w->m.id, w->onion);
 }
@@ -298,6 +299,11 @@ void gz_pay_set_env(gz_pay_t *p, uint32_t tip, uint64_t now)
     p->now = now;
 }
 
+void gz_pay_set_restored(gz_pay_t *p, uint64_t at)
+{
+    if (p) p->restored_at = p->cfg.role == GZ_CH_SIDE_MEMBER ? at : 0;   /* a restored host pays nothing (H22) */
+}
+
 /* An incoming payment irrevocably committed with no record (the table was
  * full when it arrived): failed back, never kept (PM-13). */
 static void orphans(gz_pay_t *p, gz_pay_out_t *out)
@@ -335,6 +341,7 @@ static void step(gz_pay_t *p, gz_pay_out_t *out)
         pay_forward_step(p, out);
         pay_back_step(p, out);
         pay_back_deadlines(p, out);
+        pay_host_step(p, out);   /* the host's own payments, after every member's (HP-8) */
     }
 }
 
@@ -385,14 +392,15 @@ gz_pay_err_t gz_pay_recv(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_ch
     case GZ_CHE_MSG_FULFILL:
         pay_note(p, "preimage_received", w->m.preimage, 32);   /* diagnostics 8.3, test builds */
         if (p->cfg.role == GZ_CH_SIDE_MEMBER) pay_payer_on_fulfill(p, ch, w);
+        else if (pay_host_on_fulfill(p, ch, w)) break;   /* the host's own payment: never a forward's secret (HP-9) */
         else if (!pay_ext_on_fulfill(p, ch, w, out)) pay_back_on_fulfill(p, ch, w, out);   /* P12, or P4 */
         break;
     case GZ_CHE_MSG_FAIL:
         if (p->cfg.role == GZ_CH_SIDE_MEMBER) pay_payer_on_fail(p, ch, w);
-        else pay_back_on_fail(p, ch, w);
+        else if (!pay_host_on_fail(p, ch, w)) pay_back_on_fail(p, ch, w);
         break;
     case GZ_CHE_MSG_REFUSED:
-        if (p->cfg.role == GZ_CH_SIDE_HOST) pay_back_on_refused(p, ch, w);
+        if (p->cfg.role == GZ_CH_SIDE_HOST && !pay_host_on_refused(p, ch, w)) pay_back_on_refused(p, ch, w);
         break;
     default: break;
     }

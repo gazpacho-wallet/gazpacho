@@ -49,6 +49,15 @@ typedef enum {
     GZ_ACTION_BROADCAST_PACKAGE /* broadcast a parent and one child as a package (PACKAGES below) */
 } gz_action_kind_t;
 
+/* A BROADCAST SENT AGAIN (spec/channel.md 10.3b rule 9). A chain server is
+ * asked at a slow pace, so broadcasts can wait in the program. `again` marks
+ * one that its engine offers once more at every new tip whatever became of
+ * the last: so a program lets it wait behind every watch and every other
+ * broadcast, keeps none twice, and may leave one out, said in its output.
+ * Only the channel part sets it, on the penalties a tip sends again for a
+ * breach that is not confirmed. A broadcast without it is never left behind
+ * one with it, and none is dropped for one. */
+
 /* WATCHES. A watch asks the chain view to report, through GZ_EVENT_CHAIN
  * events (event.h), until the node's program stops. Watches are not kept
  * across a restart: at start a node sets again every watch it still needs.
@@ -244,7 +253,7 @@ typedef struct {
         /* BROADCAST: outward. Its outcome comes back as a
          * GZ_CHAIN_BROADCAST_RESULT event, which is advice (event.h).
          * Broadcasting a transaction does not watch it. */
-        struct { gz_bytes_t tx; } broadcast;
+        struct { gz_bytes_t tx; uint8_t again; } broadcast;   /* again: 0 or 1 (A BROADCAST SENT AGAIN) */
         /* BROADCAST_PACKAGE: outward. The parent, then its child (PACKAGES). */
         struct { gz_bytes_t txs; uint32_t parent_len; } broadcast_package;
         /* WATCH_TX, WATCH_OUTPOINT. `gen`: set by the composite on every request it

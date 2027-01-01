@@ -7,7 +7,7 @@
  * HH-29 (docs/design-2026-12/THREAT-MODEL-2.md 5.2): ct_hostile_open, ct_hostile_place, ct_ack_depth and
  * ct_restarts; each case states the member's outcome. */
 
-static struct { uint32_t signed_other, completed, bound, unbound; uint64_t owed; gz_ch_state_t last; } CT_SG[2];   /* by side: 0 host, 1 member */
+static struct { uint32_t signed_other, completed, bound, unbound; uint64_t owed; gz_ch_state_t last; uint32_t kick; } CT_SG[2];   /* by side: 0 host, 1 member */
 static int CT_SIDE[2] = {0, 1};
 static int CT_BAD_PSIG;   /* the other side's partial signature does not complete commitment 0 (chan_opening.h) */
 static const gz_che_t *CT_WATCH;      /* the member's engine: how it marked the payment its commitment first holds */
@@ -117,6 +117,7 @@ static int ct_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint
     if (fc_bind(NULL, b, sg, funding_txid, amount) != 0) return 1;
     if (!gz_tx_parse(b->leaf, b->leaf_len, &in) || !gz_tx_output(b->leaf, b->leaf_len, &in, 0, amount, &spk, &sl)) return 1;
     *amount += CT_BIND_MORE;
+    CT_SG[*(int *)ctx].kick += b->kickoff != NULL;   /* binds that named a kickoff (a solo tree's names none) */
     CT_SG[*(int *)ctx].bound++;
     CT_NOW[*(int *)ctx]++;
     sg->ctx = ctx;
@@ -696,6 +697,8 @@ static void ct_offer(const ct_world_t *w, const gz_ct_t *e)
 
 /* Node 6 as node n on the first `upto` batches of its journal; *chan its channel, or NULL when none was saved. */
 static void *CT_XMEM;   /* the restarted node's exit memory; NULL: none, as chan_opening.h's other cases */
+static int CT_RESTORED;   /* 1: the storage says it was just restored from a backup (the program's word at the start) */
+static const void *CT_XSOLO;    /* what it gives a solo tree's walk (gz_node_exit_solo_t); NULL: nothing */
 static gz_status_t ct_replay(int n, size_t upto, chp_chan_t **chan)
 {
     gz_status_t st;
@@ -725,8 +728,10 @@ static gz_status_t ct_replay(int n, size_t upto, chp_chan_t **chan)
         memset(CT_XMEM, 0, gz_node_exit_size());
         N[SCRATCH].cfg.exit_mem = CT_XMEM;
         N[SCRATCH].cfg.exit_mem_size = gz_node_exit_size();
+        N[SCRATCH].cfg.exit_solo = CT_XSOLO;
     }
     N[SCRATCH].incarnation = N[n].incarnation + 1;
+    N[SCRATCH].restored = CT_RESTORED;
     h_new_node(&N[SCRATCH]);
     N[SCRATCH].n->cfg.tree_crypto = N[n].n->cfg.tree_crypto;
     if (CT_XMEM) N[SCRATCH].n->xs_att_cap = GZ_NODE_MAX_CHANNELS;   /* full with four, as the running node's in op_saves */
@@ -903,6 +908,229 @@ static uint16_t ct_peel(void *ctx, uint32_t ch, const uint8_t onion[GZ_PAY_ONION
     return 0;
 }
 
+/* A new tip to the member whose header says `time` (Unix seconds). */
+static void ct_tip_time(uint32_t time)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = 1000;
+    ev.u.chain.block_time = time;
+    CHECK(w_event(CT_M, &ev) == GZ_OK);
+}
+
+/* Why the member would not pay an invoice that expires at `at` (Unix seconds), its clock at `now`. */
+static uint8_t ct_why(gz_pay_t *pay, uint32_t ch, uint64_t now, uint64_t at)
+{
+    gz_pay_invoice_t v;
+    h_arg_t none[1];
+    uint8_t why = 0;
+    memset(none, 0, sizeof none);
+    memset(&v, 0, sizeof v);
+    memset(v.hash, 0x73, 32);
+    v.has_secret = 1;
+    v.amount_msat = 1000;
+    v.expires_at = at;
+    NOW = now * 1000u;
+    CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200);   /* the engine is told, as before every step */
+    (void)gz_pay_check(pay, ch, &v, 1000000, &why, NULL);
+    return why;
+}
+
+/* The restore batch (np_restore_batch) with the clock at `ms`, over the member's node as it was before: `was`. */
+static void ct_restore(const np_t *was, uint64_t ms)
+{
+    static gz_action_t slot[4];
+    static uint8_t bytes[4096];
+    gz_action_list_t l;
+    gz_action_list_init(&l, slot, 4, bytes, sizeof bytes);
+    N[CT_M].n->np = *was;
+    N[CT_M].clock = NOW = ms;   /* no event gives it to the node here */
+    CHECK(np_restore_batch(N[CT_M].n, &l) == GZ_OK && l.count == 1);
+}
+
+/* The word a person is told when the member's own command (0x0603, then 0x0602) for an invoice that expires at `at` is
+ * refused: `word`, 409, both times (local-api.md 17; rev463b L-1). */
+static void ct_told(uint64_t at, const char *word)
+{
+    uint8_t b[GZ_PAY_CMD_INVOICE_LEN] = {0}, n8[8], amt[8];
+    char want[64];
+    size_t m = h_mark(&N[CT_M]);
+    memset(b, 0x73, 32);
+    b[64] = 1;
+    gz_put_u64(b + 65, 1000);
+    gz_put_u64(b + 77, at);
+    gz_put_u64(n8, 10000);
+    gz_put_u64(amt, 1);
+    h_arg_t a[4] = {{12, b, sizeof b}, {14, n8, 8}, {16, amt, 8}, {18, n8, 8}};
+    snprintf(want, sizeof want, "pay-refused reason=%s", word);
+    CHECK(w_cmd(CT_M, GZ_CMD_PAY_CHECK, a, 2) == 409 && h_said(&N[CT_M], m, want));
+    m = h_mark(&N[CT_M]);
+    CHECK(w_cmd(CT_M, GZ_CMD_PAY_SEND, a, 4) == 409 && h_said(&N[CT_M], m, want));
+}
+
+/* A clock and a chain that are both behind agree (rev463c M1): the clock a month behind at the restore, and the chain
+ * source, catching up, at a block of an hour before that clock. The payments of the month are on no record. So a tip
+ * dates the restore only once the chain has shown the funding of a channel made since: its member key is of the epoch
+ * the restore drew, its factory Live, its funding buried in this run. `was`: the node before the restore. */
+static void ct_restore_since(gz_pay_t *pay, uint32_t ch, const np_t *was)
+{
+    enum { DAY = 86400u, WEEK = 604800u };
+    gz_node_t *c = N[CT_M].n;
+    chp_chan_t *k = &c->chp->ch[ch];
+    const uint64_t t = 1800000000u, old = t - 30u * DAY;
+    const uint64_t paid = t - 3600u + WEEK;                   /* paid an hour before the loss */
+    const uint32_t epoch = k->key_epoch;
+    const int in_round = k->in_round, live = k->live.have, shown = k->live.shown;
+    gz_fund_guard_t *g = NULL;
+    ct_restore(was, old * 1000u);
+    k->live.shown = 1;                                             /* shown in this run: only its epoch keeps it out (rev463f M-1) */
+    CHECK(k->key_epoch != c->np.epoch && !gz_chp_opened_since(c));
+    ct_tip_time((uint32_t)(old - 3600u));
+    CHECK(c->np.restore_open && np_restored_at(c) == UINT64_MAX);
+    CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID);      /* the clock set right. Kills payonce-since, payonce-since-epoch */
+    ct_tip_time((uint32_t)t);                                      /* the channel is older than the restore: still not known */
+    CHECK(c->np.restore_open && ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID);
+    /* a channel made since, its funding 100 deep and let go by the guard in an earlier run: nothing says that this
+     * run's chain holds it, so a clock and a chain that are both behind still date nothing (rev463d L1) */
+    k->key_epoch = c->np.epoch;
+    k->live.shown = 0;
+    CHECK(gz_fd_funding_word(c, k->scope, &k->fund_op) == GZ_FD_W_NONE && !gz_chp_opened_since(c));   /* kills payonce-since-let-go */
+    NOW = old * 1000u;
+    ct_tip_time((uint32_t)(old - 3600u));
+    CHECK(c->np.restore_open && np_restored_at(c) == UINT64_MAX);
+    CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID);
+    /* let go after it was reported Live in this run: shown. Its factory not Live, its funding not shown yet in this
+     * run, reorganised out: no proof */
+    k->live.shown = 1;
+    CHECK(gz_chp_opened_since(c));                                 /* kills payonce-since-late */
+    k->in_round = 1;
+    k->live.have = 0;
+    CHECK(!gz_chp_opened_since(c));                                /* kills payonce-since-live */
+    k->live.have = live;
+    k->in_round = in_round;
+    CHECK(c->fund_on);
+    for (size_t i = 0; c->fund_on && i < GZ_FUND_MAX_GUARDED && !g; i++)
+        if (!c->fund->guard[i].used) g = &c->fund->guard[i];
+    CHECK(g != NULL);
+    if (g) {
+        const gz_fund_guard_t free_g = *g;
+        g->used = 1;
+        g->state = GZ_FUND_G_LIVE;
+        g->conf_known = 0;
+        memcpy(g->scope, k->scope, 32);
+        g->funding = k->fund_op;
+        CHECK(!gz_chp_opened_since(c));                            /* kills payonce-since-unsure */
+        g->conf_known = 1;
+        k->live.shown = 0;
+        CHECK(gz_chp_opened_since(c));                             /* kills payonce-since-guarded */
+        k->live.shown = 1;
+        g->state = GZ_FUND_G_REORGED;
+        CHECK(!gz_chp_opened_since(c));                            /* kills payonce-since-stopped */
+        *g = free_g;
+    }
+    k->active = 0;
+    CHECK(!gz_chp_opened_since(c));
+    k->active = 1;
+    ct_tip_time((uint32_t)t);
+    CHECK(!c->np.restore_open && np_restored_at(c) == t);          /* shown: dated. Kills payonce-dated-called */
+    k->key_epoch = epoch;
+    k->live.shown = (uint8_t)shown;
+}
+
+/* payment.md PM-4a: what a restored wallet may have paid rests on when the restore was, and on more than one clock
+ * reading (rev463a M1). The invoice is the longest one, paid an hour before the restore. */
+static void ct_restore_told(gz_pay_t *pay, uint32_t ch)
+{
+    enum { DAY = 86400u, WEEK = 604800u };
+    static np_t was;
+    const uint64_t now_ms = NOW, t = 1800000000u;   /* the true time of the restore */
+    const uint64_t paid = t - 3600u + WEEK;
+    uint32_t *made = &N[CT_M].n->chp->ch[ch].key_epoch;
+    const uint32_t epoch = *made;
+    uint8_t *shown = &N[CT_M].n->chp->ch[ch].live.shown;
+    const uint8_t shown0 = *shown;
+    was = N[CT_M].n->np;
+    CHECK(ct_why(pay, ch, t, paid) != GZ_PAY_WHY_MAYBE_PAID && pay->restored_at == 0);   /* never restored */
+    ct_restore_since(pay, ch, &was);
+    *shown = 1;   /* its funding, in this run */
+    /* the clock a day behind at the restore, then set right: refused at every step, before the chain has answered,
+     * while the clock and the chain disagree, and once they agree */
+    ct_restore(&was, (t - DAY) * 1000u);
+    *made = N[CT_M].n->np.epoch;   /* a channel made since */
+    CHECK(ct_why(pay, ch, t - DAY, t - DAY + 3600u) == GZ_PAY_WHY_MAYBE_PAID);
+    CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID);
+    NOW = (t - DAY) * 1000u;
+    ct_tip_time((uint32_t)t);
+    CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID);
+    ct_tip_time((uint32_t)t);
+    CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID && pay->restored_at == t);   /* Kills payonce-restored-told */
+    /* the tip as the second witness: with no tip yet nothing is paid; the clock an hour behind, within what the
+     * chain allows: the tip's time counts */
+    ct_restore(&was, (t - 3600u) * 1000u);
+    *made = N[CT_M].n->np.epoch;   /* a channel made since */
+    CHECK(ct_why(pay, ch, t - 3600u, t + 1u) == GZ_PAY_WHY_MAYBE_PAID && pay->restored_at == UINT64_MAX);
+    ct_tip_time((uint32_t)t);
+    CHECK(ct_why(pay, ch, t + 10801u - 3600u, t + GZ_PAY_EXPIRY_MAX_S + 7200u) == GZ_PAY_WHY_MAYBE_PAID && pay->restored_at == t);
+    /* the slack: the clock that paid ran two hours ahead of the one that restores */
+    CHECK(ct_why(pay, ch, t + 7201u, t + GZ_PAY_EXPIRY_MAX_S + 7201u) != GZ_PAY_WHY_MAYBE_PAID);
+    /* a clock that says 0 at the restore is an error: nothing is paid until the chain has dated the restore */
+    ct_restore(&was, 0);
+    *made = N[CT_M].n->np.epoch;   /* a channel made since */
+    CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID && ct_why(pay, ch, t, t + 60u) == GZ_PAY_WHY_MAYBE_PAID);
+    ct_tip_time((uint32_t)t);
+    CHECK(ct_why(pay, ch, t, paid) == GZ_PAY_WHY_MAYBE_PAID);
+    ct_told(paid, "maybe_paid");                               /* Kills payonce-name-maybe */
+    ct_told(t + GZ_PAY_EXPIRY_MAX_S + 60u, "expires_too_late");  /* Kills payonce-name-late */
+    /* once the week, the hour and the slack are over, an invoice of a day is paid like any other */
+    CHECK(ct_why(pay, ch, t + GZ_PAY_EXPIRY_MAX_S, t + GZ_PAY_EXPIRY_MAX_S + DAY) != GZ_PAY_WHY_MAYBE_PAID);
+    N[CT_M].n->np = was;
+    *made = epoch;
+    *shown = shown0;
+    NOW = now_ms;
+    ct_tip_time(0);
+    CHECK(ct_why(pay, ch, now_ms / 1000u, now_ms / 1000u + 60u) != GZ_PAY_WHY_MAYBE_PAID && pay->restored_at == 0);
+    NOW = now_ms;
+}
+
+/* payment.md PM-4a, rev463a M2: the channel's output is reported spent. The payments still pending on it can be
+ * claimed by the host with the secret until the payer's own claim is buried, and nothing tells this wallet when that
+ * is: past every date of theirs they stay on record, and the person is told that they must end. The same with
+ * `stopped`: a channel that is stopped (it came back from a backup, or the other side said so, channel.md 12.3) carries
+ * nothing more, so its payments end on chain too. */
+static void ct_ended_keeps(chp_chan_t *k, gz_pay_t *pay, uint32_t ch, int stopped)
+{
+    static gz_pay_outp_t was[GZ_PAY_MAX_OUTP];
+    gz_pay_wait_t w;
+    h_arg_t none[1];
+    const uint32_t tip = pay->tip;
+    memset(none, 0, sizeof none);
+    if (stopped) k->e.p.stopped = 1;
+    else k->on_chain = 1;
+    CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200);
+    memcpy(was, pay->p.outp, sizeof was);
+    for (uint32_t i = 0; i < GZ_PAY_MAX_OUTP; i++) {
+        gz_pay_outp_t *o = &pay->p.outp[i];
+        memset(o, 0, sizeof *o);
+        o->used = 1;
+        o->state = GZ_PAY_OUT_PENDING;
+        o->committed = 1;
+        o->ch = ch;
+        o->h_out = 1000;
+        o->h_in = 1050;
+        o->q.quote_expiry = pay->now - 1u;
+    }
+    pay->tip = 9000;
+    gz_pay_records_wait(pay, &w);
+    CHECK(w.pending == GZ_PAY_MAX_OUTP && w.expires_at == 0 && w.block == 0);
+    memcpy(pay->p.outp, was, sizeof was);
+    pay->tip = tip;
+    if (stopped) k->e.p.stopped = 0;
+    else k->on_chain = 0;
+    CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200);
+}
+
 /* A payment to the member's own invoice, committed for good while it knows no tip: held, since nothing is released
  * without one. The invoice runs out while the channel waits, and the payment engine's next step on its own fails the
  * payment back and signs the host's next commitment. That reaches send_msg, and nothing of it leaves: before
@@ -967,11 +1195,126 @@ static void ct_wait_sends(void)
     ct_settle();
     CHECK(ct_count(CT_M, s0, 1048) == 1 && ct_count(CT_M, s0, 1038) == 1 && ct_count(CT_M, s0, 1036) == 0);
     CHECK(inv->state == GZ_PAY_INV_OPEN && inv->fails == 1);
+    ct_restore_told(pay, CT_INV.ch);
+    ct_ended_keeps(k, pay, CT_INV.ch, 0);
+    ct_ended_keeps(k, pay, CT_INV.ch, 1);
     memset(inv, 0, sizeof *inv);
     pay->cfg.onion = onion;
     cc->design2 = design2;
     k->e.cfg.host_stop_credit = stop;
     ct_clean("a step while it waited", 0, 2);
+}
+
+/* The host's update_fee as its engine would answer it now: asked of a copy, nothing sent or kept. */
+static int ct_may_fee(uint64_t rate)
+{
+    static gz_che_t copy;
+    static gz_che_out_t out;
+    copy = ct_side(0)->e;
+    return gz_che_update_fee(&copy, rate, &out) == GZ_CHE_OK;
+}
+
+static int ct_fee(uint64_t rate)
+{
+    uint8_t r[4];
+    gz_put_u32(r, (uint32_t)rate);
+    h_arg_t a[2] = {{12, CT_ID, 32}, {14, r, 4}};
+    return w_cmd(0, 0x7e92, a, 2);
+}
+
+/* A host's fee change that crosses the member's release, two whole nodes (channel.md 7.1; rule 39, FLOOR_AHEAD). The
+ * member takes a payment of 200 sat to its own invoice: committed for good, it releases the secret, and its
+ * update_fulfill_htlc is on its way. The host sets a fee rate meanwhile (the test builds' command 0x7e92: no program
+ * sends update_fee by itself). On the commitments as they stand the member holds nothing, and the host's side pays any
+ * rate up to `brink`. With the payment taken, the member's output appears and is raised to 330 sat at the host's cost
+ * (4.5): at `brink` the host's side is short, no commitment with both can be signed, and before the rule the channel
+ * of two honest nodes failed. Now the host's node refuses the rate (409), sets the highest one that leaves room for
+ * what the member can still do, and the channel goes on with the member paid. */
+static void ct_fee_crossing(void)
+{
+    chp_chan_t *k = ct_side(1), *h = ct_side(0);
+    gz_pay_t *pay = &N[CT_M].n->chp->pay;
+    gz_pay_chan_t *cc = &pay->cfg.ch[k - N[CT_M].n->chp->ch];
+    const gz_pay_onion_t onion = pay->cfg.onion;
+    const uint8_t design2 = cc->design2;
+    const uint32_t stop = k->e.cfg.host_stop_credit;
+    const uint64_t ceiling = k->e.cfg.fee_ceiling, rate0 = h->e.p.own_state.commit_feerate;
+    gz_pay_inv_t *inv = &pay->p.inv[0];
+    uint8_t amt[8], cltv[4], yes = 1;
+    uint64_t brink, top, lo, hi;
+    gz_ch_state_t st;
+    size_t s0;
+    CHECK(!inv->used && !h->e.p.failed && !k->e.p.failed);
+    cc->design2 = 1;
+    k->e.cfg.host_stop_credit = gz_ct_stop(&k->ct, 1);
+    k->e.cfg.fee_ceiling = GZ_CH_FEERATE_MAX;   /* the member's ceiling out of the way: the floor alone decides */
+    pay->cfg.onion.peel = ct_peel;
+    memset(&CT_INV, 0, sizeof CT_INV);
+    CT_INV.used = 1;
+    CT_INV.state = GZ_PAY_INV_OPEN;
+    CT_INV.ch = (uint32_t)(k - N[CT_M].n->chp->ch);
+    memset(CT_INV.preimage, 0x73, 32);
+    memset(CT_INV.secret, 0x74, 32);
+    gz_ch_sha256(CT_INV.preimage, 32, CT_INV.hash);
+    CT_INV.amount_msat = 200000;
+    CT_INV.expires_at = NOW / 1000u + 600u;
+    *inv = CT_INV;
+    gz_put_u64(amt, 200);
+    gz_put_u32(cltv, 1200);
+    h_arg_t a[5] = {{12, CT_ID, 32}, {14, amt, 8}, {16, CT_INV.hash, 32}, {18, cltv, 4}, {20, &yes, 1}};
+    s0 = NSENT;
+    CHECK(w_cmd(0, 0x7e94, a, 5) == 200);
+    ct_settle();                        /* committed for good on both sides; not released: see below */
+    CHECK(ct_count(CT_M, s0, 1036) == 0 && ct_count(CT_M, s0, 1038) == 0 && k->e.p.n_upd == 1);
+    {
+        /* this file's signer names a made-up txid for the host's commitment, and a release checks the commitment
+         * it rests on (J-1): the true one, by hand, and the payment engine's next step releases the payment */
+        static gz_ch_commit_t c;
+        h_arg_t none[1];
+        memset(none, 0, sizeof none);
+        CHECK(gz_ch_build_commitment(N[0].n->cfg.secp, &k->e.p.other_state, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
+        memcpy(k->e.p.other_txid, c.txid, 32);
+        CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200);
+    }
+    CHECK(ct_count(CT_M, s0, 1036) == 1 && NQ > 0);   /* released: the member's update_fulfill_htlc is on its way */
+    CHECK(gz_che_member_balance(&h->e) == 0 && !h->e.p.failed && !k->e.p.failed);
+
+    /* all the host's side can pay for as its commitment stands */
+    st = h->e.p.own_state;
+    for (lo = rate0, hi = GZ_CH_FEERATE_MAX; lo < hi;) {
+        const uint64_t mid = (lo + hi + 1) / 2;
+        st.commit_feerate = mid;
+        if (gz_ch_check_floor(N[0].n->cfg.secp, &st) == GZ_CH_OK) lo = mid;
+        else hi = mid - 1;
+    }
+    brink = lo;
+    for (lo = rate0, hi = brink; lo < hi;) {
+        const uint64_t mid = (lo + hi + 1) / 2;
+        if (ct_may_fee(mid)) lo = mid;
+        else hi = mid - 1;
+    }
+    top = lo;
+    CHECK(brink > rate0 && brink < GZ_CH_FEERATE_MAX && top > rate0);
+    CHECK(top < brink);                 /* kills ffa-fee-unchecked, ffa-off */
+    if (top < brink) {
+        const size_t s1 = NSENT;
+        CHECK(ct_fee(brink) == 409 && NSENT == s1);   /* not sent */
+        CHECK(ct_fee(top + 1) == 409 && NSENT == s1);
+    }
+    CHECK(ct_fee(top) == 200);          /* the highest that leaves the member's release its room */
+    ct_settle();
+    CHECK(!h->e.p.failed && !k->e.p.failed && !h->e.p.stopped && !k->e.p.stopped);
+    CHECK(h->e.p.n_upd == 0 && k->e.p.n_upd == 0 && !h->e.p.waiting_revoke && !k->e.p.waiting_revoke);
+    CHECK(gz_che_member_balance(&h->e) == 200 && gz_che_member_balance(&k->e) == 200);
+    CHECK(h->e.p.own_state.commit_feerate == top && k->e.p.own_state.commit_feerate == top);
+    CHECK(ct_fee(rate0) == 200);        /* and back, for what follows */
+    ct_settle();
+    CHECK(!h->e.p.failed && !k->e.p.failed && h->e.p.own_state.commit_feerate == rate0);
+    memset(inv, 0, sizeof *inv);
+    pay->cfg.onion = onion;
+    cc->design2 = design2;
+    k->e.cfg.host_stop_credit = stop;
+    k->e.cfg.fee_ceiling = ceiling;
 }
 
 static void ct_no_tip(void)
@@ -1077,6 +1420,7 @@ static void ct_no_tip(void)
         }
     CHECK(most >= 6);
     ct_wait_sends();
+    ct_fee_crossing();
 }
 
 /* The member's program killed with a payment on its way and started again from its journal, its chain silent. */
@@ -1343,6 +1687,32 @@ static void ct_restarts(int n, const ct_world_t *w, const gz_ct_t *e)
     (void)w;
 }
 
+/* channel.md CN-1a, journal.md 9.5: field 28 names a solo channel's output, beside its penalties alone. In a leaf
+ * pair's journal it is damage wherever it stands, even at 0, the output that channel has. */
+static void ct_pair_output(void)
+{
+    static uint8_t b[CHP_REC_MAX + 8];
+    int pen = 0, bare = 0;
+    for (size_t i = 0; i < N[1].n_batches; i++)
+        for (size_t j = 0; j < N[1].batches[i].n; j++) {
+            gz_record_t *r = &N[1].batches[i].recs[j];
+            gz_bytes_t v = {NULL, 0};
+            const uint8_t zero[4] = {0, 0, 0, 0};
+            size_t at = r->bytes.len;
+            int has;
+            if (r->type < 0x00050006u || r->type > 0x00050014u) continue;   /* the engine's records (journal.md 9.5) */
+            has = gz_rec_find(r->bytes, 10, &v) == 1;
+            if (has ? pen : bare) continue;
+            if (has) pen = 1;
+            else bare = 1;
+            memcpy(b, r->bytes.data, at);
+            CHECK(gz_rec_put(b, sizeof b, &at, 28, zero, 4) == GZ_OK && gz_rec_valid((gz_bytes_t){b, at}));
+            CHECK(ct_start_with(1, r, r->bytes.data, r->bytes.len) == GZ_OK);
+            CHECK(ct_start_with(1, r, b, at) == GZ_ERR_CORRUPT);            /* kills solo-s3-pair-output, solo-output-alone */
+        }
+    CHECK(pen && bare);
+}
+
 /* ---- the whole opening ----------------------------------------------------------------------------------------- */
 
 #include "hostrec_chan.h"   /* the host's recovery reads and stops the node's own channel */
@@ -1457,6 +1827,7 @@ static void ct_open_both(const ct_world_t *w)
     ct_restarts(1, w, &e);
     ct_in_flight(&e);
     ct_offer(w, &e);
+    ct_pair_output();
     CT_CN = cn;
     ct_rec(w);
     ct_no_tip();

@@ -468,7 +468,11 @@ def paid_breach(f, r):
     r.set("m4", (22, b"\x01"))
     r.shows("m4", "3d (a): the penalty file full: not armed, every credit held back",
             armed=0, hold=HOLD_BOTH, credit=CREDIT_UNARMED)
-    r.set("m4", (22, b"\x00"))
+    # a full file is never lifted in the product (channel.md 10.3a: frozen, no reconnection), and a link that came
+    # back meanwhile was not re-established: a new start, not the test command, ends the mark
+    f.restart_member("m4", extra=HAND)
+    r.sync("m4")
+    r.tips(r.tip, ["m4"])
     r.shows("m4", "3d (a): room again: armed, credited", armed=1, hold=0, credit=0)
 
     # (b) a payment of m4's held in flight (its payee m1 stopped): the host's commitment that carries it
@@ -477,7 +481,8 @@ def paid_breach(f, r):
         res, why = f.send("m4", inv_a, PAID)
         check(res is not None and res[0] == 202, "3d (b): m4 sends %d sat to m1, which is stopped (%s, %s)" % (PAID, res, why))
         got = r.leave("m4", own_sat=M4_OPEN - PAID, host_sat=M4_OPEN - PAID)
-        check(got.get("in_flight", 0) >= 1 and got.get("host_sat") == M4_OPEN - PAID,
+        # both: a payment the host never took is on its commitment alone, and fails here with its true reason
+        check(got.get("in_flight", 0) >= 1 and got.get("host_sat") == M4_OPEN - PAID and got.get("own_sat") == M4_OPEN - PAID,
               "3d (b): the payment is in flight on both commitments (%s)" % {k: got.get(k) for k in ("in_flight", "own_sat", "host_sat")})
         paid = internal(f.status(m4.proc, m4.chan).get("other_txid", ""))
     finally:

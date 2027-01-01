@@ -535,6 +535,7 @@ static int xh_offer_ok(const gz_pay_t *p, const gz_pay_xhold_t *h)
     uint32_t dx = delta_ext(p, c);
     return dx != 0 && h->h_ext > dx && (uint64_t)h->h_ext - dx >= (uint64_t)p->tip + h->c_m && chan_ok(c) && c->connected &&
            !gz_che_offer_waits(c->e) &&   /* RULE-PAY:HOLD_WAITS (channel.md 7.4) */
+           !pay_host_pays(p, h->ch, h->hash) &&   /* HP-9: not beside the host's own payment of this hash */
            pay_ch_live(p, h->ch) && p->tip < c->host_stop_credit;
 }
 
@@ -738,10 +739,11 @@ gz_pay_err_t gz_pay_ext_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[
                              uint64_t confirmed_msat, uint8_t *why, gz_pay_out_t *out)
 {
     const gz_pay_chan_t *c;
-    gz_pay_outp_t *o = NULL;
+    gz_pay_outp_t *o, was;
     gz_pw_pay_t pp;
     gz_che_t *e;
     uint32_t i;
+    int at;
     uint8_t w;
     if (why) *why = GZ_PAY_WHY_NONE;
     if (!p || !request_id || !inv || !q || !out || p->cfg.role != GZ_CH_SIDE_MEMBER || ch >= p->cfg.n_ch)
@@ -762,21 +764,22 @@ gz_pay_err_t gz_pay_ext_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[
     else if (!chan_ok(c) || !p->cfg.onion.build1) w = GZ_PAY_WHY_NO_CHANNEL;
     /* PW-4 step 1: an amount, a payment_secret, not expired */
     else if (!inv->has_secret || inv->amount_msat == 0) w = GZ_PAY_WHY_NOT_AN_INVOICE;
-    else if (p->now >= inv->expires_at) w = GZ_PAY_WHY_EXPIRED;
-    else w = gz_pw_quote_check(e->cfg.ctx, c, c->channel_id, inv, q, routing_limit_msat,
-                               pay_can_send(e) > UINT64_MAX / 1000u ? UINT64_MAX : pay_can_send(e) * 1000u,
-                               confirmed_msat, p->tip, p->now, &pp);
+    else if ((w = pay_once_why(p, inv->expires_at)) == GZ_PAY_WHY_NONE)   /* PM-4a */
+        w = gz_pw_quote_check(e->cfg.ctx, c, c->channel_id, inv, q, routing_limit_msat,
+                              pay_can_send(e) > UINT64_MAX / 1000u ? UINT64_MAX : pay_can_send(e) * 1000u,
+                              confirmed_msat, p->tip, p->now, &pp);
     /* D-s5build-3 (a): the add is whole satoshis; a quote that is not is not one the host may issue */
     if (!w && pp.amt_in_msat % 1000u) w = GZ_PW_WHY_QUOTE_MISMATCH;
     if (w) {
         if (why) *why = w;
         return GZ_PAY_E_REFUSED;
     }
-    for (i = 0; i < GZ_PAY_MAX_OUTP && !o; i++)
-        if (!p->p.outp[i].used) o = &p->p.outp[i];
-    for (i = 0; i < GZ_PAY_MAX_OUTP && !o; i++)
-        if (p->p.outp[i].state != GZ_PAY_OUT_PENDING) o = &p->p.outp[i];
-    if (!o) return GZ_PAY_E_FULL;
+    if ((at = pay_once_place(p)) < 0) {
+        if (why) *why = GZ_PAY_WHY_RECORDS_FULL;   /* PM-4a */
+        return GZ_PAY_E_FULL;
+    }
+    o = &p->p.outp[at];
+    was = *o;   /* put back when the payment is not made */
     memset(o, 0, sizeof *o);
     o->ch = ch;
     memcpy(o->request_id, request_id, GZ_PAY_REQ_LEN);
@@ -789,8 +792,9 @@ gz_pay_err_t gz_pay_ext_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[
     o->h_out = pp.outgoing_cltv;
     o->ext = 1;
     o->q = *q;
+    pay_once_note(o, inv->expires_at, &was);
     if (!pay_ext_member_onion(p, o, o->onion)) {
-        memset(o, 0, sizeof *o);
+        *o = was;
         return GZ_PAY_E_STATE;
     }
     o->used = 1;
@@ -799,7 +803,7 @@ gz_pay_err_t gz_pay_ext_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[
         gz_che_err_t ce = gz_che_add(e, o->amt_in, o->hash, o->h_in, &p->scratch);
         if (ce != GZ_CHE_OK || p->scratch.n != 1) {
             memset(&p->scratch, 0, sizeof p->scratch);
-            memset(o, 0, sizeof *o);
+            *o = was;
             if (why) *why = ce == GZ_CHE_E_STATE ? GZ_PAY_WHY_HOST_OFFLINE : GZ_PAY_WHY_NOT_ENOUGH_BALANCE;
             return ce == GZ_CHE_E_STATE ? GZ_PAY_E_STATE : GZ_PAY_E_REFUSED;
         }

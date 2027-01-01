@@ -101,8 +101,8 @@
 #include "gazpacho/ports.h"
 
 /* The list one node call may fill, at most (see SIZING). */
-#define GZ_NODE_LIST_ACTIONS 3008  /* with the signing engine's worst step (P4.3), the exit engines' (P5) and the channel part's (its tip rebroadcasts and its payments: SL2-E2b) */
-#define GZ_NODE_LIST_BYTES   (6400u * 1024u)   /* with the signing engine's worst step (P4.3), the exit engines' and the channel part's with its payments, their journaled ladders (J-1) and a member's leaving (S3-4): and the first tip after a start, which re-establishes every channel that waited for it, and every member exit changed to another attempt (docs/notes/d2-open.md 6.5): test builds need 6,166,690, other builds 5,730,306; ctest node_sizing prints the figure and holds 5 % of this free */
+#define GZ_NODE_LIST_ACTIONS 4096  /* with the signing engine's worst step (P4.3), the exit engines' (P5) and the channel part's (its tip rebroadcasts, five revoked commitments' a channel, and its payments: SL2-E2b, channel.md 10.3b rule 8): and the first tip after a start: test builds need 3,649, other builds 3,601 */
+#define GZ_NODE_LIST_BYTES   (7168u * 1024u)   /* with the signing engine's worst step (P4.3), the exit engines' and the channel part's with its payments, their journaled ladders (J-1), a member's leaving (S3-4), five revoked commitments' resends a channel (channel.md 10.3b rule 8) and the first tip after a start, which re-establishes every channel that waited for it, and every member exit changed to another attempt (docs/notes/d2-open.md 6.5): test builds need 6,881,185, other builds 6,444,801; ctest node_sizing prints the figure and holds 5 % of this free */
 
 /* Timers the node may have set at once: the program's table holds this many.
  * core/node keeps the engines' budgets within it by a static assertion. */
@@ -151,6 +151,9 @@
  *   key_epoch  2: epoch (u32)
  *   restored   2: clock (u64), 4: the incarnation of the newest batch the
  *              restored journal holds (u64), whatever area its records are
+ *   restore_dated  2: when the last restore was (u64 ms, never 0), a member's: written once after each restored
+ *              record, at the first new tip that agrees with the clock, a channel made since shown by the chain
+ *              (payment.md PM-4a)
  * The guard record is not a TLV stream: it is the guard file's contents as
  * storage reads them (journal.md section 8.3), "GZGUARD1", the chain (32),
  * the counter (u64), the number of epochs (u16), per epoch its number and
@@ -162,6 +165,7 @@
 #define GZ_RECORD_KEY_INDEX 0x00040004u
 #define GZ_RECORD_RESTORED  0x00040006u
 #define GZ_RECORD_GUARD     0x0004000au
+#define GZ_RECORD_RESTORE_DATED 0x00040012u
 /* A slot's two records (composite-node.md 7.3; layouts in core/node/lobbyslot.c):
  *   slot_opened  in the slot's first batch, with key_index and guard
  *   slot_closed  in the batch that ends its lobby */
@@ -441,6 +445,10 @@ typedef struct {
     const void *exit_port;
     int (*exit_owed)(void *ctx, uint32_t member);
     void *exit_owed_ctx;
+    /* A member's end-date walk of a solo-tree factory (exit.md 6.4a): a gz_node_exit_solo_t (node_exit.h), what the
+     * walk asks of the program, for the node's whole life. NULL: nothing, so every payout goes with its anchor-only
+     * child. Read only by a build that loads a solo-tree factory (chanterms.h GZ_CT_SOLO): no release build. */
+    const void *exit_solo;
     /* The cooperative close (spec/close.md; closeslot.c): its state, in the
      * caller's memory, at least gz_node_close_size() bytes, suitably aligned,
      * for the node's whole life. NULL: no close (its commands answer 503
@@ -535,7 +543,7 @@ typedef struct gz_node gz_node_t;
 size_t gz_node_size(void);
 /* The signing engine's memory a node with the engine needs (gz_node_config_t.sign_mem). */
 size_t gz_node_sign_size(void);
-/* The exit engines' memory a node with them needs (gz_node_config_t.exit_mem),
+/* The exit engines' memory a node with them needs (gz_node_config_t.exit_mem; aligned as malloc's, which is not checked),
  * member or host: the table of GZ_NODE_EXIT_PLANS engines and the host's
  * per-factory part and work space. */
 size_t gz_node_exit_size(void);
@@ -694,9 +702,20 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
  * nothing; its budget is 0): four channels, each its funding output, the 17
  * inputs of a revoked state's penalties (the to_local, 8 payment outputs, 8
  * second-stage outputs; a ladder's rungs share one; SL2-E1b, rev2nd200 M-1,
- * SL2-B6c) and the outpoints of up to 16 locked-watcher claims (C486,
- * qrstack M-1); core/node/internal.h checks it equals CHP_MAX_WATCHES. */
-#define GZ_NODE_CHAN_WATCHES 136
+ * SL2-B6c) for each of the five revoked commitments answered in full at once
+ * (the four recorded and the confirmed one over them; channel.md 10.3b rule 8)
+ * and the outpoints of up to 16 locked-watcher claims (C486, qrstack M-1):
+ * 4 x (1 + 5 x 17 + 16); core/node/internal.h checks it equals CHP_MAX_WATCHES. */
+#define GZ_NODE_CHAN_WATCHES 408
+/* The most penalties the channel part sends again at one tip, over all its
+ * channels: 4 x 5 x 44 (channel.md 10.3b rule 8); core/node/internal.h checks
+ * it. The last lane of the program's chain backlog holds them all at once
+ * (program/pchain.c). */
+#define GZ_NODE_MAX_RESENDS 880
+/* Of these, the most that are the confirmed breaches', one a channel: 4 x 44.
+ * They are sent as any other broadcast (action.h, A BROADCAST SENT AGAIN),
+ * and no more of them than a chain guard's queue holds (program/pchain.c). */
+#define GZ_NODE_MAX_CONFIRMED_RESENDS 176
 /* The budgets that depend on the node's role, the larger role's: a host's
  * exit engines (P5), or a member's exit engines and channel part. */
 #define GZ_NODE_ROLE_WATCHES                                                                  \

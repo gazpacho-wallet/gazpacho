@@ -94,6 +94,8 @@ static const char *const ATTENTION[][2] = {
     {"host_recovery_unswept", "important"}, /* HOST-RECOVERY.md part 2: brought back, and nothing moves it to the wallet yet */
     {"funded_not_live", "important"},       /* safety-rule.md section 2, C11: funded, not live for this member */
     {"gate_failed", "at_risk"},             /* safety-rule.md 12, channel.md CN-18: frozen, leaving alone */
+    {"restored_channel_at_risk", "at_risk"},   /* exit.md 6.7: stopped, its close asked of the host */
+    {"channel_not_usable", "important"},    /* channel.md 12.3: a Live factory's channel that carries no payment, and why */
     {"exit_not_started", "at_risk"},        /* docs/notes/d2-open.md 6.5: past the end date, the funded attempt not known or without a plan */
 };
 

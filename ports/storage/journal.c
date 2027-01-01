@@ -420,6 +420,7 @@ int gz_journal_type_known(uint32_t type)
 {
     static const uint32_t known[] = {
         0x00040002, 0x00040004, 0x00040006, 0x0004000a, 0x0004000c, 0x0004000e,
+        0x00040012, /* restore_dated (journal.md 9; payment.md PM-4a): when a member's restore was */
         0x00010018, 0x0001001c,   /* lobby_state; seat_key (K1, journal.md 9.1) */
         0x00010002, 0x00010004, 0x00010006, 0x00010008, 0x0001000a, 0x0001000c, 0x0001000e,
         0x00010010, 0x00010012, 0x00010014, 0x00010016,
@@ -440,6 +441,7 @@ int gz_journal_type_known(uint32_t type)
         0x0005001c, /* channel_index (journal.md 9.2; docs/notes/d2-open.md 4.1; B9-4): c reserved before any key of it */
         0x00050020, /* release_ladder (journal.md 9.2a; CLAIM-SAFETY 9.7 J-1): the ladder, in the release's batch */
         0x00050022, /* channel_terms (journal.md 9.2; SL2-B9 B9c): its factory's terms, with the channel_open */
+        0x00050026, /* channel_live (journal.md 9.2; d2-open.md 3.2 R9): its factory went Live, and its payment address */
         /* Payment (journal.md 9.2, area 0x0006; SL2-E2b): invoice (P1), payment_out (P2), payment_in, forward
          * (P3), forward_preimage (P4), forward_resolved (P7), payment_result (P6), and payment_state (a
          * payment-engine batch with none of these) */
@@ -503,7 +505,8 @@ int gz_journal_type_anchored(uint32_t type)
            type == 0x00050018u /* locked_claim: the log is reset once it is durable */ ||
            type == 0x0005001cu /* channel_index (journal.md 9.2, B9-4): c reserved before any key of it */ ||
            type == 0x00050020u /* release_ladder (journal.md 9.2a, J-1): with the release's S4 */ ||
-           type == 0x00050022u /* channel_terms (journal.md 9.2, B9c): with its channel_open */;
+           type == 0x00050022u /* channel_terms (journal.md 9.2, B9c): with its channel_open */ ||
+           type == 0x00050026u /* channel_live (journal.md 9.2): the address the other side was told */;
 }
 
 long gz_journal_parse_batch(const uint8_t *payload, size_t len, gz_record_t *records, size_t cap,

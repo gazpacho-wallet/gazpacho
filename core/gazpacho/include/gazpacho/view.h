@@ -252,6 +252,16 @@
 #define GZ_ATT_EXIT_NOT_STARTED    14  /* a member's factory past its end date whose exit has not started: the wallet
                                           cannot tell yet which completed attempt was funded, or holds no plan for
                                           it. 13 is taken on the branch host-recovery-program */
+/* A channel over a Live factory that carries no payment (local-api.md 11.4), the node's own items, each with 16 hex
+ * digits of the channel's name and the factory's view id (GZ_VAT_FACTORY_ID) when one is kept. */
+#define GZ_ATT_RESTORED_CHANNEL_AT_RISK 15 /* "att_rc_": a member's channel that came back from a backup (exit.md 6.7):
+                                          stopped, its close asked of the host */
+#define GZ_ATT_CHANNEL_NOT_USABLE  16  /* "att_cu_": no payment runs over it; GZ_VAT_WHY says why: */
+#define GZ_UNUSABLE_RESTORED       1   /*   this host came back from a backup: stopped (channel.md 12.3) */
+#define GZ_UNUSABLE_OTHER_SIDE     2   /*   the other side stopped it (close_request) */
+#define GZ_UNUSABLE_UNGUARDED      3   /*   the wallet had no room to follow its funding */
+#define GZ_UNUSABLE_NO_ADDRESS     4   /*   the host found it no payment address */
+#define GZ_UNUSABLE_NOT_BOUND      5   /*   the signer did not take it; tried again at every new block */
 #define GZ_VAT_AMOUNT_LOST         36  /* u64: funding_double_spent, amount_lost_sat */
 /* host_recovery_unswept (local-api.md 11.4; docs/design-2026-12/HOST-RECOVERY.md part 2): the host's node's own item
  * ("att_hr_" and 16 hex digits of the funding txid): what its recovery brought to outputs that only the host can spend
@@ -328,11 +338,11 @@
  * 12). A refusal is 409 "refused" with params {"reason": local-api.md 17's}. */
 #define GZ_CMD_PAY_INVOICE         0x0601  /* POST /invoices: 12 amount_sat (u64), 14 expires_in_s (u64: 3600,
                                             * 86400 or 604800). 201, object the invoice's view id */
-#define GZ_CMD_PAY_SEND            0x0602  /* POST /payments, after the passphrase: 12 the decoded invoice
-                                            * (GZ_PAY_CMD_INVOICE_LEN), 14 routing_limit_msat (u64), 16 the
+#define GZ_CMD_PAY_SEND            0x0602  /* POST /payments, after the passphrase: 20 the invoice string as
+                                            * its payee signed it, 14 routing_limit_msat (u64), 16 the
                                             * amount confirmed (u64 sat), 18 the total confirmed (u64 sat).
                                             * 202, object the payment's view id */
-#define GZ_CMD_PAY_CHECK           0x0603  /* POST /payments/decode's can_pay: 12, 14 as above. 200 with
+#define GZ_CMD_PAY_CHECK           0x0603  /* POST /payments/decode's can_pay: 20, 14 as above. 200 with
                                             * params {"can_pay":true,"total_sat":N}, or a refusal; nothing saved */
 #define GZ_CMD_CHAN_CLOSE_REQUEST   0x0604  /* POST /channels/{id}/close-request (S3-R2; SLICE-3-PLAN 7.2): 12 the
                                             * channel id. 200 the request is saved (again: nothing changes); 202
@@ -340,9 +350,9 @@
                                             * saves it then by itself, see GZ_VCH_CLOSE_REQUEST); 409 with the
                                             * reason, nothing saved, nothing sent, the channel works again; 503
                                             * no tip or no exit plan yet */
-/* The decoded invoice the program hands over (BOLT 11 checked by the
- * program's codec, PM-4): hash 32, secret 32, has_secret 1, amount_msat 8,
- * c 4, expires_at 8, payee 33, host 33, scid 8, fee_base_msat 4, fee_ppm 4,
+/* The node reads the string and checks its signature itself (chan_port.h, read_invoice), so no caller can leave
+ * that out (payment.md PM-4). Test builds alone also take the invoice decoded, unsigned, as field 12: hash 32,
+ * secret 32, has_secret 1, amount_msat 8, c 4, expires_at 8, payee 33, host 33, scid 8, fee_base_msat 4, fee_ppm 4,
  * cltv_expiry_delta 4; integers big-endian. */
 #define GZ_PAY_CMD_INVOICE_LEN     171
 
