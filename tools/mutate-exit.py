@@ -20,7 +20,8 @@ exit_solo.c (the solo tree's payout procedure, solo-4) runs test_exit_solo
 (cfg key solo_obj); a mutant of exit_request.c (the member's close request,
 S3-3) runs test_exit_request (cfg key request_obj); a mutant of exit_drain.c
 (the drained state and the watch duty, S3-5) runs test_exit_drain (cfg key
-drain_obj). A mutant of exit_engine.c runs test_exit_solo_walk (the solo tree's
+drain_obj); a mutant of exit_sweep.c (the member's sweeps after leaving
+alone) runs test_exit_sweep (cfg key sweep_obj). A mutant of exit_engine.c runs test_exit_solo_walk (the solo tree's
 end-date walk and leaving before it, solo-4; cfg key solo_walk_obj; about two
 seconds), then
 test_exit_engine, and is killed if either fails; one of exit_bundle.c runs
@@ -103,7 +104,7 @@ def config(path):
                 k, v = line.split("=", 1)
                 cfg[k] = [x for x in v.split(";") if x]
     for k in ("cc", "obj", "lib", "force_obj", "cycle_obj", "hostpath_obj", "solo_obj", "request_obj", "drain_obj",
-              "solo_walk_obj", "solo_bundle_obj", "hostrec_obj", "tdl_obj"):
+              "solo_walk_obj", "solo_bundle_obj", "hostrec_obj", "tdl_obj", "sweep_obj"):
         if not cfg.get(k):
             sys.exit("%s: no %s" % (path, k))
     return cfg
@@ -134,12 +135,14 @@ def run_one(m, cfg):
                  ["exit_drain"] if path == "exit_drain.c" else
                  ["exit_solo_bundle", "exit_engine"] if path == "exit_bundle.c" else
                  ["exit_hostrec"] if path == "exit_hostrec.c" else
-                 ["exit_tdl"] if path == "exit_tdl.c" else ["exit_solo_walk", "exit_engine"])
+                 ["exit_tdl"] if path == "exit_tdl.c" else
+                 ["exit_sweep"] if path == "exit_sweep.c" else ["exit_solo_walk", "exit_engine"])
         test_objs = {"exit_force": cfg["force_obj"], "exit_cycle": cfg["cycle_obj"],
                      "exit_hostpath": cfg["hostpath_obj"], "exit_solo": cfg["solo_obj"], "exit_request": cfg["request_obj"],
                      "exit_drain": cfg["drain_obj"], "exit_solo_walk": cfg["solo_walk_obj"],
                      "exit_solo_bundle": cfg["solo_bundle_obj"],
                      "exit_hostrec": cfg["hostrec_obj"], "exit_tdl": cfg["tdl_obj"],
+                     "exit_sweep": cfg["sweep_obj"],
                      "exit_engine": cfg["obj"]}
         cc = cfg["cc"][0]
         flags = cfg.get("flags", [])

@@ -461,6 +461,11 @@ static void test_write_read(void)
     CHECK(gz_journal_type_known(0x00050026) && !gz_journal_type_known(0x00050028));
     CHECK(gz_journal_type_known(0x00020006) && gz_journal_type_known(0x00020010) && !gz_journal_type_known(0x00020012) &&
           gz_journal_type_known(0x7e57ffff) && !gz_journal_type_known(0x00040008));
+    /* channel_terms, and channel_reserve (journal.md 9.2; terms.md 4.2a): known, so a journal that holds the
+     * host's record of a differing record 34 opens; their odd neighbours stay unknown (rev450b);
+     * the next even number is channel_live's, above */
+    CHECK(gz_journal_type_known(0x00050022) && gz_journal_type_known(0x00050024) && !gz_journal_type_known(0x00050025) &&
+          !gz_journal_type_known(0x00050027) && !gz_journal_type_known(0x00050023));
     /* Design 2 (J1): payouts_held, bundle_written, exit_plan and exit_ended change the bundle (an entry
      * added or dropped), so their batches are anchored (storage-encryption.md D3, 8.7.4 rule 1; rev207b L-1)
      * and no cut of the unanchored tail loses them; an exit step is not. */

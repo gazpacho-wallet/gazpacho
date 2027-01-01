@@ -15,6 +15,10 @@
 #include "gazpacho/channel.h"
 #include "gazpacho/round_msg.h"
 #include "gazpacho/tree_import.h"
+#ifdef GZ_SWEEP_TEST_HOOK
+#include "gazpacho/wallet_sweep.h"
+#include "standin_hold.h"
+#endif
 #include "check.h"
 
 #include <secp256k1.h>
@@ -1055,6 +1059,10 @@ static void two_lobbies(void)
 #define CHAN_SOLO 100253u        /* c = 100,000 + P(R), every channel output of T1-4's solo tree */
 #define FUNDING_SOLO 401783u     /* R_S(root) of T1-4 (SOLO-X) */
 
+/* The tree fee rate of the next prop_build_solo (0: the terms'). The whole proposal is then built at that
+ * rate: the funding its own R_S(root) under the terms' c, the tree, the payouts and record 44, the round_id. */
+static uint64_t SOLO_RATE;
+
 static void prop_build_solo(prop_t *P, const terms_t *t, const uint8_t host_f[33], const uint8_t host_c[33],
                             const uint8_t (*mf)[33], const uint8_t (*mc)[33], const uint8_t (*scr)[34], const char *fund,
                             const char *rid)
@@ -1062,6 +1070,7 @@ static void prop_build_solo(prop_t *P, const terms_t *t, const uint8_t host_f[33
     gz_tree_params_t prm;
     gz_tree_build_in_t bi;
     uint8_t keys[NM][33], internal[32], q[32], prev[32], txid[32], sh[32];
+    uint64_t rate = SOLO_RATE ? SOLO_RATE : t->o.tree_feerate, funding;
     size_t i = 0, k, len;
     if (!P->tree && !(P->tree = calloc(1, sizeof *P->tree))) abort();
     if (!P->pay && !(P->pay = calloc(1, sizeof *P->pay))) abort();
@@ -1076,6 +1085,8 @@ static void prop_build_solo(prop_t *P, const terms_t *t, const uint8_t host_f[33
     }
     CHECK(gz_tree_params_solo(&t->o, NM, &prm) == GZ_TREE_P_OK);
     CHECK(prm.funding_amount == FUNDING_SOLO && prm.capacity == CHAN_SOLO);
+    funding = prm.funding_amount;
+    if (SOLO_RATE) CHECK(gz_tree_requirement_solo(prm.levels, prm.n_levels, NM, prm.capacity, rate, &funding));
     if (!CR.agg_tweak(CR.ctx, host_f, (const uint8_t(*)[33])keys, NM, NULL, internal, q)) abort();
     P->p.funding_script[0] = 0x51;
     P->p.funding_script[1] = 0x20;
@@ -1089,7 +1100,7 @@ static void prop_build_solo(prop_t *P, const terms_t *t, const uint8_t host_f[33
     P->ftx[i++] = 0;
     memset(P->ftx + i, 0xfd, 1); memset(P->ftx + i + 1, 0xff, 3); i += 4;
     P->ftx[i++] = 1;
-    le64(P->ftx + i, prm.funding_amount); i += 8;
+    le64(P->ftx + i, funding); i += 8;
     P->ftx[i++] = 34;
     memcpy(P->ftx + i, P->p.funding_script, 34); i += 34;
     memset(P->ftx + i, 0, 4); i += 4;
@@ -1098,7 +1109,7 @@ static void prop_build_solo(prop_t *P, const terms_t *t, const uint8_t host_f[33
     P->p.funding_tx = P->ftx;
     P->p.funding_tx_len = i;
     P->p.funding_vout = 0;
-    P->p.funding_amount = prm.funding_amount;
+    P->p.funding_amount = funding;
     P->p.purpose = 1;
     P->p.terms_version = t->c.version;
     memcpy(P->p.terms_digest, t->cd, 32);
@@ -1109,7 +1120,7 @@ static void prop_build_solo(prop_t *P, const terms_t *t, const uint8_t host_f[33
     P->p.lstock_delay = GZ_TREE_LSTOCK_DEFAULT;   /* D-solospec-5 */
     P->p.end_height = E_SOLO;
     P->p.tree_anchors = 1;
-    P->p.tree_feerate = t->o.tree_feerate;
+    P->p.tree_feerate = rate;
     P->p.fixed_levels = prm.D;
     P->p.k = 1;
     P->p.layer_step = GZ_TREE_SLICE1_STEP;
@@ -1759,6 +1770,301 @@ static void rs6(void)
     party_free(&m0);
     prop_free(&PS);
 }
+
+/* The solo hold takes nothing of the tree from the saved proposal that the frozen terms give (C8, as
+ * core/tree/checks.c makes it for a new round): the tree fee rate, the fixed levels and the funding amount are
+ * gz_tree_params_solo's. A saved proposal that names others is no hold and no bind, on both roles, and takes
+ * the scope's earlier hold away (TH-3). Each proposal here is signed by the host's own key and carries the
+ * round_id made again from its own records, so that no stale round_id refuses it: what does is the value it names. */
+static void solo_hold_terms(void)
+{
+    party_t h0, m0;
+    terms_t TS;
+    prop_t G, B, K;
+    gz_tree_params_t prm;
+    uint8_t mf[NM][33], mc[NM][33], scr[NM][34], txid[32];
+    gz_sg_ch_t x, hx, mx;
+    sg_ch_t hc, mc0;
+    uint64_t a = 0, r1 = 0, r2 = 0;
+    memset(&G, 0, sizeof G);
+    memset(&B, 0, sizeof B);
+    memset(&K, 0, sizeof K);
+    member_keys(mf, mc);
+    party_init(&h0, GZ_SG_ROLE_HOST, "host");
+    party_init(&m0, GZ_SG_ROLE_MEMBER, "member 0");
+    terms_make(&TS, HPUB, 2, "lobby T", &HKP, 1);
+    party_slot(&h0, TS.od, 2);
+    party_slot(&m0, TS.od, 3);
+    memcpy(mf[0], M[1].factory, 33);   /* m0 sits second, as in rs6 */
+    memcpy(mc[0], M[1].contribution, 33);
+    memcpy(mf[1], m0.factory, 33);
+    memcpy(mc[1], m0.contribution, 33);
+    memcpy(scr[0], PSCR[1], 34);
+    memcpy(scr[1], PSCR[0], 34);
+    memcpy(scr[2], PSCR[2], 34);
+    memcpy(scr[3], PSCR[3], 34);
+    CHECK(gz_tree_params_solo(&TS.o, NM, &prm) == GZ_TREE_P_OK && prm.tree_feerate == 100 && prm.D >= 1);
+    prop_build_solo(&G, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                    (const uint8_t(*)[34])scr, "funding T", "T1");
+    prop_sign_host(&G, &TS, &h0);
+    /* a leaf pair of the same keys, whose bytes pass every check of a bind before the hold is asked */
+    prop_build(&K, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding T", "T1");
+/* B refused by both roles: the hold of the good proposal G, made first, is gone with it, and neither B's own
+ * channel nor G's binds (with no hold of the scope a bind that names no kickoff is refused as an argument:
+ * gz_sg_ch_bind knows a solo channel only from a solo hold). A bind that names a kickoff, the leaf pair K's,
+ * gets as far as the hold, and there is none */
+#define SOLO_REFUSED()                                                                                                 \
+    do {                                                                                                               \
+        CHECK(hold(&h0, &TS, &G, NULL) == GZ_SG_OK && hold(&m0, &TS, &G, NULL) == GZ_SG_OK && held(&m0) != NULL);      \
+        CHECK(hold(&m0, &TS, &B, NULL) == GZ_SG_E_HOLD && held(&m0) == NULL);                                          \
+        CHECK(hold(&h0, &TS, &B, NULL) == GZ_SG_E_HOLD && held(&h0) == NULL);                                          \
+        CHECK(bind_solo(&m0, 60, h0.factory, B.tree, 1, 1, &x, txid, &a) == GZ_SG_E_ARG && x == 0);                   \
+        CHECK(bind_solo(&h0, 60, m0.factory, B.tree, 1, 2, &x, txid, &a) == GZ_SG_E_ARG && x == 0);                   \
+        CHECK(bind_solo(&m0, 61, h0.factory, G.tree, 1, 1, &x, txid, &a) == GZ_SG_E_ARG && x == 0);                   \
+        CHECK(bind_solo(&h0, 61, m0.factory, G.tree, 1, 2, &x, txid, &a) == GZ_SG_E_ARG && x == 0);                   \
+        CHECK(bind_on(&m0, 62, h0.factory, K.tree, 1, 1, NULL, 0, &x, txid, &a) == GZ_SG_E_HOLD && x == 0);           \
+        CHECK(bind_on(&h0, 62, m0.factory, K.tree, 1, 2, NULL, 0, &x, txid, &a) == GZ_SG_E_HOLD && x == 0);           \
+    } while (0)
+
+    /* (1) built and signed whole at another rate, with its own R_S(root): a real solo tree, of other terms.
+     * Kills solo-terms-skipped */
+    SOLO_RATE = 200;
+    prop_build_solo(&B, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                    (const uint8_t(*)[34])scr, "funding T", "T1");
+    SOLO_RATE = 0;
+    prop_sign_host(&B, &TS, &h0);
+    CHECK(B.p.tree_feerate == 200 && B.p.funding_amount != FUNDING_SOLO && B.p.fixed_levels == prm.D);
+    CHECK(memcmp(B.round_id, G.round_id, 32) != 0);
+    SOLO_REFUSED();
+    /* (2) another rate whose every tree fee rounds to the terms' (99 and 101 against 100): R_S(root), and with it
+     * the funding amount, is the terms', and only the rate differs. The rate itself is compared, and for equality:
+     * 99 kills solo-terms-rate, 101 (above the terms', refused by nothing else) kills solo-terms-rate-above */
+    for (uint64_t rate = 99; rate <= 101; rate += 2) {
+        CHECK(gz_tree_requirement_solo(prm.levels, prm.n_levels, NM, prm.capacity, 100, &r1) &&
+              gz_tree_requirement_solo(prm.levels, prm.n_levels, NM, prm.capacity, rate, &r2) && r1 == r2 &&
+              r1 == FUNDING_SOLO);
+        SOLO_RATE = rate;
+        prop_build_solo(&B, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                        (const uint8_t(*)[34])scr, "funding T", "T1");
+        SOLO_RATE = 0;
+        prop_sign_host(&B, &TS, &h0);
+        CHECK(B.p.tree_feerate == rate && B.p.funding_amount == FUNDING_SOLO && B.p.fixed_levels == prm.D);
+        SOLO_REFUSED();
+    }
+    /* (3) other fixed levels, one more and one fewer than the terms' D, all else the terms'. core/tree's builder
+     * refuses these too (GZ_TREE_B_FIXED_LEVELS), so solo-terms-fixed alone is not seen here: a second lock */
+    prop_build_solo(&B, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                    (const uint8_t(*)[34])scr, "funding T", "T1");
+    B.p.fixed_levels = prm.D + 1u;
+    prop_sign_host(&B, &TS, &h0);
+    SOLO_REFUSED();
+    B.p.fixed_levels = prm.D - 1u;
+    prop_sign_host(&B, &TS, &h0);
+    SOLO_REFUSED();
+    /* (4) another funding amount at the terms' rate, a satoshi more and a satoshi less, the round_id made again over
+     * that amount (it covers it), so the amount alone is wrong. Several locks refuse it: the equality here, then the
+     * builder (GZ_TREE_B_SOLO_FUNDING), then gz_tree_solo_tree_check; so solo-terms-funding alone is not seen here */
+    B.p.fixed_levels = prm.D;
+    B.p.funding_amount = FUNDING_SOLO + 1u;
+    prop_rid(&B, &TS);
+    CHECK(memcmp(B.round_id, G.round_id, 32) != 0);
+    prop_sign_host(&B, &TS, &h0);
+    SOLO_REFUSED();
+    B.p.funding_amount = FUNDING_SOLO - 1u;
+    prop_rid(&B, &TS);
+    CHECK(memcmp(B.round_id, G.round_id, 32) != 0);
+    prop_sign_host(&B, &TS, &h0);
+    SOLO_REFUSED();
+#undef SOLO_REFUSED
+    /* the same proposal with the terms' own three values again: held, and its channel binds on both roles */
+    B.p.funding_amount = FUNDING_SOLO;
+    prop_rid(&B, &TS);
+    CHECK(memcmp(B.round_id, G.round_id, 32) == 0);
+    prop_sign_host(&B, &TS, &h0);
+    CHECK(hold(&m0, &TS, &B, NULL) == GZ_SG_OK && hold(&h0, &TS, &B, NULL) == GZ_SG_OK);
+    CHECK(bind_solo(&m0, 60, h0.factory, B.tree, 1, 1, &mx, txid, &a) == GZ_SG_OK && a == CHAN_SOLO);
+    CHECK(bind_solo(&h0, 60, m0.factory, B.tree, 1, 2, &hx, txid, &a) == GZ_SG_OK && a == CHAN_SOLO);
+    /* (5) a channel of the scope bound when other terms arrive (rate 101): refused, the bound channel as it was, the
+     * attempt kept so the scope stays taken (another attempt at the terms' own values is refused too), no second
+     * bind; the bound attempt itself is held again */
+    memcpy(&mc0, chan_of(&m0, mx), sizeof mc0);
+    memcpy(&hc, chan_of(&h0, hx), sizeof hc);
+    SOLO_RATE = 101;
+    prop_build_solo(&B, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                    (const uint8_t(*)[34])scr, "funding T", "T1");
+    SOLO_RATE = 0;
+    prop_sign_host(&B, &TS, &h0);
+    CHECK(hold(&m0, &TS, &B, NULL) == GZ_SG_E_HOLD && hold(&h0, &TS, &B, NULL) == GZ_SG_E_HOLD);
+    CHECK(held(&m0) != NULL && held(&m0)->n_members == 0 && memcmp(held(&m0)->round_id, G.round_id, 32) == 0);
+    CHECK(held(&h0) != NULL && held(&h0)->n_members == 0 && memcmp(held(&h0)->round_id, G.round_id, 32) == 0);
+    CHECK(bind_solo(&m0, 63, h0.factory, B.tree, 1, 1, &x, txid, &a) == GZ_SG_E_ARG && x == 0);
+    CHECK(bind_solo(&h0, 63, mf[0], B.tree, 0, 1, &x, txid, &a) == GZ_SG_E_ARG && x == 0);
+    prop_build_solo(&B, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                    (const uint8_t(*)[34])scr, "funding U", "T2");
+    prop_sign_host(&B, &TS, &h0);
+    CHECK(hold(&m0, &TS, &B, NULL) == GZ_SG_E_SLOT && hold(&h0, &TS, &B, NULL) == GZ_SG_E_SLOT);
+    CHECK(memcmp(chan_of(&m0, mx), &mc0, sizeof mc0) == 0 && memcmp(chan_of(&h0, hx), &hc, sizeof hc) == 0);
+    CHECK(hold(&m0, &TS, &G, NULL) == GZ_SG_OK && hold(&h0, &TS, &G, NULL) == GZ_SG_OK);
+    CHECK(held(&m0) != NULL && held(&m0)->n_members == NM && held(&h0) != NULL && held(&h0)->n_members == NM);
+    memset(&mc0, 0, sizeof mc0);
+    memset(&hc, 0, sizeof hc);
+    party_free(&h0);
+    party_free(&m0);
+    prop_free(&G);
+    prop_free(&B);
+    prop_free(&K);
+}
+
+#ifdef GZ_SWEEP_TEST_HOOK
+#define SOLO_BAL 60000u          /* the member's balance in the solo channel it leaves */
+
+/* The sweep `tx` of commitment n asked of member signer p for receive index `index`: 1 when it answers `want` for
+ * the reason `why`, and, refused, gives no signature and leaves its sweep records as they were. */
+static int sweep_answers(party_t *p, gz_sg_ch_t h, uint64_t n, const gzt_tx *tx, uint32_t index, gz_sg_err_t want, int why)
+{
+    static uint8_t raw[GZT_MAX_TX_BYTES];
+    static sg_msweep_t before[SG_MSWEEP_MAX];
+    static const gz_sg_ch_sweep_t zero;
+    gz_sg_ch_sweep_t out;
+    size_t len = 0;
+    int got = -1;
+    gz_sg_err_t e;
+    memcpy(before, p->sg->msweep, sizeof before);
+    memset(&out, 0xee, sizeof out);
+    CHECK(gzt_tx_serialize(tx, GZT_SER_NO_WITNESS, raw, sizeof raw, &len) == GZT_OK);
+    e = gzst_sg_ch_sweep(p->sg, h, n, raw, len, index, &out, &got);
+    if (e != want || got != why) {
+        printf("  sweep: %d why %d, not %d why %d\n", (int)e, got, (int)want, why);
+        return 0;
+    }
+    if (e == GZ_SG_OK) return out.n == 1;
+    return memcmp(&out, &zero, sizeof out) == 0 && memcmp(before, p->sg->msweep, sizeof before) == 0;
+}
+
+/* The unsigned sweep of the member's own delayed output of commitment `st`, paying p's receive index `index`. */
+static void solo_sweep_tx(party_t *p, const gz_ch_state_t *st, uint32_t index, uint64_t fee, gzt_tx *tx)
+{
+    static gz_ch_commit_t own;
+    static gzs_item_t it[GZ_XSW_MAX_ITEMS];
+    static gzt_spent_output spent[GZ_XSW_MAX_ITEMS];
+    static uint8_t sh[GZ_XSW_MAX_ITEMS][32];
+    uint8_t dest[34];
+    uint32_t n = 0;
+    CHECK(gz_ch_build_commitment(ctx, st, GZ_CH_SIDE_MEMBER, &own) == GZ_CH_OK);
+    CHECK(gzs_items(ctx, st, &own, NULL, 0, it, GZ_XSW_MAX_ITEMS, &n) == GZS_OK && n == 1 && it[0].core.value == SOLO_BAL);
+    CHECK(sg_receive_script(p->sg, index, dest) == GZ_SG_OK);
+    CHECK(gzs_build(it, n, 1, dest, fee, tx, spent, sh) == GZS_OK);
+}
+
+/* Two rules in one signer, each refusing by itself: the solo hold's terms (rebuild_solo) and the member's sweep
+ * (chan_sweep.c, purpose 0x0612, off outside tests). The channel is the member's at output 1 of a transaction whose
+ * output 0 is a neighbour's.
+ *   - with the terms met and the channel bound, the sweep's own rules still refuse, and the honest sweep is signed;
+ *   - with that sweep on record, a proposal of other terms is still no hold, and the sweep's answers do not move;
+ *   - a signer offered only other terms has no channel, so the very sweep that was signed is refused. */
+static void solo_hold_and_sweep(void)
+{
+    static const uint64_t RATE[3] = {99, 101, 200};
+    static const sg_msweep_t none[SG_MSWEEP_MAX];
+    static gzt_tx good, far, dear, early, next, wrong;
+    party_t h0, m0, m1;
+    terms_t TS;
+    prop_t G, B[3];
+    uint8_t mf[NM][33], mc[NM][33], scr[NM][34], txid[32], vn[66], sig[64];
+    gz_sg_ch_t x, hx, mx;
+    gz_sg_ch_signed_t s;
+    gz_ch_state_t st, other;
+    uint64_t a = 0;
+    uint32_t i;
+    memset(&G, 0, sizeof G);
+    memset(B, 0, sizeof B);
+    member_keys(mf, mc);
+    party_init(&h0, GZ_SG_ROLE_HOST, "host");
+    party_init(&m0, GZ_SG_ROLE_MEMBER, "member 0");
+    terms_make(&TS, HPUB, 2, "lobby W", &HKP, 1);
+    party_slot(&h0, TS.od, 2);
+    party_slot(&m0, TS.od, 3);
+    memcpy(mf[0], M[1].factory, 33);   /* m0 sits second, as in rs6 */
+    memcpy(mc[0], M[1].contribution, 33);
+    memcpy(mf[1], m0.factory, 33);
+    memcpy(mc[1], m0.contribution, 33);
+    memcpy(scr[0], PSCR[1], 34);
+    memcpy(scr[1], PSCR[0], 34);
+    memcpy(scr[2], PSCR[2], 34);
+    memcpy(scr[3], PSCR[3], 34);
+    prop_build_solo(&G, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                    (const uint8_t(*)[34])scr, "funding W", "W1");
+    prop_sign_host(&G, &TS, &h0);
+    for (i = 0; i < 3; i++) {
+        SOLO_RATE = RATE[i];
+        prop_build_solo(&B[i], &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                        (const uint8_t(*)[34])scr, "funding W", "W1");
+        SOLO_RATE = 0;
+        prop_sign_host(&B[i], &TS, &h0);
+    }
+    /* the terms' own tree: held, the member's channel bound, its commitment 0 completed with a balance */
+    CHECK(hold(&h0, &TS, &G, NULL) == GZ_SG_OK && hold(&m0, &TS, &G, NULL) == GZ_SG_OK);
+    CHECK(bind_solo(&m0, 70, h0.factory, G.tree, 1, 1, &mx, txid, &a) == GZ_SG_OK);
+    CHECK(bind_solo(&h0, 70, m0.factory, G.tree, 1, 2, &hx, txid, &a) == GZ_SG_OK);
+    gz_sg_test_balance(h0.sg, UINT64_MAX, 1);
+    gz_sg_test_balance(m0.sg, UINT64_MAX, 1);
+    chan_state(&st, &h0, hx, 70, &m0, mx, 70, GZ_CH_LEAF_FORM_SOLO);
+    CHECK(st.funding_vout == 1);
+    st.member_balance = SOLO_BAL;
+    solo_sweep_tx(&m0, &st, 0, 14, &good);
+    CHECK(sweep_answers(&m0, mx, 0, &good, 0, GZ_SG_E_NUMBER, GZS_WHY_CHANNEL));   /* no commitment of its own yet */
+    CHECK(gz_sg_ch_vnonce(m0.sg, mx, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_sign_other(h0.sg, hx, &st, 0, NULL, 0, vn, &s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(m0.sg, mx, &st, 0, NULL, 0, s.psig, sig, txid) == GZ_SG_OK);
+    /* requests that break one rule of the sweep each */
+    solo_sweep_tx(&m0, &st, 20, 14, &far);          /* 20 past the signer's own mark */
+    solo_sweep_tx(&m0, &st, 0, 6901, &dear);        /* 138 vbytes at 50 sat/vB: 6,900 */
+    early = good;
+    early.in[0].sequence--;
+    other = st;
+    other.funding_vout = 0;                         /* the neighbour's channel output, same transaction */
+    solo_sweep_tx(&m0, &other, 0, 14, &wrong);
+    next = good;
+#define SWEEP_RULES(by, ch)                                                                                            \
+    do {                                                                                                               \
+        CHECK(sweep_answers(&(by), ch, 0, &far, 20, GZ_SG_E_SWEEP_DEST, GZS_WHY_INDEX));                               \
+        CHECK(sweep_answers(&(by), ch, 0, &dear, 0, GZ_SG_E_FEE, GZS_WHY_FEE));                                        \
+        CHECK(sweep_answers(&(by), ch, 0, &early, 0, GZ_SG_E_SWEEP_SEQ, GZS_WHY_SEQUENCE));                            \
+        CHECK(sweep_answers(&(by), ch, 0, &wrong, 0, GZ_SG_E_OUTPOINT, GZS_WHY_INPUT));                                \
+        CHECK(sweep_answers(&(by), ch, 1, &next, 0, GZ_SG_E_NUMBER, GZS_WHY_CHANNEL));                                 \
+    } while (0)
+    CHECK(held(&m0) != NULL && held(&m0)->n_members == NM);
+    SWEEP_RULES(m0, mx);                            /* the terms met: the sweep's rules alone refuse */
+    CHECK(sweep_answers(&m0, mx, 0, &good, 0, GZ_SG_OK, GZS_WHY_NONE));
+    /* other terms while the channel is bound and its sweep on record: no hold; the sweep's answers as before, but
+     * that index 20 is now inside the window of the mark the sweep itself moved, and the channel's pin refuses it */
+    for (i = 0; i < 3; i++) {
+        CHECK(B[i].p.tree_feerate == RATE[i]);
+        CHECK(hold(&m0, &TS, &B[i], NULL) == GZ_SG_E_HOLD && hold(&h0, &TS, &B[i], NULL) == GZ_SG_E_HOLD);
+        CHECK(held(&m0) != NULL && held(&m0)->n_members == 0);
+        SWEEP_RULES(m0, mx);
+        CHECK(sweep_answers(&m0, mx, 0, &good, 0, GZ_SG_OK, GZS_WHY_NONE));
+    }
+    /* the same member's signer started again and offered other terms only: no hold, no channel, and so no sweep,
+     * though the request is the one signed above. Kills solo-terms-skipped with the sweep compiled in */
+    for (i = 0; i < 3; i++) {
+        party_init(&m1, GZ_SG_ROLE_MEMBER, "member 0");
+        party_slot(&m1, TS.od, 3);
+        CHECK(memcmp(m1.factory, m0.factory, 33) == 0);
+        CHECK(hold(&m1, &TS, &B[i], NULL) == GZ_SG_E_HOLD && held(&m1) == NULL);
+        CHECK(bind_solo(&m1, 70, h0.factory, B[i].tree, 1, 1, &x, txid, &a) == GZ_SG_E_ARG && x == 0);
+        CHECK(sweep_answers(&m1, mx, 0, &good, 0, GZ_SG_E_SLOT, GZS_WHY_CHANNEL));
+        CHECK(memcmp(m1.sg->msweep, none, sizeof none) == 0);
+        party_free(&m1);
+    }
+#undef SWEEP_RULES
+    party_free(&h0);
+    party_free(&m0);
+    prop_free(&G);
+    for (i = 0; i < 3; i++) prop_free(&B[i]);
+}
+#endif
+
 #else
 /* The order rule (SOLO-TREE.md 6): built as the product is, no build before
  * the exit piece (solo-4, GZ_TREE_BUILDER_VERSION_MAX 3) holds a solo
@@ -1984,6 +2290,10 @@ int main(int argc, char **argv)
     two_processes();
 #if GZ_SG_SOLO_HOLD
     rs6();
+    solo_hold_terms();
+#ifdef GZ_SWEEP_TEST_HOOK
+    solo_hold_and_sweep();
+#endif
 #else
     order_rule();
 #endif

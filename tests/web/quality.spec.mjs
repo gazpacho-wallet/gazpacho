@@ -176,6 +176,46 @@ test('every field has a label, every button a name, on every screen', async ({ p
   }
 });
 
+// The host reserve setting (terms.md 4.2a): a real checkbox with its label and its note tied to it, worked from
+// the keyboard with a visible focus, not wider than a phone, and its note readable in both themes.
+test('conditions, the host reserve setting: labelled, described by its note, worked by keyboard, readable', async ({ page }, info) => {
+  await start(info);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await signIn(page, fake);
+  await page.goto(fake.url + '#/conditions');
+  const box = page.locator('#cond-require_host_reserve');
+  await expect(page.getByRole('checkbox', { name: 'Require a host reserve' })).toHaveCount(1);
+  await expect(box).toHaveAttribute('aria-describedby', 'cond-reserve-note');
+  await expect(page.locator('#cond-reserve-note')).toBeVisible();
+  // the label is a target too
+  await page.locator('label[for="cond-require_host_reserve"]').click();
+  await expect(box).toBeChecked();
+  // by keyboard: Space toggles it, the focus shows, and Tab goes on to Save
+  await page.locator('#cond-max_exit_cost_sat').focus();
+  await page.keyboard.press('Tab');
+  await expect(box).toBeFocused();                                       // next after the last number field
+  const ring = await box.evaluate((el) => ({ style: getComputedStyle(el).outlineStyle, width: parseFloat(getComputedStyle(el).outlineWidth) }));
+  expect(ring.style, 'focus ring on the checkbox').not.toBe('none');
+  expect(ring.width).toBeGreaterThanOrEqual(2);
+  await page.keyboard.press('Space');
+  await expect(box).not.toBeChecked();
+  await page.keyboard.press('Space');
+  await expect(box).toBeChecked();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#save-conditions')).toBeFocused();
+  // phone width: the row and its note do not scroll sideways
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(wide).toBeLessThanOrEqual(0);
+  const size = await box.boundingBox();
+  expect(size.width).toBeGreaterThanOrEqual(16);
+  expect(size.height).toBeGreaterThanOrEqual(16);
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    expect(await contrast(page, '#cond-reserve-note'), scheme + ' note').toBeGreaterThanOrEqual(4.5);
+    expect(await contrast(page, 'label[for="cond-require_host_reserve"]'), scheme + ' label').toBeGreaterThanOrEqual(4.5);
+  }
+});
+
 test('phone width: nothing scrolls sideways, the tabs replace the side menu, the strip folds', async ({ page }, info) => {
   await start(info);
   await page.setViewportSize({ width: 360, height: 740 });

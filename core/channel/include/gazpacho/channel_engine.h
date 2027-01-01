@@ -185,7 +185,7 @@ enum {
     GZ_CHE_WHY_FLOOR,         /* L10: the host's floor on either commitment */
     GZ_CHE_WHY_IN_FLIGHT,     /* L4: max_htlc_value_in_flight */
     GZ_CHE_WHY_CAP,           /* L2: balance + pending incoming above channel_sat (CH-14) */
-    GZ_CHE_WHY_RESERVE,       /* L2a: above channel_sat - host_reserve (CH-2, proposed) */
+    GZ_CHE_WHY_RESERVE,       /* L2a: above channel_sat - host_reserve (terms.md 4.2a) */
     GZ_CHE_WHY_COPY,          /* L5: above UNPROTECTED_MAX before a counting copy acknowledged, or above balance_cap */
     GZ_CHE_WHY_BUDGET,        /* L6, L7: CH-25's one budget for unprotected value */
     GZ_CHE_WHY_EXPIRY,        /* L8 (failed back, never refused) */
@@ -403,7 +403,9 @@ typedef struct {
     uint64_t tree_rate;              /* R, sat/kvB: CN-15's floor for commit_feerate (at least 1) */
     uint64_t fee_ceiling;            /* the member's ceiling for update_fee (exit.md open point 18) */
     uint64_t max_in_flight;          /* L4: the member's max_htlc_value_in_flight; 0 the capacity */
-    uint64_t host_reserve;           /* L2a: the member-imposed host reserve (7.2, CH-2; proposed), 0 none */
+    /* L2a: the member-imposed host reserve (7.2; terms.md 4.2a), 0 none. The member refuses a payment that would
+     * leave it more than channel_sat less this; the host's gz_che_add offers none. */
+    uint64_t host_reserve;
     /* The most the member's own signer lets it hold on this channel, sat (signer-process.md 5.11 C3), its pending
      * payments with it; 0: UNPROTECTED_MAX, the shipped signer's. The member refuses a payment above it (L5, 7.4)
      * whatever copy there is, and the host's gz_che_add offers none (gz_che_offer_fits). */
@@ -659,7 +661,7 @@ uint64_t gz_che_unprotected_max(const gz_che_t *e);
 uint64_t gz_che_balance_cap(const gz_che_t *e);
 /* L5 at the host, which gz_che_add asks before it offers a payment of
  * `amount` sat (GZ_CHE_E_REFUSED; payment.md PM-10 step 8): 1 when no commitment still to be signed would hold more
- * than the cap for the member. A payment the member failed back counts until
+ * than the cap, and than channel_sat less the host reserve, for the member. A payment the member failed back counts until
  * its removal is committed on both sides, so a payment that fits here is
  * within the member's own L5 whatever is on its way (channel.md 7.3, 7.4). */
 int gz_che_offer_fits(const gz_che_t *e, uint64_t amount);

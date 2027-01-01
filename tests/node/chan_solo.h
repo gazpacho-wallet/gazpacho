@@ -787,6 +787,7 @@ static void sc_body(const ct_world_t *w)
     const uint32_t m = w->seat - 1u, E = w->r->def.end_height;
     const uint32_t d = w->prm->depth[m], D = w->prm->D;
     const int node = (int)ZD_T.leaf_state[m];
+    const uint64_t reserve = CT_BEFORE_JOIN ? 2337u : 0u;
     gz_outpoint_t fo;
     uint8_t txid[32], id[32], o1[1024], o2[1024];
     uint32_t vout = 99;
@@ -867,6 +868,8 @@ static void sc_body(const ct_world_t *w)
         /* its id and its output: this member's, not output 0 by habit */
         CHECK(!memcmp(k->channel_id, id, 32) && !memcmp(k->chan_txid, txid, 32) && k->chan_vout == vout);
         CHECK(k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO && k->ct.vout == vout);                /* kills solo-vout-zero */
+        /* the seat's host reserve (terms.md 4.2a) is carried as in a leaf pair: a join cannot know the tree's form */
+        CHECK(k->ct.host_reserve == reserve && k->e.cfg.host_reserve == reserve);              /* Kills hostres-solo-dropped */
         /* exit.md 4.4a, by hand: n = d + 1 and its dates */
         CHECK(k->ct.d == d && k->ct.n == d + 1u && k->ct.end_height == E && k->ct.path_seq1 == 1);
         CHECK(k->ct.force_by == E - 2u - (d + 1u) * 6u - 8u && k->ct.stop_credit == k->ct.force_by - 6u);
@@ -911,6 +914,10 @@ static void sc_body(const ct_world_t *w)
         memcpy(SC[w->seat].view[n], k->view_id, sizeof k->view_id);
     }
     if (ct_chan(1)->e.p.own_n != 0 || ct_chan(0)->e.p.own_n != 0) return;
+    if (reserve) CHECK(ct_grind(&ct_chan(1)->ct) == reserve);   /* HH-41a over a solo tree: the line, to the satoshi */
+    /* exit.md 6.4a: what the walk at E may bid against the host's commitment is the output less b, payments in flight
+     * counted in b as L2a counts them: never less than the reserve */
+    if (reserve) CHECK(CT_OWED == 100000 - reserve && gz_xe_solo_race_cap(100000, 1, CT_OWED) == reserve);
     CHECK(!memcmp(ct_chan(0)->snap.own_txid, ct_chan(1)->snap.other_txid, 32) &&
           !memcmp(ct_chan(1)->snap.own_txid, ct_chan(0)->snap.other_txid, 32));   /* the same two transactions */
 
@@ -991,6 +998,7 @@ static void sc_body(const ct_world_t *w)
             k->ct = was;
         }
         ct_replay_end();
+        if (reserve) ct_reserve_at_start(n, w);
     }
     sc_hostile_saved(0, vout);
     sc_hostile_saved(1, vout);
@@ -1055,6 +1063,13 @@ static void test_chan_solo(void)
     ZD_SOLO = 0;
     if (!SC_ON) return;
     sc_across();
+    ZD_SOLO = 1;
+    CT_BODY = sc_body;
+    CT_BEFORE_JOIN = ct_require_reserve;   /* the same channel, at the output its neighbour shares, under a host reserve */
+    zd_gate_at(3);
+    CT_BEFORE_JOIN = NULL;
+    CT_BODY = NULL;
+    ZD_SOLO = 0;
     ZD_SOLO = 1;
     CT_BODY = sc_in_round;
     for (SC_FAIL = 0; SC_FAIL <= 1; SC_FAIL++)
