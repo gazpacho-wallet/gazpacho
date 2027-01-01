@@ -3592,7 +3592,7 @@ static void test_figures_read_running(void)
         f.mid = MID[i];
         f.mid_at = 3;                                /* the coin is read, its change address not yet */
         f.tip_before = f.tip_later = i == 0 ? 110 : 111;
-        CHECK(gzp_wport_scan_view(&w, &view) == 0);  /* kills fig-read-stale, fig-read-spends, fig-read-torn */
+        CHECK(gzp_wport_scan_view(&w, &view) == 0);  /* kills fig-read-stale, fig-read-spends, fig-read-torn, own-plan */
         before = i == 0 ? (long long)mid_change.amount : 500000;
         CHECK(row(&a, "a funding goes its way while a read runs", before, before, "scanning", "coin_spent"));   /* kills fig-read-torn-untold */
         CHECK(held_by_txid_tag(&w, 0xd1) == (i == 0 ? -1 : 1));   /* and no plan is offered what was spent */
