@@ -44,10 +44,11 @@ static gz_pay_fwd_t *fwd_in(gz_pay_t *p, uint32_t ch, uint64_t id)
     return NULL;
 }
 
-/* The pending value the host offers on `ch`, in sat (PM-10 step 5). */
-static uint64_t offered(const gz_pay_t *p, uint32_t ch)
+/* The pending value the host offers on `ch`, in sat (PM-10 step 5): what it
+ * forwards, and its own payments to that member (HP-4). */
+uint64_t pay_offered(const gz_pay_t *p, uint32_t ch)
 {
-    uint64_t sum = 0;
+    uint64_t sum = pay_host_offered(p, ch);
     uint32_t i;
     for (i = 0; i < GZ_PAY_MAX_FWD; i++) {
         const gz_pay_fwd_t *f = &p->p.fwd[i];
@@ -77,6 +78,8 @@ static uint16_t checks(gz_pay_t *p, const gz_pay_in_t *r, const gz_pay_fwd_t *se
     if (o == GZ_PAY_MAX_CH) return GZ_PAY_F_UNKNOWN_NEXT_PEER;
     co = &p->cfg.ch[o];
     *out_ch = o;
+    /* HP-9: the host is paying this hash to that member itself: not a second one beside it */
+    if (pay_host_pays(p, o, r->hash)) return GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE;
     /* 3: a design-2 factory, the engine usable, the payee connected */
     if (!co->design2 || !co->e->cfg.gate_passed || co->e->p.failed || co->e->p.stopped || !co->connected)
         return GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE;
@@ -87,7 +90,7 @@ static uint16_t checks(gz_pay_t *p, const gz_pay_in_t *r, const gz_pay_fwd_t *se
     /* 5: the terms' limits on amt_out, msat; whole satoshis (the channel's unit) */
     if (hop->amt_msat < 1000u * co->payment_min_sat) return GZ_PAY_F_AMOUNT_BELOW_MINIMUM;
     if (hop->amt_msat > 1000u * co->payment_max_sat || hop->amt_msat % 1000u) return GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE;
-    pend = offered(p, o) - (self ? self->amt_out : 0);
+    pend = pay_offered(p, o) - (self ? self->amt_out : 0);
     if (pend + hop->amt_msat / 1000u > co->max_in_flight_sat) return GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE;
     /* 5a: h_in ≤ tip + CLTV_MAX */
     if ((uint64_t)r->cltv > (uint64_t)p->tip + GZ_PAY_CLTV_MAX) return GZ_PAY_F_EXPIRY_TOO_FAR;

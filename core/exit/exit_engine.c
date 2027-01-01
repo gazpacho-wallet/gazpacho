@@ -1570,6 +1570,12 @@ static int leaf_wait_spare(const gz_xe_t *x, size_t i)
     return (int64_t)x->tip < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B;
 }
 
+/* The path's length, n steps of A blocks each, reaches E from here (6.3 step 0). */
+static int within_path(const gz_xe_t *x, const gz_xe_plan_t *p)
+{
+    return (uint64_t)x->tip + (uint64_t)p->n_steps * p->c.A >= p->end_height;
+}
+
 /* An exit begun at or after E is the distribution (6.4), not the path. */
 static int end_started(const gz_xe_t *x)
 {
@@ -1591,7 +1597,7 @@ static int waits_end(const gz_xe_t *x)
     if (!end_started(x) || x->tip >= p->end_height) return 0;
     if (x->st[0].ours && (node_conf(x, 0) || (f->known && memcmp(f->spender, p->node[0].txid, 32) == 0))) return 0;
     if (x->reason != GZ_XE_WHY_DEADLINE && x->reason != GZ_XE_WHY_GATE_FAILED) return 1;
-    return (uint64_t)x->tip + (uint64_t)p->n_steps * p->c.A >= p->end_height;
+    return within_path(x, p);
 }
 
 static gz_status_t decide_member(gz_xe_t *x, gz_action_list_t *out)
@@ -2332,15 +2338,24 @@ static int may_begin_again(const gz_xe_t *x, uint8_t reason, uint32_t tip)
     return x->started && !x->ended && end_started(x) && reason != GZ_XE_WHY_PAYOUT && tip < x->plan.end_height;
 }
 
+/* The reason of a begin the person confirms now, for the path as it is. */
+#define PERSON_NOW (GZ_XE_WHY_USER | GZ_XE_WHY_CONFIRMED)
+
+/* Too near E to begin with plan `p` (exit.md 6.3 step 0): below E within the path's length of it the root kickoff would
+ * void the distribution, which pays every member, for a payout that is valid some blocks later. Every begin is judged
+ * here but the one the person confirms now; one of an exit begun at or after E only at a tip answered whole (6.4). */
+static int near_end(const gz_xe_t *x, const gz_xe_plan_t *p, uint8_t reason)
+{
+    if (reason == PERSON_NOW || !x->have_held || x->tip >= p->end_height) return 0;           /* RULE-EXIT:NEAR_END_PERSON */
+    if (x->started && !x->tip_synced) return 1;                                             /* RULE-EXIT:NEAR_END_SYNCED */
+    return within_path(x, p);                                                               /* RULE-EXIT:NEAR_END_WAITS */
+}
+
 int gz_xe_may_begin(const gz_xe_t *x, uint8_t reason)
 {
     if (!x || x->ended) return 0;
-    if (!x->started) return 1;
-    if (!x->tip_known || !may_begin_again(x, reason, x->tip)) return 0;
-    /* A deadline and the gate wait for E within the path's length of it, as waits_end: a begin at such a tip, a small
-     * reorganisation across E, would send the root kickoff and void the distribution for every member. */
-    if (reason != GZ_XE_WHY_DEADLINE && reason != GZ_XE_WHY_GATE_FAILED) return 1;
-    return x->tip_synced && (uint64_t)x->tip + (uint64_t)x->plan.n_steps * x->plan.c.A < x->plan.end_height;   /* RULE-EXIT:AGAIN_NOT_NEAR_E */
+    if (x->started && (!x->tip_known || !may_begin_again(x, reason, x->tip))) return 0;
+    return !near_end(x, &x->plan, reason);
 }
 
 int gz_xe_at_end(const gz_xe_t *x)
@@ -2353,6 +2368,7 @@ gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, ui
 {
     const gz_xe_plan_t *use;
     if (!x || !out || !refused) return GZ_ERR_ARGUMENT;
+    if ((reason & GZ_XE_WHY_CONFIRMED) && reason != PERSON_NOW) return GZ_ERR_ARGUMENT;     /* RULE-EXIT:CONFIRMED_PERSON_ONLY */
     *refused = 0;
     if (plan || !x->tip_known || !may_begin_again(x, reason, x->tip)) *refused = plan_refusal(x, plan);
     if (*refused) return GZ_OK;
@@ -2364,11 +2380,12 @@ gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, ui
     /* a solo tree: the walk's memory, and the payouts that pay the member at E wherever the path stops (part 2c) */
     if (use->solo && !x->solo) { *refused = GZ_XE_REFUSED_SOLO; return GZ_OK; }             /* RULE-EXIT:SOLO_BEGIN_ON */
     if (use->solo && !x->have_held) { *refused = GZ_XE_REFUSED_PAYOUTS; return GZ_OK; }     /* RULE-EXIT:SOLO_BEGIN_HELD */
+    if (near_end(x, use, reason)) { *refused = GZ_XE_REFUSED_NEAR_END; return GZ_OK; }      /* RULE-EXIT:BEGIN_NOT_NEAR_E */
     if (use->host) {
         if (use->profile != GZ_XE_PROFILE_INTERIM) { *refused = GZ_XE_REFUSED_PROFILE; return GZ_OK; }
         if (rate == 0) return GZ_ERR_ARGUMENT;          /* any other rate: its bound (the fee share) is the program's */
     }
-    return start(x, plan, reason, rate, out);
+    return start(x, plan, reason & (uint8_t)~GZ_XE_WHY_CONFIRMED, rate, out);
 }
 
 gz_status_t gz_xe_release(gz_xe_t *x, const gz_outpoint_t *ops, size_t n, uint32_t rate, gz_action_list_t *out,

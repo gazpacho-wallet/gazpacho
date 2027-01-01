@@ -14,6 +14,12 @@
  *                                    and a penalty pass them, and none of it ends the program
  *   test_program_chain_real rows     the worker's queue is full of watches, and a fifth channel comes before the first is
  *                                    dropped: the guards look all the same
+ *   test_program_chain_real resends  the real limits: a tip's 880 penalties sent again, twice, while a server hangs; then a
+ *                                    confirmed breach's 44, a watch, a restart; and the same with one server (no guards):
+ *                                    the last lane of the backlog (pchain.h), spec/channel.md 10.3b rule 9
+ *   test_program_chain_real swap     a change of chain servers while a tip's penalties sent again wait at a server that
+ *                                    takes none: made at once, by the rule (120) and by the person's "swap now" (880); they
+ *                                    are asked of the new server in their order without another tip
  *   test_program_chain_real crowdN   0, 60 and 1,000 broadcasts wait, N servers of N + 1 hang and the honest one takes
  *                                    0.3 s for each transaction; then a channel that is already breached is watched, in a
  *                                    fresh program and after a restart: the penalty is out within CROWD_MS
@@ -31,6 +37,7 @@
 #include <unistd.h>
 
 #include "gazpacho/chain.h"
+#include "csrc.h"
 #include "pchain.h"
 #include "wport.h"
 #include "../../program/executor.c" /* execute_one: what the node's flag becomes at the worker */
@@ -50,7 +57,7 @@
 #define CROWD_MS 10000u
 #define SERVERS 4
 
-enum { TIP = 0, BYTES, HANG, DECOY, EARLY, TWO_SLOW, CASES };
+enum { TIP = 0, BYTES, HANG, DECOY, EARLY, TWO_SLOW, CASES, SWAP };
 static const char *const NAMES[CASES] = {"tip", "bytes", "hang", "decoy", "early", "two-slow"};
 
 static int failures, checks;
@@ -76,6 +83,7 @@ static struct {
     unsigned hung;  /* requests that hang now */
     unsigned posts; /* transactions sent to the honest one */
     uint32_t post_ms; /* what each takes there */
+    int rec;          /* the server whose transactions POSTED has: the honest one, but in SWAP */
     uint8_t hdr[TIPS_MAX][GZ_HEADER_LEN], id[TIPS_MAX][32];
     uint32_t top;
     tx_t prev[WATCHES], spender, answer;
@@ -83,6 +91,9 @@ static struct {
 } S;
 
 static unsigned TALKS; /* connections being answered, under MU */
+#define POSTED_MAX 4096
+static uint8_t POSTED[POSTED_MAX][32]; /* what the honest server was sent, in order, under MU */
+static unsigned N_POSTED;
 
 static uint64_t now_ms(void)
 {
@@ -211,6 +222,7 @@ static int answer(int k, const char *path, const char *body, char *out)
             return strcpy(out, "bad-txns-inputs-missingorspent"), 400;
         }
         S.posts += !k;
+        if (k == S.rec && N_POSTED < POSTED_MAX) memcpy(POSTED[N_POSTED++], id, 32);
         if (!k && !memcmp(id, S.answer.id, 32) && !S.answered) {
             S.answered = 1;
             S.answered_at = now_ms();
@@ -292,6 +304,7 @@ static void *talk(void *arg)
         int post = !strncmp(q, "POST", 4), zero = !strcmp(path + 1, "/block-height/0");
         if (c.k && !zero && (S.scene == DECOY || S.scene == TWO_SLOW)) hold(SLOW_MS);
         if (c.k && !zero && S.scene == HANG) hold(UINT32_MAX);
+        if (!c.k && post && S.scene == SWAP) hold(UINT32_MAX);
         if (!c.k && post && S.post_ms) wait_ms(S.post_ms);
         pthread_mutex_lock(&MU);
         int st = answer(c.k, path + 1, post ? body : NULL, out);
@@ -670,7 +683,7 @@ static void backlog(void)
     CHECK(answered_within(5000));
     /* one whose result is waited for keeps its place and its id: the answer waits beside it */
     CHECK(send_tx(&c, &kept) == 0);
-    CHECK(c.n_lane[GZP_LANE_ANSWER] == 2 && c.n_lane[GZP_LANE_SEND] == ROOM - 1); /* Kills cg-moves-awaited. */
+    CHECK(c.n_lane[GZP_LANE_ANSWER] == 2 && c.n_lane[GZP_LANE_SEND] == ROOM - 1); /* Kills cg-moves-awaited, ll-move-any. */
     for (int i = 0; i < 2; i++) { /* the oldest of three goes, for the newest */
         make(&pen[i], S.spender.id, AMOUNT - 2000 - (uint64_t)i, pay, sizeof pay, NULL);
         CHECK(send_tx(&c, &pen[i]) == 0 && c.n_lane[GZP_LANE_ANSWER] == 2); /* Kills cg-answers-grow. */
@@ -742,6 +755,324 @@ static void rows(void)
     printf("rows: done\n");
 }
 
+/* Where the honest server was first sent `id`, from `from` on; -1: not. */
+static int posted_at(const uint8_t id[32], unsigned from)
+{
+    int at = -1;
+    pthread_mutex_lock(&MU);
+    for (unsigned i = from; i < N_POSTED && at < 0; i++)
+        if (!memcmp(POSTED[i], id, 32)) at = (int)i;
+    pthread_mutex_unlock(&MU);
+    return at;
+}
+static unsigned posted(void)
+{
+    pthread_mutex_lock(&MU);
+    unsigned n = N_POSTED;
+    pthread_mutex_unlock(&MU);
+    return n;
+}
+static unsigned posted_within(unsigned n, uint32_t ms)
+{
+    for (uint64_t end = now_ms() + ms; posted() < n && now_ms() < end;) wait_ms(5);
+    return posted();
+}
+static int send_again(gzp_chain_t *c, const tx_t *t) { return gzp_chain_broadcast_again(c, t->b, t->n); }
+
+/* Takes what the worker tells and asks again, until the backlog is empty or `ms` are over. Asserts at every turn that
+ * the lanes leave in their order: no penalty sent again while an answer or anything else sent waits. */
+static void run_dry(gzp_chain_t *c, uint32_t ms)
+{
+    size_t again0 = c->n_lane[GZP_LANE_AGAIN];
+    for (uint64_t end = now_ms() + ms; c->n_backlog && now_ms() < end;) {
+        gz_event_t ev;
+        struct pollfd p = {gzp_chain_fd(c), POLLIN, 0};
+        (void)poll(&p, 1, 20);
+        while (gzp_chain_take(c, &ev) == 1) {
+        }
+        CHECK(gzp_chain_retry(c) == 0);
+        CHECK(c->n_lane[GZP_LANE_ANSWER] + c->n_lane[GZP_LANE_SEND] + c->n_lane[GZP_LANE_WATCH] == 0 ||
+              c->n_lane[GZP_LANE_AGAIN] == again0);
+    }
+    CHECK(c->n_backlog == 0);
+}
+
+/* THE REAL LIMITS (review e of #427, Medium 1; review f, finding 1; spec/channel.md 10.3b rule 9): the worker's 16
+ * broadcasts, the backlog's 1,024 a lane, a guard's 256 copies, and a tip's 880 penalties sent again of four channels
+ * with five revoked commitments each (GZ_NODE_MAX_RESENDS), 44 of them a confirmed breach's (GZ_CH_MAX_PENALTY). */
+static void resends(void)
+{
+    enum { TIP = GZ_NODE_MAX_RESENDS, LEAD = 44, UP = 4, PART = 120 };
+    static gzp_chain_t c;
+    static gzp_exec_t ex;
+    static gzp_options_t opt;
+    static tx_t t[TIP], pen[LEAD];
+    static const uint8_t pay[22] = {0x00, 0x14, 0xab};
+    gz_chainw_guard_stats st;
+    gz_action_t a;
+    unsigned mark;
+    int at, last;
+    for (unsigned i = 0; i < TIP; i++) t[i] = other(i);
+
+    /* ---- two servers, one hangs: guards ---- */
+    serve_all(HANG, 2);
+    open_chain(&c, 2, NULL);
+    CHECK(c.n_guards == 2 && c.backlog_cap == GZP_CHAIN_BACKLOG);
+    CHECK(gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 1) == 0);
+    until_hung(2);
+    /* a tip: the first five as the node's own actions, through the executor */
+    ex.chain = &c;
+    ex.opt = &opt;
+    memset(&a, 0, sizeof a);
+    a.kind = GZ_ACTION_BROADCAST;
+    a.u.broadcast.again = 1;
+    for (unsigned i = 0; i < TIP; i++) {
+        if (i < 5) {
+            a.u.broadcast.tx.data = t[i].b;
+            a.u.broadcast.tx.len = t[i].n;
+            execute_one(&ex, &a);
+            CHECK(!ex.fatal);
+        } else {
+            CHECK(send_again(&c, &t[i]) == 0);
+        }
+        /* one at a time is with the worker, the rest wait in the last lane. Kills ll-executor, ll-lane, ll-one-at-a-time. */
+        CHECK(c.n_lane[GZP_LANE_AGAIN] == i && c.n_lane[GZP_LANE_SEND] == 0 && c.n_lane[GZP_LANE_ANSWER] == 0);
+    }
+    CHECK(c.again_id != 0 && c.n_backlog == TIP - 1 && !c.why);
+    /* the next tips, the worker still hung: none that waits is kept twice (the one the worker holds is asked again), and
+     * the lane never holds more than a tip's. Kills ll-twice. */
+    for (int tip = 0; tip < 2; tip++) {
+        for (unsigned i = 0; i < TIP; i++) CHECK(send_again(&c, &t[i]) == 0);
+        CHECK(c.n_lane[GZP_LANE_AGAIN] == TIP && c.n_backlog == TIP && !c.why);
+    }
+    /* no guard has a copy of them, so the honest server has had none: its guard's queue is for what answers a breach.
+     * Kills ll-copies. */
+    wait_ms(500);
+    for (size_t g = 0; g < 2; g++) CHECK(gz_chainw_guard_stats_get(c.w, g, &st) && st.waiting == 0 && st.sent == 0);
+    CHECK(posted() == 0);
+    /* a watch passes them all */
+    CHECK(gzp_chain_watch_tx(&c, t[0].id, 1, 2) == 0 && c.n_lane[GZP_LANE_WATCH] == 0);
+    /* THE CONFIRMED BREACH: its server shows it, and its 44 penalties are the next 44 transactions the honest server is
+     * sent, while 880 wait and the worker hangs. */
+    pthread_mutex_lock(&MU);
+    S.spent = 1;
+    pthread_mutex_unlock(&MU);
+    CHECK(gzp_chain_unwatch(&c, 0, S.prev[0].id, 0) == 0 && gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 3) == 0);
+    CHECK(breach_told(&c, 5000));
+    pen[0] = S.answer;
+    for (unsigned i = 1; i < LEAD; i++) make(&pen[i], S.spender.id, AMOUNT - 2000 - i, pay, sizeof pay, NULL);
+    uint64_t from = now_ms();
+    for (unsigned i = 0; i < LEAD; i++) CHECK(send_tx(&c, &pen[i]) == 0);
+    /* the worker has room for fifteen beside the one it holds; the others wait as answers, before every resend */
+    CHECK(c.n_lane[GZP_LANE_ANSWER] == LEAD - (GZ_CHAINW_MAX_BROADCASTS - 1) && c.n_lane[GZP_LANE_AGAIN] == TIP);
+    CHECK(posted_within(LEAD, 2 * CROWD_MS) == LEAD);
+    uint64_t took = now_ms() - from;
+    for (unsigned i = 0; i < LEAD; i++) CHECK(posted_at(pen[i].id, 0) >= 0);
+    wait_ms(300);
+    CHECK(posted() == LEAD); /* and nothing else */
+    /* a report sends four that wait as resends (their breach is confirmed now): they leave the last lane for the lane of
+     * what is sent, and the guards have them. Kills ll-no-move-up. */
+    for (unsigned i = TIP - UP; i < TIP; i++) CHECK(send_tx(&c, &t[i]) == 0);
+    CHECK(c.n_lane[GZP_LANE_AGAIN] == TIP - UP && c.n_lane[GZP_LANE_SEND] == UP && !c.why);
+    CHECK(posted_within(LEAD + UP, 2 * CROWD_MS) == LEAD + UP);
+    for (unsigned i = TIP - UP; i < TIP; i++) CHECK(posted_at(t[i].id, 0) >= (int)LEAD);
+    printf("resends: %d waiting, the worker hung: a confirmed breach's %d penalties were at the honest server %.2f s "
+           "after they were asked for\n", TIP, LEAD, (double)took / 1000);
+    /* a restart while the worker holds one: the next tip's first is taken again. Kills ll-restart-stuck. */
+    gzp_chain_restart(&c);
+    CHECK(c.n_backlog == 0 && c.again_id == 0);
+    CHECK(gzp_chain_watch_channel(&c, S.prev[0].id, 0, 1, 4) == 0);
+    for (unsigned i = 0; i < PART; i++) CHECK(send_again(&c, &t[i]) == 0);
+    CHECK(c.n_lane[GZP_LANE_AGAIN] == PART - 1 && c.again_id != 0);
+    for (unsigned i = 1; i <= 20; i++) CHECK(send_tx(&c, &pen[i]) == 0); /* five more than the worker has room for */
+    CHECK(c.n_lane[GZP_LANE_ANSWER] + c.n_lane[GZP_LANE_SEND] == 5 && c.n_lane[GZP_LANE_AGAIN] == PART - 1);
+    /* a tip names one of those that wait there: it is not queued again behind them */
+    CHECK(send_again(&c, &pen[20]) == 0);
+    CHECK(c.n_lane[GZP_LANE_ANSWER] + c.n_lane[GZP_LANE_SEND] == 5 && c.n_lane[GZP_LANE_AGAIN] == PART - 1);
+    /* the servers let go: every lane before the last, then the resends in the order the node gave them, each once
+     * (a part of a tip's, PART: one at a time, the whole 880 take minutes even here). Kills ll-again-stuck. */
+    mark = posted();
+    pthread_mutex_lock(&MU);
+    S.over = 1;
+    pthread_mutex_unlock(&MU);
+    for (unsigned i = 0; i < PART; i++) CHECK(send_again(&c, &t[i]) == 0); /* a tip while they leave */
+    run_dry(&c, 240000);
+    last = -1;
+    for (unsigned i = 1; i < PART; i++) {
+        at = posted_at(t[i].id, mark);
+        CHECK(at > last);
+        last = at > last ? at : last;
+    }
+    CHECK(!c.why);
+    gzp_chain_close(&c);
+    serve_none(2);
+
+    /* ---- one server: no guards. The one line of everything else is as it was; the last lane is behind it. ---- */
+    for (int full = 0; full < 2; full++) {
+        enum { FEW = 40, ROOM = 8 };
+        gzp_chain_limits_t lim;
+        memset(&lim, 0, sizeof lim);
+        lim.backlog = full ? ROOM : 0;
+        serve_all(HANG, 1);
+        S.post_ms = 300;
+        pthread_mutex_lock(&MU);
+        N_POSTED = 0;
+        pthread_mutex_unlock(&MU);
+        open_chain(&c, 1, &lim);
+        CHECK(c.n_guards == 0);
+        for (unsigned i = 0; i < FEW; i++) CHECK(send_again(&c, &t[i]) == 0);
+        for (unsigned i = 0; i < FEW; i++) CHECK(send_again(&c, &t[i]) == 0);
+        /* full: the newcomer is left out, never fatal. Kills ll-full-fatal. */
+        CHECK(c.n_lane[GZP_LANE_AGAIN] == (full ? ROOM : FEW) && c.n_lane[GZP_LANE_WATCH] == 0 && !c.why);
+        /* a watch and another broadcast do not wait behind them. Kills ll-own-line. */
+        CHECK(gzp_chain_watch_tx(&c, t[0].id, 1, 2) == 0 && c.n_lane[GZP_LANE_WATCH] == 0);
+        CHECK(send_tx(&c, &pen[3]) == 0 && c.n_lane[GZP_LANE_WATCH] == 0);
+        /* more of them than the worker has room for: three wait in the one line. A tip that names one of those does
+         * not queue it again behind them. Kills ll-again-beside. */
+        for (unsigned i = 4; i <= 20; i++) CHECK(send_tx(&c, &pen[i]) == 0);
+        CHECK(c.n_lane[GZP_LANE_WATCH] == 3);
+        CHECK(send_again(&c, &pen[20]) == 0);
+        CHECK(c.n_lane[GZP_LANE_AGAIN] == (full ? ROOM : FEW) && c.n_lane[GZP_LANE_WATCH] == 3 && !c.why);
+        run_dry(&c, 120000);
+        /* the one the worker held, the lane's, and the eighteen that are no resends */
+        CHECK(posted_within((full ? ROOM : FEW) + 19, 60000) == (full ? ROOM : FEW) + 19u);
+        /* the ones kept are the first the node gave, the ones it put first; the newcomers were left out. Kills
+         * ll-full-grows (the oldest leaving for the newest). */
+        for (unsigned i = 0; i <= ROOM; i++) CHECK(posted_at(t[i].id, 0) >= 0);
+        CHECK((posted_at(t[FEW - 1].id, 0) < 0) == (full != 0));
+        at = posted_at(pen[3].id, 0);
+        CHECK(at >= 0 && at <= 1); /* behind the one the worker held at most */
+        CHECK(!c.why);
+        gzp_chain_close(&c);
+        serve_none(1);
+    }
+}
+
+/* One turn of the program's loop: what the worker tells, then what waits, then a ready change of servers. */
+static void swap_turn(gzp_chain_t *c)
+{
+    gz_event_t ev;
+    struct pollfd p = {gzp_chain_fd(c), POLLIN, 0};
+    (void)poll(&p, 1, 20);
+    while (gzp_chain_take(c, &ev) == 1) {
+    }
+    CHECK(gzp_chain_retry(c) == 0);
+}
+
+/* A CHANGE OF CHAIN SERVERS UNDER THE FLOOD (reviews g and h of #427, Medium): the program runs on a server that answers
+ * everything but takes no transaction, so the last lane never empties. */
+static void swap(void)
+{
+    /* ALL: how many are followed to the new server, which takes one after the other in about 0.3 s. By the rule a part of
+     * a tip's waits and every one is followed; confirmed by the person a whole tip's waits, and the first are. */
+    enum { TIP = GZ_NODE_MAX_RESENDS, ALL = 120 };
+    static tx_t t[TIP];
+    static gzp_chain_client_t worker, lookup;
+    static gzp_csrc_view_t v;
+    for (unsigned i = 0; i < TIP; i++) t[i] = other(i);
+    for (int forced = 0; forced < 2; forced++) {
+        static gzp_chain_t c;
+        gzp_chain_opts_t opts;
+        gz_source_spec old, src;
+        char why[200];
+        uint64_t end, from;
+        int last = -1;
+        const unsigned flood = forced ? TIP : ALL, first = forced ? 1 : 0;
+        serve_all(SWAP, 2);
+        pthread_mutex_lock(&MU);
+        S.rec = 1;
+        N_POSTED = 0;
+        pthread_mutex_unlock(&MU);
+        CHECK(gz_source_parse(GZ_SOURCE_ESPLORA, URL[0], &old, why, sizeof why));
+        CHECK(gz_source_parse(GZ_SOURCE_ESPLORA, URL[1], &src, why, sizeof why));
+        memset(&opts, 0, sizeof opts);
+        opts.monitor_ms = 200;
+        opts.accept_one = 1;
+        CHECK(gzp_chain_open_sources(&c, &old, 1, GZ_NET_REGTEST, 5000, NULL, &opts) == 0);
+        pthread_mutex_lock(&MU);
+        S.armed = 1;
+        pthread_mutex_unlock(&MU);
+        CHECK(gzp_chain_watch_outpoint(&c, S.prev[1].id, 0, 1, 1) == 0);
+        /* anything else that waits on the old worker still holds a change back: a broadcast without its result */
+        CHECK(gzp_chain_client_open(&worker, &src, 1, GZ_NET_REGTEST, 0, &c.opts, NULL, 0) == 0);
+        CHECK(gzp_chain_client_open(&lookup, &src, 1, GZ_NET_REGTEST, 0, &c.opts, NULL, 0) == 0);
+        CHECK(send_tx(&c, &S.spender) == 0 && c.inflight == 1);
+        CHECK(gzp_chain_swap(&c, &worker, &lookup, &src, 1) == 0); /* Kills ll-swap-any-broadcast. */
+        for (unsigned i = 1; i <= GZ_CHAINW_MAX_BROADCASTS; i++) {
+            tx_t o = other(TIP + i);
+            CHECK(send_tx(&c, &o) == 0);
+        }
+        /* with one server one that waits in the one line is not kept twice. Kills ll-line-twice. */
+        tx_t o = other(TIP + GZ_CHAINW_MAX_BROADCASTS);
+        CHECK(c.n_lane[GZP_LANE_WATCH] == 1 && send_tx(&c, &o) == 0 && c.n_lane[GZP_LANE_WATCH] == 1);
+        CHECK(gzp_chain_swap(&c, &worker, &lookup, &src, 1) == 0);
+        c.inflight = 0; /* the held request alone */
+        CHECK(gzp_chain_swap(&c, &worker, &lookup, &src, 1) == 0); /* Kills ll-swap-any-request. */
+        gzp_chain_restart(&c);
+        gzp_chain_client_close(&worker);
+        gzp_chain_client_close(&lookup);
+        CHECK(gzp_chain_watch_outpoint(&c, S.prev[1].id, 0, 1, 1) == 0);
+
+        /* the flood */
+        for (unsigned i = 0; i < flood; i++) CHECK(send_again(&c, &t[i]) == 0);
+        CHECK(c.again_id != 0 && c.n_backlog == flood - 1);
+        /* nothing to ask before that one's result: the loop does not turn for it. Kills ll-idle-turns. */
+        CHECK(gzp_chain_timeout(&c, 0) == -1);
+        if (forced) {
+            /* the server in use tells a tip of its own: only the person's "swap now" changes it. And a tip asked for the
+             * one the worker holds again: it is in the lane, and is not put back a second time. Kills ll-swap-twice. */
+            CHECK(send_again(&c, &t[0]) == 0 && c.n_lane[GZP_LANE_AGAIN] == TIP);
+            until_hung(1); /* the worker tells no tip from here on */
+            swap_turn(&c);
+            pthread_mutex_lock(&c.tip_mu);
+            c.tip.hash[0] ^= 1;
+            pthread_mutex_unlock(&c.tip_mu);
+        }
+        CHECK(gzp_csrc_propose(&c, &src, 1) == 0);
+        from = now_ms();
+        end = from + 60000;
+        if (forced) {
+            do {
+                swap_turn(&c);
+                gzp_csrc_view(&c, &v);
+            } while (now_ms() < end && gzp_csrc_swap_now(&c, v.version) != 0);
+            CHECK(strcmp(c.src[0].url, old.url) == 0);
+            from = now_ms();
+            end = from + 10000;
+        }
+        /* made although the lane is full and one is at the server that takes none. Kills ll-swap-waits, ll-swap-waits-one. */
+        do {
+            swap_turn(&c);
+            gzp_csrc_view(&c, &v);
+        } while (now_ms() < end && v.n_pend);
+        CHECK(v.n_pend == 0 && v.n == 1 && strcmp(v.src[0].spec.url, src.url) == 0);
+        uint64_t took = now_ms() - from;
+        CHECK(took <= 5000); /* 1.8 s and 0.5 s measured; the old worker's join waits for no server that hangs */
+        /* nothing is lost: the lane's, and the one the old worker held. Kills ll-swap-drops. */
+        CHECK(!c.why && c.active && c.n_lane[GZP_LANE_AGAIN] + (c.again_id != 0) + posted() >= flood);
+        CHECK(c.n_lane[GZP_LANE_AGAIN] + (c.again_id != 0) <= flood && c.inflight == (c.again_id != 0));
+        /* they are asked of the new server, each once and in the node's order, and no tip asked for any of them again.
+         * Kills ll-swap-loses-one, ll-swap-last. */
+        from = now_ms();
+        for (end = from + 150000; (forced ? posted() < ALL : c.n_backlog || c.inflight) && now_ms() < end;) swap_turn(&c);
+        CHECK(forced ? posted() >= ALL : c.n_backlog == 0 && c.inflight == 0 && c.again_id == 0 && posted() == ALL);
+        for (unsigned i = 0; i < ALL; i++) {
+            int at = posted_at(t[first + i].id, 0);
+            CHECK(at == last + 1);
+            last = at;
+        }
+        printf("swap: %s, %u waiting: made after %.2f s, %d of them at the new server %.1f s later\n",
+               forced ? "confirmed by the person" : "by the same-tip rule", flood, (double)took / 1000, ALL,
+               (double)(now_ms() - from) / 1000);
+        fflush(stdout);
+        pthread_mutex_lock(&MU);
+        S.over = 1;
+        pthread_mutex_unlock(&MU);
+        gzp_chain_close(&c);
+        serve_none(2);
+    }
+}
+
 static void crowd(int hostile)
 {
     static const unsigned ahead[3] = {0, 60, 1000};
@@ -798,6 +1129,8 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "edges")) edges(), found = 1;
     if (argc == 2 && !strcmp(argv[1], "backlog")) backlog(), found = 1;
     if (argc == 2 && !strcmp(argv[1], "rows")) rows(), found = 1;
+    if (argc == 2 && !strcmp(argv[1], "resends")) resends(), found = 1;
+    if (argc == 2 && !strcmp(argv[1], "swap")) swap(), found = 1;
     if (argc == 2 && !strncmp(argv[1], "crowd", 5) && argv[1][5] >= '1' && argv[1][5] < '0' + SERVERS && !argv[1][6])
         crowd(argv[1][5] - '0'), found = 1;
     for (int i = 0; argc == 2 && i < CASES; i++)

@@ -100,16 +100,26 @@ TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and w
          "core/channel/channel_limits",   # claim safety I-2: L8a, the floor (chan_engine.c expiry_ok)
          "core/payment/payment_states",   # claim safety I-2, fix round 1: the view of a payment with no own route
          "core/payment/payment_deadline",   # claim safety I-2, fix round 1: no payer-chosen expiry forces the host
+         "core/payment/payment_hostpay",   # job hostpay: the host pays a member's invoice (pay_hostpay.c, payment.md 15a)
          "node_j1", "core/channel/channel_j1",   # J-1: the release journaled (record codec; the engine's release)
          "core/channel/channel_ce2",   # CE-2: the rung message, its check, a covered release (chan_cover.c, chan_engine.c)
          "core/channel/channel_hostpub",   # HOST-RECOVERY.md: the host's own commitment read back (chan_hostpub.c)
          "node_hostrec",   # HOST-RECOVERY.md part 2: the recovery run by the composite (recslot.c)
-         "node_j1_ax_drop2"]   # safety-rule.md 3b: the release_ladder's replay with the register compiled without AX-2
+         "node_j1_ax_drop2",   # safety-rule.md 3b: the release_ladder's replay with the register compiled without AX-2
+         # rules 39 and 40: the host's floor on the commitments still to come (channel.md 7.1). Last: with its random
+         # histories the slowest of the engine's tests, and no other test's mutant should wait for it
+         "core/channel/channel_feechange"]
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 # A test program run more than once, with these arguments each time (default: once, with none). test_node_leave
 # holds the hostile cases of the member's close request as a mode of its own (the ctest hostile_leave), and
 # some of leave.c's mutants are killed only there.
-MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"], ["solo-gate"]]}
+# test_channel_feechange holds its random histories as a mode of its own (the ctests channel_feechange_histories_*).
+MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"], ["solo-gate"]],
+         "core/channel/channel_feechange": [[], ["histories", "40", "0"]],
+         # test_payment_hostpay part by part, the quick ones first (its random histories and the member's kill
+         # matrix kill no listed mutant the other parts do not)
+         "core/payment/payment_hostpay": [["zero"], ["cap"], ["twice"], ["expired"], ["other"], ["two"], ["beside"],
+                                          ["locks"], ["hostile"], ["readd"], ["full"], ["kill-host"]]}
 
 
 # Mutants whose own tests come late in TESTS: these runs go first for them, and only the order changes: one they let
@@ -136,7 +146,9 @@ def test_runs(build, name=""):
 # result line before it).
 #   lv-glue-: Slice 3, piece S3-4: the channel part's glue for the member's close request and watch duty
 #   (core/node/chanpart.c, closeslot.c), whose rules are reached through the programs only.
-PROGRAM = {"lv-glue-": ("program_close_request", "gazpacho-test", "tests/program/close_request.py")}
+PROGRAM = {"lv-glue-": ("program_close_request", "gazpacho-test", "tests/program/close_request.py"),
+           # hostpay-glue-: the host's local command for its own payment (core/node/chanpart.c cmd_hostpay)
+           "hostpay-glue-": ("program_hostpay", "gazpacho-test", "tests/program/hostpay.py")}
 PROGRAM_TIMEOUT = 900   # seconds, one run of a program test (about 2.5 minutes when it passes)
 
 

@@ -345,6 +345,7 @@ RULES = {
     "D2_SAVED_TAKES_NONE": ("if (r->result_saved) { e->counters[GZ_SIGN_COUNT_DUPLICATES]++; return; }", "{}"),
     "D2_SAVED_ASKS_NONE": ("if (r->state != GZ_SIGN_ROUND_ACTIVE || r->result_saved) return;", "if (r->state != GZ_SIGN_ROUND_ACTIVE) return;"),
     "D2_SAVED_BLAME": ("r->result_saved ? none() : members_missing(r, psigs);", "members_missing(r, psigs);"),
+    "D2_RESUMED_BLAMES_NONE": ("psigs && r->def.design2 && !r->resumed) ", "psigs && r->def.design2) "),
     "D2_RESUME_AT_KH3": ("if (r->state == GZ_SIGN_ROUND_ACTIVE && host_resumes(e, r)) {", "if ((void)host_resumes, 0) {"),
     "D2_RESUME_WHOLE": ("for (int i = 0; i < r->def.n_items; i++) if (!r->have_final[i]) return 0;", "{}"),
     "D2_RESUME_COMMIT0": ("return e->cfg.commit0_saved && e->cfg.commit0_saved(e->cfg.hook_ctx, r) == 1;", "return (void)e, 1;"),

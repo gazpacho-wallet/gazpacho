@@ -281,18 +281,38 @@ _Static_assert(GZ_NODE_MAX_TREE >= 1 && GZ_NODE_MAX_TREE <= GZ_SIGN_MAX_TREE, "t
  * signer binds GZ_SG_CH_MAX (16); this table is smaller until the opening
  * (SL2-B9) and the penalty file's storage (SL2-B7) set the real number. */
 #define GZ_NODE_MAX_CHANNELS 4
+/* The revoked commitments a channel answers at once (channel.md 10.3b): a breach recorded is never given up
+ * for another spender that is not final, so while none is final several can be named (a replacement in the
+ * mempools, a reorganisation, a source that lies). CHP_BREACHES are recorded (the table, saved in chan_spend's
+ * field 11); one over the table is answered at its reports and said (chan-breach-full), and in full when it is
+ * the CONFIRMED one (chp_chan_t.lead; 10.3b rule 8).
+ * ROOM FOR ALL OF THEM AT ONCE (rule 8): the resend set and the watch slots hold the worst case of every
+ * recorded breach AND of one commitment more, the confirmed one over the table: CHP_ROOM commitments, each
+ * GZ_CH_MAX_PENALTY penalties (the penalty file refuses a longer entry) on CHP_BREACH_WATCHES inputs. So
+ * nothing of a RECORDED breach ever gives way to anything, and the confirmed one over the table has its room
+ * without taking any. The only places that can give way are those of a commitment that is neither recorded
+ * nor the confirmed one (it was the confirmed one over the table, and another has been reported confirmed
+ * since), and only when a recorded or the confirmed commitment finds no place free (retry_room, watch_room). */
+#define CHP_BREACHES 4u
+#define CHP_ROOM (CHP_BREACHES + 1u)
+#define CHP_BREACH_WATCHES (1u + 2u * GZ_CH_MAX_PENDING)   /* one revoked commitment's penalty inputs, at most */
+#define CHP_RESENDS (CHP_ROOM * GZ_CH_MAX_PENALTY)         /* the resend set of one channel */
+_Static_assert(GZ_NODE_MAX_CHANNELS * CHP_RESENDS == GZ_NODE_MAX_RESENDS, "a tip's resends are the number node.h counts");
+_Static_assert(GZ_NODE_MAX_CHANNELS * GZ_CH_MAX_PENALTY == GZ_NODE_MAX_CONFIRMED_RESENDS,
+               "the confirmed breaches' resends are the number node.h counts");
 /* Each channel's watches (7.2; rev2nd200 M-1): its funding output, and the
  * input of every penalty it is sending: the to_local, each payment output
  * of the revoked commitment and each HTLC transaction's output 0, from the
- * most payments a revoked state carries (GZ_CH_MAX_PENDING); the rungs of
- * one ladder share their input's watch (10.3a). Another spender of the funding output CHP_BURY deep frees
+ * most payments a revoked state carries (GZ_CH_MAX_PENDING; CHP_BREACH_WATCHES
+ * a revoked commitment), for each of the CHP_ROOM commitments answered in full
+ * at once; the rungs of one ladder share their input's watch (10.3a). Another spender of the funding output CHP_BURY deep frees
  * the slots of every breach but its own (10.3b); a buried input frees its own. Plus one slot for each of
  * the locked watcher's claims (CHP_LWC_MAX; C486 keeps a claim's outpoint
  * watched until the claim is checked, and a claim whose breach was replaced
  * may never be): those slots are counted apart, so claims never take a slot
  * a live penalty needs (qrstack M-1). */
 #define CHP_LWC_MAX 16u             /* locked-watcher claims kept per channel */
-#define CHP_CH_WATCHES (1u + 1u + 2u * GZ_CH_MAX_PENDING + CHP_LWC_MAX)
+#define CHP_CH_WATCHES (1u + CHP_ROOM * CHP_BREACH_WATCHES + CHP_LWC_MAX)
 #define CHP_MAX_WATCHES (GZ_NODE_MAX_CHANNELS * CHP_CH_WATCHES)
 _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watch budget is the one node.h counts");
 /* A penalty is sent again at every tip until its input is spent by one of the
@@ -303,20 +323,14 @@ _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watc
  * releases a watch is the larger: this one, which also frees the outpoints
  * the locked watcher's claims wait on (unwatch(), chanpart.c). */
 #define CHP_BURY 6u
-/* The revoked commitments a channel answers at once (channel.md 10.3b): a breach recorded is never given up
- * for another spender that is not final, so while none is final several can be named (a replacement in the
- * mempools, a reorganisation, a source that lies). They share the channel's watch slots and its resend set,
- * which are sized for one revoked commitment's worst case: the earliest recorded is served first, and what
- * does not fit is said (chan-watch-cap, chan-retry-full, chan-breach-full), sent once, and never taken from
- * one recorded before it. */
-#define CHP_BREACHES 4u
 /* Its worst step (8.3): two engine calls (the member's start and the host's
  * open, a commitment after a message), each GZ_CHE_MAX_ACT actions, a log
- * line per action; a spend's unwatches, broadcasts, lines and watches; a
- * tip's rebroadcasts on every channel. The bytes: a snapshot and a
+ * line per action; a spend's broadcasts, lines and watches, and the unwatches
+ * of a final spender (every slot of the channel at most); a tip's rebroadcasts
+ * on every channel (its whole resend set). The bytes: a snapshot and a
  * penalty-file entry per save, the messages, the broadcasts. */
-#define CHP_MAX_STEP_ACTIONS (4u * GZ_CHE_MAX_ACT + 4u * GZ_CH_MAX_PENALTY + \
-                              GZ_NODE_MAX_CHANNELS * (GZ_CH_MAX_PENALTY + 1u) + 16u)
+#define CHP_MAX_STEP_ACTIONS (4u * GZ_CHE_MAX_ACT + 4u * GZ_CH_MAX_PENALTY + CHP_CH_WATCHES + \
+                              GZ_NODE_MAX_CHANNELS * (CHP_RESENDS + 1u) + 16u)
 /* A channel record: the snapshot (sparse, or whole in an older journal; spec/journal.md 9.5: at most
  * GZ_SPARSE_MAX of it, which also holds a test build's skewed whole field), the penalty-file entry, the small
  * fields. */
@@ -328,7 +342,7 @@ _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watc
 /* save_batch writes the ladder into the channel-record scratch (chp_t.rec) before the channel record itself */
 _Static_assert(CHP_J1_MAX <= CHP_REC_MAX, "a release_ladder record must fit the channel-record scratch");
 #define CHP_MAX_STEP_BYTES (2u * CHP_REC_MAX + 2u * GZ_CHE_MAX_ACT * 2048u + \
-                            (GZ_NODE_MAX_CHANNELS + 1u) * GZ_CH_MAX_PENALTY * (GZ_CH_PENALTY_RAW + 512u) + 16384u)
+                            (GZ_NODE_MAX_CHANNELS * CHP_RESENDS + GZ_CH_MAX_PENALTY) * (GZ_CH_PENALTY_RAW + 512u) + 16384u)
 #define CHP_OPEN_MAX 1024u          /* the channel_open record */
 
 /* S3-4: the outputs of a revoked commitment the channel part follows for the watch duty (exit_drain.h): its
@@ -392,11 +406,20 @@ typedef struct {
      * again at a start. */
     uint32_t n_breach;
     uint8_t breach[CHP_BREACHES][32];
+    /* The CONFIRMED breach (channel.md 10.3b rule 8): the revoked commitment last reported as the funding
+     * output's spender with a confirmation. One at most, since two spenders of one output are never both in
+     * the chain. It is answered in full also when the breach table has no place for it: the resend set and
+     * the watch slots hold one commitment more than the table (CHP_ROOM), so it takes nothing from a breach
+     * recorded. It stands until another revoked commitment is so reported or another spender is final; not
+     * saved: the chain view's first answer after a start names it. */
+    int have_lead;
+    uint8_t lead[32];
+    uint32_t ev_retry, ev_watch;    /* scratch of one report: the resends and watches that gave way, for its line */
     uint32_t n_retry;
     struct {
         uint32_t pen;               /* the penalty's index in the file */
         uint32_t conf;              /* its input's spend by one of the member's own rungs: confirmations, else 0 */
-    } retry[GZ_CH_MAX_PENALTY];
+    } retry[CHP_RESENDS];
     int lost;                       /* a revocation's penalties did not fit at load (rev2nd200 L-1) */
     /* Row 234 (SL2-E2b): the automatic spends of this channel (its penalties
      * broadcast, its claims due), each recorded (chan_spend) before it is
@@ -477,11 +500,19 @@ typedef struct {
      * due, this run's: it is to be re-established, which says channel_ready, once its funding stands (op_live_go) */
     struct {
         uint8_t have, due;
+        uint8_t refused;            /* this run: the funding was reported Live and the channel is not: GZ_UNUSABLE_* */
+        uint8_t unbound;            /* this run: Live, and its signer did not bind it; tried again at each new tip */
         uint64_t alias;
     } live;
     uint8_t live_now;               /* within op_live_go only: re-established in this step */
     uint32_t snap_restores;         /* the restored records loaded before its first snapshot (np.restores_loaded) */
     int from_backup;                /* at this start: it existed before a restore, so its state may be an old one */
+    /* channel.md 12.2, 12.3; exit.md CH-21: why the channel is stopped, saved with the stop (field 29), 0 none said
+     * here: CHP_STOP_RESTORED or CHP_STOP_OTHER. stop_due: stopped in memory and not yet on record, so nothing of it is
+     * said; stop_told: the host's word went out on the present connection (a member's is its close request);
+     * stop_early: the other side's came while the channel was not bound (not on record: it is said again once a connection) */
+    uint8_t stop_why, stop_due, stop_told, stop_early;
+    uint8_t att_code, att_why;      /* the attention item shown for this channel, 0 none (chan_notice) */
 } chp_chan_t;
 
 /* ---- the payment part (chanpart.c; SL2-E2b): the payment engine over the
@@ -517,6 +548,8 @@ typedef struct {
  * request accepted on a live connection saves both its entries in one record;
  * another channel's waits for the next event, frozen meanwhile), and per
  * channel the close_request, three lines and the view again. */
+#define CHP_STOP_RESTORED 1u   /* chp_chan_t.stop_why: this side came back from a backup */
+#define CHP_STOP_OTHER    2u   /* the other side's close_request */
 #define CHP_LV_SAVES 1u
 #define CHP_LV_STEP_ACTIONS (8u * GZ_NODE_MAX_CHANNELS)
 #define CHP_LV_STEP_BYTES (CHP_LV_SAVES * CHP_REC_MAX + GZ_NODE_MAX_CHANNELS * 2048u)
@@ -528,10 +561,14 @@ typedef struct {
                                                       GZ_CHE_MAX_ACT * 1024u + GZ_CHE_MAX_EACH_WAY * GZ_PAY_ONION_LEN + 4096u))
 /* op_live_go: beside each channel's re-establishment, its hold and bind and its address, as lines and one save */
 #define CHP_LIVE_STEP_ACTIONS (8u * GZ_NODE_MAX_CHANNELS)
-#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + CHP_LIVE_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS + \
+/* stop_after and chan_notice, twice in a step with op_live_go: a line and a close_request a channel (the save is the
+ * budget's above), an attention item withdrawn and one raised */
+#define CHP_STOP_STEP_ACTIONS (8u * GZ_NODE_MAX_CHANNELS)
+#define CHP_STOP_STEP_BYTES (GZ_NODE_MAX_CHANNELS * 4096u)
+#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + CHP_LIVE_STEP_ACTIONS + CHP_STOP_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS + \
                                CHP_LV_STEP_ACTIONS + CHP_REEST_STEP_ACTIONS)
 #define CHP_PART_STEP_BYTES (CHP_MAX_STEP_BYTES + CHP_PAY_STEP_BYTES + GZ_NODE_MAX_CHANNELS * 3072u + \
-                             CHP_LV_STEP_BYTES + CHP_REEST_STEP_BYTES)
+                             CHP_LV_STEP_BYTES + CHP_REEST_STEP_BYTES + CHP_STOP_STEP_BYTES)
 
 /* B9-4 (docs/notes/d2-open.md 4.1; journal.md 9.2): a channel_index
  * reservation, loaded from the journal or put into a batch this run. The
@@ -717,8 +754,9 @@ typedef struct {
     gz_tree_t tree;
     gz_tree_import_t imp;
     gz_sign_t sign;
-    /* Keeps chan past 0xa00000 without moving sign's fields (and their offsets) around. */
-    uint8_t chan_pad[0x30000];
+    /* Keeps chan past 0xa00000 without moving sign's fields (and their offsets) around. 16 KiB smaller than it
+     * was (0x30000): the room the channels' resend sets and watch slots took (channel.md 10.3b rule 8) */
+    uint8_t chan_pad[0x2c000];
     chp_t chan;                     /* the channel part (chanpart.c) */
     sg_d2_t d2;                     /* B9-2: the design-2 round's work space (signslot.c, zbgate.c) */
     gz_rmsg_propose_t open_prop;    /* the round signer's open: a round's proposal, read again (signslot.c) */
@@ -1526,6 +1564,11 @@ int gz_chp_closing(const gz_node_t *c, const uint8_t scope[32]);
  * naming the factory by its view id (its lobby's local id) when one is kept; never the fingerprint. */
 gz_status_t gz_view_attention_gate_failed(gz_node_t *c, const uint8_t scope[32], const uint8_t channel_id[32],
                                          gz_action_list_t *out);
+/* A channel over a Live factory that carries no payment (local-api.md 11.4), by its name (chanpart.c chp_name):
+ * restored_channel_at_risk ("att_rc_") or channel_not_usable ("att_cu_", with `why`, GZ_UNUSABLE_*), and 16 hex digits
+ * of the name, with the factory's view id when one is kept. `gone`: withdrawn. */
+gz_status_t gz_view_attention_channel(gz_node_t *c, const uint8_t scope[32], const uint8_t name[32], uint8_t code, uint8_t why,
+                                      int gone, gz_action_list_t *out);
 /* A member's exit that is due and has not started (docs/notes/d2-open.md 6.5): the item exit_not_started (at_risk,
  * local-api.md 11.4), "att_xn_" and 16 hex digits of `id` (a funding txid of the lobby's; never the fingerprint),
  * naming the factory by its view id when one is kept. `gone`: withdrawn. */
@@ -1740,9 +1783,10 @@ gz_status_t gz_fd_guard_view(gz_node_t *c, gz_action_list_t *out);
 /* What the member holds in factory `scope`'s channels, sat (chanpart.c): the guard's amount lost. */
 uint64_t gz_chp_member_held(gz_node_t *c, const uint8_t scope[32]);
 /* b, for the member's exit (exit.md 6.4a; chanpart.c): the member's channels of factory `scope` in any saved state, or,
- * with `op`, the one that spends that output; their number. *sat: the most either side's latest commitment pays the
- * member, with every payment in flight counted as its own, so a bid against the host's commitment never leaves the
- * member less than that commitment does; UINT64_MAX when a record cannot be read. */
+ * with `op`, the one that spends that output; their number. *sat: the most any commitment that can still reach the chain
+ * pays the member (either side's latest, and the host's one before it until it is revoked), with every payment in
+ * flight counted as its own, so a bid against the host's commitment never leaves the member less than that commitment
+ * does; UINT64_MAX when a record cannot be read. */
 int gz_chp_owed(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op, uint64_t *sat);
 /* What stands against a cooperative close of factory `scope` in this member's channels (chanpart.c): in *sat the
  * amount (0: nothing stands against it), and returned, which of the close's lines says it, the gravest last.

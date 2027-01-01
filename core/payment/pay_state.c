@@ -42,6 +42,10 @@ gz_pay_err_t gz_pay_view_sent(const gz_pay_t *p, const uint8_t request_id[GZ_PAY
             v->state = GZ_PAY_ST_FAILED;
             v->why = o->why;
             v->fail_code = o->fail_code;
+        } else if (p->cfg.role == GZ_CH_SIDE_HOST) {
+            /* the host's own payment (payment.md 15a, HP-10): it forces no exit for one, so no block brings it
+             * back and no chain is needed; pending until the member answers or the channel ends */
+            v->state = GZ_PAY_ST_PENDING;
         } else {
             v->back_by = o->h_in;
             v->state = o->ch < p->cfg.n_ch && late(p, o->h_in, p->cfg.ch[o->ch].A) ? GZ_PAY_ST_STUCK : GZ_PAY_ST_PENDING;

@@ -437,7 +437,7 @@ static int serve(void)
         } else if (strncmp(line, "begin", 5) == 0) {
             int refused = -1;
             gz_action_list_reset(&OUT);
-            if (gz_xe_begin(&X, NULL, GZ_XE_WHY_USER, 0, &OUT, &refused) != GZ_OK || refused) {
+            if (gz_xe_begin(&X, NULL, GZ_XE_WHY_USER | GZ_XE_WHY_CONFIRMED, 0, &OUT, &refused) != GZ_OK || refused) {
                 fprintf(stderr, "begin refused %d\n", refused);
                 return 1;
             }

@@ -14,7 +14,7 @@
  * reservation at the neighbour's seat), sc_hostile_o1 (c: the host's open_channel renamed), sc_hostile_saved (d: a
  * journal that names another output), sc_breach (e: a revoked commitment reported on another output),
  * sc_watch_words and sc_exit_memory (f: the chain view's words about the neighbour's output; h: a dead attempt at
- * output 1), sc_claim (g: the locked watcher's claim). */
+ * output 1), sc_claim (g: the locked watcher's claim), sc_recovery (i: the host's recovery, both channels in one node). */
 
 #if defined(GZ_CT_SOLO) && GZ_CT_SOLO
 #define SC_ON 1
@@ -261,7 +261,7 @@ static void sc_hostile_o1(const ct_world_t *w, const uint8_t *o1, size_t n1)
         bad[(size_t)(v.data - bad) + 30] ^= FLIP[i][0];
         bad[(size_t)(v.data - bad) + 31] ^= FLIP[i][1];
         w_msg(1, &CT_LINK[1], 1024, w->scope, bad, n1);
-        CHECK(ct_sent(1, s0, 1026, bad, sizeof bad) == 0);
+        CHECK(ct_sent(1, s0, 1026, bad, sizeof bad) == 0);                      /* kills solo-find-prefix */
         CHECK(CT_SG[1].signed_other == 0 && CT_SG[1].completed == 0 && N[1].n_batches == b0);
         CHECK(ct_chan(1) && !ct_chan(1)->e.p.failed && ct_chan(1)->e.p.own_n == GZ_CHE_NONE);
         sc_flush();
@@ -591,6 +591,61 @@ static void sc_breach(const uint8_t txid[32], const uint8_t id[32], uint32_t vou
     CHECK(h_said(&N[1], mark, "chan-lwclaim-checked") && k->lwc[0].checked);               /* kills solo-claim-checked-zero */
 }
 
+/* HH-44i: the host's recovery (core/node/recslot.c) names a channel by its member's key and publishes the commitment it
+ * is given. One host node holds both channels of the transaction, the neighbour's put in by hand as a copy at the other
+ * output under its own key: each member's seat gets its own channel's commitments, the one published spends that
+ * member's own output, a seat's output is never paid out by the other's signature, and a stop stops that channel alone. */
+static void sc_recovery(const ct_world_t *w, const uint8_t txid[32], uint32_t vout)
+{
+    static const char *const LABEL[2] = {"solo recovery own output", "solo recovery neighbour output"};
+    static gz_xhr_chan_t d;
+    static gz_chhp_t hp;
+    static gz_chhp_scratch_t hw;
+    static uint8_t tx[GZ_CHHP_MAX_TX];
+    chp_chan_t *k = NULL, *at[2];
+    uint8_t script[2][34], key[2][33];
+    gz_outpoint_t op[2];
+    gz_node_t *c;
+    CHECK(ct_replay(0, N[0].n_batches, &k) == GZ_OK && k && k->active);
+    if (!k || !k->active) { ct_replay_end(); return; }
+    c = N[SCRATCH].n;
+    at[0] = k;
+    at[1] = NULL;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && !at[1]; i++)
+        if (!c->chp->ch[i].used) at[1] = &c->chp->ch[i];
+    CHECK(at[1] != NULL);
+    if (!at[1]) { ct_replay_end(); return; }
+    *at[1] = *k;
+    at[1]->peer.key[9] ^= 1;
+    at[1]->chan_vout = at[1]->ct.vout = (uint8_t)(vout ^ 1u);
+    sc_id(txid, vout ^ 1u, at[1]->channel_id);
+    at[1]->e.cfg.base.funding_vout = at[1]->e.p.own_state.funding_vout = at[1]->e.p.other_state.funding_vout = vout ^ 1u;
+    for (int i = 0; i < 2; i++) {
+        memcpy(key[i], at[i]->peer.key, 33);
+        memcpy(op[i].txid, txid, 32);               /* what the plan names for this seat */
+        op[i].vout = vout ^ (uint32_t)i;
+        ct_rec_name(at[i]);
+        ct_rec_sign(at[i], LABEL[i], script[i]);
+    }
+    CHECK(memcmp(at[0]->e.p.own_txid, at[1]->e.p.own_txid, 32) != 0);
+    for (int i = 0; i < 2; i++) {
+        CHECK(gz_chp_rec_read(c, w->scope, key[i], &op[i], script[i], &hp, &hw, &d, tx, sizeof tx) == 1 && d.present && d.len > 43);
+        CHECK(!memcmp(d.own_txid, at[i]->e.p.own_txid, 32) && d.n_theirs >= 1 &&
+              !memcmp(d.theirs[0].txid, at[i]->e.p.other_txid, 32));
+        /* version, marker and flag, one input: its outpoint, the index little-endian */
+        CHECK(tx[6] == 1 && !memcmp(tx + 7, txid, 32) && tx[39] == (vout ^ (uint32_t)i) && !tx[40] && !tx[41] && !tx[42]);
+        CHECK(gz_chp_rec_read(c, w->scope, key[i], &op[i], script[1 - i], &hp, &hw, &d, tx, sizeof tx) == 1 && !d.present);
+        /* this member at the neighbour's output of the same transaction: no channel, neither read nor stopped */
+        CHECK(gz_chp_rec_read(c, w->scope, key[i], &op[1 - i], script[i], &hp, &hw, &d, tx, sizeof tx) == 0);   /* kills rec-chan-any-vout */
+        CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, w->scope, key[i], &op[1 - i], &N[SCRATCH].list));
+        CHECK(!at[0]->e.p.stopped && !at[1]->e.p.stopped);
+    }
+    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, w->scope, key[1], &op[1], &N[SCRATCH].list));
+    CHECK(at[1]->e.p.stopped && !at[0]->e.p.stopped);
+    CHECK(gz_chp_rec_read(c, w->scope, key[0], &op[0], script[0], &hp, &hw, &d, tx, sizeof tx) == 1 && !d.stopped);
+    ct_replay_end();
+}
+
 /* The proposal both rounds hold, encoded again from the world's (w->pr), as op_next does. */
 static void sc_encode(const ct_world_t *w)
 {
@@ -836,6 +891,8 @@ static void sc_body(const ct_world_t *w)
         h_arg_t a[5] = {{12, CT_ID, 32}, {14, amt, 8}, {16, hash, 32}, {18, cltv, 4}, {20, &yes, 1}};
         CHECK(w_cmd(0, 0x7e94, a, 5) == 200);
         for (int i = 0; i < 24; i++) w_turn();
+        for (int n = 0; n <= 1; n++)   /* the later commitments too: asked of the signer on the member's own output */
+            CHECK(ct_chan(n)->e.p.other_n > 0 && !memcmp(CT_SG[n].last.funding_txid, txid, 32) && CT_SG[n].last.funding_vout == vout);
         s3 = sc_s3(1);
         CHECK(s3 != NULL && k->file->n_entries > 0);
         if (s3) CHECK(gz_rec_find(s3->bytes, 28, &v) == 1 && v.len == 4 && gz_get_u32(v.data) == vout);   /* kills solo-s3-output-unsaved */
@@ -900,6 +957,7 @@ static void sc_body(const ct_world_t *w)
     sc_hostile_saved(1, vout);
     sc_cmd_name(id);
     sc_exit_memory(w, txid, id, vout);
+    sc_recovery(w, txid, vout);
     sc_breach(txid, id, vout);   /* last: the channel is on chain after it */
     memcpy(SC[w->seat].txid, txid, 32);
     memcpy(SC[w->seat].id, id, 32);

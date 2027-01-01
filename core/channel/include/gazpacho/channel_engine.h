@@ -536,7 +536,10 @@ gz_che_err_t gz_che_start(gz_che_t *e, gz_che_out_t *out);
  * opening's terms; messages.md 7.9 reason 131): the channel fails (13.3),
  * nothing more is signed. GZ_CHE_E_STATE once its commitment 0 is complete. */
 gz_che_err_t gz_che_abort(gz_che_t *e, gz_che_out_t *out);
-/* update_add_htlc. GZ_CHE_E_WAIT at the host while gz_che_offer_waits: offer it again later, nothing is refused. */
+/* update_add_htlc. GZ_CHE_E_WAIT at the host while gz_che_offer_waits: offer it again later, nothing is refused.
+ * GZ_CHE_E_REFUSED, with nothing sent, also when the host's floor would not hold on a commitment still to come
+ * (7.1, rule 39): with every update in the log and, at the host, a payment with an output for each of the member's
+ * slots that holds none. */
 gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], uint32_t cltv, gz_che_out_t *out);
 /* The host's (7.4): 1 while a member commitment it signed and took back after a refusal is not revoked. It offers
  * no payment until then; gz_che_pending is 1 meanwhile, so the caller signs the member's next commitments (at most
@@ -589,7 +592,9 @@ gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out);
  * first. */
 gz_che_err_t gz_che_fail(gz_che_t *e, uint64_t id, gz_che_out_t *out);
 /* update_fee (CN-15): the host's only, at least R, and only when the host's
- * output still holds its floor on both sides' next commitments (7.1). */
+ * output still holds its floor on both sides' next commitments and on every
+ * commitment still to come (7.1, rule 39; asked only of a rate above every one
+ * in force or pending): GZ_CHE_E_REFUSED otherwise, with nothing sent. */
 gz_che_err_t gz_che_update_fee(gz_che_t *e, uint64_t rate, gz_che_out_t *out);
 
 /* A new connection (12.1, BOLT 2 "Message Retransmission"): every secret

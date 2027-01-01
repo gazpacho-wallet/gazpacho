@@ -147,7 +147,8 @@ static gz_status_t xs_new(gz_node_t *c, size_t k, const uint8_t scope[32])
 
 /* The walk is told b before every event it may act on (exit.md 6.4a, D-solo4b-17): the first tip after a start finds it
  * known, and a change is known at the next block. Its own channel's, by the output it spends; never more than that
- * output holds, so a record that cannot be read counts as all of it and nothing is bid. No channel: not told. */
+ * output holds, so a record that cannot be read counts as all of it and nothing is bid. No channel: not told, and the
+ * last b told stays, as too high a b only bids less. */
 static void xs_tell_owed(const gz_node_t *c, gz_xe_t *x)
 {
     const gz_xe_plan_t *p = &x->plan;
@@ -365,11 +366,18 @@ static void xs_att_use(gz_node_t *c, gz_xe_t *x, const gz_outpoint_t *funding)
 int gz_xs_hold_attempt(gz_node_t *c, const gz_xe_held_t *h)
 {
     xs_att_t *a;
+    const gz_xe_t *x;
+    int i;
     /* A solo tree's payouts (no leaf transaction beside them) are read back only by an engine whose walk is on, which
      * takes the whole exit memory (xs_new): with less, no ack, never a record the next start calls corrupt. */
     if (gz_xs_on(c) && !c->xs_att_cap && h->leaf_len == 0) return 0;                    /* RULE-NODE:SOLO_NEEDS_WALK */
     if (!gz_xs_on(c) || !c->xs_att_cap) return 1;   /* no exit engine: the record alone, as the plan */
-    if (!(a = xs_att_find(c, h->scope, &h->funding)) && !(a = xs_att_place(c))) return 0;
+    a = xs_att_find(c, h->scope, &h->funding);
+    /* Its exit runs already, for a funding Live with no payouts held: too late for the engine, and a record of them after
+     * that start is damage at the next one (AT-1). Not taken, so nothing is saved and nothing acked. */
+    x = (i = xs_find(c, h->scope)) >= 0 ? xs_at(c, (size_t)i) : NULL;
+    if (!a && x && x->started && !x->ended && xs_same_op(&x->plan.funding, &h->funding)) return 0;   /* RULE-NODE:HOLD_BEFORE_START */
+    if (!a && !(a = xs_att_place(c))) return 0;
     if (!a->used) a->watched = a->said = 0;
     a->used = 1;
     a->have_plan = 0;
@@ -407,8 +415,16 @@ static gz_status_t xs_att_load(gz_node_t *c, gz_xe_t *x, const gz_record_t *rec)
     return GZ_OK;
 }
 
+/* Whether `op` is the funding on record as Live for the lobby. */
+static int xs_live_is(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op)
+{
+    int lv = xs_live_find(c, scope);
+    return lv >= 0 && c->xs_live[lv].has_funding && xs_same_op(op, &c->xs_live[lv].funding);
+}
+
 /* A member's exit_plan read back: the engine's, with the payouts of its own attempt. After a start only another held
- * attempt's is taken, and the exit starts anew from it (6.5, EA-2). */
+ * attempt's is taken, or that of the funding on record as Live (always saved before such a plan; xs_att_at_end,
+ * EA_LIVE_UNHELD), and the exit starts anew from it (6.5, EA-2). Any other is damage. */
 static gz_status_t xs_plan_load(gz_node_t *c, gz_xe_t *x, const gz_record_t *rec, gz_batch_id_t at)
 {
     gz_status_t st;
@@ -418,7 +434,7 @@ static gz_status_t xs_plan_load(gz_node_t *c, gz_xe_t *x, const gz_record_t *rec
     if (x->started && gz_rec_find(rec->bytes, 4, &v) == 1 && v.len == 36) {
         memcpy(o.txid, v.data, 32);
         o.vout = gz_get_u32(v.data + 32);
-        if (!xs_same_op(&o, &x->plan.funding) && xs_att_find(c, x->scope, &o))
+        if (!xs_same_op(&o, &x->plan.funding) && (xs_att_find(c, x->scope, &o) || xs_live_is(c, x->scope, &o)))   /* RULE-NODE:EA_LOAD_LIVE */
             (void)gz_xe_set_aside(x, NULL, &st);                                        /* RULE-NODE:EA_LOAD_CHANGED */
     }
     (void)gz_xe_use_payouts(x, NULL);                            /* the last plan's; refused once started, as the plan is */
@@ -848,6 +864,13 @@ static gz_status_t xs_gf_note(gz_node_t *c, size_t k, const char *what, uint64_t
     return xs_note(c, c->xs_gf[k].scope, what, why, out);
 }
 
+/* The failed gate's leave of `scope` is due again: the exit it began was set aside and may not begin again yet. */
+static void xs_gf_due(gz_node_t *c, const uint8_t scope[32])
+{
+    for (size_t k = 0; k < GZ_NODE_EXIT_PLANS; k++)
+        if (c->xs_gf[k].used && memcmp(c->xs_gf[k].scope, scope, 32) == 0) c->xs_gf[k].done = 0;
+}
+
 /* At a tip: each factory that failed the gate with a balance held, left alone at once by its held path
  * (safety-rule.md 12; exit.md 6.3): exit_started with reason gate_failed. Unlike the person's leave-alone, no
  * preview, no confirm and no close_held pause. No M5 recheck either: the held set no longer reads as design 2,
@@ -881,6 +904,10 @@ static gz_status_t xs_gate_failed_leave(gz_node_t *c, gz_action_list_t *out)
          * E again (a tip that lied) the gate's own is still due, by the engine's rule (D-exitreorg-6). One the gate or a
          * deadline began goes on by itself. */
         if (!gz_xe_may_begin(x, GZ_XE_WHY_GATE_FAILED)) {                               /* RULE-NODE:GATE_AFTER_FALSE_TIP */
+            if (!x->started && !x->ended) {        /* E is near: the payouts go there; due still, should the tip have lied */
+                st = xs_gf_note(c, k, "gate-failed-near-end-date: the payouts go at E", 0, out);   /* RULE-NODE:GATE_NEAR_WAITS */
+                continue;
+            }
             if (!gz_xe_at_end(x) || (x->reason != GZ_XE_WHY_PAYOUT && x->reason != GZ_XE_WHY_USER))   /* RULE-NODE:GATE_NOT_LOST */
                 c->xs_gf[k].done = 1;
             continue;
@@ -1992,7 +2019,8 @@ static gz_status_t xs_att_at_end(gz_node_t *c, size_t i, uint32_t height, gz_act
     a = xs_att_pick(c, x->scope, &sure);
     if (x->started) {
         uint8_t why = x->reason;
-        int refused = 0;
+        uint32_t begun = x->started_tip;
+        int refused = 0, at_end = gz_xe_at_end(x);
         if ((st = xs_waits(c, i, 0, name, n, out)) != GZ_OK) return st;
         if (!sure) return GZ_OK;                                   /* nothing certain: it goes on as it is */
         if (!a) {
@@ -2012,10 +2040,15 @@ static gz_status_t xs_att_at_end(gz_node_t *c, size_t i, uint32_t height, gz_act
         if (!xs_plan_current(c, (int)i) && (st = xs_plan_scope(c, x->scope, out)) != GZ_OK) return st;
         *wait = !xs_plan_current(c, (int)i);
         /* L-4: an exit begun before E for a reason of its own (the person's, a gate failure) begins again with it;
-         * at E the engine starts by itself. */
-        if (!*wait && (why == GZ_XE_WHY_USER || why == GZ_XE_WHY_GATE_FAILED) &&
-            (st = gz_xe_begin(x, NULL, why, 0, out, &refused)) != GZ_OK)                /* RULE-NODE:EA_REASON_KEPT */
-            return st;
+         * at E the engine starts by itself. The person's confirm stands when it was given below E, the old plan's and
+         * this one's. Given at or above either, it chose the payouts and waits for E however far below it the tip is now
+         * (exit.md 6.4); the person may ask again. With no payouts held nothing starts at E, so it begins.
+         * The gate's begin is refused near E (gz_xe_begin), and is then due again. */
+        if (*wait || (why != GZ_XE_WHY_USER && why != GZ_XE_WHY_GATE_FAILED)) return GZ_OK;
+        if (why == GZ_XE_WHY_USER && !at_end && begun < x->plan.end_height) why |= GZ_XE_WHY_CONFIRMED;   /* RULE-NODE:EA_CONFIRM_STANDS */
+        if (why == GZ_XE_WHY_USER && x->have_held) return xs_line(c, out, "exit-attempt-waits-end-date", x->scope, " begun=", begun);   /* RULE-NODE:EA_LEFT_TO_E */
+        if ((st = gz_xe_begin(x, NULL, why, 0, out, &refused)) != GZ_OK) return st;     /* RULE-NODE:EA_REASON_KEPT */
+        if (refused == GZ_XE_REFUSED_NEAR_END && why == GZ_XE_WHY_GATE_FAILED) xs_gf_due(c, x->scope);   /* RULE-NODE:EA_GATE_DUE_AGAIN */
         return refused ? xs_line(c, out, "exit-attempt-begin-refused", x->scope, " why=", (uint64_t)refused) : GZ_OK;
     }
     if (!sure || (!a && !live)) {
@@ -2095,7 +2128,7 @@ static gz_status_t leave(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_
                                                 : np_command_result(out, cmd, 404, "no_such_factory");
     x = xs_at(c, (size_t)i);
     if (x->plan.solo) return np_command_result(out, cmd, 409, "not_tree_half");         /* RULE-NODE:SOLO_NO_LEAVE */
-    if (!gz_xe_may_begin(x, GZ_XE_WHY_USER)) return np_command_result(out, cmd, 409, "already_exiting");   /* RULE-NODE:LEAVE_AFTER_FALSE_TIP */
+    if (!gz_xe_may_begin(x, GZ_XE_WHY_USER | GZ_XE_WHY_CONFIRMED)) return np_command_result(out, cmd, 409, "already_exiting");   /* RULE-NODE:LEAVE_AFTER_FALSE_TIP */
     {
         /* M5 again at the person's confirm, from the state now (review of #135, M4). A design-2 member's payouts are
          * held, and pay it at E wherever the path stops (W1): no refusal. */
@@ -2133,7 +2166,7 @@ static gz_status_t leave(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_
         if (gz_cl_holds_open(c, scope.data) && !insist)                                /* RULE-NODE:CLOSE_HELD_LEAVE */
             return np_command_result(out, cmd, 409, "close_held");
     }
-    if ((st = gz_xe_begin(x, NULL, GZ_XE_WHY_USER, 0, out, &refused)) != GZ_OK) return st;
+    if ((st = gz_xe_begin(x, NULL, GZ_XE_WHY_USER | GZ_XE_WHY_CONFIRMED, 0, out, &refused)) != GZ_OK) return st;
     switch (refused) {
     case 0: return np_command_result(out, cmd, 202, NULL);
     case GZ_XE_REFUSED_STARTED: return np_command_result(out, cmd, 409, "already_exiting");
