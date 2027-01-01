@@ -421,6 +421,40 @@ test('the host reserve: required in Conditions, said with its cost before joinin
   await expect(live.locator('#cost-room')).toContainText('You can receive up to 497,663 sats in this channel, instead of 500,000 sats, because of the host reserve you require.');
 });
 
+// rev450d L2: turned on after the join. The seat has none (its join's value stands), and the screens say why and what
+// would declare one, never to turn on a setting that is on; the live factory says it without the way back.
+test('the host reserve: turned on after joining, the seat is said to have none, and why', async ({ page }, info) => {
+  await start(info);
+  await signIn(page, fake);
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  await joinClick(page);
+  await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
+  await expect(page.locator('#cost-room')).toContainText('You can require one in Conditions');
+  await page.goto(fake.url + '#/conditions');
+  await page.getByLabel('Require a host reserve').check();
+  await page.waitForTimeout(600);
+  await page.locator('#save-conditions').click();
+  await expect(page.locator('#toasts')).toContainText('Saved.');
+
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
+  await expect(page.locator('#cost-who-pays')).toContainText('The host keeps no reserve for them.');
+  await expect(page.locator('#cost-room')).toHaveText('You can receive up to 500,000 sats in this channel. You joined here before you required a host reserve, so there is none in this channel; the setting applies to lobbies you join after turning it on. If you leave this lobby before its factory is signed and join it again, the host is told that you require one, and you can receive up to 497,663 sats.');
+  await expect(page.locator('#cost-room')).not.toHaveAttribute('data-reserve-sat');
+  // a lobby not joined follows the setting
+  await page.goto(fake.url + '#/lobby/lob_b19d');
+  await expect(page.locator('#cost-room')).toHaveAttribute('data-reserve-sat', '2337');
+
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  await expect(page.locator('#lobby')).toHaveAttribute('data-seat', 'ready');
+  for (let i = 0; i < 5; i++) await fake.cmd('step');
+  await expect(page.locator('#lobby')).toHaveAttribute('data-stage', 'funding');
+  await page.locator('#funding').getByRole('link', { name: 'Open the factory' }).click();
+  for (let i = 0; i < 3; i++) await fake.cmd('step');
+  await expect(page.locator('#factory')).toHaveAttribute('data-state', 'live');
+  await expect(page.locator('#factory-exit-cost #cost-room')).toHaveText('You can receive up to 500,000 sats in this channel. You joined here before you required a host reserve, so there is none in this channel; the setting applies to lobbies you join after turning it on.');
+});
+
 // terms.md 4.2a, 9: a lobby where the required reserve cannot be kept does not fit. Join is off, and the reason is
 // in the person's words: with both numbers when it would pass half of the channel, without when the lobby's
 // factories carry none. The fake's line "reserve-refuse N" sets the most the lobbies hold.

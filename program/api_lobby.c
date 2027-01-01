@@ -373,6 +373,7 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uin
         else gz_jw_kint(w, "host_reserve_sat", reserve > 0 ? reserve : 0);   /* none by default (OD-16 (b)) */
         if (reserve == GZP_RESERVE_UNKNOWN) gz_jw_knull(w, "host_reserve_required");
         else gz_jw_kbool(w, "host_reserve_required", reserve >= 0);
+        gz_jw_kbool(w, "host_reserve_after_join", reserve == GZP_RESERVE_AFTER_JOIN);   /* rev450d L2 */
         gz_jw_kstr(w, "fee_paid_from", "member");   /* 16.1's key (exit.fee_paid_from), one name */
         gz_jw_kbool(w, "fees_can_change", 1);
         gz_jw_key(w, "by_rate");
@@ -428,9 +429,15 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uin
         else if (reserve > 0) {
             sats_text((uint64_t)reserve, b);
             snprintf(text, sizeof text, "You require a host reserve of %s sats, fixed when you join: you can receive up to "
-                     "%s sats instead of %s, so the host always has that much to lose. The host is told that you require "
-                     "it. Fees above it come from your own funds, and they change with the fee market.", b, a, c);
-        } else if (reserve == GZP_RESERVE_UNKNOWN)
+                     "%s sats instead of %s, so the host always has that much on its side of your channel. The "
+                     "host is told that you require it. Fees above it come from your own funds, and they change with the fee market.", b, a, c);
+        } else if (reserve == GZP_RESERVE_AFTER_JOIN)
+            /* the setting is on, and this seat's join was sent without it (4.2a: a seat keeps its join's value) */
+            snprintf(text, sizeof text, "You joined here before you required a host reserve, so the host keeps none in this "
+                     "channel: these fees come from your own funds, and they change with the fee market. You can receive up "
+                     "to %s sats. Only a new join declares a reserve: if you leave this lobby before its factory is signed "
+                     "and join it again, it would be %s.", c, a);
+        else if (reserve == GZP_RESERVE_UNKNOWN)
             snprintf(text, sizeof text, "These fees come from your own funds, and they change with the fee market.");
         else
             snprintf(text, sizeof text, "The host keeps no reserve for these fees: they come from your own funds, and they "
@@ -571,6 +578,15 @@ static void factory_id_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, uin
     gz_jw_kstr(w, "factory_id", id);
 }
 
+/* A seat's declared reserve; none with the setting on now: it was turned on after the join. */
+static int64_t seat_reserve(gzp_api_t *a, const gzp_view_obj_t *o)
+{
+    gz_bytes_t v;
+    if (field(o, GZ_VLB_HOST_RESERVE, &v) && v.len == 8) return (int64_t)gz_get_u64(v.data);
+    return f8(o, GZ_VLB_SEAT, GZ_VSEAT_NONE) != GZ_VSEAT_NONE && gzp_api_require_host_reserve(a) ? GZP_RESERVE_AFTER_JOIN
+                                                                                                 : GZP_RESERVE_NONE;
+}
+
 int64_t gzp_api_lobby_reserve(gzp_api_t *a, const uint8_t scope[32])
 {
     gz_bytes_t v;
@@ -579,7 +595,7 @@ int64_t gzp_api_lobby_reserve(gzp_api_t *a, const uint8_t scope[32])
         if (o->kind != GZ_VIEW_LOBBY || !field(o, GZ_VLB_FINGERPRINT, &v) || v.len != 32 || memcmp(v.data, scope, 32) != 0)
             continue;
         if (field(o, GZ_VLB_SEEN, &v)) return GZP_RESERVE_UNKNOWN;
-        return field(o, GZ_VLB_HOST_RESERVE, &v) && v.len == 8 ? (int64_t)gz_get_u64(v.data) : GZP_RESERVE_NONE;
+        return seat_reserve(a, o);
     }
     return GZP_RESERVE_UNKNOWN;
 }
@@ -589,8 +605,9 @@ static int64_t lobby_reserve(gzp_api_t *a, const gzp_view_obj_t *o, const terms_
 {
     gz_bytes_t v;
     uint64_t sat, cap;
+    if (!field(o, GZ_VLB_SEEN, &v)) return seat_reserve(a, o);
     if (field(o, GZ_VLB_HOST_RESERVE, &v) && v.len == 8) return (int64_t)gz_get_u64(v.data);
-    if (!field(o, GZ_VLB_SEEN, &v) || !t->ok || !gzp_api_require_host_reserve(a)) return GZP_RESERVE_NONE;
+    if (!t->ok || !gzp_api_require_host_reserve(a)) return GZP_RESERVE_NONE;
     return gz_lobby_host_reserve(&t->o, gzp_api_planning_feerate(a), &sat, &cap) ? (int64_t)sat : GZP_RESERVE_NONE;
 }
 

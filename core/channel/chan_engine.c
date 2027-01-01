@@ -921,7 +921,7 @@ static uint64_t highest_rate(const gz_che_t *e)
 static int floor_ahead(gz_che_t *e)
 {
     gz_ch_state_t *st = &e->st;
-    uint64_t most = e->p.member_base, own = 0, sum = 0, hmin = gz_ch_htlc_min(e->cfg.base.penalty_rate), k = 0;
+    uint64_t most = e->p.member_base, own = 0, sum = 0, hmin = gz_ch_htlc_min(e->cfg.base.penalty_rate), k = 0, keep;
     uint32_t i, used = 0;
     int ok;
     if (!GZ_CH_RULE(GZ_CH_RULE_FLOOR_AHEAD)) return 1;
@@ -947,9 +947,13 @@ static int floor_ahead(gz_che_t *e)
     }
     if (most > e->cfg.base.funding_amount) return 0;
     /* 7.2 (D-fix450m-3): above the factory's own rate, the fee is not paid from the reserve the member required. The
-     * host's own output, after every fee, keeps the larger of the two; at the factory's rate L2a's line alone stands */
-    if (me(e) == GZ_CH_SIDE_HOST && st->commit_feerate > e->cfg.tree_rate && e->cfg.host_reserve > st->payout_reserve)
-        st->payout_reserve = e->cfg.host_reserve;   /* RULE-CH:AHEAD_RESERVE */
+     * host's own output, after every fee, keeps the larger of the two; at the factory's rate L2a's line alone stands.
+     * Of a record 34 above half the channel, the most a join may declare, only that half counts here: else a member
+     * could hold the host's rate at R for the channel's life (D-rev450d-1) */
+    keep = e->cfg.host_reserve;
+    if (keep > channel_sat(e) / 2) keep = channel_sat(e) / 2;   /* RULE-CH:AHEAD_RESERVE_CAP */
+    if (me(e) == GZ_CH_SIDE_HOST && st->commit_feerate > e->cfg.tree_rate && keep > st->payout_reserve)
+        st->payout_reserve = keep;   /* RULE-CH:AHEAD_RESERVE */
     if (me(e) == GZ_CH_SIDE_HOST && hmin) {   /* RULE-CH:AHEAD_FREE_SLOTS */
         k = used < GZ_CHE_MAX_EACH_WAY ? GZ_CHE_MAX_EACH_WAY - used : 0;
         if (k > most / hmin) k = most / hmin;

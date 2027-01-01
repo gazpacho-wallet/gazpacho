@@ -33,9 +33,12 @@ uint32_t gzp_api_planning_feerate(gzp_api_t *a);
  * or GZ_TREE_LEAF_FORM_SOLO (5.10a); any other, null.
  * `reserve`: the member's opt-in host reserve in this lobby or factory
  * (terms.md 4.2a), the seat's declared one or, before a join, the one it
- * would declare: sat, GZP_RESERVE_NONE, or GZP_RESERVE_UNKNOWN (not said). */
+ * would declare: sat, GZP_RESERVE_NONE, GZP_RESERVE_UNKNOWN (not said),
+ * or GZP_RESERVE_AFTER_JOIN: a seat joined without one, and the setting
+ * turned on since. */
 #define GZP_RESERVE_NONE    (-1)
 #define GZP_RESERVE_UNKNOWN (-2)
+#define GZP_RESERVE_AFTER_JOIN (-3)
 void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uint32_t members, uint8_t form, int full,
                             int64_t reserve);
 /* A joined lobby's declared host reserve, by its scope: as `reserve` above. */

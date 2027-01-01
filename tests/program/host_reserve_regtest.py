@@ -157,6 +157,11 @@ class Run(Life):
         self.step("the round")
         self.join_ready(ms["m2"], lo["m2"]["id"])
         self.join_ready(ms["m3"], lo["m3"]["id"])
+        self.set_conditions(ms["m2"], require_host_reserve=True)        # after its join: this seat has none
+        e = (self.lobby_of(ms["m2"], scope[:16]) or {}).get("exit_cost") or {}
+        self.expect(e.get("host_reserve_after_join") is True and e.get("host_reserve_required") is False and
+                    e.get("host_reserve_sat") == 0 and "before you required a host reserve" in json.dumps(e.get("plain")),
+                    "m2: required after its join: its seat has none, and it is told so")
         host.until(r"sign-begin scope=%s .*members=3" % t.tag, 180)
         held = host.until(r"release-held commit0 scope=%s .* missing=(\d+)" % t.tag, 300)
         self.expect(int(held.group(1)) == 0b1110, "every member, with a reserve or without, signed the host's round")

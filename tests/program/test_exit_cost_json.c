@@ -253,14 +253,27 @@ int main(void)
             CHECK(strstr(w.buf, at[i].says) != NULL && strstr(w.buf, "The host is told that you require it") != NULL);
             CHECK(strstr(w.buf, "The host keeps no reserve") == NULL);
             /* at 0 nothing is "kept" or "lost", and no smaller room is claimed */
-            if (!at[i].reserve) CHECK(strstr(w.buf, "sats instead of") == NULL && strstr(w.buf, "that much to lose") == NULL);
-            else CHECK(strstr(w.buf, "so the host always has that much to lose") != NULL);
+            if (!at[i].reserve) CHECK(strstr(w.buf, "sats instead of") == NULL && strstr(w.buf, "on its side of your channel") == NULL);
+            else CHECK(strstr(w.buf, "so the host always has that much on its side of your channel") != NULL);
         }
         RESERVE = GZP_RESERVE_NONE;
         e = write_cost(&doc, &w, &t, 10000, 0, 1);
         s = e ? gz_json_get(e, "host_reserve_required") : NULL;
         CHECK(s && s->type == GZ_JSON_BOOL && s->i == 0 && num(e, "host_reserve_sat") == 0);
         CHECK(strstr(w.buf, "The host keeps no reserve") != NULL && strstr(w.buf, "The host is told") == NULL);
+        s = e ? gz_json_get(e, "host_reserve_after_join") : NULL;
+        CHECK(s && s->type == GZ_JSON_BOOL && s->i == 0);
+        /* turned on after this seat's join: none is kept, and it says why and what would declare one (rev450d L2) */
+        RESERVE = GZP_RESERVE_AFTER_JOIN;
+        e = write_cost(&doc, &w, &t, 10000, 0, 1);
+        s = e ? gz_json_get(e, "host_reserve_after_join") : NULL;
+        CHECK(s && s->type == GZ_JSON_BOOL && s->i == 1);
+        s = e ? gz_json_get(e, "host_reserve_required") : NULL;
+        CHECK(s && s->type == GZ_JSON_BOOL && s->i == 0 && num(e, "host_reserve_sat") == 0);
+        CHECK(strstr(w.buf, "You joined here before you required a host reserve, so the host keeps none in this channel") != NULL);
+        CHECK(strstr(w.buf, "You can receive up to 100,000 sats. Only a new join declares a reserve") != NULL &&
+              strstr(w.buf, "and join it again, it would be 97,663.") != NULL);
+        CHECK(strstr(w.buf, "Require a host reserve") == NULL && strstr(w.buf, "The host keeps no reserve") == NULL);
         RESERVE = GZP_RESERVE_UNKNOWN;                                            /* no guess either way */
         e = write_cost(&doc, &w, &t, 10000, 0, 1);
         s = e ? gz_json_get(e, "host_reserve_sat") : NULL;

@@ -542,7 +542,7 @@ static void terms_change(gz_jw *w, gz_fake *f, const char *id)
     "{\"feerate\":10000,\"end_date_own_leaf_sat\":2337,\"end_date_own_leaf_pinned_sat\":11680,\"end_date_shared_sat\":2337,\"leave_now_sat\":15306,\"leave_now_pinned_sat\":51306}," \
     "{\"feerate\":50000,\"end_date_own_leaf_sat\":11737,\"end_date_own_leaf_pinned_sat\":58360,\"end_date_shared_sat\":11737,\"leave_now_sat\":78186,\"leave_now_pinned_sat\":256426}]"
 /* reserve: 0 none required; 1 required, 2,337 sat; 2 required and 0 at the planning rate ("reserve-zero",
- * D-hostres-3: the room is whole) */
+ * D-hostres-3: the room is whole); -1 none, and required since this seat's join */
 static void exit_cost_live(gz_jw *w, int live, int reserve)
 {
     char buf[3072];
@@ -553,20 +553,23 @@ static void exit_cost_live(gz_jw *w, int live, int reserve)
              "\"leave_alone_pinned_sat\":46626,\"worst_sat\":10626,\"commitment_included\":false,"
              "\"end_date_own_leaf_sat\":2337,\"end_date_own_leaf_pinned_sat\":11680,\"end_date_shared_sat\":2337,"
              "\"shared_members\":4,\"leave_now_sat\":15306,\"leave_now_pinned_sat\":51306,\"receiving_room_sat\":500000,"
-             "\"receiving_room_with_reserve_sat\":%d,\"host_reserve_sat\":%d,\"host_reserve_required\":%s,\"fee_paid_from\":\"member\","
+             "\"receiving_room_with_reserve_sat\":%d,\"host_reserve_sat\":%d,\"host_reserve_required\":%s,\"host_reserve_after_join\":%s,\"fee_paid_from\":\"member\","
              "\"fees_can_change\":true," FAKE_EXIT_COST_RATES ",%s,\"plain\":[]}",
-             reserve == 2 ? 500000 : 497663, reserve == 1 ? 2337 : 0, reserve ? "true" : "false",
+             reserve == 2 ? 500000 : 497663, reserve == 1 ? 2337 : 0, reserve > 0 ? "true" : "false",
+             reserve < 0 ? "true" : "false",
              live ? "\"now\":{\"feerate\":2000,\"end_date_own_leaf_sat\":457,\"end_date_own_leaf_pinned_sat\":2345,"
                     "\"end_date_shared_sat\":457,\"leave_now_sat\":2730,\"leave_now_pinned_sat\":10282}"
                   : "\"now\":null,\"now_missing\":\"no_fee_estimate\"");
     gz_jw_kraw(w, "exit_cost", buf);
 }
 
+static int seat_reserve(const gz_fake *f) { return f->seat_reserve ? f->seat_reserve : f->cond_reserve ? -1 : 0; }
+
 /* a joined seat's reserve is its join's; a lobby not joined shows the setting's (terms.md 4.2a) */
 static void exit_cost(gz_jw *w, const gz_fake *f, const char *id)
 {
     int seated = strcmp(id, LOBBY_ID) == 0 && f->joined && !f->left;
-    exit_cost_live(w, 0, seated ? f->seat_reserve : f->cond_reserve ? 1 + f->reserve_zero : 0);
+    exit_cost_live(w, 0, seated ? seat_reserve(f) : f->cond_reserve ? 1 + f->reserve_zero : 0);
 }
 
 /* 14.1 you.gate: the gate this seat uses (14.3) */
@@ -963,7 +966,7 @@ static void story_factory(gz_jw *w, gz_fake *f, int row, int host)
         date(w, "factory_ends", TIP + 4752, "factory_end_rule_applies", "signed_term", "term_start_plus_life");
         gz_jw_end_arr(w);
         gz_jw_knull(w, "exit");
-        if (!host && live) exit_cost_live(w, 1, f->seat_reserve);        /* OD-16 (b): the member's own figures, with the current rate */
+        if (!host && live) exit_cost_live(w, 1, seat_reserve(f));        /* OD-16 (b): the member's own figures, with the current rate */
         else gz_jw_knull(w, "exit_cost");
         gz_jw_knull(w, "exit_progress");
         gz_jw_knull(w, "move");
@@ -1790,7 +1793,7 @@ static void s15_factory(gz_jw *w, gz_fake *f, const char *id, int row)
         gz_jw_end_arr(w);
         gz_jw_knull(w, "exit");
         /* OD-16 (b): the member's own exit cost in its factory (16.1, proposed), with the current rate while live */
-        if (!host && !ended && strcmp(state, "live") == 0) exit_cost_live(w, 1, f->seat_reserve);
+        if (!host && !ended && strcmp(state, "live") == 0) exit_cost_live(w, 1, seat_reserve(f));
         else gz_jw_knull(w, "exit_cost");
         gz_jw_key(w, "exit_progress");
         if (mine && f->lv_state >= 1) s15_leave_progress(w, f);

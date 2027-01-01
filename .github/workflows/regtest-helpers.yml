@@ -14,7 +14,7 @@ name: Regtest helpers
 # (the recoverfix job).
 # program_host_reserve_regtest (spec/terms.md 4.2a: the opt-in host reserve between real programs, a host and three
 # members) runs here for the same reason: it needs a node, and no job of ci.yml has one. Its paths: the test, the
-# member's and the host's lobby engines and the node's lobby slot.
+# lobby engines with the reserve's amount, the node's lobby slot and view, and the program's figures.
 #
 #   pull requests that touch the helpers or that code, and on demand:
 #     gh workflow run regtest-helpers.yml -R gazpacho-wallet/gazpacho -r <branch>
@@ -54,6 +54,9 @@ on:
       - core/node/lobbyslot.c
       - core/lobby/member.c
       - core/lobby/host.c
+      - core/lobby/fit.c
+      - core/node/view.c
+      - program/api_lobby.c
       - ports/chain/watch.c
       - ports/chain/watch.h
       - ports/chain/chainw.c

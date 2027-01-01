@@ -53,6 +53,11 @@ hostres-op-settle	core/node/chanpart.c	    if (said_tried && (st = said_settle(k
 hostres-start-same	core/node/chanterms.c	if (!opening && out->host_reserve != saved) return GZ_CT_WRONG;	(void)saved;
 hostres-start-no-seat	core/node/chanterms.c	if (!opening && !s->lobby.m.joined) out->host_reserve = saved;	
 hostres-solo-dropped	core/node/chanterms.c	out->host_reserve = q->host_reserve;	out->host_reserve = out->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? 0 : q->host_reserve;
-hostres-fee-ahead	core/channel/chan_engine.c	        st->payout_reserve = e->cfg.host_reserve;   /* RULE-CH:AHEAD_RESERVE */	        (void)0;
-hostres-fee-offer	core/channel/chan_engine.c	st->commit_feerate > e->cfg.tree_rate && e->cfg.host_reserve > st->payout_reserve	e->p.upd[e->p.n_upd - 1].kind == GZ_CHE_FEE && e->cfg.host_reserve > st->payout_reserve
-hostres-fee-at-r	core/channel/chan_engine.c	st->commit_feerate > e->cfg.tree_rate && e->cfg.host_reserve > st->payout_reserve	e->cfg.host_reserve > st->payout_reserve
+hostres-fee-ahead	core/channel/chan_engine.c	        st->payout_reserve = keep;   /* RULE-CH:AHEAD_RESERVE */	        (void)0;
+hostres-fee-offer	core/channel/chan_engine.c	st->commit_feerate > e->cfg.tree_rate && keep > st->payout_reserve	e->p.upd[e->p.n_upd - 1].kind == GZ_CHE_FEE && keep > st->payout_reserve
+hostres-fee-at-r	core/channel/chan_engine.c	st->commit_feerate > e->cfg.tree_rate && keep > st->payout_reserve	keep > st->payout_reserve
+# Of a record 34 above half the channel only the half counts for the fee (D-rev450d-1; test_channel_limits.c
+# reserve_and_fees).
+hostres-fee-cap	core/channel/chan_engine.c	    if (keep > channel_sat(e) / 2) keep = channel_sat(e) / 2;   /* RULE-CH:AHEAD_RESERVE_CAP */\n	
+hostres-fee-cap-none	core/channel/chan_engine.c	if (keep > channel_sat(e) / 2) keep = channel_sat(e) / 2;	if (keep > channel_sat(e) / 2) keep = 0;
+hostres-fee-cap-funding	core/channel/chan_engine.c	if (keep > channel_sat(e) / 2) keep = channel_sat(e) / 2;	if (keep > e->cfg.base.funding_amount / 2) keep = e->cfg.base.funding_amount / 2;

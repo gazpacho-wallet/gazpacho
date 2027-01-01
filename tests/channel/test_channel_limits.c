@@ -180,7 +180,8 @@ static uint64_t host_output(void)
  * The member's own check of an update_fee is what it was: nothing here fails a channel. */
 static void reserve_and_fees(void)
 {
-    static const uint64_t told[] = {2337, 11737, 50000};
+    static const uint64_t told[] = {2337, 11737, 50000}, over[] = {500000, 500001, 600000, 1000000, UINT64_MAX};
+    uint64_t at_half = 0;
     for (size_t i = 0; i < sizeof told / sizeof told[0]; i++) {
         uint8_t pre[32], hs[32];
         uint64_t top, free_top, most;
@@ -217,12 +218,24 @@ static void reserve_and_fees(void)
         CHECK(host_output() >= told[i]);                                    /* Kills hostres-fee-offer */
         sim_free(&S);
     }
-    /* told more than any channel holds: no rise at all, and no wrap */
-    start(0, 0);
-    pay(100000);
-    S.host.e->cfg.host_reserve = UINT64_MAX;
-    CHECK(sim_call_fee(&S, &S.host, 101) == GZ_CHE_E_REFUSED && sim_call_fee(&S, &S.host, 100) == GZ_CHE_OK);
-    sim_free(&S);
+    /* Told more by record 34 than a join may declare (half the channel, terms.md 4.2a): the fee goes by that half, so no
+     * member holds the rate at the factory's for good (D-rev450d-1). Offers still go by what was told. */
+    for (size_t i = 0; i < sizeof over / sizeof over[0]; i++) {
+        uint8_t pre[32], hs[32];
+        uint64_t top;
+        start(0, 0);
+        pay(480000);                                                        /* the host has 520,000: 20,000 over the half */
+        S.host.e->cfg.host_reserve = over[i];
+        top = host_most(1);
+        if (i == 0) at_half = top;
+        CHECK(top > 40000 && top < 60000 && top == at_half);   /* Kills hostres-fee-cap, hostres-fee-cap-none, hostres-fee-cap-funding */
+        CHECK(sim_call_fee(&S, &S.host, top) == GZ_CHE_OK && sim_sync(&S) == 0);
+        CHECK(host_output() >= 500000 && host_output() < 520000 && !S.member.e->p.failed && !S.host.e->p.failed);
+        CHECK(sim_call_fee(&S, &S.host, 100) == GZ_CHE_OK && sim_sync(&S) == 0);
+        hash_of(pre, hs, ++seq);
+        CHECK((sim_call_add(&S, &S.host, 20000, hs, 900) == GZ_CHE_OK) == (i == 0));   /* at the factory's rate: to the half, not past it */
+        sim_free(&S);
+    }
 }
 
 static void host_reserve(void)
