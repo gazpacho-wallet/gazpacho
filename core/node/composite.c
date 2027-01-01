@@ -180,17 +180,16 @@ static gz_status_t load(gz_node_t *c, const gz_storage_reader_t *storage)
         }
         c->fenced = 1;
     }
+    /* Which tree each factory is, by its two saved records, before one of them is acted on (journal.md 9.4) */
+    if (!c->vs.done) {
+        gz_status_t st = gz_vs_scan(c, storage);                                        /* RULE-NODE:VS_BEFORE_LOAD */
+        if (st != GZ_OK) return st;
+    }
     storage->rewind(storage->ctx);
     /* Known before the walk: a restored journal's keys are of an epoch the restore batch replaces, so no
      * member key is given while it loads; otherwise only the journal's final epoch's (signslot.c,
      * gz_sg_keys; lobbyslot.c, gz_ls_load_opened). */
     c->restored = storage->restored;
-    /* Which tree each factory is, by its two saved records, before one of them is acted on (journal.md 9.4) */
-    if (!c->vs.done) {
-        gz_status_t st = gz_vs_scan(c, storage);                                        /* RULE-NODE:VS_BEFORE_LOAD */
-        if (st != GZ_OK) return st;
-        storage->rewind(storage->ctx);
-    }
     if (c->sign_on) gz_sign_load_begin(c->sign);
     while (storage->next(storage->ctx, &batch)) {
         if (!id_after(previous, batch.id) || batch.id.sequence == 0 || batch.id.incarnation > storage->incarnation)

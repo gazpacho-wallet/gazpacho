@@ -24,7 +24,7 @@
 
 /* Fields read here, each as its own engine writes it. */
 enum {
-    FS_SCOPE = 2, FS_TXID = 4, FS_STATE = 6, FS_VOUT = 14, FS_TREE = 40,          /* funding_status */
+    FS_SCOPE = 2, FS_TXID = 4, FS_STATE = 6, FS_TREE = 40,          /* funding_status */
     TP_SCOPE = 2, TP_FUNDING = 4, TP_PROFILE = 6, TP_VERSION = 10,                /* tree_profile */
     RP_ROUND = 2, RP_MESSAGE = 4,                                                 /* round_proposal */
     EX_ROUND = 2, EX_FUNDING = 6, EX_TREE = 10,                                   /* exposure */
