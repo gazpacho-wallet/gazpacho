@@ -959,9 +959,12 @@ def cmd_mutate(args):
         with open(os.path.join(out, "log.txt"), "a") as log:
             log.write("\nFAILED before the run: %s\n" % e.code)
         open(os.path.join(out, "survivors.txt"), "a").close()
+        cut = at_deadline()   # the deadline stopped the preparation: no fault of the runner's
         write_result(out, name="%s %d/%d" % (tool, shard + 1, of), kind="mutation", tool=tool, shard=shard, of=of,
-                     status="broken", exit=None, mutants=None, survivors=0, seconds=round(time.time() - start),
-                     note="the runner ran no mutant: FAILED before the run: %s" % e.code)
+                     status="timeout" if cut else "broken", exit=None, mutants=None, survivors=0,
+                     seconds=round(time.time() - start), cut=cut, found=False,
+                     note="the runner ran no mutant: " + ("the nightly deadline came first" if cut else
+                                                          "FAILED before the run: %s" % e.code))
         return 1
 
 

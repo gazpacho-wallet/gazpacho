@@ -388,6 +388,14 @@ check(r["status"] == "timeout" and not r["cut"], "stopped by its own limit, hour
 rc, r = run_cut("exit 1", time.time() + 5, "1")
 check(r["status"] == "failed" and not r["cut"], "a failure near the deadline is a failure")
 
+for left, want in ((5, ("timeout", True)), (7200, ("broken", False))):
+    with tempfile.TemporaryDirectory() as t:   # no source there: the preparation fails
+        subprocess.run([sys.executable, "-I", TOOL, "mutate", t, "tree", "0", "6", os.path.join(t, "out")], capture_output=True,
+                       env=dict(os.environ, GZ_DEADLINE=str(int(time.time() + left)), RUNNER_TEMP=t))
+        with open(os.path.join(t, "out", "result.json")) as f:
+            r = json.load(f)
+    check((r["status"], r["cut"]) == want, "a shard whose preparation failed %d s before the deadline: %s" % (left, want[0]))
+
 killed = "killed    d2-rebuild-no-link (by d2)\n156 mutants: 145 killed, 11 survived, 0 did not compile, 0 not applicable; 2100 s\n"
 check(not dc.other_problems(killed), "2026-12-31, tree 0: a killed mutant whose name holds a verdict's word is no problem")
 for line in ("some-mutant   no-link\n", "x: no-link (ld failed)\n", "a no build\n", "some-mutant no-compile\n", "the text does not apply\n"):
