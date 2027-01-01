@@ -50,6 +50,18 @@
     "WORKING_DIRECTORY": "${BUILD}"
    }
   },
+  "hostile_channel_ready": {
+   "command": [
+    "${BUILD}/test_node_lobby",
+    "ready"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
   "hostile_channel_terms": {
    "command": [
     "${BUILD}/test_node_lobby",
@@ -627,6 +639,18 @@
      "hostile"
     ],
     "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
+  "hostile_solo_node": {
+   "command": [
+    "${BUILD}/test_node_solo",
+    "solo-walk"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
    }
   },
   "hostile_solo_walk": {

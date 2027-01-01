@@ -568,8 +568,8 @@ static uint32_t node_epoch(const gz_node_t *c) { return c->np.have_epoch ? c->np
 /* The balance this node records for itself in the factory of `scope`: the channel part's (every member channel
  * of the scope in whatever state it is saved in, its balance and the payments in flight on it either way; a
  * channel whose record cannot be read counts as held: gz_chp_close_held) and the channel state the leave gate
- * reads (gz_c_channel_state, a constant 0 in a product build, where the channel part is the one source); the
- * larger of the two, so that either source alone refuses. The member's checks read it
+ * reads (gz_c_channel_state: the same channels, the most either side's commitment pays); the larger of the two,
+ * so that either source alone refuses. The member's checks read it
  * (gz_close_ready, gz_close_member_check); the host's own check (gz_close_host_check) does not: its record of
  * each member is host_record's. The fail-closed gate before balances (second-opinion audit of #382,
  * M-3; of the exit engine, F-cl-1): view_of fills b and channel_quiet with constants, so any balance here, any

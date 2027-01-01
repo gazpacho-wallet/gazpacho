@@ -14,6 +14,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The order rule (docs/design-2026-12/SOLO-TREE.md 6): no build rebuilds a solo-tree factory before the piece that
+ * loads one raises GZ_TREE_BUILDER_VERSION_MAX to 3 (the switch, with RULE:SOLO_NOT_LOADED and the signer's
+ * GZ_SG_SOLO_HOLD). Until then a saved proposal with record 54 gives a channel no terms (chanterms.c), and a member no
+ * exit plan and no end-date walk (signslot.c, exitslot.c), in every program; the node's own solo test library
+ * (gazpacho_node_test_solo) defines it to 1 to run that code, as the signer's test does with GZ_SG_SOLO_HOLD; no
+ * program links that library. */
+#ifndef GZ_CT_SOLO
+#define GZ_CT_SOLO (GZ_TREE_BUILDER_VERSION_MAX >= 3u)
+#endif
+
 typedef struct {
     uint8_t factory;                /* 1: a factory's; 0: a test build's stand-in, or none (n == 0) */
     /* what is saved (channel_terms field 4, journal.md 9.2) */
