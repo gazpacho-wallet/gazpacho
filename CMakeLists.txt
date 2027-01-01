@@ -855,7 +855,7 @@ if(Python3_FOUND)
   # docs/notes/ci.md): over 70 % fails, over 60 % is listed, every job of ci.yml has a limit; made-up runs and a
   # stand-in gh, nothing built
   add_test(NAME ci_job_headroom COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_job_headroom.py)
-  # The exit mutants' parts (tools/mutate-exit.py --part, exit_mutants_1 to _6): every mutant in exactly one part,
+  # The exit mutants' parts (tools/mutate-exit.py --part, exit_mutants_1 to _14): every mutant in exactly one part,
   # by its name alone; nothing built
   add_test(NAME exit_mutant_parts COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_exit_mutant_parts.py)
   # GZ_SIGNING_SECTIONS against test_signing's sections and parts: every section registered once, whole or as
