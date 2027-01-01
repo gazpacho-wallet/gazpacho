@@ -96,7 +96,7 @@ Line numbers are those of this branch.
 | Invoices of 7 days sit just under its bound of 7 days and one hour: no change | `solo_payments_regtest.py:164` |
 | If it renumbers the channel records or grows the saved state, `own_commit.py` refuses to read it, by name | `own_commit.py:27` |
 
-**#464, the preparation: merged into this branch at dd94d693**
+**#464, the preparation: merged into this branch**
 
 | Item | State |
 |---|---|
@@ -105,7 +105,7 @@ Line numbers are those of this branch.
 | Its figures for run 2: no anchor left, 261 of fees | Done, `solo_factory_regtest.py:315` |
 | Its section 10 for each member, after a restart | Done but for the address asked from the API before the round (501 today) and the API's amount (request 4), `solo_payments_regtest.py:194` |
 
-**Branch member-wallet-shown (#466; read at 46286680, not merged)** answers request 4, and the run's expectation is set to it.
+**Branch member-wallet-shown (#466; read at 46286680 and 1943998d, not merged)** answers request 4, and the run's expectation is set to it.
 
 | What it does | What the run asks |
 |---|---|
@@ -137,7 +137,7 @@ Waits lengthened for a loaded runner: 30 s for the decoded invoice (5), 10 s for
 
 **To P6**
 
-1. `core/node/chanpart.c:4704` (`log_test_invoice`, called at `:4765` for `--test-pay-live` alone): print `pay-test-invoice decoded=` in every test build. Only `--test-pay-live` prints it, so no test can hand m2's invoice to m1 on a real factory. **Answered by #462.**
+1. `core/node/chanpart.c:4707` (`log_test_invoice`, called at `:4768` for `--test-pay-live` alone): print `pay-test-invoice decoded=` in every test build. Only `--test-pay-live` prints it, so no test can hand m2's invoice to m1 on a real factory. **Answered by #462.**
 2. `core/node/chanpart.c:3233`: `fee_base_msat` and `fee_ppm` are never set, so the host's fee is 0 whatever the terms say. `spec/payment.md` PM-2 wants the frozen terms' values (types 66 and 68; here 1,000 msat and 1,000 ppm). The run expects them. **Answered by #462.**
 3. S-B and S-C, as `SOLO-SWITCHES.md` rows 27 and 28 say. The option goes with them. **Answered by #462, in test builds.**
 5. `core/node/chanpart.c`, `chan-own-raw`: print it at a member too, in a test build. The run reads the member's commitment from its journal, with a copy of the saved structure that must be kept in step by hand. It would not replace the words: a program that pays a stranger would print that too.
