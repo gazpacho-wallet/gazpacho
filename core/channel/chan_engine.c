@@ -1122,7 +1122,7 @@ static int send_ready(gz_che_t *e, gz_che_out_t *out)
     if (e->cfg.signer.vnonce(e->cfg.signer.ctx, 1, vn) != 0) return 0;
     rd = out_send(out, GZ_CHE_MSG_READY);
     memcpy(rd->vnonce, vn, 66);
-    return 1;
+    return point_of(e, me(e), 1, rd->point);
 }
 
 /* O3 at the member: its commitment 0 completed with the host's partial
@@ -1951,7 +1951,7 @@ gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out)
     m->id = e->p.own_n + 1;
     m->amount = e->p.other_revoked == GZ_CHE_NONE ? 0 : e->p.other_revoked + 1;
     memcpy(m->secret, e->p.their_last_secret, 32);
-    e->p.reest = 1;
+    e->p.reest = GZ_CHE_REEST_SENT;
     out_done(e, out);
     return GZ_CHE_OK;
 }
@@ -2058,8 +2058,9 @@ static gz_che_err_t recv_reestablish(gz_che_t *e, const gz_che_msg_t *m, gz_che_
 {
     uint64_t nc = m->id, nr = m->amount;
     int need_rev = 0, need_commit = 0, anew;
+    const int ready = e->cfg.ready_at_reest && e->p.own_n == 0 && nc == 1;   /* both at commitment 0: RULE:CH_READY_AT_0 */
     gz_che_err_t r;
-    if (!e->p.reest) return GZ_CHE_E_STATE;
+    if (e->p.reest != GZ_CHE_REEST_SENT) return GZ_CHE_E_STATE;
     /* their next revocation: of our own commitment */
     if (nr > e->p.own_n) {
         /* they hold our secret for nr - 1, above anything we revoked: if it
@@ -2109,6 +2110,13 @@ static gz_che_err_t recv_reestablish(gz_che_t *e, const gz_che_msg_t *m, gz_che_
         return GZ_CHE_OK;
     }
     anew = need_commit && !need_rev && version_overtaken(e);   /* RULE-CH:REFUSE_OVERTAKEN */
+    if (ready) {
+        /* channel_ready, before anything resent: its nonce is the one just sent in channel_reestablish, the only one
+         * held for commitment 1 (CN-9) */
+        gz_che_msg_t *rd = out_send(out, GZ_CHE_MSG_READY);
+        memcpy(rd->vnonce, e->p.reest_vnonce, 66);
+        if (!point_of(e, me(e), 1, rd->point)) return fail(e, out);
+    }
     if (need_rev && (!need_commit || e->p.rev_seq < e->p.commit_seq)) {
         r = resend_revoke(e, out);
         if (r != GZ_CHE_OK) return fail(e, out);
@@ -2160,7 +2168,7 @@ static gz_che_err_t recv_reestablish(gz_che_t *e, const gz_che_msg_t *m, gz_che_
             memcpy(x->preimage, u->preimage, 32);
         }
     }
-    e->p.reest = 0;
+    e->p.reest = ready ? GZ_CHE_REEST_READY : 0;   /* RULE:CH_READY_AWAITED */
     if (out->n == 1) out_reset(out);   /* nothing to resend: no batch */
     out_done(e, out);
     return GZ_CHE_OK;
@@ -2177,6 +2185,16 @@ static gz_che_err_t recv_close(gz_che_t *e, gz_che_out_t *out)
 
 static gz_che_err_t recv_ready(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
 {
+    if (e->cfg.ready_at_reest) {
+        /* one for each re-establishment, after it, with the nonce and the point it already gave: nothing new to take */
+        uint8_t pt[33];
+        if (e->p.reest != GZ_CHE_REEST_READY) return GZ_CHE_E_STATE;                         /* RULE:CH_READY_ONCE */
+        if (memcmp(m->vnonce, e->p.their_vnonce, 66) != 0) return GZ_CHE_E_STATE;            /* RULE:CH_READY_NONCE */
+        if (!point_of(e, them(e), 1, pt) || memcmp(m->point, pt, 33) != 0) return GZ_CHE_E_STATE;   /* RULE:CH_READY_POINT */
+        e->p.reest = 0;
+        out_done(e, out);
+        return GZ_CHE_OK;
+    }
     if (e->p.other_n != 0 || e->p.have_vnonce) return GZ_CHE_E_STATE;
     memcpy(e->p.their_vnonce, m->vnonce, 66);
     e->p.have_vnonce = 1;
@@ -2205,7 +2223,7 @@ gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
      * member still waits for the host's re-establishment first (rev421b L-1). The host that takes it has NOT
      * compared its numbers with the member's: it stops, and before it publishes or forces on that request it
      * MUST pass gz_pay_may_publish / gz_pay_may_force (safety-rule.md H22; rev421a M-5) */
-    if (e->p.reest && m->type != GZ_CHE_MSG_REESTABLISH &&
+    if (e->p.reest && m->type != (e->p.reest == GZ_CHE_REEST_READY ? GZ_CHE_MSG_READY : GZ_CHE_MSG_REESTABLISH) &&
         !(m->type == GZ_CHE_MSG_CLOSE && me(e) == GZ_CH_SIDE_HOST)) return GZ_CHE_E_STATE;   /* RULE-CH:CLOSE_WITHOUT_REEST */
     switch (m->type) {
     case GZ_CHE_MSG_OPEN: r = recv_open(e, m, out); break;

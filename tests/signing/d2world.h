@@ -26,6 +26,7 @@ typedef struct {
     int no_payouts;         /* every definition leaves the payouts out (the INTERIM items) */
     uint32_t host_builds, member_builds;
     /* G2: commitment 0 and the held records (exit.md 3.3). */
+    int host_restored;      /* the host's journal came from a backup: its commitments are not surely the newest */
     uint32_t host_missing;  /* the host's channel engine: bit j, member j's commitment 0 not stored */
     uint32_t c0_no;         /* bit g: member g's commitment 0 is not stored */
     uint32_t c0_late;       /* bit g: not stored at member g's first question, stored from the second */
@@ -243,6 +244,13 @@ static size_t d2w_held(w_builder_t *b, uint32_t g, const gz_sign_round_t *r, gz_
     return 2;
 }
 
+/* The host's node at a start (gz_chp_commit0_saved): every member's commitment 0 in its own journal. */
+static int d2w_commit0_saved(struct w_builder *b, uint32_t g, const gz_sign_round_t *r)
+{
+    (void)b; (void)r;
+    return g == 0 && D2W->host_missing == 0 && !D2W->host_restored;
+}
+
 /* A harness of `members` members whose parties build design-2 definitions. */
 static void d2w_init(harness_t *h, uint32_t members)
 {
@@ -258,6 +266,7 @@ static void d2w_init(harness_t *h, uint32_t members)
     h->builder.build_hook = d2w_build;
     h->builder.begin_hook = d2w_begin;
     h->builder.commit0_hook = d2w_commit0;
+    h->builder.saved_hook = d2w_commit0_saved;
     h->builder.held_hook = d2w_held;
 }
 

@@ -38,7 +38,7 @@ b9b3-cancel-lost	core/node/signslot.c	        if (c->sg_cancel_due >> i & 1u) st
 b9b3-begin-no-room	core/node/signslot.c	    if (d2 && c->chp_on && gz_op_room(c, NULL) < n) return	    if (0) return
 b9b3-no-park	core/node/chanpart.c	    if (!why && at[0] == 'r') {	    if (0) {
 b9b3-park-unsnapped	core/node/chanpart.c	            k->snap = k->e.p;                                                               /* RULE-NODE:OP_PARK_SNAP */\n            k->have_snap = 1;\n	            /* RULE-NODE:OP_PARK_SNAP */\n
-b9b3-live-parked	core/node/chanpart.c	if (!k->in_round || k->opening || !op_waits(c, k) || k->role	if (!k->in_round || k->opening || k->role
+b9b3-live-parked	core/node/chanpart.c	if (!k->in_round || k->opening || op_live_word(c, k) || k->role	if (!k->in_round || k->opening || k->role
 b9b3-start-oldest	core/node/chanpart.c	(!mine || y->c > x->c)	(!mine || y->c < x->c)
 b9b3-start-live-last	core/node/chanpart.c	if (o_live > live || (o_live == live && (!mine || y->c > x->c))) return 1;	if (!mine || y->c > x->c) return 1;
 b9b3-host-kept	core/node/chanpart.c	r->state == GZ_SIGN_ROUND_FAILED);           /* RULE-NODE:OP_NEVER_FUNDED */	r->state == GZ_SIGN_ROUND_FAILED && !r->have_final[0]);           /* RULE-NODE:OP_NEVER_FUNDED */
@@ -62,7 +62,7 @@ b9b3-freed-bound	core/node/chanpart.c	    if (k->e.cfg.signer.ctx) port->unbind(
 b9b3-refused-bound	core/node/chanpart.c	    if (k && k->e.cfg.signer.ctx) port->unbind(port->ctx, &k->e.cfg.signer);\n	    (void)port;\n
 b9b3-pay-setup	core/node/chanpart.c	(uint8_t)p->pcfg.role && !op_waits(c, k)) {	(uint8_t)p->pcfg.role) {
 b9b3-pay-resumed	core/node/chanpart.c	p->ch[i].active && !op_waits(c, &p->ch[i])) first	p->ch[i].active) first
-b9b3-unheld-taken	core/node/chanpart.c	    return !r || r->state != GZ_SIGN_ROUND_LIVE; 	    return r && r->state != GZ_SIGN_ROUND_LIVE; 
+b9b3-unheld-taken	core/node/chanpart.c	    if (!k->live.have) return 1;	    if (!k->live.have) return op_round_of(c, idx_by_id(c->chp, k->channel_id)) != NULL;
 b9b3-f34-length	core/node/chanpart.c	        if (v.len != 4 || !k->have_fund_op) return GZ_ERR_CORRUPT;\n        k->k_index	        if (!k->have_fund_op) return GZ_ERR_CORRUPT;\n        k->k_index
 b9b3-f34-range	core/node/chanpart.c	        if (k->role == GZ_CH_SIDE_HOST ? k->k_index != 0 : k->k_index >= GZ_LOBBY_PAYOUT_INDEX_END) return GZ_ERR_CORRUPT;\n	
 b9b3-unsaved-status	core/node/chanpart.c	gz_status_t st = k->unsaved ? GZ_OK : save_batch(	gz_status_t st = save_batch(
@@ -81,8 +81,8 @@ b9b3-plan-any-payouts	core/node/exitslot.c	    xs_att_use(c, x, &plan->funding);
 b9b3-first-plan-stays	core/node/exitslot.c	        return !a || xs_same_op(&x->plan.funding, &a->held.funding); 	        return a != (const void *)c; 
 b9b3-no-plan-wanted	core/node/exitslot.c	        gz_xs_want_plan(c, a->held.scope);\n	
 b9b3-attempt-not-kept	core/node/signslot.c	    if (!gz_xs_hold_attempt(c, &d->xh)) return 0; 	    (void)gz_xs_hold_attempt(c, &d->xh); 
-b9b3-opening-parked	core/node/chanpart.c	if (!k->in_round || k->opening || !op_waits(c, k) || k->role	if (!k->in_round || !op_waits(c, k) || k->role
-b9b3-gone-live	core/node/chanpart.c	(k && (!k->in_round || !op_waits(c, k)))) continue;	(k && !k->in_round)) continue;
+b9b3-opening-parked	core/node/chanpart.c	if (!k->in_round || k->opening || op_live_word(c, k) || k->role	if (!k->in_round || op_live_word(c, k) || k->role
+b9b3-gone-live	core/node/chanpart.c	(k && (!k->in_round || op_live_word(c, k)))) continue;	(k && !k->in_round)) continue;
 b9b3-gone-any-vout	core/node/chanpart.c	 && k->fund_op.vout == g->funding->vout) ||	) ||
 # Two survivors of review E of #439 (L-2).
 b9b3-older-round-plan	core/node/exitslot.c	    if (!funding && a) funding = &a->held.funding;\n	    (void)0;\n

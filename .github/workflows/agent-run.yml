@@ -138,7 +138,7 @@ jobs:
                        job("break-checks", "wallet break-checks", "ctest", "wallet", fixed_regex="^wallet_break_checks$", timeout="1500")]
           elif suite == "heavy":
               jobs.append(job("msan", "clang MemorySanitizer", "ctest", "msan", noslow=True, timeout="900"))
-              jobs += [job("valgrind-%d" % i, "valgrind (shard %d of 10)" % i, "valgrind", "valgrind", shard="%d/10" % i) for i in range(10)]
+              jobs += [job("valgrind-%d" % i, "valgrind (shard %d of 14)" % i, "valgrind", "valgrind", shard="%d/14" % i) for i in range(14)]
               jobs.append(job("ctime-debug", "constant time (Debug build)", "ctime", "debug"))
               jobs.append(job("fuzz", "libFuzzer, 60 s per target", "fuzz", "fuzz"))
               # The node mutant shard count as CI runs it at the commit under test: the matrix of ci.yml's job
@@ -300,7 +300,7 @@ jobs:
               [ -n "$EXCLUDE" ] && a+=(--exclude "$EXCLUDE")
               st=0
               python3 -I "$vg" "${a[@]}" || st=$?
-              if [ "$SHARD" = 0/10 ] && [ -z "$REGEX" ]; then
+              if [ "$SHARD" = 0/14 ] && [ -z "$REGEX" ]; then
                 ctest --test-dir build -R '^(storage|signing|signer)_ctime$' --output-on-failure --no-tests=error || st=1
               fi
               return $st ;;

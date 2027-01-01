@@ -165,3 +165,6 @@ fact256-incomplete-never	ports/api/status.c	    if (f->factories_incomplete) gz_
 # wrong one reaches the backend. Killed by api_server's list of every query the screens send.
 fact256-route-show-lobbies	ports/api/route.c	            if (r->route->call == GZ_API_C_FACTORIES && strcmp(n, "show") == 0) list = "all,watched";\n	
 fact256-route-show-any	ports/api/route.c	if (r->route->call == GZ_API_C_FACTORIES && strcmp(n, "show") == 0) list = "all,watched";	if (r->route->call == GZ_API_C_FACTORIES && strcmp(n, "show") == 0) list = "all,watched,fits,live,payments";
+# Job fix458t: the tiers of a channel that carries no payment (channel.md 12.3). Killed by test_status.c.
+channel-at-risk-quiet	ports/api/status.c	{"restored_channel_at_risk", "at_risk"}	{"restored_channel_at_risk", "important"}
+channel-not-usable-loud	ports/api/status.c	{"channel_not_usable", "important"}	{"channel_not_usable", "at_risk"}

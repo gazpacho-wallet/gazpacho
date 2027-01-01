@@ -270,6 +270,9 @@ set_tests_properties(hostile_channel_terms PROPERTIES LABELS hostile)
 # HH-33 (SL2-B9 B9b): the first channel's opening inside its creation round, both roles attacked, alone
 add_test(NAME hostile_channel_opening COMMAND test_node_lobby opening)
 set_tests_properties(hostile_channel_opening PROPERTIES LABELS hostile)
+# HH-33, its second part: channel_ready once the factory is Live, both roles attacked and killed, alone
+add_test(NAME hostile_channel_ready COMMAND test_node_lobby ready)
+set_tests_properties(hostile_channel_ready PROPERTIES LABELS hostile)
 # HH-42 (P4; safety-rule.md 3a): the zero-balance gate on a held solo round: an item of the path withheld or damaged,
 # a signature of another attempt, member, lobby or amount, alone (node_lobby runs it with everything else; the deeper
 # trees are tree_zero_balance_gate's)
@@ -291,6 +294,12 @@ target_compile_definitions(test_node_solo PRIVATE GZ_TEST_KINDS GZ_CT_SOLO=1)
 add_test(NAME hostile_solo_channel COMMAND test_node_solo solo)
 set_tests_properties(hostile_solo_channel PROPERTIES LABELS hostile)
 add_test(NAME node_solo_locked COMMAND test_node_lobby solo)
+# Its member's end date in the whole node (exit.md 6.4a; tests/node/solo_walk.h): paid once at E over kills, a lying
+# source, a reorganisation, a full journal, a locked wallet and a second attempt; and that the library every program
+# links holds no payouts and no plan for a solo tree.
+add_test(NAME hostile_solo_node COMMAND test_node_solo solo-walk)
+set_tests_properties(hostile_solo_node PROPERTIES LABELS hostile)
+add_test(NAME node_solo_walk_locked COMMAND test_node_lobby solo-walk)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)
