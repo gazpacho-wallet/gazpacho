@@ -1222,6 +1222,19 @@ static void sw_owed_number(void)
         k->active = was;
         k->have_snap = had;
     }
+    /* the same journal come back from a backup, and a later start that no longer says so: what the record says may be old, so
+     * the walk counts all its output holds and bids nothing. Kills node-owed-restored. */
+    for (int i = 0; i < 2; i++) {
+        N[SCRATCH].restored = i == 0;
+        sw_restart();
+        sw_hear();
+        n = N[SCRATCH].n;
+        CHECK(sw_x()->owed_known && sw_x()->owed_sat == sw_x()->plan.node[sw_x()->plan.n_nodes - 1].chan_amount);
+        CHECK(gz_chp_owed(n, scope, &op, &sat) == 1 && sat == UINT64_MAX);
+        gz_c_channel_state(n, scope, &has, &sat);
+        CHECK(has == 1 && sat == 0);                                   /* the other readers: as the record has it */
+    }
+    N[SCRATCH].restored = 0;
     sw_end();
 }
 

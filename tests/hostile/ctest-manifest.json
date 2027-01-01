@@ -1,5 +1,5 @@
 {
- "about": "The effective ctest configuration of every hostile ctest, as ctest --show-only=json-v1 gives it (tools/check-hostile-cases.py, effective_errors). Any difference in the build fails the check; the manifest's own rules are manifest_errors.",
+ "about": "The effective ctest configuration of every hostile ctest, as ctest --show-only=json-v1 gives it (tools/check-hostile-cases.py, effective_errors). Any difference in the build fails the check; the manifest's own rules are manifest_errors. hostile_solo_gate runs over the node library every program links, which makes no end-date plan for a solo tree, so there every credit is refused and none is given; that the same cases give a credit where the plan is held, and only there, is node_solo_gate_walk (CMakeLists.txt), over the test library.",
  "tests": {
   "hostile_cases_listed": {
    "command": [

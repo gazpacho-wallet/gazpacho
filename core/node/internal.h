@@ -1786,7 +1786,8 @@ uint64_t gz_chp_member_held(gz_node_t *c, const uint8_t scope[32]);
  * with `op`, the one that spends that output; their number. *sat: the most any commitment that can still reach the chain
  * pays the member (either side's latest, and the host's one before it until it is revoked), with every payment in
  * flight counted as its own, so a bid against the host's commitment never leaves the member less than that commitment
- * does; UINT64_MAX when a record cannot be read. */
+ * does; UINT64_MAX when a record cannot be read, and with `op`, which the end-date walk asks, when it came with a backup
+ * and may be an old one. */
 int gz_chp_owed(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op, uint64_t *sat);
 /* What stands against a cooperative close of factory `scope` in this member's channels (chanpart.c): in *sat the
  * amount (0: nothing stands against it), and returned, which of the close's lines says it, the gravest last.
@@ -1797,13 +1798,15 @@ int gz_chp_owed(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t
 int gz_chp_close_held(gz_node_t *c, const uint8_t scope[32], uint64_t *sat);
 #ifdef GZ_TEST_KINDS
 #include "gazpacho/exit_hostrec.h"
-/* The host's recovery (recslot.c) reads its channel with the member of `key` in the factory `scope` whose
+/* The host's recovery (recslot.c) reads its channel with the member of the factory key `key` in the factory `scope` whose
  * output is `op`, and stops it: 1 and *out (its commitment's bytes in `tx`; `h` and `sc` are work space), or 0 for none. The stop saves the channel first; one already stopped, or one
  * there is none of, changes nothing. gz_chp_rec_peer: does this member hold a channel of `scope` with the link's host? */
 int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op, const uint8_t script[34],
                     gz_chhp_t *h, gz_chhp_scratch_t *sc, gz_xhr_chan_t *out, uint8_t *tx, size_t cap);
 gz_status_t gz_chp_rec_stop(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op,
                             gz_action_list_t *out);
+/* The key that member's link has, its contribution key: what its host sends the notice to. 0 for no such channel. */
+int gz_chp_rec_link_key(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op, uint8_t out[33]);
 int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t *link);
 #endif
 /* Design 2 (G2), the signing engine's commit0 hook (signing.h; docs/notes/d2-open.md 3.2 R6, SL2-B9 B9-5): has
@@ -1950,8 +1953,10 @@ int gz_xs_void_pending(const gz_node_t *c, const uint8_t scope[32]);      /* an 
 /* 1 if lobby `scope` has a creation in progress the funding engine's table does not show: never dropped for room. */
 int gz_fd_scope_busy(void *ctx, const uint8_t scope[32]);
 int gz_fd_host_funding(const gz_node_t *c, const uint8_t scope[32], const uint8_t txid[32]);
+#ifdef GZ_TEST_KINDS
 /* 1 if `op` is the lobby's funding planned now and no funding of the lobby was ever signed or sent, all of it shown. */
 int gz_fd_host_never_sent(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op);
+#endif
 /* 1 if the signing engine still holds a round or an exposure entry of lobby `scope`: its drop stays in the cache. */
 int gz_fd_drop_needed(void *ctx, const uint8_t scope[32]);
 /* After a signing or funding call: the signing engine archives the Abandoned attempts of each lobby the call dropped

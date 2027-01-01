@@ -617,11 +617,12 @@ static void sc_recovery(const ct_world_t *w, const uint8_t txid[32], uint32_t vo
     if (!at[1]) { ct_replay_end(); return; }
     *at[1] = *k;
     at[1]->peer.key[9] ^= 1;
+    at[1]->other_factory[9] ^= 1;
     at[1]->chan_vout = at[1]->ct.vout = (uint8_t)(vout ^ 1u);
     sc_id(txid, vout ^ 1u, at[1]->channel_id);
     at[1]->e.cfg.base.funding_vout = at[1]->e.p.own_state.funding_vout = at[1]->e.p.other_state.funding_vout = vout ^ 1u;
     for (int i = 0; i < 2; i++) {
-        memcpy(key[i], at[i]->peer.key, 33);
+        memcpy(key[i], at[i]->other_factory, 33);
         memcpy(op[i].txid, txid, 32);               /* what the plan names for this seat */
         op[i].vout = vout ^ (uint32_t)i;
         ct_rec_name(at[i]);

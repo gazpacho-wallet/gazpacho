@@ -272,6 +272,7 @@ int gz_fd_host_funding(const gz_node_t *c, const uint8_t scope[32], const uint8_
     return 0;
 }
 
+#ifdef GZ_TEST_KINDS   /* its one caller, the host's recovery (recslot.c), is in no release */
 /* Host: 1 if the funding `op` is the one planned now for this lobby, and neither it nor any funding ever planned for the
  * lobby was saved as signed or handed to a broadcast: the one entry stands before its outcome, and every end of the lobby
  * is a Failed one. A Failed one may have been signed: with automatic funding gz_fund_host_h1 has the wallet sign while the
@@ -295,6 +296,7 @@ int gz_fd_host_never_sent(const gz_node_t *c, const uint8_t scope[32], const gz_
         if (memcmp(f->ended[k].scope, scope, 32) == 0 && f->ended[k].state != GZ_FUND_ST_FAILED) return 0;   /* RULE-NODE:UNSENT_NO_END */
     return planned;
 }
+#endif
 
 /* ---- the member's Complete outcome --------------------------------------------- */
 

@@ -89,6 +89,7 @@ typedef struct {
 struct rec_mem {
     int started, have_rules, timer_soon;
     uint32_t tip;                        /* the counted tip, last given */
+    uint8_t tip_hash[32];                /* its block */
     uint64_t round_ms;                   /* the monotonic time of the last round */
     uint64_t start_ms;                   /* and of the start */
     int synced;                          /* the chain view has answered for `tip` */
@@ -602,6 +603,18 @@ static gz_status_t stop_chan(gz_node_t *c, rec_t *f, uint32_t i, gz_action_list_
 
 /* ---- the notice ------------------------------------------------------------------------ */
 
+/* The key of member i's link: its contribution key, by its channel. The plan has the tree's factory key only, which no link
+ * has. A test's port stands for the channel part, and then the plan's key for the link's too. */
+static int link_key(gz_node_t *c, const rec_t *f, uint32_t i, uint8_t out[33])
+{
+    const gz_outpoint_t op = seat_op(f, i);
+    if (c->rec->port.read) {
+        memcpy(out, f->key[i], 33);
+        return 1;
+    }
+    return gz_chp_rec_link_key(c, f->plan.scope, f->key[i], &op, out);                 /* RULE-NODE:REC_NOTICE_LINK */
+}
+
 static gz_status_t send_note(gz_node_t *c, rec_t *f, uint32_t i, gz_action_list_t *out)
 {
     gz_action_t a = { .kind = GZ_ACTION_SEND };
@@ -610,7 +623,7 @@ static gz_status_t send_note(gz_node_t *c, rec_t *f, uint32_t i, gz_action_list_
     int k;
     memset(&l, 0, sizeof l);
     if (!f->note[i].have || f->note[i].sent || !c->cfg.keys.host_pub(c->cfg.keys.ctx, l.local.key)) return GZ_OK;
-    memcpy(l.remote.key, f->key[i], 33);
+    if (!link_key(c, f, i, l.remote.key)) return GZ_OK;
     k = np_conn_find(c, &l);
     if (k < 0 || !c->np.conns[k].connected || c->np.conns[k].closing) return GZ_OK;
     if (gz_xf_notice_msg_encode(f->note[i].from, f->note[i].by, f->note[i].why, b, sizeof b) != sizeof b)
@@ -631,7 +644,8 @@ gz_status_t gz_rec_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *ou
     for (size_t j = 0; j < GZ_REC_MAX; j++) {
         rec_t *f = &c->rec->f[j];
         for (uint32_t i = 0; f->used && i < f->plan.n && st == GZ_OK; i++) {
-            if (memcmp(f->key[i], ev->u.peer.link.remote.key, 33) != 0) continue;
+            uint8_t key[33];
+            if (!link_key(c, f, i, key) || memcmp(key, ev->u.peer.link.remote.key, 33) != 0) continue;
             f->note[i].sent = 0;                                                      /* RULE-NODE:REC_NOTICE_AGAIN */
             if (ev->kind == GZ_EVENT_PEER_CONNECTED) st = send_note(c, f, i, out);
         }
@@ -903,13 +917,15 @@ gz_status_t gz_rec_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *o
     if (!c->rec) return GZ_OK;
     if (e->kind == GZ_CHAIN_NEW_TIP) {
         c->rec->tip = e->height;
+        memcpy(c->rec->tip_hash, e->block_hash, 32);
         c->rec->synced = 0;
         gz_tdl_tip(&c->rec->tdl, &c->rec->rules, e->height, e->block_time, now_s(c));
         if ((st = save_tip(c, out)) != GZ_OK) return st;
         return run(c, 0, 1, out);
     }
     if (e->kind == GZ_CHAIN_TIP_SYNCED) {
-        c->rec->synced = e->height == c->rec->tip;
+        c->rec->synced = e->height == c->rec->tip && same(e->block_hash, c->rec->tip_hash);   /* not a block replaced at that
+                                                                * height (funding.c G-2) */  /* RULE-NODE:REC_SYNCED_THIS_BLOCK */
         return run(c, 1, 0, out);
     }
     st = GZ_OK;
@@ -946,8 +962,9 @@ gz_status_t gz_rec_start(gz_node_t *c, gz_action_list_t *out)
 }
 
 /* May the plan of `d` take the place of the lobby's earlier one (SOLO-SWITCHES.md row 15)? Only while the earlier one
- * can never be needed: no funding of this lobby was ever saved as signed or sent, the one planned now is d's own, and nothing
- * of the earlier plan was seen on chain, by a view that has answered for this tip, or begun. After a restore the journal may be older than a sending: never. */
+ * can never be needed: no funding of this lobby was ever saved as signed or sent, the one planned now is d's own, and
+ * nothing of the earlier plan was seen on chain, by a view that has answered for this tip, or begun. After a restore the
+ * journal may be older than a sending: never, and the key epoch says so at every later start too. */
 static int may_replace(const gz_node_t *c, const rec_t *old, const gz_rec_def_t *d)
 {
     gz_outpoint_t op;
