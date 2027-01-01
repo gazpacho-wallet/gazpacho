@@ -255,6 +255,14 @@ static void ea_leave(const ct_world_t *w, uint8_t why)
     confirm(SCRATCH);
 }
 
+/* The leave as it runs on for a funding of the tag `tag` whose payouts are not held: begun at `t`, for the reason `why`. */
+static int ea_runs_unheld(const ct_world_t *w, uint8_t tag, uint8_t why, uint32_t t)
+{
+    const gz_xe_t *x = ea_x(w);
+    return x && x->have_plan && !x->have_held && x->plan.funding.txid[0] == tag && x->started && !x->ended && x->reason == why &&
+           x->started_tip == t;
+}
+
 /* ---- single lines of it --------------------------------------------------------------------------------------------- */
 
 static void ea_cases(const ct_world_t *w)
@@ -396,9 +404,12 @@ static void ea_cases(const ct_world_t *w)
     op_replay_end();
     /* rev460e L-1: the same, and a plan can be made, since the round of that funding is held (the last one of the world,
      * whose payouts this journal has not): nothing starts by itself at E without payouts held, so the leave the person
-     * gave at E goes on for the funding that is Live, wherever the tip is. */
-    for (int k = 0; k < 3; k++) {
-        const uint32_t t = k == 0 ? EA_E + 2 : k == 1 ? EA_E - 1 : EA_E - 60;
+     * gave at E goes on for the funding that is Live, wherever the tip is. So does one given below E (3), and the failed
+     * gate's (4). And what was saved is read back at every start (rev460f M-1), also once that funding's payouts are
+     * offered: they come after their exit's start, where no journal may have them, so they are not taken (no ack). */
+    for (int k = 0; k < 5; k++) {
+        const uint32_t t = k == 0 ? EA_E + 2 : k == 1 ? EA_E - 1 : EA_E - 60, from = k < 3 ? EA_E : EA_E - 100;
+        const uint8_t why = k == 4 ? GZ_XE_WHY_GATE_FAILED : GZ_XE_WHY_USER;
         const uint8_t tag = op_round(1)->def.funding_txid[0];
         int live = -1;
         for (int i = 0; i < 4; i++) if (EA_TAG[i] == tag) live = i;
@@ -406,10 +417,10 @@ static void ea_cases(const ct_world_t *w)
         ea_begin(2);
         *op_round(SCRATCH) = *op_round(1);
         op_round(SCRATCH)->state = GZ_SIGN_ROUND_COMPLETE;            /* the world gave it up after its ack */
-        ea_tip(EA_E);
-        ea_answered(EA_E);
-        ea_leave(w, GZ_XE_WHY_USER);
-        CHECK((x = ea_x(w)) != NULL && x->reason == GZ_XE_WHY_USER && x->have_held && x->plan.funding.txid[0] == EA_TAG[1]);
+        ea_tip(from);
+        ea_answered(from);
+        ea_leave(w, why);
+        CHECK((x = ea_x(w)) != NULL && x->reason == why && x->have_held && x->plan.funding.txid[0] == EA_TAG[1]);
         ea_report(w, GZ_FUND_R_LIVE, live);
         mark = h_mark(&N[SCRATCH]);
         op_own_key(w, SCRATCH);
@@ -417,8 +428,23 @@ static void ea_cases(const ct_world_t *w)
         ea_answered(t);
         op_own_key(w, SCRATCH);
         CHECK(h_said(&N[SCRATCH], mark, "exit-attempt-changed") && !h_said(&N[SCRATCH], mark, "exit-attempt-waits-end-date"));
-        CHECK((x = ea_x(w)) != NULL && x->have_plan && !x->have_held && x->plan.funding.txid[0] == tag);
-        CHECK(x && x->started && x->reason == GZ_XE_WHY_USER && x->started_tip == t);   /* kills node-aside-unheld-lost */
+        CHECK(ea_runs_unheld(w, tag, why, t));                         /* kills node-aside-unheld-lost */
+        ea_restart();
+        CHECK(ea_runs_unheld(w, tag, why, t));                         /* kills node-load-live-refused */
+        ea_tip(t + 1);
+        ea_answered(t + 1);
+        CHECK(ea_runs_unheld(w, tag, why, t));
+        {
+            gz_xe_held_t *h = malloc(sizeof *h);
+            CHECK(h != NULL && op_att(1, tag) != NULL && op_att(SCRATCH, tag) == NULL);
+            if (h && op_att(1, tag)) {
+                *h = op_att(1, tag)->held;
+                CHECK(gz_xs_hold_attempt(N[SCRATCH].n, h) == 0 && op_att(SCRATCH, tag) == NULL);   /* kills node-hold-after-start */
+            }
+            free(h);
+        }
+        ea_restart();
+        CHECK(ea_runs_unheld(w, tag, why, t));
         CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
         op_replay_end();
     }
@@ -674,6 +700,32 @@ static void ea_cases(const ct_world_t *w)
         CHECK(gz_xs_load(N[SCRATCH].n, &p, at) == GZ_ERR_CORRUPT);     /* kills ea-load-unheld */
         p = *op_rec(GZ_XE_REC_PLAN, EA_TAG[1]);
         CHECK(gz_xs_load(N[SCRATCH].n, &p, at) == GZ_ERR_CORRUPT);     /* kills ea-load-same */
+    }
+    op_replay_end();
+    /* and it stays damage beside a Live funding: that one's plan is taken, no other's without payouts, nor its own twice */
+    ea_begin(3);
+    {
+        gz_node_t *c = N[SCRATCH].n;
+        gz_record_t p = *op_rec(GZ_XE_REC_PLAN, EA_TAG[0]);
+        gz_batch_id_t at = {1, 999};
+        x = ea_x(w);
+        x->started = 1;
+        CHECK(x->plan.funding.txid[0] == EA_TAG[2]);
+        for (int a = 0; a < 2; a++) op_att(SCRATCH, EA_TAG[a])->used = 0;
+        c->xs_live[0].used = c->xs_live[0].has_funding = 1;
+        memcpy(c->xs_live[0].scope, w->scope, 32);
+        memset(c->xs_live[0].funding.txid, EA_TAG[1], 32);
+        c->xs_live[0].funding.vout = x->plan.funding.vout;
+        CHECK(gz_xs_load(c, &p, at) == GZ_ERR_CORRUPT);                /* kills node-load-live-any */
+        CHECK(x->started && x->plan.funding.txid[0] == EA_TAG[2]);
+        c->xs_live[0].has_funding = 0;                                 /* Live, its funding not on record: no word of whose */
+        p = *op_rec(GZ_XE_REC_PLAN, EA_TAG[1]);
+        CHECK(gz_xs_load(c, &p, at) == GZ_ERR_CORRUPT);                /* kills node-load-live-unsaid */
+        c->xs_live[0].has_funding = 1;
+        CHECK(gz_xs_load(c, &p, at) == GZ_OK);
+        CHECK(!x->started && !x->have_held && x->plan.funding.txid[0] == EA_TAG[1]);
+        x->started = 1;
+        CHECK(gz_xs_load(c, &p, at) == GZ_ERR_CORRUPT);                /* its own, after its start */
     }
     op_replay_end();
 }
