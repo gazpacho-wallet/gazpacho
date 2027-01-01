@@ -124,11 +124,15 @@ static uint64_t vsize_of(const gz_xsw_t *s, uint32_t mask)
     return (w + 3u) / 4u;                                                       /* RULE:XSW_VSIZE_CEIL */
 }
 
+/* Rounded up without adding 999 first: a compiler that must allow for that sum to wrap compares a fee with a limit
+ * through a constant near 2^64, which tools/check-core-isolation.sh refuses as a fixed address (clang 18). */
 uint64_t gz_xsw_fee(const gz_xsw_t *s, uint32_t mask, uint64_t rate)
 {
+    uint64_t n;
     if (!s || mask == 0 || rate == 0 || rate > GZ_XSW_RATE_MAX) return 0;
     if (s->n_items < 32 && (mask >> s->n_items) != 0) return 0;
-    return (rate * vsize_of(s, mask) + 999u) / 1000u;                           /* RULE:XSW_FEE_CEIL */
+    n = rate * vsize_of(s, mask);
+    return n / 1000u + (n % 1000u != 0);                                        /* RULE:XSW_FEE_CEIL */
 }
 
 uint64_t gz_xsw_rate(const gz_xsw_params_t *p, uint64_t estimate)
