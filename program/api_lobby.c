@@ -373,7 +373,8 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uin
         else gz_jw_kint(w, "host_reserve_sat", reserve > 0 ? reserve : 0);   /* none by default (OD-16 (b)) */
         if (reserve == GZP_RESERVE_UNKNOWN) gz_jw_knull(w, "host_reserve_required");
         else gz_jw_kbool(w, "host_reserve_required", reserve >= 0);
-        gz_jw_kbool(w, "host_reserve_after_join", reserve == GZP_RESERVE_AFTER_JOIN);   /* rev450d L2 */
+        gz_jw_kbool(w, "host_reserve_after_join",
+                    reserve == GZP_RESERVE_AFTER_JOIN || reserve == GZP_RESERVE_AFTER_JOIN_SHUT);   /* rev450d L2 */
         gz_jw_kstr(w, "fee_paid_from", "member");   /* 16.1's key (exit.fee_paid_from), one name */
         gz_jw_kbool(w, "fees_can_change", 1);
         gz_jw_key(w, "by_rate");
@@ -431,12 +432,20 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uin
             snprintf(text, sizeof text, "You require a host reserve of %s sats, fixed when you join: you can receive up to "
                      "%s sats instead of %s, so the host always has that much on its side of your channel. The "
                      "host is told that you require it. Fees above it come from your own funds, and they change with the fee market.", b, a, c);
-        } else if (reserve == GZP_RESERVE_AFTER_JOIN)
-            /* the setting is on, and this seat's join was sent without it (4.2a: a seat keeps its join's value) */
-            snprintf(text, sizeof text, "You joined here before you required a host reserve, so the host keeps none in this "
-                     "channel: these fees come from your own funds, and they change with the fee market. You can receive up "
-                     "to %s sats. Only a new join declares a reserve: if you leave this lobby before its factory is signed "
-                     "and join it again, it would be %s.", c, a);
+        } else if (reserve == GZP_RESERVE_AFTER_JOIN || reserve == GZP_RESERVE_AFTER_JOIN_SHUT) {
+            /* the setting is on, and this seat's join was sent without it (4.2a: a seat keeps its join's value). The way
+             * back is named only while there is one, the lobby open (rev450f N1) */
+            int k = snprintf(text, sizeof text, "You joined here before you required a host reserve, so the host keeps none in "
+                             "this channel: these fees come from your own funds, and they change with the fee market. You can "
+                             "receive up to %s sats. Only a new join declares a reserve", c);
+            if (k > 0 && (size_t)k < sizeof text) {
+                if (reserve == GZP_RESERVE_AFTER_JOIN)
+                    snprintf(text + k, sizeof text - (size_t)k, ": if you leave this lobby before its factory is signed and "
+                             "join it again, it would be %s.", a);
+                else
+                    snprintf(text + k, sizeof text - (size_t)k, ".");
+            }
+        }
         else if (reserve == GZP_RESERVE_UNKNOWN)
             snprintf(text, sizeof text, "These fees come from your own funds, and they change with the fee market.");
         else
@@ -583,8 +592,8 @@ static int64_t seat_reserve(gzp_api_t *a, const gzp_view_obj_t *o)
 {
     gz_bytes_t v;
     if (field(o, GZ_VLB_HOST_RESERVE, &v) && v.len == 8) return (int64_t)gz_get_u64(v.data);
-    return f8(o, GZ_VLB_SEAT, GZ_VSEAT_NONE) != GZ_VSEAT_NONE && gzp_api_require_host_reserve(a) ? GZP_RESERVE_AFTER_JOIN
-                                                                                                 : GZP_RESERVE_NONE;
+    if (f8(o, GZ_VLB_SEAT, GZ_VSEAT_NONE) == GZ_VSEAT_NONE || !gzp_api_require_host_reserve(a)) return GZP_RESERVE_NONE;
+    return f8(o, GZ_VLB_STAGE, GZ_LOBBY_ACTIVE) == GZ_LOBBY_OPEN ? GZP_RESERVE_AFTER_JOIN : GZP_RESERVE_AFTER_JOIN_SHUT;
 }
 
 int64_t gzp_api_lobby_reserve(gzp_api_t *a, const uint8_t scope[32])

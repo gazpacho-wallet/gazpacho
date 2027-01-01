@@ -35,10 +35,12 @@ uint32_t gzp_api_planning_feerate(gzp_api_t *a);
  * (terms.md 4.2a), the seat's declared one or, before a join, the one it
  * would declare: sat, GZP_RESERVE_NONE, GZP_RESERVE_UNKNOWN (not said),
  * or GZP_RESERVE_AFTER_JOIN: a seat joined without one, and the setting
- * turned on since. */
+ * turned on since; GZP_RESERVE_AFTER_JOIN_SHUT: the same once its lobby is
+ * no longer open, so it cannot leave and join again. */
 #define GZP_RESERVE_NONE    (-1)
 #define GZP_RESERVE_UNKNOWN (-2)
 #define GZP_RESERVE_AFTER_JOIN (-3)
+#define GZP_RESERVE_AFTER_JOIN_SHUT (-4)
 void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uint32_t members, uint8_t form, int full,
                             int64_t reserve);
 /* A joined lobby's declared host reserve, by its scope: as `reserve` above. */

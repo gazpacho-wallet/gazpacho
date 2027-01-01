@@ -274,6 +274,12 @@ int main(void)
         CHECK(strstr(w.buf, "You can receive up to 100,000 sats. Only a new join declares a reserve") != NULL &&
               strstr(w.buf, "and join it again, it would be 97,663.") != NULL);
         CHECK(strstr(w.buf, "Require a host reserve") == NULL && strstr(w.buf, "The host keeps no reserve") == NULL);
+        RESERVE = GZP_RESERVE_AFTER_JOIN_SHUT;                                    /* its lobby not open any more: no way back (rev450f N1) */
+        e = write_cost(&doc, &w, &t, 10000, 0, 1);
+        s = e ? gz_json_get(e, "host_reserve_after_join") : NULL;
+        CHECK(s && s->type == GZ_JSON_BOOL && s->i == 1 && num(e, "host_reserve_sat") == 0);
+        CHECK(strstr(w.buf, "You can receive up to 100,000 sats. Only a new join declares a reserve.\"") != NULL &&
+              strstr(w.buf, "leave this lobby") == NULL);
         RESERVE = GZP_RESERVE_UNKNOWN;                                            /* no guess either way */
         e = write_cost(&doc, &w, &t, 10000, 0, 1);
         s = e ? gz_json_get(e, "host_reserve_sat") : NULL;
