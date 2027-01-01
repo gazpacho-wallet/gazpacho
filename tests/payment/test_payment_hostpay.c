@@ -1446,6 +1446,10 @@ static void full(void)
     CHECK(sp_invoice(&S, 100000u, &y, &why) == GZ_PAY_OK);
     paid_now(103, &y);   /* a failed payment's record goes first. Kills hostpay-failed-first */
     CHECK(state_of(100) == 0 && state_of(2) == GZ_PAY_OUT_DONE);
+    /* and its expiry is no mark, nothing was paid by it: an invoice that expires no later waits for a place, it is
+     * not taken for one that may be paid. Kills hostpay-mark-failed */
+    CHECK(sp_invoice(&S, 100000u, &y, &why) == GZ_PAY_OK && y.expires_at <= x.expires_at);
+    not_paid(104, &y, GZ_PAY_E_FULL, GZ_PAY_WHY_RECORDS_FULL);
     host_killed();
     not_paid(101, &v[0], GZ_PAY_E_REFUSED, GZ_PAY_WHY_MAYBE_PAID);
     sp_free(&S);
