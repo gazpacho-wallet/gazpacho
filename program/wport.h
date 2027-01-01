@@ -97,6 +97,16 @@ typedef struct {
     const char *refused;      /* why the last plan or spend-back was refused by the change chain, or NULL */
 } gzp_wport_coins_t;
 
+/* Change confirmed and not yet `burial` deep: owned and shown, never offered to a plan. The sum holds all of it; the
+ * first GZP_WPORT_WAITING are listed one by one. */
+#define GZP_WPORT_WAITING 32
+typedef struct {
+    gzt_coin coin[GZP_WPORT_WAITING];
+    uint32_t height[GZP_WPORT_WAITING];
+    size_t n;
+    uint64_t sat;                 /* all of it, listed or not */
+} gzp_wport_waiting_t;
+
 typedef struct {
     const secp256k1_context *secp;
     /* No private key is kept (signer.md 2.1, keys.md 8): the account's public key gives the
@@ -123,7 +133,8 @@ typedef struct {
     } pend[GZP_WPORT_PLANS];
     uint32_t next_change;
     int published;                /* a coin list has been published (scan or invent) */
-    uint64_t unconfirmed, unconfirmed_read;   /* the outputs in the mempool: with the list, and of the read not yet published */
+    uint64_t unconfirmed, unconfirmed_read;   /* the outputs not confirmed at the tip: with the list, and of the read not yet published */
+    gzp_wport_waiting_t waiting, waiting_read;   /* the change not yet buried: the same two */
     uint32_t burial;              /* the funding engine's B: change counts once this deep */
     gz_wallet_port_t port;
     /* the scan thread (gzp_wport_scan_start) */
@@ -308,10 +319,15 @@ void gzp_wport_set_payout_floor(gzp_wport_t *w, uint32_t floor);
 void gzp_wport_wait_payout_floor(gzp_wport_t *w);
 void gzp_wport_payout_floor_known(gzp_wport_t *w, uint32_t floor);
 /* The current list for GET /wallet: up to max coins with their block heights
- * and whether a plan holds them; the tip; 1 if a list was published; the sum of the outputs the same read found in the
- * mempool (NULL: not wanted). Returns the number of coins copied. */
+ * and why each is not free (GZP_HELD_*), the change not yet buried after the others; the tip; 1 if a list was published;
+ * the sums the same read found beside the coins a plan may use (NULL: not wanted). Returns the number of coins copied. */
+enum { GZP_HELD_NOT = 0, GZP_HELD_PLAN, GZP_HELD_BURIAL };
+typedef struct {
+    uint64_t unconfirmed;         /* not confirmed at the tip */
+    uint64_t waiting;             /* change confirmed and not yet buried, all of it */
+} gzp_wport_sums_t;
 size_t gzp_wport_snapshot(gzp_wport_t *w, gzt_coin *coins, uint32_t *heights, uint8_t *held, size_t max,
-                          uint32_t *tip, int *published, uint64_t *unconfirmed);
+                          uint32_t *tip, int *published, gzp_wport_sums_t *sums);
 /* Test build, no chain: one invented coin paying the first receive address. */
 int gzp_wport_invent(gzp_wport_t *w);
 /* Test build, no chain, a member's receive allocator only (B9-1): the receive chain counts as read, with

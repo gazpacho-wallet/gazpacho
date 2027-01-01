@@ -3002,14 +3002,14 @@ static void test_unconfirmed_sum(void)
     gzt_coin c[3], out[4];
     uint32_t ho[4], tip;
     uint8_t held[4];
-    uint64_t un = 7;
+    gzp_wport_sums_t un = {7, 7};
     int pub;
     memset(&f, 0, sizeof f);
     open_w(&w);
     w.gap = 2;
-    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 0 && pub == 0 && un == 0);
-    un = 7;
-    CHECK(gzp_wport_snapshot(&shut, out, ho, held, 4, &tip, &pub, &un) == 0 && un == 0);   /* never opened. Kills mw-unconfirmed-unset */
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 0 && pub == 0 && un.unconfirmed == 0);
+    un.unconfirmed = un.waiting = 7;
+    CHECK(gzp_wport_snapshot(&shut, out, ho, held, 4, &tip, &pub, &un) == 0 && un.unconfirmed == 0 && un.waiting == 0);   /* never opened. Kills mw-unconfirmed-unset */
     c[0] = coin(&w, 0, 0, 500000, 0xa1);
     c[1] = coin(&w, 0, 1, 6619, 0xa2);
     c[2] = coin(&w, 1, 0, 1000, 0xa3);
@@ -3024,20 +3024,20 @@ static void test_unconfirmed_sum(void)
     f.out[0].height = 100;
     CHECK(gzp_wport_scan_view(&w, &view) == 1);
     CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 1 && pub == 1 && out[0].amount == 500000);
-    CHECK(un == 7619);                              /* kills mw-unconfirmed-dropped, mw-unconfirmed-one, mw-unconfirmed-not-published */
+    CHECK(un.unconfirmed == 7619);                              /* kills mw-unconfirmed-dropped, mw-unconfirmed-one, mw-unconfirmed-not-published */
     f.out[1].confirmed = true;                      /* mined: listed, and no longer among them */
     f.out[1].height = 111;
     f.tip_before = f.tip_later = 111;
     CHECK(gzp_wport_scan_view(&w, &view) == 1);
-    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 2 && un == 1000);   /* kills mw-unconfirmed-kept */
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 2 && un.unconfirmed == 1000);   /* kills mw-unconfirmed-kept */
     f.out[1].confirmed = false;                     /* its block taken back */
     f.out[1].height = 0;
     f.tip_before = f.tip_later = 110;
     CHECK(gzp_wport_scan_view(&w, &view) == 1);
-    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 1 && un == 7619);
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 1 && un.unconfirmed == 7619);
     f.n = 1;                                        /* and double-spent */
     CHECK(gzp_wport_scan_view(&w, &view) == 1);
-    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 1 && un == 0);
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 4, &tip, &pub, &un) == 1 && un.unconfirmed == 0);
     gzp_wport_close(&w);
 }
 
@@ -3058,8 +3058,8 @@ static int shown(gzp_api_t *a, const char *want, gz_api_status_facts *f)
 /* local-api.md 18 and 11.2 in the program's own code: before the wallet is open, before its first read, and after. */
 static void test_shown_wallet(void)
 {
-    static const char NO_FIGURE[] = "\"free_sat\":null,\"unconfirmed_sat\":null,\"set_aside_sat\":null,\"set_aside_for\":[],"
-                                    "\"coins\":[],\"as_of_height\":null";
+    static const char NO_FIGURE[] = "\"free_sat\":null,\"unconfirmed_sat\":null,\"set_aside_sat\":null,\"waiting_sat\":null,"
+                                    "\"set_aside_for\":[],\"coins\":[],\"as_of_height\":null";
     static gzp_api_t a;
     static gzp_wport_t w;
     gz_api_status_facts f;
@@ -3070,7 +3070,7 @@ static void test_shown_wallet(void)
     size_t len;
     memset(&a, 0, sizeof a);
     snprintf(want, sizeof want, "{\"state\":\"not_open\",%s", NO_FIGURE);
-    CHECK(shown(&a, want, &f));                     /* kills mw-not-open-unsaid, mw-height-zero, mw-status-zero */
+    CHECK(shown(&a, want, &f));                     /* kills mw-not-open-unsaid, mw-height-zero, mw-status-zero, mw-waiting-zero */
     CHECK(f.on_chain_free_sat == -1 && f.set_aside_sat == -1 && f.coins_json == NULL && f.nattention == 0);
     open_w(&w);
     a.payout_wport = &w;
@@ -3096,6 +3096,106 @@ static void test_shown_wallet(void)
     CHECK(shown(&a, "\"held_for\":\"lobby\"", &f) && f.set_aside_sat > 0 && f.on_chain_free_sat + f.set_aside_sat == 900000);
     /* kills mw-member-alone, mw-held-free, mw-status-aside-free */
     CHECK(f.on_chain_free_sat == (held_by_txid_tag(&w, 0xb1) > 0 ? 400000 : 500000));
+    gzp_wport_close(&w);
+}
+
+/* local-api.md 18: a funding's change is owned from its first confirmation, and shown from there on. Until it is B deep
+ * the wallet may not use it: it is set aside, held for its burial, and free only after (M-1 of the first review). What a
+ * plan may use is the same at every depth as before. */
+static void test_change_not_deep(void)
+{
+    static gzp_api_t a;
+    static gzp_wport_t w;
+    static fake_chain f;
+    gz_chain view = {.ctx = &f, .ops = &fk_ops};
+    gz_api_status_facts st;
+    gzt_coin c;
+    gzt_coin out[40];
+    uint32_t ho[40], tip_at;
+    uint8_t held[40];
+    int pub;
+    uint64_t have;
+    size_t n;
+    memset(&a, 0, sizeof a);
+    memset(&f, 0, sizeof f);
+    open_w(&w);
+    w.gap = 2;
+    a.wport = &w;
+    CHECK(w.burial == 3);
+    c = coin(&w, 1, 0, 90000, 0xc1);
+    c.vout = 3;
+    fk_add(&f, &c, 110);
+    for (uint32_t tip = 109; tip <= 112; tip++) {
+        f.tip_before = f.tip_later = tip;
+        CHECK(gzp_wport_scan_view(&w, &view) == 1);
+        if (tip == 109) {                           /* mined above the block the read stands at: not confirmed there */
+            CHECK(shown(&a, "{\"state\":\"complete\",\"free_sat\":0,\"unconfirmed_sat\":90000,\"set_aside_sat\":0,\"waiting_sat\":0,", &st));
+            CHECK(shown(&a, "\"coins\":[],", &st) && st.set_aside_sat == 0);   /* kills mw-above-tip */
+        } else if (tip < 112) {                     /* 1 and 2 deep */
+            CHECK(shown(&a, "{\"state\":\"complete\",\"free_sat\":0,\"unconfirmed_sat\":0,\"set_aside_sat\":90000,\"waiting_sat\":90000,", &st));
+            /* kills mw-waiting-dropped, mw-waiting-kept, mw-waiting-not-read, mw-waiting-not-published, mw-waiting-not-told,
+             * mw-waiting-twice, mw-waiting-not-aside, mw-waiting-free, mw-waiting-field, mw-waiting-not-apart */
+            CHECK(shown(&a, "\"coins\":[{\"txid\":\"c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1\",\"vout\":3,", &st));
+            /* kills mw-waiting-unlisted, mw-waiting-no-txid, mw-waiting-no-vout, mw-waiting-no-coin */
+            CHECK(shown(&a, tip == 110 ? "\"amount_sat\":90000,\"confirmations\":1,\"received_at\":null,\"held_for\":\"burial\"}]"
+                                       : "\"amount_sat\":90000,\"confirmations\":2,\"received_at\":null,\"held_for\":\"burial\"}]", &st));
+            /* kills mw-waiting-no-amount, mw-waiting-no-height, mw-waiting-height-untold, mw-burial-said-lobby */
+            CHECK(st.on_chain_free_sat == 0 && st.set_aside_sat == 90000);
+        } else {                                    /* B deep: free */
+            CHECK(shown(&a, "{\"state\":\"complete\",\"free_sat\":90000,\"unconfirmed_sat\":0,\"set_aside_sat\":0,\"waiting_sat\":0,", &st));
+            CHECK(shown(&a, "\"confirmations\":3,\"received_at\":null,\"held_for\":null}]", &st));
+            CHECK(st.on_chain_free_sat == 90000 && st.set_aside_sat == 0);
+        }
+        CHECK(w.n_coins == (tip == 112 ? 1u : 0u));  /* what it may spend: nothing before B */
+        CHECK(w.port.can_plan(w.port.ctx, 50000, 1000, &have, &n) == (tip == 112) && have == (tip == 112 ? 90000u : 0u));
+    }
+    f.out[0].height = 0;                            /* said confirmed, at no height: not taken as confirmed */
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(shown(&a, "{\"state\":\"complete\",\"free_sat\":0,\"unconfirmed_sat\":90000,\"set_aside_sat\":0,\"waiting_sat\":0,", &st));   /* kills mw-no-height */
+    /* more of them than are listed one by one: the sums hold them all */
+    f.n = 0;
+    c = coin(&w, 1, 0, 1000, 0xc7);
+    memcpy(f.dust2_script, c.script, 34);
+    f.dust2_n = GZP_WPORT_WAITING + 2;
+    f.dust2_value = 1000;
+    f.dust2_height = 110;
+    c = coin(&w, 0, 0, 500, 0xc2);
+    fk_add(&f, &c, 110);
+    f.tip_before = f.tip_later = 110;
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(shown(&a, "{\"state\":\"complete\",\"free_sat\":500,\"unconfirmed_sat\":0,\"set_aside_sat\":34000,\"waiting_sat\":34000,", &st));   /* kills mw-waiting-one */
+    CHECK(shown(&a, "\"amount_sat\":500,\"confirmations\":1,\"received_at\":null,\"held_for\":null},{", &st));   /* the usable ones first */
+    CHECK(w.n_coins == 1);
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 40, &tip_at, &pub, NULL) == 1 + GZP_WPORT_WAITING);   /* kills mw-waiting-over */
+    CHECK(held[0] == GZP_HELD_NOT && held[1] == GZP_HELD_BURIAL && held[GZP_WPORT_WAITING] == GZP_HELD_BURIAL);
+    CHECK(gzp_wport_snapshot(&w, out, ho, held, 1, &tip_at, &pub, NULL) == 1);   /* kills mw-waiting-past-max */
+    gzp_wport_close(&w);
+}
+
+/* local-api.md 18: an address and a read asked for are a host's, with a member's own wallet open too (D-memwallet-3, -6). */
+static void test_member_asks_refused(void)
+{
+    static gzp_api_t a;
+    static gzp_wport_t w;
+    gz_api_error err;
+    gz_jw j;
+    open_w(&w);
+    memset(&a, 0, sizeof a);
+    a.payout_wport = &w;
+    for (int k = 0; k < 2; k++) {
+        memset(&err, 0, sizeof err);
+        gz_jw_init(&j);
+        CHECK((k ? gzp_api_wallet_refresh(&a, &j, &err) : gzp_api_wallet_address(&a, &j, &err)) == 501);   /* kills mw-member-address, mw-member-refresh */
+        CHECK(err.code && strcmp(err.code, "not_in_this_release") == 0 && j.len == 0);
+        gz_jw_free(&j);
+    }
+    CHECK(w.rescan == 0 && w.recv_used == 0);
+    a.wport = &w;                                   /* the same wallet as a host's: not refused so */
+    memset(&err, 0, sizeof err);
+    gz_jw_init(&j);
+    CHECK(gzp_api_wallet_address(&a, &j, &err) == 500 && strcmp(err.code, "internal") == 0);   /* this one has nowhere to keep its mark */
+    CHECK(gzp_api_wallet_refresh(&a, &j, &err) == 202);
+    gz_jw_free(&j);
     gzp_wport_close(&w);
 }
 
@@ -3159,6 +3259,8 @@ int main(void)
     test_snapshot();
     test_unconfirmed_sum();
     test_shown_wallet();
+    test_change_not_deep();
+    test_member_asks_refused();
     test_unsent_index_handed_back();
     test_sent_index_kept();
     test_no_marks_refused();

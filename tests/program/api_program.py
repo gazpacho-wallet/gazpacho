@@ -683,7 +683,7 @@ def main():
             # local-api.md 18: a member's wallet that is not open says so, and no figure stands for what it does not know
             st, wa = m.call("GET", "/wallet")
             check(st == 200 and wa and wa.get("state") == "not_open" and wa.get("coins") == [] and
-                  all(k in wa and wa[k] is None for k in ("free_sat", "unconfirmed_sat", "set_aside_sat", "as_of_height")),
+                  all(k in wa and wa[k] is None for k in ("free_sat", "unconfirmed_sat", "set_aside_sat", "waiting_sat", "as_of_height")),
                   "a member's wallet before it is open: not_open, no figure and no 0", (st, wa))
             st, sa = m.call("GET", "/status")
             mo = (sa or {}).get("money") or {}

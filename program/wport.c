@@ -732,6 +732,7 @@ int gzp_wport_publish(gzp_wport_t *w, const gzt_coin *coins, const uint32_t *hei
     w->n_coins = nk;
     w->tip = tip;
     w->unconfirmed = w->unconfirmed_read;
+    w->waiting = w->waiting_read;
     rehold_locked(w);   /* every live plan's coins, in the new list (N-1; L-1) */
     w->published = 1;
     for (int k = 0; k < GZP_WPORT_PLANS; k++)   /* plans from the journal waiting for this list (F2) */
@@ -911,6 +912,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
     static gz_chain_output outs[GZP_WPORT_ADDR_MAX];
     static gzt_coin found[GZP_WPORT_COINS];
     static uint32_t heights[GZP_WPORT_COINS];
+    static gzp_wport_waiting_t waiting;   /* owned, and told; never among `found`, which a plan may use */
     gz_chain_tip tip;
     uint64_t total = 0, unconfirmed = 0;
     size_t nf = 0;
@@ -926,6 +928,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
     int left_chain = -1, left_index = -1;
     unsigned attempt;
     gz_chain_result tr;
+    memset(&waiting, 0, sizeof waiting);
     pthread_mutex_lock(&w->mu);
     attempt = ++w->coin_list.attempts;
     wide = w->wide;
@@ -1137,15 +1140,26 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
                  * the next one goes past it, never reused (N-2) */
                 if (change == 1 && j + 1 > next_change) next_change = j + 1;
                 if (change == 0 && j + 1 > recv_next) recv_next = j + 1;   /* in the mempool too (10.5) */
-                if (!outs[i].confirmed) {   /* confirmed coins only (review A of PR 56, M5); the others are told as a sum */
+                /* confirmed coins only (review A of PR 56, M5), at the tip this read stands at; the others are told as a sum */
+                if (!outs[i].confirmed || outs[i].height == 0 || outs[i].height > tip.height) {
                     unconfirmed += outs[i].value;
                     continue;
                 }
                 /* what gzp_wport_publish would drop anyway (above the tip, change
                  * not yet buried) is left out before the largest are chosen, so it
-                 * cannot push out coins the list keeps (third review of PR 88) */
-                if (outs[i].height == 0 || outs[i].height > tip.height) continue;
-                if (change == 1 && tip.height - outs[i].height + 1 < w->burial) continue;
+                 * cannot push out coins the list keeps (third review of PR 88);
+                 * such change is owned, so it is told beside the list (18, waiting_sat) */
+                if (change == 1 && tip.height - outs[i].height + 1 < w->burial) {
+                    waiting.sat += outs[i].value;
+                    if (waiting.n < GZP_WPORT_WAITING) {
+                        gzt_coin *wc = &waiting.coin[waiting.n];
+                        memcpy(wc->txid, outs[i].txid, 32);
+                        wc->vout = outs[i].vout;
+                        wc->amount = outs[i].value;
+                        waiting.height[waiting.n++] = outs[i].height;
+                    }
+                    continue;
+                }
                 if (nf == GZP_WPORT_COINS) {
                     /* more coins than the list holds: incomplete, not complete
                      * (M-1), and the list keeps the largest, not the first met,
@@ -1192,6 +1206,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
     if (next_change > w->next_change) w->next_change = next_change;
     if (recv_next > w->recv_used) w->recv_used = recv_next;
     w->unconfirmed_read = unconfirmed;
+    w->waiting_read = waiting;
     w->recv_read = 1;
     w->recv_base = rbase;
     w->recv_left_out = recv_left;
@@ -1730,22 +1745,30 @@ void gzp_wport_set_payout_floor(gzp_wport_t *w, uint32_t floor)
 }
 
 size_t gzp_wport_snapshot(gzp_wport_t *w, gzt_coin *coins, uint32_t *heights, uint8_t *held, size_t max,
-                          uint32_t *tip, int *published, uint64_t *unconfirmed)
+                          uint32_t *tip, int *published, gzp_wport_sums_t *sums)
 {
     size_t n = 0;
     *tip = 0;
     *published = 0;
-    if (unconfirmed) *unconfirmed = 0;
+    if (sums) memset(sums, 0, sizeof *sums);
     if (!w->have_master) return 0;
     pthread_mutex_lock(&w->mu);
     for (; n < w->n_coins && n < max; n++) {
         coins[n] = w->coins[n];
         heights[n] = w->coin_height[n];
-        held[n] = w->held[n] ? 1 : 0;
+        held[n] = w->held[n] ? GZP_HELD_PLAN : GZP_HELD_NOT;
+    }
+    for (size_t i = 0; i < w->waiting.n && n < max; i++, n++) {
+        coins[n] = w->waiting.coin[i];
+        heights[n] = w->waiting.height[i];
+        held[n] = GZP_HELD_BURIAL;
     }
     *tip = w->tip;
     *published = w->published;
-    if (unconfirmed) *unconfirmed = w->unconfirmed;
+    if (sums) {
+        sums->unconfirmed = w->unconfirmed;
+        sums->waiting = w->waiting.sat;
+    }
     pthread_mutex_unlock(&w->mu);
     return n;
 }

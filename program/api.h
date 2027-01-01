@@ -64,7 +64,7 @@ typedef struct gzp_api {
     uint64_t views_received[8];       /* view NOTIFYs by kind (kinds 0-6, 7 = any other), said at close in the test build */
     int setup_done;                   /* finish-setup in this run, or a wallet that existed at start */
     const char *network;              /* "signet" or "testnet4" */
-    void *wport;                      /* host: the wallet port (wport.h), for status.coins; NULL otherwise */
+    void *wport;                      /* host: its wallet port (wport.h): shown, and the address and the refresh; NULL otherwise */
     void *payout_wport;               /* member: its payout wallet once open, shown and nothing else (local-api.md 18); NULL before */
     char coins_json[256];             /* status.coins, written at each status */
     struct {                          /* calls held until the node's command result (contract-v2.md 11) */
@@ -179,6 +179,9 @@ int gzp_api_factories_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_
  * GET /wallet (18), always 200. */
 void gzp_api_wallet_facts(gzp_api_t *a, gz_api_status_facts *f);
 int gzp_api_wallet_json(gzp_api_t *a, gz_jw *w);
+/* POST /wallet/address and POST /wallet/refresh: a host's wallet (wport) alone, 501 for a member. */
+int gzp_api_wallet_address(gzp_api_t *a, gz_jw *w, gz_api_error *err);
+int gzp_api_wallet_refresh(gzp_api_t *a, gz_jw *w, gz_api_error *err);
 
 /* Give the node a command for a held call: request_id, method, path, digest,
  * code, then the arguments (a TLV stream of records 12 and up). Returns

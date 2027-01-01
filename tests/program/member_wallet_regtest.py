@@ -27,7 +27,7 @@ from slice1 import FUNDED_SAT, ChainWorld, Regtest, Terms, has  # noqa: E402
 
 check = D.check
 OWN_SAT, PAYOUT_SAT = 6619, 99000
-FIGURES = ("free_sat", "unconfirmed_sat", "set_aside_sat", "as_of_height")
+FIGURES = ("free_sat", "unconfirmed_sat", "set_aside_sat", "waiting_sat", "as_of_height")
 
 
 class World(ChainWorld):
@@ -85,7 +85,7 @@ class Api:
                 return False, w
             got = {(c["txid"], c["vout"]): c["amount_sat"] for c in w["coins"]}
             if known and got == coins and w["free_sat"] == sum(coins.values()) and w["unconfirmed_sat"] == unconfirmed and \
-                    w["set_aside_sat"] == 0 and all(c["confirmations"] >= 1 and c["held_for"] is None for c in w["coins"]):
+                    w["set_aside_sat"] == w["waiting_sat"] == 0 and all(c["confirmations"] >= 1 and c["held_for"] is None for c in w["coins"]):
                 _, st = self.call("GET", "/status")
                 if st["money"]["on_chain_free_sat"] == w["free_sat"] and (st["coins"] or {}).get("state") == "complete":
                     return True, w

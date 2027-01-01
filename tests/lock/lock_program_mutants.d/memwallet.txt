@@ -8,11 +8,11 @@ mw-unconfirmed-dropped	program/wport.c	                    unconfirmed += outs[i
 mw-unconfirmed-one	program/wport.c	                    unconfirmed += outs[i].value;	                    unconfirmed = outs[i].value;
 mw-unconfirmed-kept	program/wport.c	    w->unconfirmed_read = unconfirmed;	    w->unconfirmed_read += unconfirmed;
 mw-unconfirmed-not-published	program/wport.c	    w->unconfirmed = w->unconfirmed_read;	    (void)0;
-mw-unconfirmed-unset	program/wport.c	    if (unconfirmed) *unconfirmed = 0;	    (void)0;
+mw-unconfirmed-unset	program/wport.c	    if (sums) memset(sums, 0, sizeof *sums);	    (void)0;
 mw-host-alone	program/api.c	return a->wport ? a->wport : a->payout_wport; }	return a->wport; }
 mw-member-alone	program/api.c	return a->wport ? a->wport : a->payout_wport; }	return a->payout_wport; }
 mw-unread-known	program/api.c	    return published;\n}	    return 1;\n}
-mw-held-free	program/api.c	        if (coins_held[i]) r->aside += coins_at[i].amount;	        if (0) r->aside += coins_at[i].amount;
+mw-held-free	program/api.c	        if (coins_held[i] == GZP_HELD_PLAN) r->aside += coins_at[i].amount;	        if (0) r->aside += coins_at[i].amount;
 mw-not-open-unsaid	program/api.c	    const char *state = "not_open";	    const char *state = "complete";
 mw-state-fixed	program/api.c	        state = STATE[c.state];	        state = "complete";
 mw-status-zero	program/api.c	    f->on_chain_free_sat = f->set_aside_sat = -1;	    f->on_chain_free_sat = f->set_aside_sat = 0;
@@ -23,3 +23,29 @@ mw-money-free-zero	ports/api/status.c	    if (f->on_chain_free_sat < 0) 	    if 
 mw-money-free-null	ports/api/status.c	    if (f->on_chain_free_sat < 0) 	    if (f->on_chain_free_sat <= 0) 
 mw-money-aside-zero	ports/api/status.c	    if (f->set_aside_sat < 0) 	    if (0) 
 mw-money-aside-null	ports/api/status.c	    if (f->set_aside_sat < 0) 	    if (f->set_aside_sat <= 0) 
+mw-above-tip	program/wport.c	outs[i].height == 0 || outs[i].height > tip.height) {	outs[i].height == 0) {
+mw-no-height	program/wport.c	outs[i].height == 0 || outs[i].height > tip.height	outs[i].height > tip.height
+mw-waiting-not-apart	program/wport.c	< w->burial) {	< 1) {
+mw-waiting-dropped	program/wport.c	                    waiting.sat += outs[i].value;	                    (void)0;
+mw-waiting-one	program/wport.c	                    waiting.sat += outs[i].value;	                    waiting.sat = outs[i].value;
+mw-waiting-unlisted	program/wport.c	if (waiting.n < GZP_WPORT_WAITING) {	if (0) {
+mw-waiting-over	program/wport.c	if (waiting.n < GZP_WPORT_WAITING) {	if (waiting.n <= GZP_WPORT_WAITING) {
+mw-waiting-no-txid	program/wport.c	                        memcpy(wc->txid, outs[i].txid, 32);	                        (void)0;
+mw-waiting-no-vout	program/wport.c	                        wc->vout = outs[i].vout;	                        (void)0;
+mw-waiting-no-amount	program/wport.c	                        wc->amount = outs[i].value;	                        (void)0;
+mw-waiting-no-height	program/wport.c	waiting.height[waiting.n++] = outs[i].height;	waiting.n++;
+mw-waiting-kept	program/wport.c	    memset(&waiting, 0, sizeof waiting);	    (void)0;
+mw-waiting-not-read	program/wport.c	    w->waiting_read = waiting;	    (void)0;
+mw-waiting-not-published	program/wport.c	    w->waiting = w->waiting_read;	    (void)0;
+mw-waiting-past-max	program/wport.c	i < w->waiting.n && n < max;	i < w->waiting.n;
+mw-waiting-no-coin	program/wport.c	        coins[n] = w->waiting.coin[i];	        memset(&coins[n], 0, sizeof coins[n]);
+mw-waiting-height-untold	program/wport.c	        heights[n] = w->waiting.height[i];	        heights[n] = 0;
+mw-waiting-twice	program/wport.c	        held[n] = GZP_HELD_BURIAL;	        held[n] = GZP_HELD_PLAN;
+mw-waiting-not-told	program/wport.c	        sums->waiting = w->waiting.sat;	        (void)0;
+mw-waiting-not-aside	program/api.c	    r->aside = r->sums.waiting;	    (void)0;
+mw-waiting-free	program/api.c	if (coins_held[i] == GZP_HELD_NOT) r->free_sat	if (coins_held[i] != GZP_HELD_PLAN) r->free_sat
+mw-waiting-field	program/api.c	gz_jw_kint(w, "waiting_sat", (int64_t)r.sums.waiting);	gz_jw_kint(w, "waiting_sat", 0);
+mw-waiting-zero	program/api.c	gz_jw_knull(w, "waiting_sat");	gz_jw_kint(w, "waiting_sat", 0);
+mw-burial-said-lobby	program/api.c	coins_held[i] == GZP_HELD_BURIAL ? "burial" : "lobby"	"lobby"
+mw-member-address	program/api.c	    gzp_wport_t *host = a->wport;\n    char addr[GZW_ADDRESS_MAX];	    gzp_wport_t *host = shown_wallet(a);\n    char addr[GZW_ADDRESS_MAX];
+mw-member-refresh	program/api.c	    gzp_wport_t *host = a->wport;\n    int r;	    gzp_wport_t *host = shown_wallet(a);\n    int r;
