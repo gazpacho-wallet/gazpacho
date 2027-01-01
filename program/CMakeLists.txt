@@ -1203,6 +1203,28 @@ if(Python3_Interpreter_FOUND)
   set_tests_properties(program_solo_payments_dry PROPERTIES TIMEOUT 120)
   add_test(NAME program_run_dates COMMAND ${GZP_PY} ${GZP_T}/run_dates.py ${CMAKE_SOURCE_DIR})
   set_tests_properties(program_run_dates PROPERTIES TIMEOUT 60)
+  # The driver of that run on signet (tools/signet_pay.py; docs/runbooks/signet-payment-run.md), on a regtest chain it does
+  # not mine. Its whole life over played programs (played_party.py), no build funding a solo factory yet: in one go, stopped
+  # at every step, the host gone, servers and blocks that go away, every refusal.
+  foreach(case life stops gone chain refusals)
+    add_test(NAME program_signet_pay_${case}
+      COMMAND ${GZP_PY} ${GZP_T}/signet_pay_test.py ${case} ${CMAKE_CURRENT_BINARY_DIR}/signet_pay)
+    set_tests_properties(program_signet_pay_${case} PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
+  endforeach()
+  # A hostile case (tests/hostile/ctest-manifest.json): a member disappears in the middle, folder and all.
+  add_test(NAME hostile_signet_pay_missing
+    COMMAND ${GZP_PY} ${GZP_T}/signet_pay_test.py missing ${CMAKE_CURRENT_BINARY_DIR}/signet_pay)
+  set_tests_properties(hostile_signet_pay_missing PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS "hostile")
+  # The same driver over the real program, as far as it goes: to the host's refusal of the funding; the payments over the
+  # stand-in factory.
+  if(TARGET gazpacho_chain_curl)
+    add_test(NAME program_signet_pay_opening
+      COMMAND ${GZP_PY} ${GZP_T}/signet_pay_real.py opening $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/signet_pay_real)
+    set_tests_properties(program_signet_pay_opening PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  endif()
+  add_test(NAME program_signet_pay_payments
+    COMMAND ${GZP_PY} ${GZP_T}/signet_pay_real.py payments $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/signet_pay_real)
+  set_tests_properties(program_signet_pay_payments PROPERTIES TIMEOUT 600)
   # Discovery's wiring (program/disc.h; spec/discovery.md design C): one honest host, five lying hosts
   # and two members over the real transport on the local test chain; the host's signatures through the
   # test program's hook only (D-disc1-1).

@@ -96,10 +96,11 @@ def refusals(exe, gzc, work):
     check(rc == 2 and "does not resume" in o, "refused: resuming a regtest run")
     rc, o = drive("--list", "--chain", "signet")
     ready = sorted(ln.split()[0] for ln in o.splitlines() if ln.rstrip().endswith("ready"))
-    check(rc == 0 and ready == ["close", "life", "s1", "s10", "s12", "s5", "s6", "s9", "wide"] and "NOT on" not in o,
-          "--list: all nine runs ready on signet, close (F10) too (%s)" % ready)
+    check(rc == 0 and ready == ["close", "life", "s1", "s10", "s12", "s5", "s6", "s9", "wide"] and
+          [ln.split()[0] for ln in o.splitlines() if "NOT on signet" in ln] == ["pay"],
+          "--list: nine runs ready on signet, close (F10) too, and pay not, until a build funds a solo factory (%s)" % ready)
     rc, o = drive("--list", "--chain", "regtest")
-    check(rc == 0 and "NOT on" not in o and o.count("ready") == 9, "--list on regtest: all nine runs ready")
+    check(rc == 0 and "NOT on" not in o and o.count("ready") == 10, "--list on regtest: all ten runs ready")
 
 
 def port_checks(work):

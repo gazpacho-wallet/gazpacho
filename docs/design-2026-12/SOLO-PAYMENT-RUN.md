@@ -115,17 +115,17 @@ Line numbers are those of this branch.
 
 **The change that opens the switch** puts `--until-payments` for `--until-the-switch` in the two payment commands of `program/CMakeLists.txt`, and takes it out of `program_solo_factory_regtest`'s; the pin passes exactly that. `program_solo_factory_regtest` mines the same blocks twice in one test of 1,800 s; at the pace measured here, 2.3 s a block, that is about 25 minutes: split it in the same way or give it more.
 
-**The later signet run** is another script over the same steps.
+**The later signet run** is `tools/signet-milestones.py --milestone pay` (`tools/signet_pay.py`; runbook: `docs/runbooks/signet-payment-run.md`). It takes the payments, the ledger, the dates and the comparison from here, and has its own form of what follows:
 
-| Change | Line |
+| Here | On signet |
 |---|---|
-| No mining and no moved clock: `block()`, `to()`, `bury()` and `RunClock` need a form that waits for real blocks. 288 blocks are two days: the script must go on after its own restart | `solo_payments_regtest.py:109`, `solo_payments_regtest.py:340` |
-| Two servers, without `--one-server`; reorganisations | `solo_factory_regtest.py:280` |
-| Real fees: fees for each transaction, not fixed totals; strangers take anchors, which `chain_end()` refuses today | `pay_ledger.py:301`, `solo_factory_regtest.py:70` |
-| The coin is not 10,000,000 sat: amount and change from the wallet | `solo_factory_regtest.py:74` |
-| Invoices expire in real time | `solo_payments_regtest.py:180` |
-| The words here are BIP 39's public test phrases: anybody can take a coin paid to them. New ones, kept private, as are the logs, which hold signed commitments | `pay_wallet.py:35` |
-| All four programs are run by the tester | - |
+| Blocks mined, the clock moved | Blocks waited for by height; the run goes on after its own restart, from a saved step |
+| One server, no reorganisation | Two operators; a transaction that leaves its block is waited for again, never sent again |
+| A stranger that takes an anchor fails the run (`chain_end()`) | Counted as taken, by name |
+| The words are BIP 39's public test phrases | Wallets made beforehand, their words unknown to the driver. Each key is held to the one first seen, which is weaker: a stranger's key that was there from the start passes |
+| Programs killed inside payments | It kills nobody; a program that ends is started again |
+| Every last height tried | One payment, one block too late |
+| A member's coin shown by `GET /wallet`, and spent from its words | Its program's own scan alone (`wallet-coins`): the driver signs in nowhere |
 
 ## 5. Time
 
