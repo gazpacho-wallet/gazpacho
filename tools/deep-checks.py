@@ -1434,14 +1434,27 @@ def run_jobs(repo, run):
 
 
 def run_results(repo, run):
-    """results.json of a nightly run's summary, or [] (no summary, or too old)."""
-    with tempfile.TemporaryDirectory() as t:
-        r = subprocess.run(["gh", "run", "download", str(run), "-R", repo, "-n", "summary", "-D", t], capture_output=True)
-        try:
-            with open(os.path.join(t, "results.json")) as f:
-                return json.load(f) if r.returncode == 0 else []
-        except (OSError, ValueError):
-            return []
+    """Every result.json of a nightly run, each with its artifact's name: from its summary, or, if that is gone, from
+    the jobs' own artifacts (kept 14 days). [] if neither is there."""
+    for pick_ in (["-n", "summary"], ["-p", "deep-*"]):
+        with tempfile.TemporaryDirectory() as t:
+            r = subprocess.run(["gh", "run", "download", str(run), "-R", repo, "-D", t] + pick_, capture_output=True)
+            if r.returncode != 0:
+                continue
+            try:
+                if os.path.exists(os.path.join(t, "results.json")):
+                    with open(os.path.join(t, "results.json")) as f:
+                        return json.load(f)
+                out = []
+                for root, _, files in os.walk(t):
+                    if "result.json" in files:
+                        with open(os.path.join(root, "result.json")) as f:
+                            out.append(dict(json.load(f), artifact=os.path.relpath(root, t)))
+                if out:
+                    return out
+            except (OSError, ValueError):
+                pass
+    return []
 
 
 def read_history(repo, me, night):

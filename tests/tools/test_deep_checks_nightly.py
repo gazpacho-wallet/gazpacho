@@ -200,8 +200,13 @@ import json, os, sys
 d = json.load(open(os.environ["FAKE"]))
 a = sys.argv[1:]
 if a[:2] == ["run", "download"]:
-    if a[2] not in d["results"]: sys.exit(1)
-    json.dump(d["results"][a[2]], open(os.path.join(a[a.index("-D") + 1], "results.json"), "w")); sys.exit(0)
+    t, rs = a[a.index("-D") + 1], d["results"].get(a[2])
+    if rs is None or ("summary" in a) == d.get("no_summary", False): sys.exit(1)
+    if "summary" in a: json.dump(rs, open(os.path.join(t, "results.json"), "w")); sys.exit(0)
+    for r in rs:
+        os.makedirs(os.path.join(t, r["artifact"]))
+        json.dump({k: v for k, v in r.items() if k != "artifact"}, open(os.path.join(t, r["artifact"], "result.json"), "w"))
+    sys.exit(0)
 url = next(x for x in a if x.startswith("repos/"))
 if any(b in url for b in d.get("down", [])): sys.exit("HTTP 502")
 for key, lines in d["api"].items():
@@ -212,7 +217,7 @@ sys.exit("no answer for " + url)
 SHA, OLD = "a" * 40, "b" * 40
 
 
-def nightly(api, results=None, down=()):
+def nightly(api, results=None, down=(), no_summary=False):
     with tempfile.TemporaryDirectory() as t:
         gh = os.path.join(t, "gh")
         with open(gh, "w") as f:
@@ -220,7 +225,7 @@ def nightly(api, results=None, down=()):
         os.chmod(gh, os.stat(gh).st_mode | stat.S_IXUSR)
         fake, out = os.path.join(t, "fake.json"), os.path.join(t, "out")
         with open(fake, "w") as f:
-            json.dump({"api": api, "results": results or {}, "down": list(down)}, f)
+            json.dump({"api": api, "results": results or {}, "down": list(down), "no_summary": no_summary}, f)
         env = dict(os.environ, PATH=t + os.pathsep + os.environ["PATH"], FAKE=fake, GZ_GH_PAUSE="0",
                    GITHUB_OUTPUT=os.path.join(t, "o"))
         env.pop("GITHUB_STEP_SUMMARY", None)
@@ -259,6 +264,8 @@ check(o["sha"] == SHA and o["run_mutation"] == "true" and set(o["tools"].split("
       "the plan's outputs are the turn's")
 check({k: o[k] for _, k, _ in dc.SUITES.values()} == {k: str(s in t["picked"]).lower() for s, (_, k, _) in dc.SUITES.items()},
       "each suite's run_ output too")
+rc, out, t = nightly(api(), {"8": results("tree 0/6", "survivors")}, no_summary=True)
+check(t["last"]["tree 0/6"]["run"] == 8, "a run whose summary is gone: its jobs' own results are read")
 rc, out, t = nightly(api(OLD))
 check(t["covered"] == {} and t["last"]["node 3/16"]["night"] == dc.night_of("2026-12-31T20:00:00Z"),
       "an earlier commit of main: its age counts, and the suite is not set aside tonight")
