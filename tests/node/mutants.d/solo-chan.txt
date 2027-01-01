@@ -79,3 +79,8 @@ solo-round-unwatch-zero	core/node/chanpart.c	unwatch(k, out, k->chan_txid, k->ch
 solo-tree-check-skipped	core/node/chanterms.c	 && gz_tree_solo_tree_check(t, &bi, cr, &at) == GZ_CHK_OK;	 && at < 0;
 # the lookup of a message's channel by 30 bytes of its id, which two channels of one transaction share (HH-44c)
 solo-find-prefix	core/node/chanpart.c	if (p->ch[i].used && memcmp(p->ch[i].channel_id, id, 32) == 0) return &p->ch[i];	if (p->ch[i].used && memcmp(p->ch[i].channel_id, id, 30) == 0) return &p->ch[i];
+# a breach on record against the neighbour's output: what ends it and what sends its penalties again (rev427m L-1)
+solo-final-any-output	core/node/chanpart.c	        if (funding && ce->confirmations >= CHP_BURY) {	        if (memcmp(ce->outpoint.txid, k->chan_txid, 32) == 0 && ce->confirmations >= CHP_BURY) {
+solo-final-output-zero	core/node/chanpart.c	        if (funding && ce->confirmations >= CHP_BURY) {	        if (funding && ce->outpoint.vout == 0 && ce->confirmations >= CHP_BURY) {
+solo-again-any-output	core/node/chanpart.c	        if (is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) {\n            for (uint32_t j = 0; j < k->n_retry; j++) {	        if (memcmp(ce->outpoint.txid, k->chan_txid, 32) == 0) {\n            for (uint32_t j = 0; j < k->n_retry; j++) {
+solo-again-output-zero	core/node/chanpart.c	        if (is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) {\n            for (uint32_t j = 0; j < k->n_retry; j++) {	        if (ce->outpoint.vout == 0 && is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) {\n            for (uint32_t j = 0; j < k->n_retry; j++) {

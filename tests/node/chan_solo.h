@@ -392,6 +392,21 @@ static void sc_spent(const uint8_t txid[32], uint32_t vout, const uint8_t spende
     w_run(500, 100);
 }
 
+/* The same, as deep as a spend is final. */
+static void sc_deep(const uint8_t txid[32], uint32_t vout, const uint8_t spender[32])
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+    memcpy(ev.u.chain.outpoint.txid, txid, 32);
+    ev.u.chain.outpoint.vout = vout;
+    memcpy(ev.u.chain.txid, spender, 32);
+    ev.u.chain.confirmations = CHP_BURY;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(500, 100);
+}
+
 /* The node gives a report to an engine only for an outpoint it asked for (core/node/watches.c). The member's channel
  * part hears of the neighbour's output too, as in a node that has another watch on that transaction: without this no
  * word about it would reach the lines under test. */
@@ -544,6 +559,36 @@ static void sc_claim(const uint8_t txid[32], uint32_t vout, gz_chw_pen_t *pen)
     CHECK(h_said(&N[1], m, "chan-lwclaim-recorded") && k->n_lwc == 1 && !k->lwc[0].checked);   /* kills solo-claim-output-zero */
 }
 
+/* A breach on record, one of its penalties confirmed (`rung`), and the chain's word on the two outputs of the transaction
+ * (channel.md 10.3b rules 2 and 7): the neighbour's output spent for good ends nothing here, and the neighbour's output
+ * unspent again sends nothing again; the channel's own output does both. */
+static void sc_breach_stands(chp_chan_t *k, const uint8_t txid[32], uint32_t vout, const gz_chw_pen_t *rung)
+{
+    static const uint8_t other[32] = {0x77};
+    const uint32_t retry = k->n_retry;
+    uint32_t rest = 0;
+    size_t mark;
+    for (uint32_t i = 0; i < k->n_retry; i++) rest += k->retry[i].conf != 0;
+    CHECK(rest == 1 && retry >= 1);                                                        /* the rung rests on its confirmation */
+    mark = h_mark(&N[1]);
+    sc_deep(txid, vout ^ 1u, other);
+    CHECK(k->n_breach == 1 && k->n_retry == retry && !h_said(&N[1], mark, "chan-breach-dropped"));   /* kills solo-final-any-output */
+    sc_word(GZ_CHAIN_OUTPOINT_UNSPENT, txid, vout ^ 1u, other);
+    CHECK(!h_said(&N[1], mark, "chan-penalty-unspent"));                                   /* kills solo-again-any-output */
+    mark = h_mark(&N[1]);
+    w_tip(1, 1002);
+    CHECK(h_count(&N[1], mark, GZ_ACTION_BROADCAST) == retry - 1u);                        /* the rung still rests */
+    mark = h_mark(&N[1]);
+    sc_word(GZ_CHAIN_OUTPOINT_UNSPENT, txid, vout, rung->prev_txid);
+    CHECK(h_said(&N[1], mark, "chan-penalty-unspent") && k->n_breach == 1);                /* kills solo-again-output-zero */
+    mark = h_mark(&N[1]);
+    w_tip(1, 1003);
+    CHECK(h_count(&N[1], mark, GZ_ACTION_BROADCAST) == retry);
+    mark = h_mark(&N[1]);
+    sc_deep(txid, vout, other);
+    CHECK(k->n_breach == 0 && k->n_retry == 0 && h_said(&N[1], mark, "chan-breach-dropped"));   /* kills solo-final-output-zero */
+}
+
 /* D-solo4b-26, the fault itself (HH-44e): the host's revoked commitment spends the member's channel output. Reported on the
  * neighbour's output of the same transaction, or on output 0 of the transaction the id alone would name, it is not
  * this channel's and nothing is answered; reported on the channel's own output it is a breach, recorded and
@@ -589,6 +634,7 @@ static void sc_breach(const uint8_t txid[32], const uint8_t id[32], uint32_t vou
     mark = h_mark(&N[1]);
     sc_spent(claimed.prev_txid, claimed.prev_vout, claimed.txid);
     CHECK(h_said(&N[1], mark, "chan-lwclaim-checked") && k->lwc[0].checked);               /* kills solo-claim-checked-zero */
+    sc_breach_stands(k, txid, vout, &claimed);
 }
 
 /* HH-44i: the host's recovery (core/node/recslot.c) names a channel by its member's key and publishes the commitment it
