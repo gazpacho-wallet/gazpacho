@@ -832,20 +832,23 @@ if(Python3_FOUND)
   add_test(NAME memcheck_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_memcheck_shards.py)
   # CI's MemorySanitizer shards by measured time (tools/msan-shard.py, tools/msan-weights.json): each test in
   # exactly one shard, a fixture's tests together, the manifests checked, the committed weights within 20 minutes
-  # of tests a shard at ci.yml's shard count, the required "clang MemorySanitizer" aggregating them; a stand-in
+  # of tests a shard at ci.yml's shard count and, with the setup, 70% of the job's limit, the required "clang
+  # MemorySanitizer" aggregating them; a stand-in
   # ctest, nothing built
   add_test(NAME msan_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_msan_shards.py)
   # CI's gcc and clang ctest shards (tools/ctest-shard.py, tools/ctest-weights-*.json): each test in exactly one
   # shard, a fixture's tests together, the old name-order split unchanged without weights, the split by time
   # within its greedy bound and spreading the program tests' port lock, each build's weights wired to ci.yml at
-  # its matrix's shard count and within 70% of the job's limit; a stand-in ctest, nothing built
+  # its matrix's shard count and within 70% of the job's limit, a PROCESSORS 2 test counted as two; the weights
+  # refreshed from a run's logs job by job; a stand-in ctest and gh, nothing built
   add_test(NAME ctest_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ctest_shards.py)
   # A test's time in a CI run against its own limit and its weight (tools/check-test-times.py, run by ci.yml
   # after every sharded ctest run): over 80 % fails, over 60 % or twice the weight warns, the exception file is
   # checked and empty; nothing built
   add_test(NAME check_test_times COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_test_times.py)
-  # A CI job's time in a run against its own timeout-minutes (tools/ci-job-headroom.py, run by hand on a run id,
-  # docs/notes/ci.md): over 80 % fails, over 60 % is listed, every job of ci.yml has a limit; made-up runs and a
+  # A CI job's time in a run against its own timeout-minutes (tools/ci-job-headroom.py, run by
+  # nightly-alarm.yml after each merge-queue and nightly run,
+  # docs/notes/ci.md): over 70 % fails, over 60 % is listed, every job of ci.yml has a limit; made-up runs and a
   # stand-in gh, nothing built
   add_test(NAME ci_job_headroom COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_job_headroom.py)
   # The exit mutants' parts (tools/mutate-exit.py --part, exit_mutants_1 to _6): every mutant in exactly one part,

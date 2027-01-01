@@ -7,7 +7,7 @@
     [--prune] [--signer]
 
 Reads the node mutant shards' job logs of the given runs (a merge-queue or
-main run of ci.yml: `gh api .../runs/ID/jobs`, then each shard's log) or saved
+main run of ci.yml, read job by job: tools/ci_job_logs.py) or saved
 job logs. GitHub stamps every log line with its time; a mutant's time is from
 the line before its result line ("killed", "SURVIVED", "BROKEN", "NOBUILD") to
 that line: the previous mutant's result, or tools/mutate-node.py's "unmutated
@@ -32,12 +32,13 @@ import json
 import os
 import re
 import statistics
-import subprocess
 import sys
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/ci_job_logs.py, under python3 -I too
+import ci_job_logs  # noqa: E402
 
 WEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "node-mutant-weights.json")
 SIGNER_WEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "signer-mutant-weights.json")
-REPO = "repos/gazpacho-wallet/gazpacho"
 STAMP = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?)Z (.*)$")
 # tools/mutate-node.py's result words, then tools/mutate-signer.py's ("triaged", "BAD")
 RESULT = re.compile(r"^(?:killed|SURVIVED|BROKEN|NOBUILD|triaged|BAD)\s+(\S+)")
@@ -68,25 +69,6 @@ def times(text, seen):
             prev = t
 
 
-def gh(*args):
-    return subprocess.run(["gh"] + list(args), check=True, stdout=subprocess.PIPE, text=True,
-                          errors="replace").stdout
-
-
-def job_log(job):
-    """One job's log. A job log holds terminal escape sequences (the compiler's colours), and gh 2.108
-    refuses to print those unless told to: it then prints nothing and fails. An older gh does not know the
-    flag, and prints the log without it."""
-    path = "%s/actions/jobs/%s/logs" % (REPO, job)
-    r = subprocess.run(["gh", "api", "--allow-escape-sequences", path], stdout=subprocess.PIPE,
-                       stderr=subprocess.PIPE, text=True, errors="replace")
-    if r.returncode == 0:
-        return r.stdout
-    if "allow-escape-sequences" in r.stderr:
-        return gh("api", path)
-    sys.exit("gh api %s failed: %s" % (path, r.stderr.strip()))
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("logs", nargs="*")
@@ -106,12 +88,8 @@ def main():
         with open(path, errors="replace") as f:
             times(f.read(), seen)
     for run in a.run:
-        jobs = gh("api", "--paginate", "%s/actions/runs/%s/jobs?per_page=100" % (REPO, run),
-                  "-q", '.jobs[] | select(.name | startswith("%s")) | .id' % jobname).split()
-        if not jobs:
-            sys.exit("run %s has no %s ...) jobs" % (run, jobname))
-        for job in jobs:
-            times(job_log(job), seen)
+        for text in ci_job_logs.run_logs(run, (jobname,)):
+            times(text, seen)
     if not seen:
         print("FAIL: no timed mutant result lines found")
         return 1

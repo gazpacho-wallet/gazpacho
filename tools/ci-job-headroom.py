@@ -11,10 +11,12 @@ is read here from outside the run: `gh api repos/OWNER/NAME/actions/runs/
 RUN_ID/jobs` (--repo, else $GITHUB_REPOSITORY, else gazpacho-wallet/gazpacho),
 or that output saved in FILE (the API's {"jobs": [...]} pages one after the
 other, a list of jobs, or one job a line). Each job that ran (it started and
-ended, and was not skipped) is matched by its name to a job of the workflow
+ended, was not skipped, and got a runner: a job cancelled while it waited
+for one has times but no steps) is matched by its name to a job of the workflow
 file (default .github/workflows/ci.yml: a name with ${{ ... }} matches any
 text there, the most literal name wins, and a name behind "caller / " is
-matched by its last part), and its minutes are compared with that job's
+matched by its last part; a name that writes its shard count, as "valgrind
+(shard 3 of 10)", also matches at another count), and its minutes are compared with that job's
 timeout-minutes. A cancelled job counts: one cancelled at its limit is the
 case this looks for.
 
@@ -22,9 +24,10 @@ One row per workflow job: the limit, the worst time among its jobs in the
 runs given (which job, which run) and the share of the limit, the largest
 share first.
 
-  FAIL  above 80 % of the limit: one slow runner from being cancelled.
-        Exits 1.
-  WATCH above 60 %: printed, exits 0. Split the job before it reaches 80 %
+  FAIL  above 70 % of the limit: one slow runner from being cancelled (a
+        slow runner takes up to about 1.4 times a usual one's time, and
+        1.4 x 70 % is 98 %). Exits 1. It was 80 % until 2027-01-01.
+  WATCH above 60 %: printed, exits 0. Split the job before it reaches 70 %
         (a limit is raised only for a job that cannot be split, with the
         measurement, never to hide a hang).
 
@@ -32,7 +35,9 @@ Rows at or below 60 % are printed too with --all. A job of the workflow
 file with no timeout-minutes fails the check (GitHub's default is 6 hours),
 whether or not it ran. A job of the run that matches no job of the workflow
 file is listed and not judged. --markdown prints the table for a pull
-request. Standard library only (and the gh command for RUN_ID).
+request. nightly-alarm.yml runs it after every merge-queue run and every
+nightly run of ci.yml, so a job that nears its limit turns that check red while
+its run is still green. Standard library only (and the gh command for RUN_ID).
 """
 import argparse
 import datetime
@@ -44,7 +49,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "ci.yml")
-FAIL_SHARE = 0.80
+FAIL_SHARE = 0.70
 WATCH_SHARE = 0.60
 RAN = ("success", "failure", "cancelled", "timed_out")
 
@@ -77,7 +82,9 @@ def workflow_jobs(text):
 def name_pattern(template):
     """The regular expression of a job's name, and how many of its characters are literal."""
     parts = re.split(r"\$\{\{.*?\}\}", template)
-    return re.compile(".+?".join(re.escape(p) for p in parts)), sum(len(p) for p in parts)
+    # "(shard ${{ matrix.shard }} of 14)": the run may be of a commit with another count
+    lit = [re.sub(r"(?<= of )\d+(?=\\\)$)", r"\\d+", re.sub(r"\\ ", " ", re.escape(p))) for p in parts]
+    return re.compile(".+?".join(lit)), sum(len(p) for p in parts)
 
 
 def match(name, jobs):
@@ -119,8 +126,11 @@ def parse_jobs(text):
 
 
 def minutes(job):
-    """A job's minutes if it ran to an end, else None (skipped, queued, still running)."""
+    """A job's minutes if it ran to an end, else None (skipped, queued, still running, or cancelled before it
+    got a runner: GitHub gives that one a start and an end too, but no steps)."""
     if job.get("status") != "completed" or job.get("conclusion") not in RAN:
+        return None
+    if job.get("steps") == []:
         return None
     if not job.get("started_at") or not job.get("completed_at"):
         return None
@@ -206,8 +216,6 @@ def main(argv):
         print(text)
     for name in unmatched:
         print("not judged, no such job in %s: %s" % (os.path.basename(a.workflow), name))
-    if unmatched:
-        print("(a job whose name writes its shard count is not matched in a run with another count)")
     for job in unlimited:
         print("FAIL  %s has no timeout-minutes" % job)
     fails = [r for r in rows if r[3] > FAIL_SHARE]

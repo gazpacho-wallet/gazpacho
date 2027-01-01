@@ -13,14 +13,23 @@ name: Nightly alarm
 # in this public repository. Unset or any other value: no issue, and no
 # job gets a token that can write.
 #
+# The job "job times against their limits" runs after every completed
+# merge-queue run as well as after the nightly run: tools/ci-job-headroom.py
+# compares each job's time with its timeout-minutes and fails above 70 %, so a
+# job that nears its limit is a red check on main's newest commit while the
+# queue's run is still green, not a lost run later (2027-01-01: a build shard
+# took 45 of its 50 minutes in a green run, and nothing said so). It reads
+# only, and is no required check.
+#
 # workflow_run runs this file and the tool as they are on the default
 # branch, never the triggering run's code, and only for scheduled runs on
-# main of this repository.
+# main and merge-queue runs (their branches are gh-readonly-queue/main/...) of
+# this repository.
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
-    branches: [main]
+    branches: [main, 'gh-readonly-queue/main/**']
 
 permissions: {}
 
@@ -65,6 +74,34 @@ jobs:
         run: >-
           python3 -I tools/nightly-alarm.py report --repo "$GITHUB_REPOSITORY"
           --run-id "$RUN_ID" --workflow-id "$WORKFLOW_ID" --conclusion "$CONCLUSION"
+
+  times:
+    name: job times against their limits
+    if: >-
+      (github.event.workflow_run.event == 'merge_group'
+      || (github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_branch == 'main'))
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # actions: read, for the run's jobs; contents: read, for the checkout
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Each job of the run against its timeout-minutes (fails above 70 %)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          rc=0
+          python3 -I tools/ci-job-headroom.py --repo "$GITHUB_REPOSITORY" --markdown --all "$RUN_ID" > "$RUNNER_TEMP/times.md" || rc=$?
+          cat "$RUNNER_TEMP/times.md"
+          { echo "### Job times of run $RUN_ID against their limits"; echo; cat "$RUNNER_TEMP/times.md"; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$rc" = 0 ] || echo "::error::a job of run $RUN_ID took over 70 % of its timeout-minutes, or the check could not read the run: add shards or refresh the weights (docs/notes/ci.md)"
+          exit "$rc"
 
   issue:
     name: nightly issue

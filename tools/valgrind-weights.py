@@ -5,8 +5,8 @@
     python3 -I tools/valgrind-weights.py LOG [LOG ...]                     # saved job logs
 
 Reads the result lines tools/valgrind-tests.py prints ("NAME  ok  123.4s", "NAME  FAILED (exit N)  5.0s")
-from the valgrind shards' logs of the given runs (a merge-queue or main run of ci.yml; `gh run view ID
---log`, one call a run) or from log files, and writes each test's time: the largest seen, rounded up to
+from the valgrind shards' logs of the given runs (a merge-queue or main run of ci.yml, read job by job:
+tools/ci_job_logs.py) or from log files, and writes each test's time: the largest seen, rounded up to
 the second. Tests seen in none of them keep their old weight; a test measured
 now leaves the file's "estimated" list. --prune drops the weights of tests that
 were seen in none (a test that is no longer registered). tools/valgrind-tests.py --shard uses the file to
@@ -18,8 +18,10 @@ import json
 import math
 import os
 import re
-import subprocess
 import sys
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/ci_job_logs.py, under python3 -I too
+import ci_job_logs  # noqa: E402
 
 WEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "valgrind-weights.json")
 LINE = re.compile(r"(?:^|\s)([A-Za-z0-9_.+-]+)\s+(?:ok|FAILED)\b.*?\s([0-9]+(?:\.[0-9]+)?)s\s*$")
@@ -47,10 +49,8 @@ def main():
         with open(path, errors="replace") as f:
             times(f.read(), seen)
     for run in a.run:
-        out = subprocess.run(["gh", "run", "view", run, "--log"], check=True,
-                             stdout=subprocess.PIPE, text=True, errors="replace").stdout
-        # only the valgrind shards' lines: other jobs print no such lines, but stay safe
-        times("\n".join(l for l in out.splitlines() if l.startswith("valgrind (shard")), seen)
+        for text in ci_job_logs.run_logs(run, ("valgrind (shard",)):
+            times(text, seen)
     if not seen:
         print("FAIL: no test result lines found")
         return 1
