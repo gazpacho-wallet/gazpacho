@@ -1805,6 +1805,22 @@ static int ct_rogue_add(gz_che_t *h, uint64_t amount, const uint8_t hash[32], ui
  * signer; test_channel_limits.c has the large ones, with real signatures). Each is committed and released. What the
  * member's own channel, as its node set it up, ever signs for that host, judged by amounts: the least the host has to
  * lose in any commitment the member signed for it. The engines alone, as in ct_in_flight. */
+static uint64_t CT_OWED;   /* the most the member's end-date walk would have read (gz_chp_owed) after any step of ct_grind */
+static void ct_owed(const gz_che_persist_t *p)
+{
+    static gz_che_persist_t was;
+    chp_chan_t *k = ct_chan(1);
+    gz_outpoint_t op;
+    uint64_t b = 0;
+    memcpy(op.txid, k->chan_txid, 32);
+    op.vout = k->chan_vout;
+    was = k->e.p;
+    k->e.p = *p;
+    CHECK(gz_chp_owed(N[1].n, k->scope, &op, &b) == 1);
+    k->e.p = was;
+    if (b > CT_OWED) CT_OWED = b;
+}
+
 static uint64_t ct_grind(const gz_ct_t *e)
 {
     static gz_che_t h, m;
@@ -1829,6 +1845,7 @@ static uint64_t ct_grind(const gz_ct_t *e)
     env.copy_any = 1;
     env.tip = 1000;
     memset(pre, 0x17, 32);
+    CT_OWED = 0;
     for (i = 0; i < 900 && step; i++) {
         const uint64_t id = h.p.next_id;              /* the host's ids leave gaps at what it took back (7.4) */
         uint64_t left;
@@ -1846,6 +1863,7 @@ static uint64_t ct_grind(const gz_ct_t *e)
         if (rc != GZ_CHE_OK) { step /= 2; continue; }   /* its own floor */
         ct_pass(&h, &m, &out, 0);
         ct_sign_both(&h, &m, &out);
+        ct_owed(&m.p);
         if (m.p.other_state.n_htlcs == 0) {
             step /= 2;                                /* the member refused it */
         } else {
@@ -1857,6 +1875,7 @@ static uint64_t ct_grind(const gz_ct_t *e)
             CHECK(gz_che_fulfill(&m, id, pre, &out) == GZ_CHE_OK);
             ct_pass(&m, &h, &out, 0);
             ct_sign_both(&h, &m, &out);
+            ct_owed(&m.p);
         }
         CHECK(!h.p.failed && !m.p.failed);
         if (h.p.failed || m.p.failed) break;
@@ -2151,6 +2170,7 @@ static void ct_reserve_body(const ct_world_t *w)
     if (w->seat == 1) {
         CHECK(e.capacity - 253u == 100000);
         CHECK(ct_grind(&e) == 2337);                                        /* test 35: exactly the line, and not one sat past it */
+        CHECK(CT_OWED == 97663 && gz_xe_solo_race_cap(100000, 1, CT_OWED) == 2337);   /* so at the end date the reserve is there to bid */
         ct_chan(1)->e.cfg.host_reserve = 0;
         CHECK(ct_grind(&e) < 2337);
         ct_chan(1)->e.cfg.host_reserve = 2337;

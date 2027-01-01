@@ -869,6 +869,9 @@ static void sc_body(const ct_world_t *w)
     }
     if (ct_chan(1)->e.p.own_n != 0 || ct_chan(0)->e.p.own_n != 0) return;
     if (reserve) CHECK(ct_grind(&ct_chan(1)->ct) == reserve);   /* HH-41a over a solo tree: the line, to the satoshi */
+    /* exit.md 6.4a: what the walk at E may bid against the host's commitment is the output less b, payments in flight
+     * counted in b as L2a counts them: never less than the reserve */
+    if (reserve) CHECK(CT_OWED == 100000 - reserve && gz_xe_solo_race_cap(100000, 1, CT_OWED) == reserve);
     CHECK(!memcmp(ct_chan(0)->snap.own_txid, ct_chan(1)->snap.other_txid, 32) &&
           !memcmp(ct_chan(1)->snap.own_txid, ct_chan(0)->snap.other_txid, 32));   /* the same two transactions */
 
