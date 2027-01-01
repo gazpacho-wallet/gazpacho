@@ -64,8 +64,8 @@ signer         sg-ready-clear               575b66399d07cd6a  grandfathered 2026
 signer         sg-ready-factory             a2b5192c71fd9431  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
 signer         sg2-offered                  f967cbe16e4c6b30  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
 signer         sg2-ok                       df978849478d4fe7  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
-signer         solo-terms-fixed             2679fe84d1a4fb64  NOT YET REVIEWED 2026-12-31 (job holdterms, D-holdterms-2): proof in the triage line and the pull request; both reviews pending
-signer         solo-terms-funding           646a7d53c4dff270  NOT YET REVIEWED 2026-12-31 (job holdterms, D-holdterms-2): proof in the triage line and the pull request; both reviews pending
+signer         solo-terms-fixed             2679fe84d1a4fb64  2027-01-01 #465: proof checked by both reviews of #465, rev465a (section 4) and rev465b (section 4), each: yes (D-holdterms-2)
+signer         solo-terms-funding           646a7d53c4dff270  2027-01-01 #465: proof checked by both reviews of #465, rev465a (section 4) and rev465b (section 4), each: yes (D-holdterms-2)
 signer         solo3-bind-script            95721aa591ee2bad  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
 signer         solo3-bind-value             e5b4d513fdac1a04  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
 signer         solo3-commit-host-off        23d1741a2f9e1bb5  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list

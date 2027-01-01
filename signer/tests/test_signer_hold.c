@@ -1771,18 +1771,20 @@ static void rs6(void)
  * core/tree/checks.c makes it for a new round): the tree fee rate, the fixed levels and the funding amount are
  * gz_tree_params_solo's. A saved proposal that names others is no hold and no bind, on both roles, and takes
  * the scope's earlier hold away (TH-3). Each proposal here is signed by the host's own key and carries the
- * round_id of the tree it names. */
+ * round_id made again from its own records, so that no stale round_id refuses it: what does is the value it names. */
 static void solo_hold_terms(void)
 {
     party_t h0, m0;
     terms_t TS;
-    prop_t G, B;
+    prop_t G, B, K;
     gz_tree_params_t prm;
     uint8_t mf[NM][33], mc[NM][33], scr[NM][34], txid[32];
-    gz_sg_ch_t x;
+    gz_sg_ch_t x, hx, mx;
+    sg_ch_t hc, mc0;
     uint64_t a = 0, r1 = 0, r2 = 0;
     memset(&G, 0, sizeof G);
     memset(&B, 0, sizeof B);
+    memset(&K, 0, sizeof K);
     member_keys(mf, mc);
     party_init(&h0, GZ_SG_ROLE_HOST, "host");
     party_init(&m0, GZ_SG_ROLE_MEMBER, "member 0");
@@ -1801,9 +1803,12 @@ static void solo_hold_terms(void)
     prop_build_solo(&G, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
                     (const uint8_t(*)[34])scr, "funding T", "T1");
     prop_sign_host(&G, &TS, &h0);
+    /* a leaf pair of the same keys, whose bytes pass every check of a bind before the hold is asked */
+    prop_build(&K, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding T", "T1");
 /* B refused by both roles: the hold of the good proposal G, made first, is gone with it, and neither B's own
  * channel nor G's binds (with no hold of the scope a bind that names no kickoff is refused as an argument:
- * gz_sg_ch_bind knows a solo channel only from a solo hold) */
+ * gz_sg_ch_bind knows a solo channel only from a solo hold). A bind that names a kickoff, the leaf pair K's,
+ * gets as far as the hold, and there is none */
 #define SOLO_REFUSED()                                                                                                 \
     do {                                                                                                               \
         CHECK(hold(&h0, &TS, &G, NULL) == GZ_SG_OK && hold(&m0, &TS, &G, NULL) == GZ_SG_OK && held(&m0) != NULL);      \
@@ -1812,6 +1817,9 @@ static void solo_hold_terms(void)
         CHECK(bind_solo(&m0, 60, h0.factory, B.tree, 1, 1, &x, txid, &a) == GZ_SG_E_ARG && x == 0);                   \
         CHECK(bind_solo(&h0, 60, m0.factory, B.tree, 1, 2, &x, txid, &a) == GZ_SG_E_ARG && x == 0);                   \
         CHECK(bind_solo(&m0, 61, h0.factory, G.tree, 1, 1, &x, txid, &a) == GZ_SG_E_ARG && x == 0);                   \
+        CHECK(bind_solo(&h0, 61, m0.factory, G.tree, 1, 2, &x, txid, &a) == GZ_SG_E_ARG && x == 0);                   \
+        CHECK(bind_on(&m0, 62, h0.factory, K.tree, 1, 1, NULL, 0, &x, txid, &a) == GZ_SG_E_HOLD && x == 0);           \
+        CHECK(bind_on(&h0, 62, m0.factory, K.tree, 1, 2, NULL, 0, &x, txid, &a) == GZ_SG_E_HOLD && x == 0);           \
     } while (0)
 
     /* (1) built and signed whole at another rate, with its own R_S(root): a real solo tree, of other terms.
@@ -1824,17 +1832,21 @@ static void solo_hold_terms(void)
     CHECK(B.p.tree_feerate == 200 && B.p.funding_amount != FUNDING_SOLO && B.p.fixed_levels == prm.D);
     CHECK(memcmp(B.round_id, G.round_id, 32) != 0);
     SOLO_REFUSED();
-    /* (2) another rate whose every tree fee rounds to the terms' (99 against 100): R_S(root), and with it the
-     * funding amount, is the terms', and only the rate differs. The rate itself is compared. Kills solo-terms-rate */
-    CHECK(gz_tree_requirement_solo(prm.levels, prm.n_levels, NM, prm.capacity, 100, &r1) &&
-          gz_tree_requirement_solo(prm.levels, prm.n_levels, NM, prm.capacity, 99, &r2) && r1 == r2 && r1 == FUNDING_SOLO);
-    SOLO_RATE = 99;
-    prop_build_solo(&B, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
-                    (const uint8_t(*)[34])scr, "funding T", "T1");
-    SOLO_RATE = 0;
-    prop_sign_host(&B, &TS, &h0);
-    CHECK(B.p.tree_feerate == 99 && B.p.funding_amount == FUNDING_SOLO && B.p.fixed_levels == prm.D);
-    SOLO_REFUSED();
+    /* (2) another rate whose every tree fee rounds to the terms' (99 and 101 against 100): R_S(root), and with it
+     * the funding amount, is the terms', and only the rate differs. The rate itself is compared, and for equality:
+     * 99 kills solo-terms-rate, 101 (above the terms', refused by nothing else) kills solo-terms-rate-above */
+    for (uint64_t rate = 99; rate <= 101; rate += 2) {
+        CHECK(gz_tree_requirement_solo(prm.levels, prm.n_levels, NM, prm.capacity, 100, &r1) &&
+              gz_tree_requirement_solo(prm.levels, prm.n_levels, NM, prm.capacity, rate, &r2) && r1 == r2 &&
+              r1 == FUNDING_SOLO);
+        SOLO_RATE = rate;
+        prop_build_solo(&B, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                        (const uint8_t(*)[34])scr, "funding T", "T1");
+        SOLO_RATE = 0;
+        prop_sign_host(&B, &TS, &h0);
+        CHECK(B.p.tree_feerate == rate && B.p.funding_amount == FUNDING_SOLO && B.p.fixed_levels == prm.D);
+        SOLO_REFUSED();
+    }
     /* (3) other fixed levels, one more and one fewer than the terms' D, all else the terms'. core/tree's builder
      * refuses these too (GZ_TREE_B_FIXED_LEVELS), so solo-terms-fixed alone is not seen here: a second lock */
     prop_build_solo(&B, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
@@ -1845,26 +1857,58 @@ static void solo_hold_terms(void)
     B.p.fixed_levels = prm.D - 1u;
     prop_sign_host(&B, &TS, &h0);
     SOLO_REFUSED();
-    /* (4) another funding amount at the terms' rate, a satoshi more and a satoshi less. The builder refuses
-     * these too (GZ_TREE_B_SOLO_FUNDING), so solo-terms-funding alone is not seen here: a second lock */
+    /* (4) another funding amount at the terms' rate, a satoshi more and a satoshi less, the round_id made again over
+     * that amount (it covers it), so the amount alone is wrong. Several locks refuse it: the equality here, then the
+     * builder (GZ_TREE_B_SOLO_FUNDING), then gz_tree_solo_tree_check; so solo-terms-funding alone is not seen here */
     B.p.fixed_levels = prm.D;
     B.p.funding_amount = FUNDING_SOLO + 1u;
+    prop_rid(&B, &TS);
+    CHECK(memcmp(B.round_id, G.round_id, 32) != 0);
     prop_sign_host(&B, &TS, &h0);
     SOLO_REFUSED();
     B.p.funding_amount = FUNDING_SOLO - 1u;
+    prop_rid(&B, &TS);
+    CHECK(memcmp(B.round_id, G.round_id, 32) != 0);
     prop_sign_host(&B, &TS, &h0);
     SOLO_REFUSED();
 #undef SOLO_REFUSED
     /* the same proposal with the terms' own three values again: held, and its channel binds on both roles */
     B.p.funding_amount = FUNDING_SOLO;
+    prop_rid(&B, &TS);
+    CHECK(memcmp(B.round_id, G.round_id, 32) == 0);
     prop_sign_host(&B, &TS, &h0);
     CHECK(hold(&m0, &TS, &B, NULL) == GZ_SG_OK && hold(&h0, &TS, &B, NULL) == GZ_SG_OK);
-    CHECK(bind_solo(&m0, 60, h0.factory, B.tree, 1, 1, &x, txid, &a) == GZ_SG_OK && a == CHAN_SOLO);
-    CHECK(bind_solo(&h0, 60, m0.factory, B.tree, 1, 2, &x, txid, &a) == GZ_SG_OK && a == CHAN_SOLO);
+    CHECK(bind_solo(&m0, 60, h0.factory, B.tree, 1, 1, &mx, txid, &a) == GZ_SG_OK && a == CHAN_SOLO);
+    CHECK(bind_solo(&h0, 60, m0.factory, B.tree, 1, 2, &hx, txid, &a) == GZ_SG_OK && a == CHAN_SOLO);
+    /* (5) a channel of the scope bound when other terms arrive (rate 101): refused, the bound channel as it was, the
+     * attempt kept so the scope stays taken (another attempt at the terms' own values is refused too), no second
+     * bind; the bound attempt itself is held again */
+    memcpy(&mc0, chan_of(&m0, mx), sizeof mc0);
+    memcpy(&hc, chan_of(&h0, hx), sizeof hc);
+    SOLO_RATE = 101;
+    prop_build_solo(&B, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                    (const uint8_t(*)[34])scr, "funding T", "T1");
+    SOLO_RATE = 0;
+    prop_sign_host(&B, &TS, &h0);
+    CHECK(hold(&m0, &TS, &B, NULL) == GZ_SG_E_HOLD && hold(&h0, &TS, &B, NULL) == GZ_SG_E_HOLD);
+    CHECK(held(&m0) != NULL && held(&m0)->n_members == 0 && memcmp(held(&m0)->round_id, G.round_id, 32) == 0);
+    CHECK(held(&h0) != NULL && held(&h0)->n_members == 0 && memcmp(held(&h0)->round_id, G.round_id, 32) == 0);
+    CHECK(bind_solo(&m0, 63, h0.factory, B.tree, 1, 1, &x, txid, &a) == GZ_SG_E_ARG && x == 0);
+    CHECK(bind_solo(&h0, 63, mf[0], B.tree, 0, 1, &x, txid, &a) == GZ_SG_E_ARG && x == 0);
+    prop_build_solo(&B, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                    (const uint8_t(*)[34])scr, "funding U", "T2");
+    prop_sign_host(&B, &TS, &h0);
+    CHECK(hold(&m0, &TS, &B, NULL) == GZ_SG_E_SLOT && hold(&h0, &TS, &B, NULL) == GZ_SG_E_SLOT);
+    CHECK(memcmp(chan_of(&m0, mx), &mc0, sizeof mc0) == 0 && memcmp(chan_of(&h0, hx), &hc, sizeof hc) == 0);
+    CHECK(hold(&m0, &TS, &G, NULL) == GZ_SG_OK && hold(&h0, &TS, &G, NULL) == GZ_SG_OK);
+    CHECK(held(&m0) != NULL && held(&m0)->n_members == NM && held(&h0) != NULL && held(&h0)->n_members == NM);
+    memset(&mc0, 0, sizeof mc0);
+    memset(&hc, 0, sizeof hc);
     party_free(&h0);
     party_free(&m0);
     prop_free(&G);
     prop_free(&B);
+    prop_free(&K);
 }
 
 #else
