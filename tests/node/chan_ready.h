@@ -1469,6 +1469,84 @@ static void rd_late_stopped(const ct_world_t *w)
     rd_end();
 }
 
+/* The opt-in host reserve (terms.md 4.2a) over the whole of a round's opening: commitment 0, Live, channel_ready, a
+ * start of side RD_WHO and its return from a backup. RD_MODE 0: both say 2,337. 1: the member's accept_channel says
+ * 40,000, as after a newer join the host did not take; the host keeps that on record and goes by the larger, as far. */
+static void rd_reserve(const ct_world_t *w)
+{
+    static const uint8_t mark[3] = {3, 1, 0};
+    const uint64_t mine = RD_MODE ? 40000 : 2337, kept[2] = {2337, mine};
+    const int refused = RD_MODE && RD_WHO;                         /* its seat's join says 2,337: that start knows no terms */
+    uint64_t said = 0, owed = 1;
+    size_t s0, b0;
+    uint8_t why;
+    chp_chan_t *k;
+    N[1].n->slots[gz_route_slot_by_scope(N[1].n, w->scope)].lobby.m.host_reserve = mine;
+    rd_open(w);
+    if (!ct_chan(0) || !ct_chan(1)) return;
+    for (int n = 0; n <= 1; n++) {
+        gz_ch_commit_t own, other;
+        k = ct_chan(n);
+        CHECK(k->ct.host_reserve == kept[n] && k->e.cfg.host_reserve == mine);
+        CHECK(gz_ch_build_commitment(k->e.cfg.ctx, &k->e.p.own_state, (gz_ch_side_t)k->role, &own) == GZ_CH_OK);
+        CHECK(gz_ch_build_commitment(k->e.cfg.ctx, &k->e.p.other_state, (gz_ch_side_t)!k->role, &other) == GZ_CH_OK);
+        CHECK(own.host_main >= mine && other.host_main >= mine && k->e.p.own_state.member_balance == 0);
+    }
+    CHECK(ct_evidence(0, &said) == RD_MODE && (!RD_MODE || said == mine));
+    s0 = NSENT;
+    rd_live(0, w, 0x3d);
+    rd_live(1, w, 0x3d);
+    rd_pump();
+    rd_ready(s0, __LINE__);
+    CHECK(ct_chan(0)->e.cfg.host_reserve == mine && ct_chan(1)->e.cfg.host_reserve == mine);
+    rd_let(1);
+    CHECK(ct_grind(&ct_chan(1)->ct) == mine && CT_OWED == 100000 - mine);   /* a hostile host, on a channel at Live */
+    rd_down();
+
+    /* a start, its round on record: the same values, and ready again; or, its seat's join another, no terms and no
+     * channel, which the person is told, and its state is still read for the end date */
+    b0 = N[RD_WHO].n_batches;
+    W_LOADED = RD_WHO ? rd_loaded_all : NULL;
+    if (!rd_kill(RD_WHO, b0)) { W_LOADED = NULL; return; }
+    W_LOADED = NULL;
+    k = ct_chan(SCRATCH);
+    CHECK(k && h_said(&N[SCRATCH], 0, "chan-terms-refused") == refused);
+    if (!k) return;
+    s0 = NSENT;
+    w_tip(SCRATCH, 1002);
+    rd_up();
+    rd_pump();
+    if (refused) {
+        CHECK(h_said(&N[SCRATCH], 0, "why=reserve") && !k->active && op_channel_sends(SCRATCH, s0) == 0);
+        /* payment.md PM-4a: nothing is paid over it, so it dates no restore either, though its funding was shown */
+        k->live.shown = 1;
+        CHECK(k->key_epoch == N[SCRATCH].n->np.epoch && !gz_chp_opened_since(N[SCRATCH].n));
+        k->live.shown = 0;
+        CHECK(rd_notice(SCRATCH, "cu", &why) == ATT_NOT_USABLE && why == GZ_UNUSABLE_NOT_BOUND);
+        CHECK(gz_chp_owed(N[SCRATCH].n, w->scope, NULL, &owed) == 1 && owed == 0);
+    } else {
+        CHECK(k->ct.host_reserve == kept[RD_WHO] && k->e.cfg.host_reserve == mine);   /* Kills hostres-larger-restart */
+        rd_ready(s0, __LINE__);
+        k->live.shown = 1;
+        CHECK(gz_chp_opened_since(N[SCRATCH].n) == RD_WHO);   /* a member's with a reserve dates one like any other (PM-4a) */
+        k->live.shown = 0;
+    }
+    rd_end();
+
+    /* and back from a backup: stopped, the values as saved, and nothing paid in */
+    rd_append(RD_WHO, GZ_RECORD_RESTORED, mark, sizeof mark);
+    if (refused || !rd_kill(RD_WHO, N[RD_WHO].n_batches)) return;
+    k = ct_chan(SCRATCH);
+    CHECK(k && k->active && k->e.p.stopped && k->ct.host_reserve == kept[RD_WHO] && k->e.cfg.host_reserve == mine);
+    w_tip(SCRATCH, 1003);
+    rd_up();
+    rd_pump();
+    rd_let(RD_M);
+    CHECK(rd_pay_at(RD_H, 0x55) == 409 && rd_invoice(RD_M, "not_live"));
+    CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK && gz_node_error_status(N[1 - RD_WHO].n) == GZ_OK);
+    rd_end();
+}
+
 /* ---- beside the host's own payments and the penalties sent again (payment.md 15a; channel.md 10.3b) ------------- */
 
 /* The member's invoice of 600 sat as the host's command takes it (GZ_PAY_CMD_INVOICE_LEN), naming the address `scid`. */
@@ -1733,6 +1811,10 @@ static void test_chan_ready(void)
     rd_run(rd_record, 1);
     for (RD_WHO = 0; RD_WHO <= 1; RD_WHO++)
         for (RD_MODE = 0; RD_MODE <= 3; RD_MODE++) rd_run(rd_backup, 1);
+    CT_BEFORE_JOIN = ct_require_reserve;
+    for (RD_WHO = 0; RD_WHO <= 1; RD_WHO++)
+        for (RD_MODE = 0; RD_MODE <= 1; RD_MODE++) rd_run(rd_reserve, 1);
+    CT_BEFORE_JOIN = NULL;
     for (RD_MODE = 0; RD_MODE <= 1; RD_MODE++) rd_run(rd_rebind, 2);
     for (RD_MODE = 0; RD_MODE <= 2; RD_MODE++) rd_run(rd_late_stopped, 2);
     rd_run(rd_repair, 3);
