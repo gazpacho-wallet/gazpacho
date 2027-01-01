@@ -44,6 +44,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from force_regtest import Node, run, kv, sats, accept, conf_height  # noqa: E402
 import answer_regtest  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
 
 WALLET = "gz-drain"
 INTERVAL = 121       # W - B - A - M on signet
@@ -120,7 +122,7 @@ def drained_at(tool, tip, payout):
 
 
 def mine(node, f, n=1):
-    node.rpc("generatetoaddress", n, f["addr"])
+    mine_blocks(node.rpc, n, f["addr"])
 
 
 def pays_m1(node, txid, script):
@@ -276,7 +278,7 @@ def main():
         try:
             node.rpc("createwallet", WALLET)
             addr = node.rpc("getnewaddress", wallet=WALLET)
-            node.rpc("generatetoaddress", 101, addr)
+            mine_blocks(node.rpc, 101, addr)
             SCENARIOS[mode](node, tool, work, mode)
         finally:
             node.stop()

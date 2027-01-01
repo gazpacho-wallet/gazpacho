@@ -49,6 +49,8 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "tools"))
 import channel_ref as R  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
 
 WALLET = "gz-claim"
 P = 50000          # the payment, h2's first
@@ -138,9 +140,9 @@ def scenario(node):
     pre = hs[0]["preimage"]
 
     addr = node.rpc("getnewaddress", wallet=WALLET)
-    node.rpc("generatetoaddress", 101, addr)
+    mine_blocks(node.rpc, 101, addr)
     # past the host timeout's lock time (cltv 501), so only BIP 68 and spent inputs decide below
-    node.rpc("generatetoaddress", 420, addr)
+    mine_blocks(node.rpc, 420, addr)
     # the payment output, funded by the wallet: the stand-in for the host's commitment
     target = node.rpc("decodescript", script.hex())["address"]
     raw = node.rpc("createrawtransaction", [], [{target: value / 1e8}])
@@ -211,7 +213,7 @@ def scenario(node):
           "rung %d confirmed: the payout script receives %d (= %d - %d)" % (
               j, value - rungs[j]["fee"], value, rungs[j]["fee"]))
     # the host's timeout: past its lock time, past D, input spent
-    node.rpc("generatetoaddress", D, addr)
+    mine_blocks(node.rpc, D, addr)
     ht = [h for h in R.build_htlc_txs(c, "host", cm) if h["htlc"] == 0][0]
     tx = dict(ht["tx"])
     tx["ins"] = [(fin, 0, ht["tx"]["ins"][0][2], [])]
