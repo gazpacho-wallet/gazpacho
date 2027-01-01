@@ -241,7 +241,8 @@ def restart_all(r):
                                       for f in forms.values()),
                 "every party saved the solo tree's proposal: record 54 = 1, no record 52"):
         return False
-    r.E = int.from_bytes(p[P_END], "big")
+    r.ends = {who: int.from_bytes(f.get(P_END, b""), "big") for who, f in forms.items()}     # as each party saved it
+    r.E = r.ends["host"]
     s = p[P_SCRIPTS]
     r.order = [s[i:i + 34] for i in range(0, len(s), 34)]
     r.ok(sorted(r.order) == sorted(x or b"" for x in r.script.values()) and len(set(r.order)) == 3,

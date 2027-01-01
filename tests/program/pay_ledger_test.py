@@ -345,6 +345,12 @@ def key_checks():
     v = f2.view()
     PLACE["m2"] = was
     check(any("is of another output" in p for p in book().problems(v)), "planted, both of m2's commitments over m3's output: refused")
+    # channel.md CN-1d, worked out with openssl from its text, not by the code here: SHA-256("gazpacho/solo-alias", the
+    # bytes 00 to 1f, the index as u32, big-endian), its first 8 bytes. A node shows that txid the other way round.
+    shown = bytes(range(32))[::-1].hex()
+    got = [OC.name(shown, i, True) for i in (0, 1, 258)]
+    check(got == ["7a6d87e847da0c5c", "95749139120d32b8", "c95afc57eb71f2d5"], "a solo channel's name in the lines is the specification's (%s)" % got)
+    check(OC.name(shown, 0, False) == "0001020304050607", "a leaf pair's is its id's first 8 bytes")
 
 
 def wallet_answers():

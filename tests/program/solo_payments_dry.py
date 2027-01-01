@@ -62,9 +62,12 @@ class World:
         ends = [("m", n, OWN_STOP[n]) for n in S.MEMBERS] + [("h", n, HOST_STOP[n]) for n in S.MEMBERS]
         for who, n, stop in ends:
             (self.host if who == "h" else getattr(self, n)).lines.append(
-                "chan-terms channel=ch%s depth=1 end=%d x stop=%d force_by=%d" % (n, E, E - stop, E - FORCE_BY[n]))
+                "chan-terms channel=ch%s depth=1 end=%d x stop=%d force_by=%d"
+                % (n, E - 5 * (wrong.get("counts") == (who, n)), E - stop, E - FORCE_BY[n]))
         for n in S.MEMBERS:
             getattr(self, n).lines.append("rec-notice scope=00 from=%d by=%d why=end_of_life" % (E - wrong.get("start", START), E - FORCE_BY[n]))
+        self.formed_at = E - 330                   # the terms give E - 14 to E + 34 for a proposal then
+        self.ends = {n: E - 5 * (wrong.get("saved") == n) for n in ("host",) + S.MEMBERS}
         self.funding, self.change, self.fund_fee = T.txid(T.FUND), (T.CHANGE, S.COIN_SAT - S.FUNDING_SAT - 16), 16
         self.order = [bytes.fromhex(T.SCRIPT[n]) for n in ("m3", "m1", "m2")]
         self.w = SimpleNamespace(work=work, procs=[self.host] + [getattr(self, n) for n in S.MEMBERS], ports={n: n for n in S.MEMBERS})
@@ -262,7 +265,9 @@ def go(work, label, end, **wrong):
     PW.Api = lambda port: SimpleNamespace(address=lambda: (200, None) if wrong.get("address") else (501, "not_in_this_release"))
     PW.spend = lambda rt, who, coin, label: (wrong.get("stuck") != who, "made up")
     try:
-        end(r, Dry(r))
+        f = Dry(r)
+        N.end_date(r, f)                           # as case() asks it, before either ending
+        end(r, f)
     finally:
         PW.shows, PW.spend, PW.Api = real
     return bad
@@ -282,6 +287,13 @@ def main():
         bad = go(work, label, end, **wrong)
         check(not bad, "the run passes: %s (%s)" % (label, bad))
     for label, end, wrong, words in (
+            ("m1 counts to an end 5 blocks early, the host gone", two, {"counts": ("m", "m1")}, "m1 counts m1's channel to the end date"),
+            ("m2 does, the host gone", two, {"counts": ("m", "m2")}, "m2 counts m2's channel to the end date"),
+            ("m3 does, the host gone", two, {"counts": ("m", "m3")}, "m3 counts m3's channel to the end date"),
+            ("the host does for m3, and goes", two, {"counts": ("h", "m3")}, "the host counts m3's channel to the end date"),
+            ("m1 saved an end 5 blocks early, the host gone", two, {"saved": "m1"}, "every party saved the same end date"),
+            ("m3 did, the host gone", two, {"saved": "m3"}, "every party saved the same end date"),
+            ("m1 counts to an end 5 blocks early, the host there", one, {"counts": ("m", "m1")}, "m1 counts m1's channel to the end date"),
             ("a host that may start at E - 64", one, {"start": 64}, "before E - 64"),
             ("a host that starts before the date in its notice", one, {"begins": 50}, "nothing spends the funding"),
             ("commitments in a block at E - 1", one, {"start": 28, "begins": 4}, "confirmed in time"),
@@ -312,6 +324,8 @@ def main():
             ("a member that sends a commitment as well", two, {"more": 1}, "m3 sent the distribution and nothing else")):
         bad = go(work, "planted " + label, end, **wrong)
         check(any(words in b for b in bad), "planted, %s: the run fails for it (%s)" % (label, [b[:110] for b in bad[:2]]))
+        if end is two and ("counts" in wrong or "saved" in wrong):
+            check(len(bad) == 1, "and for that alone: nothing later in run 2 would have noticed")
         if "api" in wrong:
             check(len(bad) == 3 and all("MEMBER-WALLET-API" in b for b in bad), "and for that alone, once a member")
     return check.result("program_solo_payments_dry", work)

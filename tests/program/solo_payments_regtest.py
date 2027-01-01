@@ -138,6 +138,22 @@ class Factory(P.Steps):
                 self.check(all(said), "%s's channel has its terms and its channel_ready at %s (%s)" % (n, who, said))
 
 
+def end_date(r, f):
+    """In both runs, before anything is paid: E is the host's word, so every other party is asked for its own. Each saved
+    it in its proposal, and each running program counts a channel to it by that channel's terms: a member that is
+    early sends what the node refuses until E, so at E itself nothing tells it from one that is right."""
+    odd = {who: e for who, e in r.ends.items() if e != r.E}
+    check(set(r.ends) == {"host", *f.members} and not odd, "every party saved the same end date, %d (%s)" % (r.E, odd or sorted(r.ends)))
+    for n, m in f.members.items():
+        line = r"chan-terms channel=%s .*\bend=(\d+)\b" % m.chan
+        for who, p in ((n, m.proc), ("the host", f.host.proc)):
+            p.wait_for(line, timeout=30)
+            got = sorted({int(x.group(1)) for _, x in S.lines(p, line)})
+            check(got == [r.E], "%s counts %s's channel to the end date %d (%s)" % (who, n, r.E, got))
+    low, high = RD.end_bounds(r.formed_at, S.LIFE + WIND_DOWN, max(RD.DEPTH.values()))
+    check(low <= r.E <= high, "the end date every party saved, %d, is within what the terms give: %d to %d" % (r.E, low, high))
+
+
 def the_dates(r, f):
     """Each payer and payee once at the last height its dates allow, once refused at the next; all before the host may
     start. The first height at which the host may start, or None when the run cannot go on."""
@@ -325,11 +341,10 @@ def case(exe, work, rt, name, folder, host_stays):
             return
         if not S.restart_all(r):
             return
-        low, high = RD.end_bounds(r.formed_at, S.LIFE + WIND_DOWN, max(RD.DEPTH.values()))
-        r.ok(low <= r.E <= high, "the end date every party saved, %d, is within what the terms give: %d to %d" % (r.E, low, high))
+        f = Factory(r)
+        end_date(r, f)
         ok, said = PW.shows(r.w.ports["host"], {(r.funding, 1): r.change[1]})
         r.ok(ok, "the host's own wallet holds the change, %d, and no other coin (%s)" % (r.change[1], said))
-        f = Factory(r)
         f.places()
         f.check_money("%s: every balance 0" % name)
         if UNTIL_PAYMENTS:

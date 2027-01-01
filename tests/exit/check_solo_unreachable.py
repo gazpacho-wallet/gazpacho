@@ -32,12 +32,13 @@ counts as opened when
     more or less often than it does today (USES).
 The option's name may stand in no other build file and no other script, and the three commands are known whole
 (UNTIL_TESTS): a fourth use, or one word more in any of them, fails until this file is changed. Once the switch is open the
-payment run may have --until-payments in the option's place, or nothing; while it is shut, neither. The self-test
-opens the switch by each route, in copies of the real files. A change of a function in BODIES that leaves its lock shut
+payment run may have --until-payments in the option's place, or nothing; while it is shut, neither. That word too may stand
+in no other build file or script. The self-test opens the switch by each route, in copies of the real files. A change of a function in BODIES that leaves its lock shut
 gives the check the new digest, which the finding prints; the change that opens the switch takes the entry out.
-What it cannot see: a name put together from parts in a build file; a lock whose function stands while its caller is cut
-away or goes to a new function of another name; a header put in front of a locked file's own. The outcome test's run on
-that head is asked for those.
+What it cannot see: what the two scripts of UNTIL_SCRIPTS do themselves, since they may name the options (one that takes
+today's refusal as its end without being given the option passes); a test that a property switches off; a name put
+together from parts in a build file; a lock whose function stands while its caller is cut away or goes to a new function
+of another name; a header put in front of a locked file's own. The outcome test's run on that head is asked for those.
 """
 import functools
 import hashlib
@@ -129,6 +130,7 @@ USES = {
 DOC = re.compile(r"\.(?:md|txt|json|png|svg|ico|gz|bin|dat|pdf|woff2?)$")   # prose and data no compiler is given
 C_FILE = re.compile(r"\.(?:c|h|cc|cpp|inc)(?:\.in)?$")
 UNTIL, UNTIL_FILE = "--until-the-switch", "program/CMakeLists.txt"
+PAYS = "--until-payments"      # the word of the next lock: in no other place either
 # every test that may have the option: its script, its command whole (%s: the option's place), and what may stand in that
 # place once the switch is open. The rule of D-fix461b-2: a script or a command not here may not name the option.
 UNTIL_TESTS = (
@@ -302,7 +304,8 @@ def until_findings(root):
                     % (UNTIL_FILE, script, len(known), "s" * (len(known) > 1))]
     flat = " ".join(cmake.split())
     given = [command % (" " + UNTIL) in flat for _, command, _ in UNTIL_TESTS]
-    others = cmake.count(UNTIL) - sum(given)
+    pays = sum(command % (" " + PAYS) in flat for _, command, after in UNTIL_TESTS if " " + PAYS in after)
+    others = {UNTIL: cmake.count(UNTIL) - sum(given), PAYS: cmake.count(PAYS) - pays}
     for d, sub, names in os.walk(root):
         rel = os.path.relpath(d, root).replace(os.sep, "/")
         sub[:] = [s for s in sub if s not in SKIP and not os.path.exists(os.path.join(d, s, "CMakeCache.txt"))]
@@ -311,9 +314,11 @@ def until_findings(root):
             if BUILD.search(n) and name not in (SELF, UNTIL_FILE) + tuple("tests/program/" + s for s in UNTIL_SCRIPTS) and \
                     os.path.isfile(os.path.join(d, n)):
                 with open(os.path.join(d, n), encoding="utf-8", errors="replace") as f:
-                    others += sum(UNTIL in line.split("#")[0] for line in f)
-    if others:
-        return ["%s is named outside the %d commands of %s" % (UNTIL, len(UNTIL_TESTS), " and ".join(UNTIL_SCRIPTS))]
+                    for line in f:
+                        for word in others:
+                            others[word] += word in line.split("#")[0]
+    if any(others.values()):
+        return ["%s is named outside the %d commands of %s" % (" and ".join(w for w in others if others[w]), len(UNTIL_TESTS), " and ".join(UNTIL_SCRIPTS))]
     how = opened(root)
     if how and any(given):
         return ["%s: the switch is not shut and %d of the %d tests still have %s: they would pass at the old refusal (%s)"
@@ -332,7 +337,7 @@ def self_test():
         words = words if len(words) > 1 else words * len(UNTIL_TESTS)
         return "".join(command % (" " + w if w else "") + "\n" for (_, command, _), w in zip(UNTIL_TESTS, words))
 
-    left, gone, pays = tests(UNTIL), tests(""), "--until-payments"
+    left, gone, pays = tests(UNTIL), tests(""), PAYS
     noted = "# the change that opens the switch takes --until-the-switch out here\n" + gone
     repo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
     shut = {"signer/CMakeLists.txt": HOLD_LINES["signer/CMakeLists.txt"][0] + "\n"}
@@ -444,6 +449,11 @@ def self_test():
              ("shut, one ending without the option", {}, tests(UNTIL, UNTIL, ""), 1),
              ("shut, another script names the option", other, left, 1),
              ("opened, another script names the option", dict(other, **up), gone, 1),
+             ("shut, another build file's test with the word of the next lock", {"tests/CMakeLists.txt": "add_test(NAME x COMMAND y %s)\n" % pays}, left, 1),
+             ("shut, another script names it", {"tests/program/another_regtest.py": "ARGS = ['%s']\n" % pays}, left, 1),
+             ("shut, one more test there with it", {}, left + "add_test(NAME x COMMAND y %s)\n" % pays, 1),
+             ("opened, another script names it", dict({"tests/program/another_regtest.py": "ARGS = ['%s']\n" % pays}, **up), tests("", pays, pays), 1),
+             ("a comment in another build file names it", {"tests/CMakeLists.txt": "# %s\n" % pays}, left, 0),
              ("opened, the payment run stops at the next lock", up, tests("", pays, pays), 0),
              ("opened, the outcome test given the payment run's word", up, tests(pays, pays, pays), 1),
              ("opened, one ending keeps the option", up, tests("", "", UNTIL), 1),
