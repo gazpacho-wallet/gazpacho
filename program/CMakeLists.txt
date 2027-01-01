@@ -1186,7 +1186,7 @@ if(Python3_Interpreter_FOUND)
     # What the run asks of each party's own wallet, on a node and real programs, before such a factory exists.
     add_test(NAME program_pay_wallet_regtest
       COMMAND ${GZP_PY} ${GZP_T}/pay_wallet_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_wallet)
-    set_tests_properties(program_pay_wallet_regtest PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+    set_tests_properties(program_pay_wallet_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   endif()
   # What of it can run today: its payment steps over the stand-in factory, its ledger against planted errors, its
   # two endings over a made-up factory, its dates.

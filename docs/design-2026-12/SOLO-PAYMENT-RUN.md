@@ -6,7 +6,7 @@
 |---|---|---|
 | `solo_payments_regtest.py` | The run: a host and three members over a real solo factory. Two endings, each a test of its own: `program_solo_payments_stays_regtest`, `program_solo_payments_gone_regtest` | **Only to the host's refusal to fund the factory.** Everything after that has never run on a factory |
 | `solo_payments_dry.py` | The two endings' own code, from the last payment to the last check, over a made-up factory: once right, then with one thing wrong at a time | Yes. It shows that the run can pass and can fail; it says nothing about the programs |
-| `run_dates.py` | The dates of run 1 as arithmetic, held to the constants in the sources and to the table of `spec/exit.md` 4.4a | Yes |
+| `run_dates.py` | The dates of run 1 as arithmetic, held to the constants in the sources and to the table of `spec/exit.md` 4.4a, copied there by hand | Yes |
 | `pay_steps.py` | The payments, kills and refusals, one step at a time | Over the stand-in factory, by `solo_payments_rehearsal.py`; never on a real one |
 | `pay_ledger.py` | The expected ledger, and what a program may have sent | Against made-up programs and a made-up chain with planted errors, by `pay_ledger_test.py` |
 | `own_commit.py` | A member's own commitment, read from its journal and built again by `tools/channel_ref.py` | In the rehearsal, on real journals of the stand-in's leaf-pair channels; the solo form in `pay_ledger_test.py` only |

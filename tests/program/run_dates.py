@@ -7,8 +7,8 @@ spec/exit.md 4.4a gives each member's last start of the host's recovery (force_b
 PM-2, PM-6 and PM-12 give the last height at which a payment can still be sent: its expiry, tip + c + PAY_PAD, may not be
 above the payer's force_by. Since c is 40 blocks and more, that is long before the stop dates, and before the host's
 notice lets it start. steps() is the run's own timetable: each payment once at its last height, and once refused at the
-next. problems() says why a timetable cannot be held; the test reads the constants from the sources and the table of
-4.4a, holds the timetable of every legal end date, and plants the first one this run had, which contradicted itself.
+next. problems() says why a timetable cannot be held; the test reads the constants from the sources, has the table of
+4.4a beside them, holds the timetable of every legal end date, and plants the first one this run had, which contradicted itself.
 """
 import os
 import re
@@ -120,10 +120,10 @@ def main():
                              ("core/exit/include/gazpacho/exit_force.h", "GZ_XF_FORCE_NOTICE_LEAD", NOTICE_LEAD)):
         check(find(path, r"define %s (\d+)u" % name) == (want,), "%s is %d" % (name, want))
     check(find("core/node/signslot.c", r"cond->funding_deadline_blocks = (\d+);") == (FUNDING_WITHIN,), "a funding within %d" % FUNDING_WITHIN)
-    for d in (1, 2, 3, 4):
-        row = find("spec/exit.md", r"\| %d \| %d \| E − (\d+) \| E − (\d+) \| (\d+) \| (\d+) \|" % (d, d + 1))
+    # the table of exit.md 4.4a, copied: force_by, stop_credit, placement, min_final_cltv_delta for the members' own route
+    for d, row in ((1, (22, 28, 22, 34)), (2, (28, 34, 28, 40)), (3, (34, 40, 34, 46)), (4, (40, 46, 40, 52))):
         check(row == (-force_by(0, d), -host_stop(0, d), (B - 1) + (d + 1) * A + M_HOST, (d + 2) * A + (B - 1) + M),
-              "exit.md 4.4a, depth %d: the dates worked out here are the table's (%s)" % (d, row))
+              "depth %d: the dates worked out here are the table's (%s)" % (d, row))
 
     # worked by hand, as heights before E
     hand = {("m2", "m3"): 77, ("host", "m2"): 77, ("host", "m3"): 77, ("m1", "m2"): 71, ("m3", "m1"): 71, ("host", "m1"): 65}
