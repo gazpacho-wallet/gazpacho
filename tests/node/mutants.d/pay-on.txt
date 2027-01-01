@@ -40,6 +40,8 @@ payon-reest-no-watch	core/node/chanpart.c	if (host_watches(k) && !k->lv_sync) {	
 payon-watch-put-off	core/node/chanpart.c	k->lv_sync = ce->kind == GZ_CHAIN_WATCH_SYNCED;                                       /* RULE-NODE:HOST_WATCH_ANSWERED */	k->lv_sync = 1;
 payon-watch-at-live	core/node/chanpart.c	if (host_watches(k) && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) break;   /* RULE-NODE:HOST_WATCH_AT_LIVE */\n	
 payon-watch-at-start	core/node/chanpart.c	if (host_watches(k) && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) break;   /* RULE-NODE:HOST_WATCH_AT_START */\n	
+payon-unwatch	core/node/chanpart.c	    watched |= host_watches(k);  	    
+payon-watch-lost	core/node/chanpart.c	host_stop_credit = p->ch[i].lv_sync ? gz_ct_stop(&p->ch[i].ct, 0) : 0;	host_stop_credit = gz_ct_stop(&p->ch[i].ct, 0);
 payon-keep-none	core/node/chanpart.c	if (x && memcmp(x->round_id, r->id, 32) == 0 && memcmp(x->scope, r->def.outer_digest, 32) == 0) return 1;	if (0) return 1;
 payon-keep-all	core/node/chanpart.c	if (x && memcmp(x->round_id, r->id, 32) == 0 && memcmp(x->scope, r->def.outer_digest, 32) == 0) return 1;	if (x) return 1;
 payon-keep-dead	core/node/chanpart.c	|| r->state == GZ_SIGN_ROUND_FAILED || r->state == GZ_SIGN_ROUND_DEAD) return 0;	|| r->state == GZ_SIGN_ROUND_FAILED) return 0;

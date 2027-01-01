@@ -533,7 +533,7 @@ T-S asserts at B9b and again at B9c that a host offer is failed back while the g
 - **the fee** is the one in the current terms whose digest the round's signers froze (types 66 and 68; 0 in every lobby the program opens today). A side that no longer has those bytes opens nothing;
 - `UNPROTECTED_MAX`, balance 0 at commitment 0, and every stop date hold as before;
 - **the factory's round stays in memory** while a channel of this node is over it (D-fix462-1): the gate reads it there, and a node holds eight;
-- **a host watches each such channel's output** and stops the channel for good when it is spent; at a start it re-establishes the channel only once the watch is answered (D-fix462-3). A member can still cost the host up to the cap, by a payment made before the host's view speaks or before it publishes a revoked commitment, which nothing on the host's side answers;
+- **a host watches each such channel's output** and stops the channel for good when it is spent; at a start it re-establishes the channel only once the watch is answered, and while the view puts it off it forwards nothing from or to that member (D-fix462-3). A member can still cost the host up to the cap, by a payment made before the host's view speaks or before it publishes a revoked commitment, which nothing on the host's side answers;
 - **`--test-pay-live` opens none of this**: it fakes a stand-in channel, which is over no factory (D-fix462-2).
 
 A release build compiles none of it: both lines stand there, and `program_release_payments` checks that on the release program and on the text its compiler sees. B9d still owes a release its own switch, with section 11's rows.

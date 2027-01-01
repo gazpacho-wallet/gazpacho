@@ -541,8 +541,9 @@ int gz_chp_keeps_round(void *ctx, const gz_sign_round_t *r)
 /* THE HOST'S OWN WATCH (D-fix462-3). A member that publishes its commitment has its balance on chain; one that still
  * pays through the host then spends it twice, and the host is the one that loses. So a host watches the output of each
  * solo-tree channel: from the start of a run or from Live on, it re-establishes the channel, without which nothing is
- * taken or offered, only once its chain view has answered that watch (reestablish), and it stops the channel for good
- * when the output is reported spent (host_spent). It answers no revoked commitment: that is not built. */
+ * taken or offered, only once its chain view has answered that watch (reestablish); while the view has put the watch off
+ * it fails back what that member offers (pay_env); and it stops the channel for good when the output is reported spent
+ * (host_spent). It answers no revoked commitment: that is not built. */
 static int host_watches(const chp_chan_t *k)
 {
     return k->used && k->role == GZ_CH_SIDE_HOST && k->in_round && k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO;
@@ -3317,10 +3318,9 @@ static void pay_chan(gz_node_t *c, chp_chan_t *k, gz_pay_chan_t *cc)
     cc->path_seq1 = k->ct.path_seq1;   /* the held path's own bytes (PM-2); a stand-in leaf's are not 1 */
     cc->connected = (uint8_t)(linked(k) ? 1 : 0);
 #ifdef GZ_TEST_KINDS
-    /* A member frozen with a balance (CN-18; also at a start whose gate said no) may have released a payment's
-     * secret: with design2 0 the payment engine would fail that payment back instead of keeping it for the claim
-     * (D-cn18-1). One not released yet is failed back, and nobody loses by it.
-     * gate_passed is 0 there, so nothing new is taken, invoiced or sent. */
+    /* A member frozen with a balance (CN-18; also at a start whose gate said no) may have a payment under way: once
+     * that is irrevocable, its secret is saved for the claim (D-cn18-1), which the payment engine does for a design-2
+     * channel alone. gate_passed is 0 there, so nothing new is taken, invoiced or sent. */
     if (k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO && gz_che_frozen(&k->e)) cc->design2 = 1;  /* RULE-NODE:PAY_FROZEN_KEPT */
     if (k->pay_open) {   /* the gate's answer on the saved factory (pay_opens) */
         cc->design2 = 1;                                                                     /* RULE-NODE:PAY_DESIGN2 */
@@ -3456,6 +3456,12 @@ static void pay_env(gz_node_t *c)
             env.hold = lv_hold(c, &p->ch[i]);   /* S3-4: the pre-freeze and the watch duty's return, per channel */
             gz_che_set_env(&p->ch[i].e, &env);
         }
+#ifdef GZ_TEST_KINDS
+        /* a host whose view does not answer the watch now (not yet, put off or failed) forwards nothing from that
+         * member or to it: the stop date is taken as come, so what is offered is failed back */
+        if (host_watches(&p->ch[i]) && paid_slot(p, &p->ch[i]))
+            p->pay.cfg.ch[slot_of(p, &p->ch[i])].host_stop_credit = p->ch[i].lv_sync ? gz_ct_stop(&p->ch[i].ct, 0) : 0;   /* RULE-NODE:HOST_WATCH_LOST */
+#endif
     }
     gz_pay_set_env(&p->pay, c->tip, c->ports.clock.now_ms(c->ports.clock.ctx) / 1000u);
     /* the idle lock's freeze (local-api.md 4.10 IL-5), again before every
@@ -4855,7 +4861,11 @@ static gz_status_t op_clear(gz_node_t *c, chp_chan_t *k, gz_action_list_t *out)
 {
     const gz_chan_port_t *port = c->cfg.chan;
     gz_status_t st = GZ_OK;
-    if (k->role == GZ_CH_SIDE_MEMBER) st = unwatch(k, out, k->chan_txid, k->chan_vout);
+    int watched = k->role == GZ_CH_SIDE_MEMBER;
+#ifdef GZ_TEST_KINDS
+    watched |= host_watches(k);                                                             /* RULE-NODE:HOST_UNWATCH */
+#endif
+    if (watched) st = unwatch(k, out, k->chan_txid, k->chan_vout);
     if (k->e.cfg.signer.ctx) port->unbind(port->ctx, &k->e.cfg.signer);                     /* RULE-NODE:OP_UNBOUND */
     wipe(k, sizeof *k);
     return st;
@@ -6335,7 +6345,7 @@ static gz_status_t host_watch_word(gz_node_t *c, const gz_chain_event_t *ce, gz_
         chp_chan_t *k = &p->ch[i];
         if (!host_watches(k) || !is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) continue;
         k->lv_sync = ce->kind == GZ_CHAIN_WATCH_SYNCED;                                       /* RULE-NODE:HOST_WATCH_ANSWERED */
-        mine = k->lv_sync;
+        mine |= k->lv_sync;
     }
     return mine ? reest_go(c, 0, out) : GZ_OK;
 }

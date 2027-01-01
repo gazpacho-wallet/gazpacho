@@ -730,11 +730,6 @@ static int port_open(gz_sign_t *e, gz_sign_round_t *r)
     return 1;
 }
 
-/* A slot for a new round: a free one, or the oldest settled one, or else the
- * oldest that is not running (review A, F3: a Complete or Unfinished round
- * goes last), whose identifier then moves to the refused set. Never one the
- * embedding keeps (cfg.keep). NULL if every slot runs a round or is kept
- * (refuse). */
 /* A round leaving memory: the exposure entry it made keeps its state, so that
  * C10 and gz_sign_resolve still reach it (review A, F3). */
 static void keep_exposed_state(gz_sign_t *e, const gz_sign_round_t *r)
@@ -815,6 +810,11 @@ static void keep_round(gz_sign_t *e, const gz_sign_round_t *r)
     memcpy(k->complete_msg, r->complete_msg, r->complete_len);
 }
 
+/* A slot for a new round: a free one, or the oldest settled one, or else the
+ * oldest that is not running (review A, F3: a Complete or Unfinished round
+ * goes last), whose identifier then moves to the refused set. Never one the
+ * embedding keeps (cfg.keep). NULL if every slot runs a round or is kept
+ * (refuse). */
 static gz_sign_round_t *take_slot(gz_sign_t *e, int replaying)
 {
     gz_sign_round_t *best = NULL, *running = NULL, *kept = NULL;

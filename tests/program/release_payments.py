@@ -50,7 +50,7 @@ def text(cc, src, incs, test):
 
 
 def looked_up(p, addr):
-    """The lobbies member program p is shown at the host `addr`."""
+    """How member program p's look-up at the host `addr` ended (its state, or why it failed), and the lobbies shown."""
     st, q = p.call("POST", "/discovery/query", {"host": addr})
     g = None
     for _ in range(60):
@@ -58,7 +58,7 @@ def looked_up(p, addr):
         if g and g.get("state") != "asking":
             break
         time.sleep(0.5)
-    return (g or {}).get("state"), (g or {}).get("lobbies") or []
+    return (g or {}).get("failed_because") or (g or {}).get("state"), (g or {}).get("lobbies") or []
 
 
 def main():
@@ -97,7 +97,9 @@ def main():
             ps.append(m)
             check(A.set_up(m), "a %s member, set up" % ("test-build" if sees else "release"), m.lines[-5:])
             state, seen = looked_up(m, addr)
-            check(state not in (None, "asking") and bool(seen) == sees,
+            # A release member drops the offer of a design-2 lobby (S-A), so its look-up ends with the host reached and
+            # no answer it takes; "unreachable" would show nothing either, for no reason of S-A's.
+            check(state == ("answered" if sees else "no_answer") and bool(seen) == sees,
                   "S-A: the test-build member is shown the lobby" if sees else "S-A: the release member is not", (state, seen))
             if not sees:
                 st, l = m.call("GET", "/lobbies?show=all")
