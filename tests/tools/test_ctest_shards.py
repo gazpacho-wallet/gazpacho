@@ -16,15 +16,20 @@
 2. The committed weights (tools/ctest-weights-CONFIG.json): each loads, and
    ci.yml's job for that build passes it with the same shard count as its
    matrix (and, for clang, as its aggregator's list count). At that count,
-   every shard's estimate (tests 4 at a time, the weights' tests only) times
-   ctest-shard.py's SLOW, plus the build's measured worst (BUILD_MIN), fits
-   in 70% of the job's limit. When this fails, refresh the weights
+   every shard's estimate (tests 4 at a time, the weights' tests only, with
+   the RUN_SERIAL, PROCESSORS and RESOURCE_LOCK that the CMakeLists.txt files
+   give them) times ctest-shard.py's SLOW, plus the build's measured worst
+   (BUILD_MIN), fits in 70% of the job's limit. When this fails, refresh the weights
    (tools/ctest-weights.py) or add a shard (docs/notes/ci.md).
 3. The CLI on a stand-in ctest: the regex selects exactly the shard's tests,
    --cost-data writes CTestCostData.txt with the shard's tests and weights,
    --plan prints every shard, and SHARD outside 1 to N is refused.
 4. tools/ctest-weights.py on made-up logs: the largest time seen, rounded up;
-   default_s the mean; other builds' lines ignored with --run's job filter.
+   default_s the mean; what a later step of the job ran is left out, and a
+   measured test leaves "estimated". tools/ctest-weights.py, msan-weights.py
+   and valgrind-weights.py --run on a stand-in gh: only the jobs of that
+   build that got a runner are read, each job's log by itself, never `gh run
+   view --log` (it fails on a run of 150 jobs).
 Standard library only; nothing is built.
 """
 import importlib.util
@@ -32,6 +37,7 @@ import json
 import os
 import random
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -43,10 +49,11 @@ TOOL = os.path.join(ROOT, "tools", "ctest-shard.py")
 WTOOL = os.path.join(ROOT, "tools", "ctest-weights.py")
 CI = os.path.join(ROOT, ".github", "workflows", "ci.yml")
 CONFIGS = ("gcc-off", "gcc-on", "clang-plain", "clang-asan")
-# The worst install-and-build step plus the other steps, minutes, in the 30
-# merge-queue runs to 2026-12-23 (the 13.5-minute package download of
-# pull-request run 51426254593 left out: gz-build now bounds it).
-BUILD_MIN = {"gcc-off": 7.0, "gcc-on": 15.1, "clang-plain": 4.1, "clang-asan": 9.7}
+# The worst install-and-build step plus the other steps (a job's time less its
+# "Test" step), minutes, in the merge-queue runs 53053621621 and 53083356464
+# (2027-01-01). Until then 7.0, 15.1, 4.1 and 9.7, from the 30 runs to
+# 2026-12-23: the builds had grown by up to 3.6 minutes unseen.
+BUILD_MIN = {"gcc-off": 8.3, "gcc-on": 18.1, "clang-plain": 4.6, "clang-asan": 13.4}
 failures = []
 
 
@@ -61,8 +68,41 @@ cs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cs)
 
 
-def T(name, fixtures=(), locks=(), serial=False):
-    return {"name": name, "fixtures": list(fixtures), "locks": sorted(locks), "serial": serial}
+def T(name, fixtures=(), locks=(), serial=False, procs=1):
+    return {"name": name, "fixtures": list(fixtures), "locks": sorted(locks), "serial": serial, "procs": procs}
+
+
+def cmake_props():
+    """[(name pattern, {property: value})] of every set_tests_properties() in the CMakeLists.txt files that sets
+    RUN_SERIAL, PROCESSORS or RESOURCE_LOCK: what ctest would report, read without a build. A variable in a
+    name (exit_mutants_${k}) stands for any text; a name that is only a variable is left out."""
+    out = []
+    for folder, dirs, files in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if d != ".git" and not os.path.exists(os.path.join(folder, d, "CMakeCache.txt"))]
+        if "CMakeLists.txt" not in files:
+            continue
+        with open(os.path.join(folder, "CMakeLists.txt")) as f:
+            text = re.sub(r"(?m)(^|\s)#.*$", r"\1", f.read())
+        for call in re.findall(r"set_tests_properties\(([^()]*)\)", text):
+            names, _, props = call.partition("PROPERTIES")
+            words = props.split()
+            got = {k: words[i + 1].strip('"') for i, k in enumerate(words[:-1])
+                   if k in ("RUN_SERIAL", "PROCESSORS", "RESOURCE_LOCK")}
+            for name in names.split() if got else ():
+                parts = re.split(r"\$\{[^}]*\}", name)
+                if any(parts):
+                    out.append((re.compile(".+".join(re.escape(x) for x in parts)), got))
+    return out
+
+
+def with_props(name, props):
+    """T(name) with the properties the CMakeLists.txt files give it."""
+    got = {}
+    for pattern, p in props:
+        if pattern.fullmatch(name):
+            got.update(p)
+    return T(name, locks=got["RESOURCE_LOCK"].split(";") if "RESOURCE_LOCK" in got else (),
+             serial=got.get("RUN_SERIAL", "").upper() in ("TRUE", "ON", "1"), procs=int(got.get("PROCESSORS", 1)))
 
 
 def made_up():
@@ -71,7 +111,7 @@ def made_up():
     tests += [T("p%02d" % i, locks=["gzp_free_port"]) for i in range(20)]
     tests += [T("fx_setup", fixtures=["db"]), T("fx_a", fixtures=["db"]), T("fx_b", fixtures=["db", "net"]),
               T("fx_c", fixtures=["net"]), T("ser_one", serial=True), T("valgrind_alone", serial=True),
-              T("unweighted_1"), T("unweighted_2", locks=["gzp_free_port"])]
+              T("two_places", procs=2), T("unweighted_1"), T("unweighted_2", locks=["gzp_free_port"])]
     weights = {t["name"]: float(rnd.randint(1, 120)) for t in tests if not t["name"].startswith("unweighted")}
     weights["t000"] = 400.0
     return tests, weights, 13.0
@@ -88,7 +128,7 @@ def bound(tests, out, weights, default, n):
     by = {t["name"]: t for t in tests}
     w = lambda x: weights.get(x, default)
     rest = [x for i in range(1, n + 1) for x in out[i]]
-    tot_rest = sum(w(x) for x in rest if not by[x]["serial"]) / cs.JOBS
+    tot_rest = sum(w(x) * by[x]["procs"] for x in rest if not by[x]["serial"]) / cs.JOBS
     tot_ser = sum(w(x) for x in rest if by[x]["serial"])
     locks = {}
     for x in rest:
@@ -138,6 +178,19 @@ def test_plan():
     check(ld.estimate() == 450.0, "estimate: a RUN_SERIAL test of 50 s adds 50 s (%s)" % ld.estimate())
     ld.add(T("big"), 1000.0)
     check(ld.estimate() == 1050.0, "estimate: the longest test bounds the rest (%s)" % ld.estimate())
+    ld = cs.Load()
+    for i in range(6):
+        ld.add(T("m%d" % i, procs=2), 600.0)
+    check(ld.estimate() == 1800.0, "estimate: six tests of 600 s with PROCESSORS 2 take 1,800 s, two at a time, "
+          "not 900 (%s)" % ld.estimate())
+    ld = cs.Load()
+    ld.add(T("wide", procs=16), 100.0)
+    check(ld.estimate() == 100.0, "estimate: PROCESSORS above 4 takes all 4 places, no more (%s)" % ld.estimate())
+    # six tests of PROCESSORS 2 beside 24 plain ones of the same seconds: each shard gets its share of both
+    mt = [T("m%d" % i, procs=2) for i in range(6)] + [T("n%02d" % i) for i in range(24)]
+    out, loads = cs.plan(mt, 3, None, {t["name"]: 600.0 for t in mt}, 1.0)
+    check([loads[i].estimate() for i in (1, 2, 3)] == [1800.0] * 3,
+          "six PROCESSORS 2 tests are spread by the places they take (%s)" % [loads[i].estimate() for i in (1, 2, 3)])
     # 20 short tests that hold the lock (beside two long ones) or run alone: a split blind to the lock or
     # to RUN_SERIAL sees room in shard 1 and puts all 20 there; counted from the lists here, not from the
     # tool's own estimate
@@ -174,6 +227,11 @@ def ci_jobs(text):
 def test_committed():
     text = open(CI).read()
     jobs = ci_jobs(text)
+    props = cmake_props()
+    t = {x: with_props(x, props) for x in ("exit_mutants_1", "exit_mutants_6", "program_chain_watch", "action")}
+    check([t[x]["procs"] for x in sorted(t)] == [1, 2, 2, 1] and [x for x in t if t[x]["serial"]] == ["program_chain_watch"]
+          and sum(1 for _, p in props if p.get("RESOURCE_LOCK") == "gzp_free_port") > 20,
+          "the CMakeLists.txt files' PROCESSORS, RUN_SERIAL and port lock are read")
     for config in CONFIGS:
         path = os.path.join(ROOT, "tools", "ctest-weights-%s.json" % config)
         try:
@@ -212,7 +270,7 @@ def test_committed():
             check(job in agg.split("\n    needs:")[1].split("\n")[0], "ci.yml: clang's aggregator needs %s" % job)
         lim = re.search(r"\n    timeout-minutes: (\d+)\n", block)
         limit = int(lim.group(1)) if lim else 0
-        tests = [T(x, serial=bool(serial and serial.search(x))) for x in sorted(weights)]
+        tests = [with_props(x, props) for x in sorted(weights)]
         out, loads = cs.plan(tests, n, serial, weights, default)
         budget = 0.7 * limit
         for key in [k for k in loads if out[k]]:
@@ -228,7 +286,8 @@ def stand_in(tmp, tests):
     data = {"tests": [{"name": t["name"], "properties":
                        ([{"name": "FIXTURES_REQUIRED", "value": t["fixtures"]}] if t["fixtures"] else []) +
                        ([{"name": "RESOURCE_LOCK", "value": t["locks"]}] if t["locks"] else []) +
-                       ([{"name": "RUN_SERIAL", "value": True}] if t["serial"] else [])} for t in tests]}
+                       ([{"name": "RUN_SERIAL", "value": True}] if t["serial"] else []) +
+                       ([{"name": "PROCESSORS", "value": t["procs"]}] if t["procs"] > 1 else [])} for t in tests]}
     with open(os.path.join(tmp, "tests.json"), "w") as f:
         json.dump(data, f)
     script = os.path.join(bindir, "ctest")
@@ -248,6 +307,13 @@ def test_cli():
             json.dump({"default_s": default, "tests": weights}, f)
         build = os.path.join(tmp, "build")
         os.makedirs(build)
+        old = os.environ["PATH"]
+        os.environ["PATH"] = env["PATH"]
+        try:
+            got = {t["name"]: t for t in cs.list_tests(build)}
+        finally:
+            os.environ["PATH"] = old
+        check(got == {t["name"]: t for t in tests}, "list_tests(): ctest's fixtures, locks, RUN_SERIAL and PROCESSORS")
         out, _ = cs.plan(tests, 3, re.compile("^valgrind_alone$"), weights, default)
         union = []
         for shard in ("1", "2", "3", "serial"):
@@ -281,26 +347,92 @@ def test_weights_tool():
         local = os.path.join(tool_dir, "ctest-weights.py")
         with open(local, "w") as f:
             f.write(src)
+        shutil.copy(os.path.join(ROOT, "tools", "ci_job_logs.py"), tool_dir)
+        with open(os.path.join(tool_dir, "ctest-weights-gcc-on.json"), "w") as f:
+            json.dump({"about": "", "default_s": 1, "estimated": ["alpha", "omega"], "tests": {"omega": 1}}, f)
         log1 = os.path.join(tmp, "a.log")
         log2 = os.path.join(tmp, "b.log")
         with open(log1, "w") as f:
             f.write("2026-12-23T01:00:00Z  1/3 Test  #4: alpha ......   Passed    2.10 sec\n"
-                    "2026-12-23T01:00:01Z  2/3 Test  #5: beta .......***Failed   10.00 sec\n")
+                    "2026-12-23T01:00:01Z  2/3 Test  #5: beta .......***Failed   10.00 sec\n"
+                    "2026-12-23T01:00:02Z Total Test time (real) =  10.50 sec\n"
+                    "2026-12-23T01:02:00Z  1/1 Test  #8: later_step ......   Passed   99.00 sec\n")
         with open(log2, "w") as f:
             f.write("  1/2 Test  #4: alpha ......   Passed    3.20 sec\n"
                     "  2/2 Test  #9: gamma ......***Timeout  600.01 sec\n")
         r = subprocess.run([sys.executable, "-I", local, "gcc-on", log1, log2], capture_output=True, text=True)
         data = json.load(open(os.path.join(tool_dir, "ctest-weights-gcc-on.json")))
-        check(r.returncode == 0 and data["tests"] == {"alpha": 4, "beta": 10, "gamma": 601},
-              "ctest-weights.py: the largest time seen, rounded up (%s)" % data.get("tests"))
-        check(data["default_s"] == 205, "ctest-weights.py: default_s the mean, rounded up (%s)" % data.get("default_s"))
+        check(r.returncode == 0 and data["tests"] == {"alpha": 4, "beta": 10, "gamma": 601, "omega": 1},
+              "ctest-weights.py: the largest time seen, rounded up, a later step's test left out (%s)" % data.get("tests"))
+        check(data["estimated"] == ["omega"], "ctest-weights.py: a measured test is no longer an estimate")
+        check(data["default_s"] == 154, "ctest-weights.py: default_s the mean, rounded up (%s)" % data.get("default_s"))
         r = subprocess.run([sys.executable, "-I", local, "gcc-on"], capture_output=True, text=True)
         check(r.returncode != 0, "ctest-weights.py: refuses to run with no log and no run")
+
+
+# A stand-in gh: run 42 has these jobs, filtered by the names in the -q expression as jq would; job 5 waited
+# for a runner until the run was cancelled (no steps, and asking for its log fails). Any other call fails.
+FAKE_GH = r'''#!/usr/bin/env python3
+import os, re, sys
+a = sys.argv[1:]
+JOBS = [(1, "build (OFF, shard 1)", 3), (2, "build (OFF, shard 2)", 3), (3, "build (ON, shard 1)", 3),
+        (4, "build (OFF)", 1), (5, "build (OFF, shard 3)", 0), (6, "clang MemorySanitizer (shard 0 of 7)", 3),
+        (7, "valgrind (shard 0 of 14)", 3)]
+if a[:2] == ["api", "--paginate"] and "/runs/42/jobs" in a[2] and a[3] == "-q":
+    want = tuple(re.findall(r'startswith\("([^"]*)"\)', a[4]))
+    skip = "select(.steps != [])" in a[4]
+    print("\n".join(str(i) for i, n, s in JOBS if n.startswith(want) and (s or not skip)))
+elif a[:2] == ["api", "--allow-escape-sequences"] and a[2].endswith("/logs") and "/jobs/5/" not in a[2]:
+    print(open(os.path.join(os.environ["LOGDIR"], a[2].split("/jobs/")[1].split("/")[0] + ".log")).read())
+else:
+    sys.exit("unexpected: %s" % a)
+'''
+
+
+def test_weights_from_run():
+    with tempfile.TemporaryDirectory() as tmp:
+        tool_dir, bindir = os.path.join(tmp, "tools"), os.path.join(tmp, "bin")
+        os.makedirs(tool_dir)
+        os.makedirs(bindir)
+        for x in ("ctest-weights.py", "msan-weights.py", "valgrind-weights.py", "ci_job_logs.py"):
+            shutil.copy(os.path.join(ROOT, "tools", x), tool_dir)
+        gh = os.path.join(bindir, "gh")
+        with open(gh, "w") as f:
+            f.write(FAKE_GH.replace("/usr/bin/env python3", sys.executable, 1))
+        os.chmod(gh, os.stat(gh).st_mode | stat.S_IXUSR)
+        line = "2027-01-01T00:00:00Z  1/9 Test  #1: %s ......   Passed   %s sec\n"
+        total = "2027-01-01T00:00:01Z Total Test time (real) =   9.00 sec\n"
+        logs = {1: line % ("a", "2.50") + total + line % ("receipts", "70.0"), 2: line % ("b", "7.00") + total,
+                3: line % ("a", "50.0") + total, 4: "", 6: line % ("m", "3.10") + total,
+                7: "2027-01-01T00:00:00Z v  ok  12.3s\n"}
+        for k, v in logs.items():
+            with open(os.path.join(tmp, "%d.log" % k), "w") as f:
+                f.write(v)
+        env = dict(os.environ, PATH=bindir + os.pathsep + os.environ.get("PATH", ""), LOGDIR=tmp)
+        for tool, args, name, want in (
+                ("ctest-weights.py", ["gcc-off"], "ctest-weights-gcc-off.json", {"a": 3, "b": 7}),
+                ("ctest-weights.py", ["gcc-on"], "ctest-weights-gcc-on.json", {"a": 50}),
+                ("msan-weights.py", [], "msan-weights.json", {"m": 4}),
+                ("valgrind-weights.py", [], "valgrind-weights.json", {"v": 13})):
+            path = os.path.join(tool_dir, name)
+            with open(path, "w") as f:
+                json.dump({"about": "", "default_s": 60, "estimated": sorted(want), "tests": {}}, f)
+            r = subprocess.run([sys.executable, "-I", os.path.join(tool_dir, tool)] + args + ["--run", "42"], env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            with open(path) as f:
+                got = json.load(f)
+            check(r.returncode == 0 and got["tests"] == want and got["estimated"] == [],
+                  "%s --run: %s's jobs that got a runner, job by job, each log by itself (%s)"
+                  % (tool, name, got["tests"] or r.stdout.strip()))
+        r = subprocess.run([sys.executable, "-I", os.path.join(tool_dir, "ctest-weights.py"), "clang-plain", "--run", "42"],
+                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        check(r.returncode != 0 and "no job named clang (plain" in r.stdout, "--run on a run without such jobs fails")
 
 
 test_plan()
 test_committed()
 test_cli()
 test_weights_tool()
+test_weights_from_run()
 print("%d failures" % len(failures))
 sys.exit(1 if failures else 0)

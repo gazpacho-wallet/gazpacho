@@ -4,7 +4,7 @@
     python3 -I tests/tools/test_memcheck_shards.py
 
 1. split(): for the committed weights file, with tests it does not list, and
-   for 1 to 9 shards, every test is in exactly one shard, the split is the
+   for 1 to 15 shards, every test is in exactly one shard, the split is the
    same each time, and no shard is above the even share by more than the
    longest test (the longest-first bound). A name given twice is refused.
 2. The committed weights at CI's shard count (read from ci.yml's job
@@ -67,7 +67,7 @@ spec.loader.exec_module(vt)
 def test_split():
     weights, default = vt.load_weights(WEIGHTS)
     names = sorted(weights) + ["new_test_a", "new_test_b"]
-    for n in range(1, 10):
+    for n in range(1, 16):
         shards, load = vt.split(names, n, weights, default)
         flat = [x for sh in shards for x in sh]
         check(sorted(flat) == sorted(names) and len(flat) == len(set(flat)),
