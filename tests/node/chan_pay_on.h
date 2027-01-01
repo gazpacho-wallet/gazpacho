@@ -1120,7 +1120,7 @@ static size_t po_released(int n, size_t from)   /* what a node sends that moves 
 static int po_kill_at(int who, int cut, int sent, int *paid, int *waited)
 {
     uint8_t inv[GZ_PAY_CMD_INVOICE_LEN];
-    char req[24];
+    char req[40];
     const uint64_t was = po_bal(PO_A), sat = 10;
     size_t base, s0;
     uint64_t now;
