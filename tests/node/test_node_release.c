@@ -86,6 +86,30 @@ static int r_payout_take(void *ctx, uint32_t floor, uint32_t *index, uint8_t scr
     return 0;
 }
 
+/* A channel part switched on by a port that is never asked: a release program gives one too. */
+static int R_CHAN_CALLS;
+static int r_chan_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c, uint8_t factory[33],
+                       gz_ch_basepoints_t *bp, uint8_t member_K[33], uint8_t payout[34])
+{
+    (void)ctx; (void)scope; (void)epoch; (void)index; (void)c; (void)factory; (void)bp; (void)member_K; (void)payout;
+    R_CHAN_CALLS++;
+    return 1;
+}
+static int r_chan_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *signer, uint8_t txid[32], uint64_t *amount)
+{
+    (void)ctx; (void)b; (void)signer; (void)txid; (void)amount;
+    R_CHAN_CALLS++;
+    return 1;
+}
+static void r_chan_unbind(void *ctx, gz_che_signer_t *signer) { (void)ctx; (void)signer; }
+static int r_chan_index(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c)
+{
+    (void)ctx; (void)scope; (void)epoch; (void)index; (void)c;
+    R_CHAN_CALLS++;
+    return 1;
+}
+static const gz_chan_port_t R_CHAN = {.keys = r_chan_keys, .bind = r_chan_bind, .unbind = r_chan_unbind, .index = r_chan_index};
+
 /* Switch S-A at a release member (d2-open.md 10; revb9a L-2/L-3, revb9b L-3): a term-40 lobby joined is ended
  * as bad terms when its terms come, before any ready and with the payout allocator never asked; a term-40 offer
  * in a discovery answer is not listed. The same terms without term 40 are joined and listed. */
@@ -115,6 +139,7 @@ static void test_release_member(secp256k1_context *ctx, void *mem)
     h.cfg.crypto.point_ok = r_point;
     h.cfg.member_signing = GZ_MEMBER_SIGNING_WHEN_UNLOCKED;   /* locked: no ready is signed here */
     h.cfg.payout_take = r_payout_take;
+    h.cfg.chan = &R_CHAN;
     h_new_node(&h);
     CHECK(h_start(&h) == GZ_OK);
     for (int d2 = 1; d2 >= 0; d2--) {
@@ -137,6 +162,19 @@ static void test_release_member(secp256k1_context *ctx, void *mem)
             CHECK(h_records_of(&h, GZ_REC_LOBBY_ENDED) == ended && h_records_of(&h, GZ_REC_JOINED) == joined + 1);
         }
         h_peer(&h, &l, 0, 1);
+    }
+    {   /* rev460a L-7: the factory joined has no channel here, and the one command that opens one outside a round is no
+         * command of a release build: the channel state the exit reads stays "none" */
+        const uint16_t open_cmd = 0x7e91;
+        h_arg_t a[1] = {{12, ti.scope, 32}};
+        size_t from = h_mark(&h);
+        uint64_t bal = 7;
+        int has = 1;
+        CHECK(h.n->chp_on && gz_route_slot_by_scope(h.n, ti.scope) >= 0);
+        h_cmd(&h, open_cmd, a, 1);
+        CHECK(h_said(&h, from, "result 404 unknown_command") && h_count(&h, from, GZ_ACTION_SAVE) == 0);
+        gz_c_channel_state(h.n, ti.scope, &has, &bal);
+        CHECK(has == 0 && bal == 0 && R_CHAN_CALLS == 0);
     }
     CHECK(R_PAYOUT_CALLS == 0 && h_records_of(&h, GZ_REC_PAYOUT_INDEX) == 0 &&
           h_records_of(&h, GZ_REC_READY_SENT) == 0);

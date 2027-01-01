@@ -445,6 +445,10 @@ typedef struct {
     const void *exit_port;
     int (*exit_owed)(void *ctx, uint32_t member);
     void *exit_owed_ctx;
+    /* A member's end-date walk of a solo-tree factory (exit.md 6.4a): a gz_node_exit_solo_t (node_exit.h), what the
+     * walk asks of the program, for the node's whole life. NULL: nothing, so every payout goes with its anchor-only
+     * child. Read only by a build that loads a solo-tree factory (chanterms.h GZ_CT_SOLO): no release build. */
+    const void *exit_solo;
     /* The cooperative close (spec/close.md; closeslot.c): its state, in the
      * caller's memory, at least gz_node_close_size() bytes, suitably aligned,
      * for the node's whole life. NULL: no close (its commands answer 503
@@ -539,7 +543,7 @@ typedef struct gz_node gz_node_t;
 size_t gz_node_size(void);
 /* The signing engine's memory a node with the engine needs (gz_node_config_t.sign_mem). */
 size_t gz_node_sign_size(void);
-/* The exit engines' memory a node with them needs (gz_node_config_t.exit_mem),
+/* The exit engines' memory a node with them needs (gz_node_config_t.exit_mem; aligned as malloc's, which is not checked),
  * member or host: the table of GZ_NODE_EXIT_PLANS engines and the host's
  * per-factory part and work space. */
 size_t gz_node_exit_size(void);

@@ -145,7 +145,7 @@ Out:
 | `fwd_delta` | The host's forwarding delta, sent to each member at channel opening (`messages.md` 14, `open_channel` record 32) and written by the payee in the route hint |
 | `n(m)` | For member m at depth d: d + 3, the transactions on m's path plus the commitment (`exit.md` 4.4, H18) |
 | `D_max` | The depth of the deepest leaf in any live factory of the host |
-| `alias(ch)` | An 8-byte short channel id the host assigns at random to each member channel. The member learns it in `channel_ready` (`messages.md` 14). The channel is never announced (`channel.md` CN-6). As built until `channel_ready` carries it: the first 8 bytes of the `channel_id`, and for a solo tree's channel, whose neighbour shares those bytes, 8 bytes derived from its outpoint (`channel.md` CN-1d, D-solochan-1) |
+| `alias(ch)` | An 8-byte short channel id the host assigns at random to each member channel. The member learns it in `channel_ready` (`messages.md` 14). The channel is never announced (`channel.md` CN-6). As built (2026-12-30, D-openpart2-2): drawn when the factory is Live, saved (`journal.md` 9.2 `channel_live`) before it is sent, never 0 and never one the host uses for another channel; a member has no address, and makes no invoice, before the first `channel_ready` it takes |
 | `node_key(ch)` | The member's per-channel node key, which signs its invoices and decrypts its onions (`docs/notes/keys.md` 12) |
 | A, B, M, `M_host`, `PAY_STOP` | `exit.md` 4.3 |
 | `host_stop_credit(m)`, `host_force_by(m)`, `go_on_chain_by(h)` | `exit.md` 4.4 |

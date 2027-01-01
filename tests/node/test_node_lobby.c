@@ -42,7 +42,7 @@ typedef struct {
     gz_link_t mlink;            /* the member's side: (its key, the host's) */
     uint32_t epoch, index;
 } wconn_t;
-typedef struct { int node; uint16_t kind; uint8_t to[33], scope[32]; uint8_t rec[512]; size_t len; } wsent_t;
+typedef struct { int node; uint16_t kind; uint8_t to[33], scope[32]; uint8_t rec[2048]; size_t len; } wsent_t;
 
 static h_t N[NN];
 static int IDENT[NN], ALIVE[NN], PUB_FAIL[NN], SIGN_FAIL[NN], FORGETS[NN];
@@ -354,7 +354,7 @@ static uint64_t lg_fnv(uint64_t h, const uint8_t *p, size_t n)
 
 /* A record that may be saved again for the same act (a funding status saved again with a new deadline or
  * height, the same spend-back again), its identity: the status and txid, or the spend-back's bytes; a round's
- * release, its round id; a start, its check id; a values version, its number. 0 for every other act record:
+ * release, its round id; a start, its check id; a values version, its number; an exit's spend, its txid. 0 for every other act record:
  * each of those is an act of its own, and has an entry of its own, always (review qr186 H1). */
 static uint64_t lg_ident(const gz_record_t *r)
 {
@@ -368,6 +368,10 @@ static uint64_t lg_ident(const gz_record_t *r)
         return h;
     case GZ_SIGN_REC_EXPOSURE:
         return gz_rec_find(r->bytes, 2, &v) == 1 ? lg_fnv(h, v.data, v.len) : 0;
+    case GZ_XE_REC_SPEND:   /* the same spend refused or sent again: its what, verdict and txid */
+        if (gz_rec_find(r->bytes, 2, &v) != 1 || gz_rec_find(r->bytes, 12, &w) != 1) return 0;
+        h = lg_fnv(lg_fnv(h, v.data, v.len), w.data, w.len);
+        return gz_rec_find(r->bytes, 4, &v) == 1 ? lg_fnv(h, v.data, v.len) : 0;
     case GZ_REC_START_SENT:
     case GZ_REC_TERMS_VERSION:
         return gz_rec_find(r->bytes, 4, &v) == 1 ? lg_fnv(h, v.data, v.len) : 0;
@@ -393,7 +397,7 @@ static void lg_fail(int n, size_t b, const char *what, unsigned x)
 /* The kinds an act record allows (0: not an act); *scope its lobby, NULL if the record names none. */
 static int lg_allowed(int n, const h_batch_t *bt, const gz_record_t *r, uint8_t ks[4], const uint8_t **scope)
 {
-    gz_bytes_t v, s;
+    gz_bytes_t v, s, w;
     int host = N[n].n->cfg.host;
     *scope = gz_rec_find(r->bytes, 2, &s) == 1 && s.len == 32 ? s.data : NULL;
     switch (r->type) {
@@ -430,15 +434,18 @@ static int lg_allowed(int n, const h_batch_t *bt, const gz_record_t *r, uint8_t 
         case GZ_FUND_ST_FAILED: ks[0] = GZ_ACT_CREATION_ABANDONED; return 1;
         default: return 0;
         }
+    case GZ_XE_REC_SPEND:   /* an exit's automatic spend: one entry each, of its what (field 2), or asked (verdict 2) */
+        if (gz_rec_find(r->bytes, 2, &v) != 1 || v.len != 1 || gz_rec_find(r->bytes, 12, &s) != 1 || s.len != 1) return 0;
+        if (v.data[0] < 1 || v.data[0] > 4) return 0;   /* 5 and 6 have no entry yet (activity.c exit_act) */
+        *scope = gz_rec_find(r->bytes, 0, &w) == 1 && w.len == 32 ? w.data : NULL;
+        ks[0] = s.data[0] == 2 ? GZ_ACT_SPEND_ASKED : v.data[0] == 1 ? GZ_ACT_EXIT_STEP_SENT
+              : v.data[0] == 2 ? GZ_ACT_PAYOUT_SENT : v.data[0] == 3 ? GZ_ACT_FEE_BUMPED : GZ_ACT_HOST_RECOVERY_SWEPT;
+        return 1;
     case 0x00050016u:   /* chan_spend: its entries are for the penalties judged, one ladder in these worlds */
         if (host || gz_rec_find(r->bytes, 9, &v) != 1 || !v.len) return 0;
         *scope = NULL;
         ks[0] = GZ_ACT_OLD_STATE_ANSWERED; ks[1] = GZ_ACT_SPEND_ASKED;
         return 2;
-    case GZ_XE_REC_SPEND:   /* the exit's step, payout or bump */
-        *scope = NULL;
-        ks[0] = GZ_ACT_EXIT_STEP_SENT; ks[1] = GZ_ACT_PAYOUT_SENT; ks[2] = GZ_ACT_FEE_BUMPED; ks[3] = GZ_ACT_SPEND_ASKED;
-        return 4;
     default: return 0;
     }
 }
@@ -788,13 +795,24 @@ static void w_run(uint64_t ms, uint64_t step)
 }
 
 /* The stepped start of node `n` on its storage. */
+/* Called when a start has read the whole journal, before any engine resumes: what an engine's own load would leave that
+ * a test's hand-made world cannot give it by records (chan_ready.h, the host at K-H3). */
+static void (*W_LOADED)(int n);
+static int w_next(void *ctx, gz_stored_batch_t *b)
+{
+    const int more = h_next(ctx, b);
+    /* not at a later step of the start, which reads the journal again for its fence alone */
+    if (!more && W_LOADED && !((h_t *)ctx)->n->loaded) W_LOADED((int)((h_t *)ctx - N));
+    return more;
+}
+
 static gz_status_t w_start(int n)
 {
     h_t *h = &N[n];
     gz_storage_reader_t rd;
     int more = 1, steps = 0;
     memset(&rd, 0, sizeof rd);
-    rd.next = h_next;
+    rd.next = w_next;
     rd.rewind = h_rewind;
     rd.ctx = h;
     rd.incarnation = h->incarnation;
@@ -1041,10 +1059,11 @@ static int fc_invoice(void *ctx, const uint8_t scope[32], uint32_t c, const gz_p
     return 1;
 }
 
+static int FC_INDEX_REFUSE;   /* the signer does not record a channel index it is told (chan_ready.h) */
 static int fc_index(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c)
 {
     (void)ctx; (void)scope; (void)epoch; (void)index; (void)c;
-    return 0;
+    return FC_INDEX_REFUSE;
 }
 
 /* B9b TH-3: the stand-in signer holds whatever it is handed */
@@ -10358,7 +10377,9 @@ static void test_chan_commit0_hook(void)
 
 #include "chan_terms.h"   /* B9c: the channel's terms and dates from its factory */
 #include "chan_opening.h" /* B9b: the openings O1 to O4 inside the creation round */
+#include "chan_ready.h"   /* B9b, part two: channel_ready at Live */
 #include "chan_solo.h"    /* CN-1a: a solo tree's channel on its own output of the last tree transaction */
+#include "solo_walk.h"    /* exit.md 6.4a: that member's end date in the whole node */
 #include "solo_gate.h"    /* P4: the zero-balance gate on a held solo round (HH-42) */
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
@@ -14364,6 +14385,11 @@ int main(int argc, char **argv)
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
+    if (argc > 1 && !strcmp(argv[1], "ready")) {   /* the ctest hostile_channel_ready (HH-33) */
+        RUN_COUNTED(test_chan_ready);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
     if (argc > 1 && !strcmp(argv[1], "exit-choice")) {   /* the ctest node_exit_choice (HH-33j); argv[2]: the model's runs */
         if (argc > 2) EA_ARG_RUNS = atoi(argv[2]);
         RUN_COUNTED(test_exit_choice);
@@ -14372,6 +14398,11 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcmp(argv[1], "solo")) {   /* the ctests hostile_solo_channel and node_solo_locked */
         RUN_COUNTED(test_chan_solo);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
+    if (argc > 1 && !strcmp(argv[1], "solo-walk")) {   /* the ctests hostile_solo_node (HH-45) and node_solo_walk_locked */
+        RUN_COUNTED(test_solo_walk);
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
@@ -14503,7 +14534,9 @@ int main(int argc, char **argv)
     test_chan_commit0_hook();
     RUN_COUNTED(test_chan_terms);
     RUN_COUNTED(test_chan_opening);
+    RUN_COUNTED(test_chan_ready);
     RUN_COUNTED(test_chan_solo);
+    RUN_COUNTED(test_solo_walk);   /* here over the library every program links: its locked half, sw_shut */
     test_chan_open_reserved();
     test_unguarded_node();
     test_hostile(events, seed);

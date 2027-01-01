@@ -697,6 +697,8 @@ static void ct_offer(const ct_world_t *w, const gz_ct_t *e)
 
 /* Node 6 as node n on the first `upto` batches of its journal; *chan its channel, or NULL when none was saved. */
 static void *CT_XMEM;   /* the restarted node's exit memory; NULL: none, as chan_opening.h's other cases */
+static int CT_RESTORED;   /* 1: the storage says it was just restored from a backup (the program's word at the start) */
+static const void *CT_XSOLO;    /* what it gives a solo tree's walk (gz_node_exit_solo_t); NULL: nothing */
 static gz_status_t ct_replay(int n, size_t upto, chp_chan_t **chan)
 {
     gz_status_t st;
@@ -726,8 +728,10 @@ static gz_status_t ct_replay(int n, size_t upto, chp_chan_t **chan)
         memset(CT_XMEM, 0, gz_node_exit_size());
         N[SCRATCH].cfg.exit_mem = CT_XMEM;
         N[SCRATCH].cfg.exit_mem_size = gz_node_exit_size();
+        N[SCRATCH].cfg.exit_solo = CT_XSOLO;
     }
     N[SCRATCH].incarnation = N[n].incarnation + 1;
+    N[SCRATCH].restored = CT_RESTORED;
     h_new_node(&N[SCRATCH]);
     N[SCRATCH].n->cfg.tree_crypto = N[n].n->cfg.tree_crypto;
     if (CT_XMEM) N[SCRATCH].n->xs_att_cap = GZ_NODE_MAX_CHANNELS;   /* full with four, as the running node's in op_saves */
@@ -978,7 +982,7 @@ static void ct_restore_since(gz_pay_t *pay, uint32_t ch, const np_t *was)
     const uint64_t t = 1800000000u, old = t - 30u * DAY;
     const uint64_t paid = t - 3600u + WEEK;                   /* paid an hour before the loss */
     const uint32_t epoch = k->key_epoch;
-    const uint8_t in_round = k->in_round;
+    const int in_round = k->in_round, live = k->live.have;
     gz_fund_guard_t *g = NULL;
     ct_restore(was, old * 1000u);
     CHECK(k->key_epoch != c->np.epoch && !gz_chp_opened_since(c));
@@ -991,9 +995,9 @@ static void ct_restore_since(gz_pay_t *pay, uint32_t ch, const np_t *was)
     k->key_epoch = c->np.epoch;
     CHECK(gz_chp_opened_since(c));
     k->in_round = 1;
-    for (uint32_t i = 0; i < CHP_IDX_MAX; i++) c->chp->idx[i].round_id[0] ^= 1;
+    k->live.have = 0;
     CHECK(!gz_chp_opened_since(c));                                /* kills payonce-since-live */
-    for (uint32_t i = 0; i < CHP_IDX_MAX; i++) c->chp->idx[i].round_id[0] ^= 1;
+    k->live.have = live;
     k->in_round = in_round;
     CHECK(c->fund_on);
     for (size_t i = 0; c->fund_on && i < GZ_FUND_MAX_GUARDED && !g; i++)
@@ -1073,15 +1077,18 @@ static void ct_restore_told(gz_pay_t *pay, uint32_t ch)
 
 /* payment.md PM-4a, rev463a M2: the channel's output is reported spent. The payments still pending on it can be
  * claimed by the host with the secret until the payer's own claim is buried, and nothing tells this wallet when that
- * is: past every date of theirs they stay on record, and the person is told that they must end. */
-static void ct_ended_keeps(chp_chan_t *k, gz_pay_t *pay, uint32_t ch)
+ * is: past every date of theirs they stay on record, and the person is told that they must end. The same with
+ * `stopped`: a channel that is stopped (it came back from a backup, or the other side said so, channel.md 12.3) carries
+ * nothing more, so its payments end on chain too. */
+static void ct_ended_keeps(chp_chan_t *k, gz_pay_t *pay, uint32_t ch, int stopped)
 {
     static gz_pay_outp_t was[GZ_PAY_MAX_OUTP];
     gz_pay_wait_t w;
     h_arg_t none[1];
     const uint32_t tip = pay->tip;
     memset(none, 0, sizeof none);
-    k->on_chain = 1;
+    if (stopped) k->e.p.stopped = 1;
+    else k->on_chain = 1;
     CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200);
     memcpy(was, pay->p.outp, sizeof was);
     for (uint32_t i = 0; i < GZ_PAY_MAX_OUTP; i++) {
@@ -1100,7 +1107,8 @@ static void ct_ended_keeps(chp_chan_t *k, gz_pay_t *pay, uint32_t ch)
     CHECK(w.pending == GZ_PAY_MAX_OUTP && w.expires_at == 0 && w.block == 0);
     memcpy(pay->p.outp, was, sizeof was);
     pay->tip = tip;
-    k->on_chain = 0;
+    if (stopped) k->e.p.stopped = 0;
+    else k->on_chain = 0;
     CHECK(w_cmd(CT_M, GZ_CMD_CHAN_PAY_TICK, none, 0) == 200);
 }
 
@@ -1169,7 +1177,8 @@ static void ct_wait_sends(void)
     CHECK(ct_count(CT_M, s0, 1048) == 1 && ct_count(CT_M, s0, 1038) == 1 && ct_count(CT_M, s0, 1036) == 0);
     CHECK(inv->state == GZ_PAY_INV_OPEN && inv->fails == 1);
     ct_restore_told(pay, CT_INV.ch);
-    ct_ended_keeps(k, pay, CT_INV.ch);
+    ct_ended_keeps(k, pay, CT_INV.ch, 0);
+    ct_ended_keeps(k, pay, CT_INV.ch, 1);
     memset(inv, 0, sizeof *inv);
     pay->cfg.onion = onion;
     cc->design2 = design2;

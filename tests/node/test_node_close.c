@@ -1495,8 +1495,8 @@ static void test_balance_held_before_signing(void)
  * (the test channel state says nothing) the member answers not ready, reason 9; a channel of another factory,
  * the host's side of a channel, or an unused entry is not its balance in this factory and does not refuse.
  * Kills close-balance-ignores-chanpart, close-held-active-reads-snapshot and close-held-balance-dropped (form 0),
- * close-held-other-factory-counted (form 1), close-held-host-side-counted (form 2) and close-held-unused-counted
- * (form 3). */
+ * close-held-other-factory-counted (form 1), close-held-host-side-counted and node-owed-any-role (form 2) and
+ * close-held-unused-counted (form 3). */
 static void test_balance_held_channel_part(void)
 {
     for (int form = 0; form < 4; form++) {
