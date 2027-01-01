@@ -1490,6 +1490,20 @@ static gz_status_t ct_start_with(int n, gz_record_t *r, const uint8_t *bytes, si
     return st;
 }
 
+/* Record r without its field `gone`, every other as it is, into b: its new length. */
+static size_t ct_without(const gz_record_t *r, uint64_t gone, uint8_t *b, size_t cap)
+{
+    size_t at = 0, left = 0;
+    gz_bytes_t f;
+    for (uint64_t t = 1; t < 64; t++) {
+        if (gz_rec_find(r->bytes, t, &f) != 1) continue;
+        if (t == gone) left = f.len + 2;
+        else CHECK(gz_rec_put(b, cap, &at, t, f.data, f.len) == GZ_OK);
+    }
+    CHECK(left && at + left == r->bytes.len);   /* the field was there, and nothing else is lost (type and length, a byte each) */
+    return at;
+}
+
 /* A later version's journal, and terms where they cannot be: no start. */
 static void ct_other_records(int n, gz_record_t *terms, size_t ob)
 {
@@ -1503,20 +1517,20 @@ static void ct_other_records(int n, gz_record_t *terms, size_t ob)
         uint8_t one = 1;
         CHECK(at + 8 < sizeof b);
         memcpy(b, r->bytes.data, at);
-        CHECK(gz_rec_put(b, sizeof b, &at, 32, &one, 1) == GZ_OK);
+        CHECK(gz_rec_put(b, sizeof b, &at, 36, &one, 1) == GZ_OK);
         x.type = r->type;
         x.bytes.data = b;
         x.bytes.len = at;
         /* the start's read-only pass, then the load; kills b9c-open-in-pass, b9c-open-even-unknown, b9c-terms-even-unknown */
         CHECK(gz_chp_version_scan(N[n].n, r) == GZ_OK && gz_chp_version_scan(N[n].n, &x) == GZ_ERR_VERSION);
-        CHECK(N[n].n->chp->ver_type == r->type && N[n].n->chp->ver_field == 32);
+        CHECK(N[n].n->chp->ver_type == r->type && N[n].n->chp->ver_field == 36);
         N[n].n->chp->ver_have = 0;
         CHECK(ct_start_with(n, r, b, at) == GZ_ERR_VERSION);
     }
-    {   /* a channel_open with no funding outpoint (its last field, 36 bytes), and the terms */
-        size_t len = open->bytes.len;
-        CHECK(open->bytes.data[len - 38] == 30 && open->bytes.data[len - 37] == 36);
-        CHECK(ct_start_with(n, open, open->bytes.data, len - 38) == GZ_ERR_CORRUPT);   /* kills b9c-terms-no-outpoint */
+    {   /* a channel_open with no funding outpoint (field 30, 36 bytes), and the terms */
+        const size_t len = ct_without(open, 30, b, sizeof b);
+        CHECK(len + 38 == open->bytes.len);
+        CHECK(ct_start_with(n, open, b, len) == GZ_ERR_CORRUPT);   /* kills b9c-terms-no-outpoint */
     }
     {   /* the terms a second time, in the channel_open's batch or after a commitment is saved */
         size_t nr = bt->n;

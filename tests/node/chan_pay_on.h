@@ -778,7 +778,7 @@ static void po_slot_saved(const ct_world_t *w)
     CHECK(got == 2 && val[0] && val[1] && *val[0] != *val[1]);
     if (got != 2 || !val[1]) return;
     if (PO_SLOT_BAD == 0) { rec[0]->len -= 3; rec[1]->len -= 3; }   /* type, length, value: the last field */
-    if (PO_SLOT_BAD == 1) *val[1] = GZ_NODE_MAX_CHANNELS;           /* kills open-slot-past-end */
+    if (PO_SLOT_BAD == 1) *val[1] = GZ_NODE_MAX_CHANNELS;
     if (PO_SLOT_BAD == 2) *val[1] = *val[0];                        /* kills open-slot-twice */
     while (PO_SLOT_BAD && h->n_batches > upto) {
         h_batch_t *b = &h->batches[--h->n_batches];
@@ -799,14 +799,16 @@ static void po_slot_saved(const ct_world_t *w)
 
 /* The channel of a test command, opened while the two of the round wait for their answers: its record comes before
  * theirs, its place after. Every record names its place, so each channel comes back in its own (PO_STANDIN 1). 2: opened
- * after them, and its record without the field, as the program before this one left it: that journal starts as it did. */
+ * after them, and its record without the field, as the program before this one left it: that journal starts as it did. 3: its record, which no later
+ * one speaks of (no terms, no reservation), names a place no node has: no journal of ours. */
 static void po_slot_standin(const ct_world_t *w)
 {
     h_t *h = &N[PO_H];
     gz_bytes_t v;
     int named = 0, n = 0;
+    size_t upto = 0;
     if (!po_ready(w)) return;
-    if (PO_STANDIN == 2) po_standin();
+    if (PO_STANDIN > 1) po_standin();
     for (size_t b = 0; b < h->n_batches; b++)
         for (size_t k = 0; k < h->batches[b].n; k++) {
             gz_bytes_t *r = (gz_bytes_t *)(uintptr_t)&h->batches[b].recs[k].bytes;
@@ -816,8 +818,27 @@ static void po_slot_standin(const ct_world_t *w)
             if (gz_rec_find(*r, 34, &v) == 1) continue;
             CHECK(n == (PO_STANDIN == 1 ? 1 : 3));
             if (PO_STANDIN == 2) r->len -= 3;
+            if (PO_STANDIN == 3) ((uint8_t *)(uintptr_t)r->data)[r->len - 1] = GZ_NODE_MAX_CHANNELS;
+            upto = b + 1;
         }
     CHECK(n == 3 && named == 3);                                   /* kills open-slot-round-only */
+    if (PO_STANDIN == 3) {
+        while (h->n_batches > upto) {
+            h_batch_t *b = &h->batches[--h->n_batches];
+            for (size_t k = 0; k < b->n; k++) free((void *)(uintptr_t)b->recs[k].bytes.data);
+            free(b->recs);
+            memset(b, 0, sizeof *b);
+        }
+        PO_ROUND[PO_H] = *po_round(PO_H);
+        ALIVE[PO_H] = 0;
+        po_cut_links(PO_H);
+        NT[PO_H] = 0;
+        view_restart(PO_H);
+        h_new_node(h);
+        po_conditions(PO_H);
+        CHECK(w_start(PO_H) == GZ_ERR_CORRUPT);                    /* kills open-slot-past-end */
+        return;
+    }
     CHECK(po_give(PO_A, 50, "before") && po_restart(PO_H, h->n_batches));
     CHECK(op_places(PO_H) == 3);                                   /* the third member never answered: its channel was not saved */
     w_tip(PO_H, 1001);
@@ -2216,7 +2237,7 @@ static void test_pay_on(void)
     for (PO_OLD_AT = 0; PO_OLD_AT < 2; PO_OLD_AT++)
         for (PO_OLD = 0; PO_OLD < 4; PO_OLD++) po_run(po_older);
     for (PO_SLOT_BAD = 0; PO_SLOT_BAD < 4; PO_SLOT_BAD++) po_run(po_slot_saved);
-    for (PO_STANDIN = 1; PO_STANDIN < 3; PO_STANDIN++) po_run(po_slot_standin);
+    for (PO_STANDIN = 1; PO_STANDIN < 4; PO_STANDIN++) po_run(po_slot_standin);
     PO_STANDIN = 0;
     for (PO_UNBOUND = 0; PO_UNBOUND < 2; PO_UNBOUND++) {
         po_run(po_restored);
