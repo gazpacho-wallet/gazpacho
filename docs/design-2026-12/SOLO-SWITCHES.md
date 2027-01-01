@@ -17,7 +17,7 @@ The test that says when it is done: `tests/program/solo_factory_regtest.py` (cte
 | Row | What | Closed by |
 |---|---|---|
 | 1 | The gate holds rate, levels and funding to the terms | #453 |
-| 13, 14 | No funding of a solo tree is signed without the recovery's saved plan, made from the round | This pull request (D-planfirst-1 to -6). **A release runs the branch**, and there it refuses |
+| 13, 14 | No funding of a solo tree is signed without the recovery's saved plan, made from the round | #467 (D-planfirst-1 to -6). **A release runs the branch**, and there it refuses |
 | 15 | A lobby's second attempt can plan its recovery | #464 (D-switch2-6, D-fix464-2) |
 | 16 | The host's recovery finds the channel of the funded attempt, and its member | #464: by the output (switch2) and **by the right key (fix464)**, see the row |
 | 18 | The run's clock | #457 |
