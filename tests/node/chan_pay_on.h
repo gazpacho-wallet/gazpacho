@@ -1065,15 +1065,6 @@ static void po_restored(const ct_world_t *w)
         mark = h_mark(&N[PO_A]);
         CHECK(po_invoice(PO_A, 1, in) == 409 && po_refused(PO_A, mark, "not_live"));
         old->e.p.stopped = 1;
-        /* and either of the two marks alone keeps it from being credited again */
-        old->from_backup = 0;
-        w_tip(PO_A, 1001);
-        CHECK(old->e.env.hold & GZ_CHE_HOLD_RELEASE);              /* kills lv-since-backup-only */
-        old->from_backup = 1;
-        old->key_epoch = c->np.epoch;
-        w_tip(PO_A, 1001);
-        CHECK(old->e.env.hold & GZ_CHE_HOLD_RELEASE);              /* kills lv-since-epoch-only */
-        old->key_epoch = epoch;
     }
     /* the second factory. A host's table has four places: the third member's, whose opening never ended, goes with a start,
      * and A's first one is taken out by hand, since nothing below asks the host for it */
@@ -1093,6 +1084,18 @@ static void po_restored(const ct_world_t *w)
     po_turns();
     CHECK(po_bal(PO_A) == 300 && po_old_kept(old, had));   /* kills lv-since-wallet */
     CHECK(po_walks(old_scope, 300));                               /* (e) */
+    /* either of the two marks alone keeps a channel from being credited: asked of this one, which nothing else holds */
+    CHECK(k->e.env.hold == 0);
+    k->from_backup = 1;
+    w_tip(PO_A, 1001);
+    CHECK(k->e.env.hold & GZ_CHE_HOLD_RELEASE);                    /* kills lv-since-epoch-only */
+    k->from_backup = 0;
+    k->key_epoch = epoch;
+    w_tip(PO_A, 1001);
+    CHECK(k->e.env.hold & GZ_CHE_HOLD_RELEASE);                    /* kills lv-since-backup-only */
+    k->key_epoch = c->np.epoch;
+    w_tip(PO_A, 1001);
+    CHECK(k->e.env.hold == 0);
     /* (a) the restore has no date: whatever is asked for may have been paid, a new invoice too */
     CHECK(c->np.restore_open && po_invoice(PO_B, 10, inv) == 201);
     CHECK(po_no(inv, "maybe_paid", "r-a1") && po_no(lost, "maybe_paid", "r-a2"));   /* kills payonce-restored-told */
