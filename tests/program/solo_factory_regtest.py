@@ -299,12 +299,14 @@ def end_without_host(r):
     tx = chain_tx(r.rt, s["txid"])
     r.ok(tx.get("locktime") == r.E and s["status"]["block_height"] > r.E, "by the distribution: lock time E, mined after it")
     r.ok(len(tx.get("vout", [])) == 4, "it pays the three members and one anchor")
+    # With no wallet port for the walk (SOLO-SWITCHES.md row 34) the distribution goes with its anchor-only child, which
+    # pays its whole input as fee (exit.md 5.2): no anchor stays, and its 240 sat are fees.
     share, more = divmod(FUNDING_SAT - ANCHOR_SAT - DISTRIBUTION_FEE, 3)
     pay = [share + more, share, share]                          # the first member's has the remainder (exit.md 3.1a)
     ok, err = ledger(r, "members", [("seat-%d" % i, x.hex()) for i, x in enumerate(r.order)],
-                     [("seat-%d" % i, v) for i, v in enumerate(pay)] + [("anchor", ANCHOR_SAT), ("fees", DISTRIBUTION_FEE)])
-    r.ok(ok, "every satoshi: %d = %d + %d + %d to the members, 1 anchor, %d of fee %s"
-         % ((FUNDING_SAT,) + tuple(pay) + (DISTRIBUTION_FEE, err)))
+                     [("seat-%d" % i, v) for i, v in enumerate(pay)] + [("anchor", 0), ("fees", DISTRIBUTION_FEE + ANCHOR_SAT)])
+    r.ok(ok, "every satoshi: %d = %d + %d + %d to the members, no anchor left, %d of fees %s"
+         % ((FUNDING_SAT,) + tuple(pay) + (DISTRIBUTION_FEE + ANCHOR_SAT, err)))
     r.ok(all(v >= CHANNEL_SAT for v in pay), "no member gets less than its whole channel")
 
 

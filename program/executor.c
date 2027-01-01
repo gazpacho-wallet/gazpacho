@@ -144,6 +144,14 @@ static void port_payout_floor(void *ctx, uint32_t next)
     gzp_exec_t *ex = ctx;
     gzp_log("payout-floor-told next=%u", (unsigned)next);
     if (ex->wport) gzp_wport_payout_floor_known(ex->wport, next);
+#ifdef GZP_TEST_BUILD
+    /* A member with a design-2 factory opens its payout wallet again at every start (SOLO-SWITCHES.md row 35): what the
+     * end date paid it is on chain at an index only that wallet's scan reads. Any other member opens none (revb9a M-1). */
+    if (ex->payout_wport_get && gz_node_payout_held(ex->node)) {
+        gzp_wport_t *w = ex->payout_wport_get(ex->payout_wport_ctx);
+        if (w) gzp_wport_set_payout_floor(w, next);
+    }
+#endif
 }
 
 /* The key port (ports.h; docs/notes/keys.md): per-lobby keys derived from
@@ -901,13 +909,26 @@ static void execute_one(void *ctx, const gz_action_t *a)
             break;
         }
 #endif
-        chain_answer(ex, gzp_chain_broadcast(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len, NULL),
+        chain_answer(ex, a->u.broadcast.again
+                             ? gzp_chain_broadcast_again(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len)
+                             : gzp_chain_broadcast(ex->chain, a->u.broadcast.tx.data, a->u.broadcast.tx.len, NULL),
                      "chain-backlog-full");
 #ifdef GZP_TEST_BUILD
         if (!ex->fatal) gzp_fault_after_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len);
 #endif
         break;
     case GZ_ACTION_BROADCAST_PACKAGE:
+#ifdef GZP_TEST_BUILD
+        {
+            /* The run's record names every transaction sent: the parent's bytes, then the child's (row 36). */
+            size_t n = a->u.broadcast_package.txs.len;
+            char *hex = malloc(2 * n + 1);
+            if (!hex) abort();
+            gzp_hex(a->u.broadcast_package.txs.data, n, hex);
+            gzp_log("test-broadcast-package len=%zu parent_len=%u hex=%s", n, (unsigned)a->u.broadcast_package.parent_len, hex);
+            free(hex);
+        }
+#endif
         chain_answer(ex, gzp_chain_broadcast_package(ex->chain, a->u.broadcast_package.txs.data,
                                                      a->u.broadcast_package.txs.len,
                                                      a->u.broadcast_package.parent_len),
@@ -1318,8 +1339,8 @@ static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, 
  *   chain-tx TXID-HEX CONF [H]    a GZ_CHAIN_TX_CONFIRMED report (in the block at height H when given)
  *   chain-unconf TXID-HEX         a GZ_CHAIN_TX_UNCONFIRMED report (reorganised out)
  *   tip HEIGHT                    a GZ_CHAIN_NEW_TIP
- *   chain-broadcast TX-HEX        bytes straight to the chain adapter's broadcast (pchain.c), as a
- *                                 BROADCAST action would; the result comes back as an event
+ *   chain-broadcast TX-HEX [again]  bytes straight to the chain adapter's broadcast (pchain.c), as a
+ *                                 BROADCAST action would (with "again": one marked so); the result comes back as an event
  *   chain-package TXS-HEX PLEN    the same for a package: TXS the parent's PLEN bytes, then the child's
  *   raw-kind KIND [zero]          a raw factory message of KIND on every connection
  *   sync-fail-ping                the next batch that holds a ping record is written and its sync fails
@@ -1460,7 +1481,9 @@ static void test_line(gzp_exec_t *ex, char *line)
         if (!tx) abort();
         if (gzp_unhex(a1, strlen(a1), tx, n)) {
             gzp_log("test-chain-broadcast len=%zu", n);
-            chain_answer(ex, gzp_chain_broadcast(ex->chain, tx, n, NULL), "chain-backlog-full");
+            chain_answer(ex, a2 && !strcmp(a2, "again") ? gzp_chain_broadcast_again(ex->chain, tx, n)
+                                                        : gzp_chain_broadcast(ex->chain, tx, n, NULL),
+                         "chain-backlog-full");
         } else {
             gzp_log("test-command bad line");
         }

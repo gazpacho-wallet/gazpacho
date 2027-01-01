@@ -78,8 +78,8 @@ TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and w
          "node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "node_exit", "node_exit_host", "action",
          "node_lobby",
          "node_solo",   # the solo tree's channel (tests/node/chan_solo.h): test_node_lobby.c over the test library
-         # with the solo rebuild switched on, its modes "solo" and "solo-walk" (the end
-         # date, tests/node/solo_walk.h) alone (seconds; the rebuild of that library
+         # with the solo rebuild switched on, its modes "solo", "solo-walk" (the end
+         # date, tests/node/solo_walk.h) and "solo-gate" (the zero-balance gate) alone (seconds; the rebuild of that library
          # is the greater cost). After node_lobby: a mutant killed there does not pay for this run
          "node_close", "core/channel/channel_interim",
          "core/payment/payment_payee",
@@ -105,12 +105,17 @@ TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and w
          "core/channel/channel_ce2",   # CE-2: the rung message, its check, a covered release (chan_cover.c, chan_engine.c)
          "core/channel/channel_hostpub",   # HOST-RECOVERY.md: the host's own commitment read back (chan_hostpub.c)
          "node_hostrec",   # HOST-RECOVERY.md part 2: the recovery run by the composite (recslot.c)
-         "node_j1_ax_drop2"]   # safety-rule.md 3b: the release_ladder's replay with the register compiled without AX-2
+         "node_j1_ax_drop2",   # safety-rule.md 3b: the release_ladder's replay with the register compiled without AX-2
+         # rules 39 and 40: the host's floor on the commitments still to come (channel.md 7.1). Last: with its random
+         # histories the slowest of the engine's tests, and no other test's mutant should wait for it
+         "core/channel/channel_feechange"]
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 # A test program run more than once, with these arguments each time (default: once, with none). test_node_leave
 # holds the hostile cases of the member's close request as a mode of its own (the ctest hostile_leave), and
 # some of leave.c's mutants are killed only there.
-MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"], ["pay-on"]],
+# test_channel_feechange holds its random histories as a mode of its own (the ctests channel_feechange_histories_*).
+MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"], ["solo-gate"], ["pay-on"]],
+         "core/channel/channel_feechange": [[], ["histories", "40", "0"]],
          # test_payment_hostpay part by part, the quick ones first (its random histories and the member's kill
          # matrix kill no listed mutant the other parts do not)
          "core/payment/payment_hostpay": [["zero"], ["cap"], ["twice"], ["expired"], ["other"], ["two"], ["beside"],
@@ -119,8 +124,11 @@ MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"],
 
 # Mutants whose own tests come late in TESTS: these runs go first for them, and only the order changes: one they let
 # through still meets every run of TESTS.
-FIRST = {"rec-": [("node_release", []), ("node_lobby", ["terms"]), ("node_hostrec", [])],   # HOST-RECOVERY.md part 2
+FIRST = {"rec-own-s": [("node_solo", ["solo"]), ("node_hostrec", [])],   # rows 15 and 16 on the node's own channels
+         "rec-notice-tree": [("node_solo", ["solo"])],
+         "rec-": [("node_release", []), ("node_lobby", ["terms"]), ("node_hostrec", [])],   # HOST-RECOVERY.md part 2
          "payon-release-": [("node_release", [])],   # the release build's half of the gate
+         "ch-cap-": [("core/channel/channel_limits", [])],   # the cap's own number, at the engine alone
          "payon-": [("node_solo", ["pay-on"])]}   # payments on (tests/node/mutants.d/pay-on.txt)
 
 

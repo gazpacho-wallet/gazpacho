@@ -87,3 +87,7 @@ b9b3-gone-any-vout	core/node/chanpart.c	 && k->fund_op.vout == g->funding->vout)
 # Two survivors of review E of #439 (L-2).
 b9b3-older-round-plan	core/node/exitslot.c	    if (!funding && a) funding = &a->held.funding;\n	    (void)0;\n
 b9b3-ended-attempt-kept	core/node/exitslot.c	    if (xs_is_ended(c, a->held.scope) || (i >= 0 && gz_xe_has_ended(xs_at(c, (size_t)i), &how))) return 1;	    (void)i; (void)how;
+# Row 35 of SOLO-SWITCHES.md: whether a member's payout wallet is opened at a start. Killed by node_lobby (chan_opening.h).
+payout-held-retired	core/node/chanpart.c	        if (c->chp->idx[i].used && c->chp->idx[i].role == 2u && c->chp->idx[i].state == 2u) return 1;	        if (c->chp->idx[i].used && c->chp->idx[i].role == 2u) return 1;
+payout-held-never	core/node/chanpart.c	        if (c->chp->idx[i].used && c->chp->idx[i].role == 2u && c->chp->idx[i].state == 2u) return 1;	        (void)i;
+payout-held-host	core/node/chanpart.c	c->chp_on && !c->cfg.host && i < CHP_IDX_MAX; i++)\n        if (c->chp->idx[i].used && c->chp->idx[i].role == 2u && c->chp->idx[i].state == 2u) return 1;	c->chp_on && i < CHP_IDX_MAX; i++)\n        if (c->chp->idx[i].used && c->chp->idx[i].state == 2u) return 1;

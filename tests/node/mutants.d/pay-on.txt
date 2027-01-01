@@ -47,4 +47,24 @@ payon-keep-all	core/node/chanpart.c	if (x && memcmp(x->round_id, r->id, 32) == 0
 payon-keep-dead	core/node/chanpart.c	|| r->state == GZ_SIGN_ROUND_FAILED || r->state == GZ_SIGN_ROUND_DEAD) return 0;	|| r->state == GZ_SIGN_ROUND_FAILED) return 0;
 payon-keep-no-channel	core/node/chanpart.c	const chp_idx_t *x = p->ch[i].used ? idx_by_id(p, p->ch[i].channel_id) : NULL;	const chp_idx_t *x = idx_by_id(p, p->ch[i].channel_id);
 payon-keep-unwired	core/node/signslot.c	    sc.keep = gz_chp_keeps_round; 	    
+payon-host-walk	core/node/zbgate.c	return zb_answer(c, r, seat, live, 0, scope, funding, owed_held	return zb_answer(c, r, seat, live, 1, scope, funding, owed_held
 payon-release-host	core/node/zbgate.c	if (c && scope && funding && !c->cfg.host && c->sign_on	if (c && scope && funding && c->sign_on
+# The fix round of its first test review: the gate at a forwarded payment, the cap's own number, a stop that is for good,
+# the second locks of --test-pay-live, and what the log says of a watch that is lost. ch-cap-* die in channel_limits.
+payon-forward-gate	core/node/chanpart.c	    return z == GZ_ZB_OK;\n	    return z == GZ_ZB_OK || k->role == GZ_CH_SIDE_HOST;\n
+payon-cap-number-high	core/channel/chan_engine.c	    return one < 10000 ? one : 10000;	    return one < 10001 ? one : 10001;
+payon-cap-number-low	core/channel/chan_engine.c	    return one < 10000 ? one : 10000;	    return one < 9999 ? one : 9999;
+ch-cap-number-high	core/channel/chan_engine.c	    return one < 10000 ? one : 10000;	    return one < 20000 ? one : 20000;
+ch-cap-number-low	core/channel/chan_engine.c	    return one < 10000 ? one : 10000;	    return one < 9999 ? one : 9999;
+payon-spent-undone	core/node/chanpart.c	        if (c->cfg.host && ev->u.chain.kind == GZ_CHAIN_OUTPOINT_SPENT) return host_spent(c, &ev->u.chain, out);	        if (c->cfg.host && ev->u.chain.kind == GZ_CHAIN_OUTPOINT_SPENT) return host_spent(c, &ev->u.chain, out);\n        for (int i = 0; i < GZ_NODE_MAX_CHANNELS && ev->u.chain.kind == GZ_CHAIN_OUTPOINT_UNSPENT; i++) if (host_watches(&P(c)->ch[i])) P(c)->ch[i].e.p.stopped = 0;
+payon-spent-unconfirmed	core/node/chanpart.c	        k->lv_sync = 1;   /* the view's answer; one not bound yet	        if (!ce->confirmations) continue;\n        k->lv_sync = 1;   /* the view's answer; one not bound yet
+payon-watch-failed	core/node/chanpart.c	k->lv_sync = ce->kind == GZ_CHAIN_WATCH_SYNCED; 	k->lv_sync = ce->kind != GZ_CHAIN_WATCH_PENDING; 
+payon-watch-unsaid	core/node/chanpart.c	        if (say == k->watch_said) continue;	        if (k) continue;
+payon-watch-said-again	core/node/chanpart.c	        if (say == k->watch_said) continue;	        if (!say && !k->watch_said) continue;
+payon-keep-aborted	core/node/chanpart.c	if (!p || r->state == GZ_SIGN_ROUND_ABORTED || r->state	if (!p || r->state
+payon-keep-failed	core/node/chanpart.c	|| r->state == GZ_SIGN_ROUND_FAILED || r->state == GZ_SIGN_ROUND_DEAD) return 0;	|| r->state == GZ_SIGN_ROUND_DEAD) return 0;
+payon-live-gate	core/node/chanpart.c	    if (stand_in_live(c, k)) return GZ_ZB_OK; 	    if (c->cfg.test_pay_live) return GZ_ZB_OK; 
+payon-live-answered	core/node/chanpart.c	    if (stand_in_live(c, k) && !c->cfg.test_watch_hand) return 1;	    if (c->cfg.test_pay_live && !c->cfg.test_watch_hand) return 1;
+# The member's own commitment in a test build's log, at its two places (SOLO-PAYMENT-RUN.md request 5).
+payon-own-raw-open	core/node/chanpart.c	            if (st == GZ_OK && (a->records & (GZ_CHE_REC_S2	            if (st == GZ_OK && k->role == GZ_CH_SIDE_HOST && (a->records & (GZ_CHE_REC_S2
+payon-own-raw-pay	core/node/chanpart.c	        if (st == GZ_OK && (b->flags & (GZ_CHE_REC_S2	        if (st == GZ_OK && k->role == GZ_CH_SIDE_HOST && (b->flags & (GZ_CHE_REC_S2

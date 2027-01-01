@@ -768,6 +768,15 @@ int gz_chp_leaf_over(const gz_node_t *c, const uint8_t txid[32], uint32_t vout)
     return x && x->state == 3u;
 }
 
+#ifdef GZ_TEST_KINDS
+int gz_node_payout_held(const gz_node_t *c)
+{
+    for (uint32_t i = 0; c && c->chp_on && !c->cfg.host && i < CHP_IDX_MAX; i++)
+        if (c->chp->idx[i].used && c->chp->idx[i].role == 2u && c->chp->idx[i].state == 2u) return 1;   /* RULE-NODE:PAYOUT_HELD */
+    return 0;
+}
+#endif
+
 static chp_idx_t *idx_by_c(chp_t *p, uint32_t epoch, uint32_t ci)
 {
     for (uint32_t i = 0; i < CHP_IDX_MAX; i++)
@@ -1618,6 +1627,10 @@ static int even_known(gz_bytes_t b, const uint8_t *known, size_t nk, uint64_t *u
  * (tools/check-field-numbers.py reads only all-even enums). */
 #define CHF_AX 11u
 
+/* Field 29, why the channel is stopped (channel.md 12.2, 12.3): u8, CHP_STOP_*, in every record from the stop's save
+ * on. Odd: a reader that does not know it still finds the channel stopped. Outside the field enum, as CHF_AX. */
+#define CHF_STOP 29u
+
 /* The family of an S3's penalties (safety-rule.md 3b, AX-R1; a journal carrying an unknown label is not acted
  * on): 1 when it is the penalty family AX-1 and the register admits it, or when field 11 is absent (a record
  * written before the register, whose field 10 only ever held penalties; or no field 10 at all); 0 when its label
@@ -2266,6 +2279,7 @@ static gz_status_t save_batch(gz_node_t *c, const chp_chan_t *k, uint32_t flags,
         gz_put_u32(u32, k->chan_vout);
         st = gz_rec_put(b, CHP_REC_MAX, &at, CHF_OUTPUT, u32, 4);                           /* RULE-NODE:CT_S3_OUTPUT */
     }
+    if (st == GZ_OK && k->stop_why && snap->stopped) st = gz_rec_put(b, CHP_REC_MAX, &at, CHF_STOP, &k->stop_why, 1);   /* RULE-NODE:STOP_WHY_SAVED */
     return st == GZ_OK ? save_rec(out, rec_type(flags), b, at) : st;
 }
 
@@ -2352,11 +2366,17 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
     /* W2-0: field 22 belongs to S3 alone (review A of #315, L2) */
     if ((has_secret = gz_rec_find(rec->bytes, CHF_SECRET, &sec)) < 0) return GZ_ERR_CORRUPT;
     if (has_secret && !(flags & GZ_CHE_REC_S3)) return GZ_ERR_CORRUPT;
+    if (!k->have_snap) k->snap_restores = c->np.restores_loaded;   /* a later state does not make it newer than the restore */
     /* CN-1a: field 28 names the output its record's penalties answer for; with none it belongs to nothing */
     if (gz_rec_find(rec->bytes, CHF_OUTPUT, &v) != 0 &&
         (!(flags & GZ_CHE_REC_S3) || gz_rec_find(rec->bytes, CHF_PEN, &v) != 1))
         return GZ_ERR_CORRUPT;                                                              /* RULE-NODE:CT_OUTPUT_ALONE */
-    if (!k->have_snap) k->snap_restores = c->np.restores_loaded;   /* a later state does not make it newer than the restore */
+    {
+        const int has = gz_rec_find(rec->bytes, CHF_STOP, &v);
+        if (has != 0 && (has < 0 || v.len != 1 || v.data[0] < CHP_STOP_RESTORED || v.data[0] > CHP_STOP_OTHER || !k->snap.stopped))
+            return GZ_ERR_CORRUPT;                                                          /* RULE-NODE:STOP_WHY_LOAD */
+        if (has) k->stop_why = v.data[0];
+    }
     k->have_snap = 1;
     /* S3-4 (7.2 rules 1 and 4): the closing entries. T_req and T_sent never move, and once a record holds
      * them every later record of the channel does */
@@ -2935,9 +2955,9 @@ static gz_status_t log_batch(chp_chan_t *k, uint32_t flags, const gz_che_out_t *
     return st;
 }
 
-/* Test builds: the host's own commitment as completed, signed, so that a
- * regtest test can publish it once it is revoked (R2-9's "the host
- * publishes a revoked commitment"). Nothing in other builds. */
+/* Test builds: this side's own commitment as completed, signed. The host's, so that a regtest test can publish it once
+ * it is revoked (R2-9's "the host publishes a revoked commitment"); a member's, so that a test can read what the
+ * transaction it would send pays, without this program's own account of it. Nothing in other builds. */
 static gz_status_t log_own_raw(gz_node_t *c, chp_chan_t *k, const gz_che_persist_t *snap, gz_action_list_t *out)
 {
 #ifdef GZ_TEST_KINDS
@@ -3099,7 +3119,7 @@ static gz_status_t apply(gz_node_t *c, chp_chan_t *k, gz_action_list_t *out)
                 }
             }
             st = log_batch(k, a->records, o, out);
-            if (st == GZ_OK && k->role == GZ_CH_SIDE_HOST && (a->records & (GZ_CHE_REC_S2 | GZ_CHE_REC_COMMIT0)))
+            if (st == GZ_OK && (a->records & (GZ_CHE_REC_S2 | GZ_CHE_REC_COMMIT0)))         /* RULE-NODE:OWN_RAW_BOTH */
                 st = log_own_raw(c, k, &o->snap, out);
         } else if (a->kind == GZ_CHE_ACT_SEND) {
             st = send_msg(c, k, &a->msg, out);
@@ -3565,8 +3585,8 @@ static gz_status_t pay_apply(gz_node_t *c, gz_action_list_t *out)
                 return gz_c_bug(c, ENG_CHAN);
         }
         st = log_batch(k, b->flags, &p->out, out);
-        /* as the channel engine's own path does: the host's own commitment, signed (test builds) */
-        if (st == GZ_OK && k->role == GZ_CH_SIDE_HOST && (b->flags & (GZ_CHE_REC_S2 | GZ_CHE_REC_COMMIT0)))
+        /* as the channel engine's own path does: this side's own commitment, signed (test builds) */
+        if (st == GZ_OK && (b->flags & (GZ_CHE_REC_S2 | GZ_CHE_REC_COMMIT0)))
             st = log_own_raw(c, k, &p->out.snap, out);
     }
     memset(p->pb, 0, sizeof p->pb);
@@ -4474,6 +4494,16 @@ static uint64_t state_flight(const gz_ch_state_t *s)
     return sum;
 }
 
+/* The most state `s` pays the member: its balance, and every payment in flight as if it went to the member. */
+static uint64_t state_owed(const gz_ch_state_t *s) { return sat_add(s->member_balance, state_flight(s)); }
+
+/* The host's commitment before its latest is one the host can still send: not revoked yet. */
+static int prev_live(const gz_che_persist_t *s)
+{
+    if (s->other_n == GZ_CHE_NONE || s->other_n == 0) return 0;
+    return s->other_revoked == GZ_CHE_NONE || s->other_revoked + 1u < s->other_n;
+}
+
 int gz_chp_owed(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op, uint64_t *sat)
 {
     int n = 0;
@@ -4481,15 +4511,20 @@ int gz_chp_owed(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t
     if (!c->chp_on) return 0;
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
         const chp_chan_t *k = &c->chp->ch[i];
-        const gz_che_persist_t *s = k->active ? &k->e.p : &k->snap;
-        uint64_t own, other;
+        const gz_che_persist_t *s = k->active ? &k->e.p : &k->snap;                         /* RULE-NODE:OWED_FROM_SNAPSHOT */
+        uint64_t most, v;
         if (!k->used || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;
         if (op && (k->chan_vout != op->vout || memcmp(k->chan_txid, op->txid, 32) != 0)) continue;   /* RULE-NODE:OWED_OWN_OUTPUT */
         n++;
         if (!k->active && !k->have_snap) { *sat = UINT64_MAX; continue; }                   /* RULE-NODE:OWED_UNREADABLE */
-        own = sat_add(s->own_state.member_balance, state_flight(&s->own_state));
-        other = sat_add(s->other_state.member_balance, state_flight(&s->other_state));
-        *sat = sat_add(*sat, own > other ? own : other);                                    /* RULE-NODE:OWED_THE_MOST */
+        /* the walk's own question, of a channel that came with a backup: its state may be an old one, and a later one may pay
+         * the member more. Nothing is bid against a commitment of the host's on the word of it */
+        if (op && k->from_backup) { *sat = UINT64_MAX; continue; }                          /* RULE-NODE:OWED_RESTORED */
+        /* the most of the three that can reach the chain: too high only bids less, too low bids the member's own */
+        most = state_owed(&s->own_state);
+        if ((v = state_owed(&s->other_state)) > most) most = v;                             /* RULE-NODE:OWED_THE_MOST */
+        if (prev_live(s) && (v = state_owed(&s->prev_state)) > most) most = v;              /* RULE-NODE:OWED_PREVIOUS */
+        *sat = sat_add(*sat, most);
     }
     return n;
 }
@@ -4540,22 +4575,28 @@ int gz_chp_close_held(gz_node_t *c, const uint8_t scope[32], uint64_t *sat)
 #ifdef GZ_TEST_KINDS
 /* ---- the host's recovery (recslot.c; HOST-RECOVERY.md part 2) ---- */
 
-static chp_chan_t *rec_chan(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33])
+/* The host's channel in factory `scope` with the member whose FACTORY key is `key`, on the output `op`, the plan's own.
+ * The plan and the tree have the factory key; the link and peer.key have the contribution key, and the lobby lets no
+ * member join with one key for both. A lobby whose attempt failed can still have that attempt's channel with the same
+ * member beside the funded one's (d2-open.md 6.4): without the output the recovery would read, and stop, whichever
+ * comes first. */
+static chp_chan_t *rec_chan(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op)
 {
     if (!c->chp_on || !c->cfg.host) return NULL;
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
         chp_chan_t *k = &P(c)->ch[i];
         if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0 &&
-            memcmp(k->peer.key, key, 33) == 0)
+            memcmp(k->other_factory, key, 33) == 0 && k->chan_vout == op->vout &&                 /* RULE-NODE:REC_FACTORY_KEY */
+            memcmp(k->chan_txid, op->txid, 32) == 0)                                              /* RULE-NODE:REC_OWN_OUTPUT */
             return k;
     }
     return NULL;
 }
 
-int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const uint8_t script[34],
+int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op, const uint8_t script[34],
                     gz_chhp_t *h, gz_chhp_scratch_t *sc, gz_xhr_chan_t *out, uint8_t *tx, size_t cap)
 {
-    chp_chan_t *k = rec_chan(c, scope, key);
+    chp_chan_t *k = rec_chan(c, scope, key, op);
     if (!k) return 0;
     /* no copy of the guard is kept here (H22): after a restore the payment engine blocks every channel */
     (void)gz_chhp_read(&k->e, script, GZ_CHE_NONE, h, sc);
@@ -4589,13 +4630,22 @@ int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33]
     return 1;
 }
 
-gz_status_t gz_chp_rec_stop(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], gz_action_list_t *out)
+gz_status_t gz_chp_rec_stop(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op,
+                            gz_action_list_t *out)
 {
-    chp_chan_t *k = rec_chan(c, scope, key);
+    chp_chan_t *k = rec_chan(c, scope, key, op);
     gz_status_t st;
     if (!k || k->e.p.stopped || gz_che_host_stop(&k->e) != GZ_CHE_OK) return GZ_OK;
     if ((st = save_batch(c, k, 0, &k->e.p, NULL, out)) != GZ_OK) return st;                        /* RULE-NODE:REC_STOP_SAVED */
     return log_line(out, "chan-stopped", k, "what=recovery");
+}
+
+int gz_chp_rec_link_key(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op, uint8_t out[33])
+{
+    const chp_chan_t *k = rec_chan(c, scope, key, op);
+    if (!k) return 0;
+    memcpy(out, k->peer.key, 33);
+    return 1;
 }
 
 int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t *link)
@@ -5226,7 +5276,8 @@ static gz_status_t op_set_live(gz_node_t *c, chp_chan_t *k, gz_action_list_t *ou
 {
     gz_status_t st;
     if (k->role == GZ_CH_SIDE_HOST && !(k->live.alias = op_alias_draw(c, k)))
-        return log_line(out, "chan-live-refused", k, "why=alias");
+        return k->live.refused = GZ_UNUSABLE_NO_ADDRESS, log_line(out, "chan-live-refused", k, "why=alias");
+    k->live.refused = 0;
     k->live.have = 1;
     k->live.due = 1;
     if ((st = save_live(c, k, out)) != GZ_OK) return st;                                     /* RULE-NODE:OP_LIVE_SAVED */
@@ -5250,6 +5301,7 @@ gz_status_t gz_op_live(gz_node_t *c, void *arg, gz_action_list_t *out)
             memcmp(k->fund_op.txid, g->funding->txid, 32) != 0 || k->fund_op.vout != g->funding->vout)
             continue;                                                                        /* RULE-NODE:OP_LIVE_OWN_FUNDING */
         if (gz_fd_funding_word(c, k->scope, &k->fund_op) != GZ_FD_W_LIVE) {   /* no room under the guard: never followed */
+            k->live.refused = GZ_UNUSABLE_UNGUARDED;
             st = log_line(out, "chan-live-refused", k, "why=unguarded");                     /* RULE-NODE:OP_LIVE_GUARDED */
             continue;
         }
@@ -5269,6 +5321,8 @@ static gz_status_t op_live_at_start(gz_node_t *c, gz_action_list_t *out)
         if (!op_becomes_live(k)) continue;
         word = gz_fd_funding_word(c, k->scope, &k->fund_op);
         if (word == GZ_FD_W_LIVE || word == GZ_FD_W_UNSURE) st = op_set_live(c, k, out);     /* RULE-NODE:OP_LIVE_AT_START */
+        else if (word == GZ_FD_W_STOPPED && gz_fund_guard_state(c->fund, k->scope, NULL) == GZ_FUND_G_UNGUARDED)
+            k->live.refused = GZ_UNUSABLE_UNGUARDED;
     }
     return st;
 }
@@ -5464,11 +5518,15 @@ static gz_status_t op_early(gz_node_t *c, chp_chan_t *k, const gz_event_t *ev, g
     const uint16_t kind = ev->u.message.kind;
     if ((kind == 1048 || (kind == 1032 && k->reest_sent)) && op_commit0(k) &&                /* RULE-NODE:OP_READY_ANSWERS */
         decode(k, kind, ev->u.message.records, m)) {
-        k->link = ev->u.message.link;
-        k->have_link = 1;
+        /* the connection is the peer event's to say (on_peer), never a message's: one that comes late, of a connection
+         * that is gone, gives none back: RULE-NODE:OP_EARLY_NO_LINK */
         if (kind == 1032) ready_keep(k, m);
         else reest_keep(k, m);                                                               /* RULE-NODE:OP_REEST_KEPT */
         return log_line(out, kind == 1032 ? "chan-ready-kept" : "chan-reest-kept", k, NULL);
+    }
+    if (kind == 1052 && k->in_round && !k->active) {   /* not bound yet: nothing to stop, and it is stopped as it is bound */
+        k->stop_early = 1;                                                                   /* RULE-NODE:STOP_EARLY_KEPT */
+        return log_line(out, "chan-stop-kept", k, NULL);
     }
     k->dropped++;
     return log_line(out, "chan-drop", k, "why=not-live");                                    /* RULE-NODE:OP_NOT_LIVE */
@@ -5509,6 +5567,109 @@ static gz_status_t ready_take(gz_node_t *c, chp_chan_t *k, const gz_che_msg_t *i
     return paid_slot(p, k) ? pay_commit_all(c, out) : commit_if_due(c, k, out);
 }
 
+/* ---- a channel that is stopped, and who is told (channel.md 12.2, 12.3; exit.md CH-21) ---- */
+
+/* Channel k opened in its round, stopped now in memory: it adds, takes, signs and re-establishes nothing more. */
+static void chan_stop(chp_chan_t *k, uint8_t why)
+{
+    if (!k->in_round || k->opening || !k->active || k->e.p.failed || k->e.p.stopped) return;
+    if ((k->role == GZ_CH_SIDE_HOST ? gz_che_host_stop(&k->e) : gz_che_closing(&k->e)) != GZ_CHE_OK) return;
+    k->stop_why = why;
+    k->stop_due = 1;
+    k->reest_wait = 0;
+}
+
+/* CH-21 (channel.md 12.3): a channel that was here before a restore may be an old state of itself. Told the other side,
+ * its numbers would be answered as an old state's; run, it could sign over one. It is stopped as soon as it is bound. */
+static void stop_restored(chp_chan_t *k)
+{
+    if (!k->in_round || !k->active || !k->from_backup || k->stop_why == CHP_STOP_RESTORED || !op_commit0(k)) return;
+    chan_stop(k, CHP_STOP_RESTORED);                                                         /* RULE-NODE:RESTORED_STOPS */
+    if (k->e.p.stopped) k->stop_why = CHP_STOP_RESTORED, k->stop_due = 1;   /* stopped before the backup: for this reason now */
+}
+
+static gz_status_t stop_save(gz_node_t *c, chp_chan_t *k, gz_action_list_t *out)
+{
+    gz_status_t st = save_batch(c, k, 0, &k->e.p, NULL, out);                                /* RULE-NODE:STOP_SAVED_FIRST */
+    if (st != GZ_OK) return st;
+    k->stop_due = 0;
+    return log_line(out, "chan-stopped", k, k->stop_why == CHP_STOP_RESTORED ? "what=restored" : "what=other_side");
+}
+
+/* The other side's close_request, for a channel opened in its round: this side stops too, whatever it waits for (its
+ * funding's burial, a tip, the other side's channel_reestablish), so that nothing is paid into a channel the other side
+ * will not run. The number of the other side's state is not known (safety-rule.md H22). A second one changes nothing. */
+static gz_status_t stop_heard(gz_node_t *c, chp_chan_t *k, gz_action_list_t *out)
+{
+    chan_stop(k, CHP_STOP_OTHER);
+    return k->stop_due ? stop_save(c, k, out) : GZ_OK;
+}
+
+static int chan_connected(const gz_node_t *c, const chp_chan_t *k)
+{
+    const int i = k->have_link ? np_conn_find(c, &k->link) : -1;
+    return i >= 0 && c->np.conns[i].connected && !c->np.conns[i].closing;
+}
+
+/* After every event: a stop not yet on record is saved, one a step as a close request's (CHP_LV_SAVES); then a restored
+ * host says close_request to its member, once a connection. A restored member's goes by its close request (lv_after). */
+static gz_status_t stop_after(gz_node_t *c, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
+        chp_chan_t *k = &p->ch[i];
+        if (!k->used || !k->active || !k->stop_why) continue;
+        if (k->stop_due) {
+            if (p->lv_saves >= CHP_LV_SAVES) continue;
+            p->lv_saves++;
+            if ((st = stop_save(c, k, out)) != GZ_OK) break;
+        }
+        if (k->stop_why != CHP_STOP_RESTORED || k->role != GZ_CH_SIDE_HOST || k->stop_told || k->on_chain || !chan_connected(c, k)) continue;
+        k->stop_told = 1;                                                                    /* RULE-NODE:STOP_TOLD_ONCE */
+        memset(&p->msg, 0, sizeof p->msg);
+        p->msg.type = GZ_CHE_MSG_CLOSE;
+        st = send_msg(c, k, &p->msg, out);
+    }
+    return st;
+}
+
+/* What the person is shown of a channel that carries no payment although its factory is Live (local-api.md 11.4): code
+ * and reason, 0 nothing. A restored member's is at risk until the channel output's spend is buried (exit.md 6.7). */
+static uint8_t chan_notice_of(gz_node_t *c, const chp_chan_t *k, uint8_t *why)
+{
+    const gz_xe_t *x;
+    *why = 0;
+    if (!k->used || !k->in_round || (k->role == GZ_CH_SIDE_MEMBER && k->on_chain && k->fund_seen && k->fund_conf >= CHP_BURY)) return 0;
+    if ((x = gz_xs_find(c, k->scope)) != NULL && x->ended) return 0;
+    if (!k->live.have) *why = k->live.refused;
+    else if (k->stop_why == CHP_STOP_RESTORED) {
+        if (k->role == GZ_CH_SIDE_MEMBER) return GZ_ATT_RESTORED_CHANNEL_AT_RISK;
+        *why = GZ_UNUSABLE_RESTORED;
+    } else if (k->stop_why == CHP_STOP_OTHER) *why = GZ_UNUSABLE_OTHER_SIDE;
+    else if (k->live.unbound) *why = GZ_UNUSABLE_NOT_BOUND;
+    return *why ? GZ_ATT_CHANNEL_NOT_USABLE : 0;
+}
+
+static gz_status_t chan_notice(gz_node_t *c, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
+        chp_chan_t *k = &p->ch[i];
+        uint8_t why, name[32], code = chan_notice_of(c, k, &why);
+        if (k->stop_due) continue;   /* channel.md 12.3: on record first; its save is a later step's: RULE-NODE:STOP_SHOWN_SAVED */
+        if (code == k->att_code && why == k->att_why) continue;
+        chp_name(k, name);
+        if (k->att_code && k->att_code != code)
+            st = gz_view_attention_channel(c, k->scope, name, k->att_code, 0, 1, out);       /* RULE-NODE:NOTICE_WITHDRAWN */
+        if (st == GZ_OK && code) st = gz_view_attention_channel(c, k->scope, name, code, why, 0, out);
+        k->att_code = code;
+        k->att_why = why;
+    }
+    return st;
+}
+
 /* ---- events ------------------------------------------------------------- */
 
 /* A channel an attempt left complete and unbound: another attempt's tree is the signer's (op_park). */
@@ -5539,6 +5700,7 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
         return log_line(out, "chan-drop", k, "why=link");
     }
     if (!k->active) return op_early(c, k, ev, out);                                          /* RULE-NODE:OP_PARKED_KEEPS */
+    if (kind == 1052 && k->in_round && !k->opening && !held_bare(p, k)) return stop_heard(c, k, out);   /* RULE-NODE:STOP_HEARD */
     if (k->in_round && (k->opening || op_waits(c, k))) return op_message(c, k, ev, out);
     if (!decode(k, kind, ev->u.message.records, m)) {
         k->dropped++;
@@ -5628,12 +5790,11 @@ static gz_status_t reestablish(gz_node_t *c, chp_chan_t *k, gz_action_list_t *ou
 {
     chp_t *p = P(c);
     k->reest_wait = 0;
+    /* what came with a backup says nothing of its state, whatever stopped it or did not: stop_restored comes first */
+    if (k->in_round && k->from_backup) return log_line(out, "chan-reest-held", k, "why=restored");   /* RULE-NODE:REEST_NOT_RESTORED */
     /* B9b: a channel opened in its round, once its factory is Live */
     if (op_waits(c, k) || !k->active || k->e.p.own_n == GZ_CHE_NONE || k->e.p.other_n == GZ_CHE_NONE || k->e.p.failed || k->e.p.stopped)
         return GZ_OK;
-    /* CH-21 (channel.md 12.3): a state that came with a backup is taken for an old one. Told the other side, it would
-     * be answered as one; the person leaves with close_request instead */
-    if (k->in_round && k->from_backup) return log_line(out, "chan-reest-held", k, "why=restored");   /* RULE-NODE:REEST_NOT_RESTORED */
     if (!room(k)) return log_line(out, "chan-watch-full", k, "what=reconnect");
     if (held_bare(p, k)) return log_line(out, "chan-drop", k, "why=pay_held");   /* L-1 */
     if (paid_slot(p, k)) pay_env(c);
@@ -5707,12 +5868,16 @@ static gz_status_t pay_resume(gz_node_t *c, gz_action_list_t *out);
 static gz_status_t op_bind_live(gz_node_t *c, chp_chan_t *k, gz_action_list_t *out)
 {
     chp_t *p = P(c);
-    const chp_idx_t *x = idx_by_id(p, k->channel_id);
+    const gz_chan_port_t *port = c->cfg.chan;
+    chp_idx_t *x = idx_by_id(p, k->channel_id);
     const gz_sign_round_t *r;
     const char *why = NULL;
     gz_status_t st = GZ_OK;
     int held = 0;
-    if (!x || x->refused || !k->ct.n) return GZ_OK;   /* the start refused it, and said so */
+    if (!x || !k->ct.n) return GZ_OK;   /* the start refused its terms, and said so */
+    /* its c refused at the start is asked again first: nothing is derived from one the signer has not recorded */
+    if (x->refused && port->index(port->ctx, x->scope, x->epoch, x->key_index, x->c) != 0) return GZ_OK;
+    x->refused = 0;
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++)
         if (p->ch[i].used && p->ch[i].opening && memcmp(p->ch[i].scope, k->scope, 32) == 0)
             st = op_fail(c, &p->ch[i], "superseded", out);                                   /* RULE-NODE:OP_LIVE_ENDS_OPENING */
@@ -5741,7 +5906,10 @@ static gz_status_t op_live_go(gz_node_t *c, int eng, gz_action_list_t *out)
         int opened = 0;
         k->live.due = 0;
         if (!k->active) st = op_bind_live(c, k, out);                                        /* RULE-NODE:OP_LIVE_BINDS */
+        k->live.unbound = (uint8_t)!k->active;
         if (st != GZ_OK || !k->active) continue;
+        stop_restored(k);                                                                    /* RULE-NODE:LIVE_RESTORED_STOPS */
+        if (k->stop_early) chan_stop(k, CHP_STOP_OTHER);                                     /* RULE-NODE:STOP_EARLY_TAKEN */
 #ifdef GZ_TEST_KINDS
         opened = pay_opens_now(c, k);                                                        /* RULE-NODE:PAY_AT_LIVE */
         if (host_watches(k) && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) break;   /* RULE-NODE:HOST_WATCH_AT_LIVE */
@@ -5752,7 +5920,9 @@ static gz_status_t op_live_go(gz_node_t *c, int eng, gz_action_list_t *out)
         }
         k->live_now = (uint8_t)(k->have_link != 0);
     }
-    return st == GZ_OK ? reest_go(c, 1, out) : st;
+    if (st == GZ_OK) st = reest_go(c, 1, out);
+    if (st == GZ_OK) st = stop_after(c, out);
+    return st == GZ_OK ? chan_notice(c, out) : st;
 }
 
 static gz_status_t on_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out)
@@ -5779,6 +5949,7 @@ static gz_status_t on_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
         k->link = ev->u.peer.link;
         k->have_link = 1;
         gz_lv_link_down(&k->lv);   /* a new connection: a saved close request is sent on it once (lv_after) */
+        k->stop_told = 0;
         k->reest_sent = 0;
         k->ready_msg.have = 0;
         k->reest_msg.have = 0;     /* what came on an earlier connection is not this one's: RULE-NODE:REEST_KEPT_LINK */
@@ -5792,6 +5963,61 @@ static gz_status_t on_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
 static int is_funding(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout)
 {
     return vout == k->chan_vout && memcmp(txid, k->chan_txid, 32) == 0;                    /* RULE-NODE:CT_IS_OUTPUT */
+}
+
+static int claim_waits(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout);
+static int entry_needs(const gz_chw_file_t *f, const gz_chw_entry_t *e, const uint8_t txid[32], uint32_t vout);
+static int entry_has_pen(const gz_chw_entry_t *e, uint32_t pen);
+
+/* The confirmed breach's entry in the penalty file (channel.md 10.3b rule 8), NULL when none is confirmed. */
+static const gz_chw_entry_t *lead_entry(const chp_chan_t *k)
+{
+    return k->have_lead ? gz_chw_find(k->file, k->lead) : NULL;
+}
+
+/* Whether the outpoint is one a KEPT commitment's answer needs watched, the input of one of its penalties
+ * (channel.md 10.3b rule 8). Kept: the confirmed breach (which may have no place in the table) and every
+ * recorded breach. */
+static int watch_held(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout)
+{
+    const gz_chw_entry_t *e = lead_entry(k);
+    if (e && entry_needs(k->file, e, txid, vout)) return 1;
+    for (uint32_t i = 0; i < k->n_breach; i++)
+        if ((e = gz_chw_find(k->file, k->breach[i])) != NULL && entry_needs(k->file, e, txid, vout)) return 1;
+    return 0;
+}
+
+/* The same for penalty `pen` of the file: one of a kept commitment's. */
+static int pen_held(const chp_chan_t *k, uint32_t pen)
+{
+    const gz_chw_entry_t *e = lead_entry(k);
+    if (e && entry_has_pen(e, pen)) return 1;
+    for (uint32_t i = 0; i < k->n_breach; i++)
+        if ((e = gz_chw_find(k->file, k->breach[i])) != NULL && entry_has_pen(e, pen)) return 1;
+    return 0;
+}
+
+/* ROOM FOR A KEPT COMMITMENT'S WATCH (channel.md 10.3b rule 8): no slot is free and the outpoint is one a
+ * recorded or the confirmed commitment's answer needs. Then a slot is held for a commitment that is neither
+ * (it was the confirmed one over the table until another was reported confirmed): CHP_CH_WATCHES counts the
+ * channel output's slot, the claims' and CHP_BREACH_WATCHES for each of CHP_ROOM kept commitments. That slot
+ * gives way, the first taken first: never the channel output's, one a locked-watcher claim waits on, or one a
+ * kept commitment needs. *at is the freed slot, unchanged when there is none (the caller says chan-watch-cap). */
+static gz_status_t watch_room(chp_chan_t *k, gz_action_list_t *out, const uint8_t txid[32], uint32_t vout, uint32_t *at)
+{
+    gz_action_t a = {.kind = GZ_ACTION_UNWATCH};
+    if (!watch_held(k, txid, vout)) return GZ_OK;
+    for (uint32_t i = 0; i < CHP_CH_WATCHES; i++) {
+        const uint8_t *w = k->watched[i];
+        uint32_t wv = gz_get_u32(w + 32);
+        if (is_funding(k, w, wv) || claim_waits(k, w, wv) || watch_held(k, w, wv)) continue;
+        memcpy(a.u.unwatch.what.txid, w, 32);
+        a.u.unwatch.what.vout = wv;
+        k->ev_watch++;   /* the caller takes the slot at once */
+        *at = i;
+        return gz_action_list_add(out, &a);
+    }
+    return GZ_OK;
 }
 
 /* A watch of channel k's: each channel keeps to its share of the part's
@@ -5812,6 +6038,8 @@ static gz_status_t watch_outpoint(chp_chan_t *k, gz_action_list_t *out, const ui
         if (!k->watch_used[i] && free_at == CHP_CH_WATCHES) free_at = i;
     }
     if (i == CHP_CH_WATCHES) {
+        gz_status_t st;
+        if (free_at == CHP_CH_WATCHES && (st = watch_room(k, out, txid, vout, &free_at)) != GZ_OK) return st;
         if (free_at == CHP_CH_WATCHES) return log_line(out, "chan-watch-cap", k, NULL);
         memcpy(k->watched[free_at], op, 36);
         k->watch_used[free_at] = 1;
@@ -5902,6 +6130,7 @@ static gz_status_t breach_final(chp_chan_t *k, const uint8_t spender[32], gz_act
     const gz_chw_entry_t *keep = gz_chw_find(k->file, spender);
     gz_status_t st = GZ_OK;
     uint32_t n = 0;
+    k->have_lead = 0;   /* the chain has chosen: a final revoked commitment is named the confirmed one again (on_spent) */
     for (uint32_t i = 0; i < k->n_breach; i++)
         if (memcmp(k->breach[i], spender, 32) == 0) memmove(k->breach[n++], k->breach[i], 32);
     if (n == k->n_breach) return GZ_OK;   /* no breach but the final spender's own: nothing is given up */
@@ -5947,14 +6176,33 @@ static int spend_verdict(const chp_t *p, uint32_t pen)
     return GZ_FC_ASK;
 }
 
-/* Penalty `pen` is kept to be sent at every tip (H-1). 0 when the resend set has no room for it (several
- * breaches at once, CHP_BREACHES): the caller says so. */
+/* ROOM FOR A KEPT COMMITMENT'S PENALTY (channel.md 10.3b rule 8): the resend set is full and `pen` is one of a
+ * recorded breach's or of the confirmed breach's. The set holds CHP_ROOM commitments' worst case and a kept
+ * commitment's penalties are at most GZ_CH_MAX_PENALTY (gz_chw_add refuses a longer entry), so a full set
+ * without `pen` holds a penalty of a commitment that is neither recorded nor the confirmed one (it was the
+ * confirmed one over the table until another was reported confirmed). That one gives way, the last queued
+ * first. Nothing of a recorded breach or of the confirmed one ever does. A penalty of any other commitment
+ * finds no room made: the caller says chan-retry-full, and it is sent at this report as before. */
+static void retry_room(chp_chan_t *k, uint32_t pen)
+{
+    if (k->n_retry < CHP_RESENDS || !pen_held(k, pen)) return;
+    for (uint32_t i = k->n_retry; i-- > 0;) {
+        if (pen_held(k, k->retry[i].pen)) continue;
+        k->retry[i] = k->retry[--k->n_retry];
+        k->ev_retry++;
+        return;
+    }
+}
+
+/* Penalty `pen` is kept to be sent at every tip (H-1). 0 when the resend set has no room for it: the caller
+ * says so. A recorded breach's and the confirmed breach's always have room (CHP_RESENDS; retry_room). */
 static int queue_penalty(chp_chan_t *k, uint32_t pen)
 {
     uint32_t i;
     for (i = 0; i < k->n_retry; i++)
         if (k->retry[i].pen == pen) return 1;
-    if (k->n_retry >= GZ_CH_MAX_PENALTY) return 0;
+    retry_room(k, pen);
+    if (k->n_retry >= CHP_RESENDS) return 0;
     k->retry[k->n_retry].pen = pen;
     k->retry[k->n_retry].conf = 0;
     k->n_retry++;
@@ -5969,6 +6217,21 @@ static int is_watched(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout
     return 0;
 }
 
+/* THE WATCH ON A KEPT PENALTY'S INPUT WAS ASKED AGAIN (review of #427, b-2): the chain view starts that outpoint
+ * from nothing and tells what it finds, so an "unspent" for a confirmation it told before the request never
+ * comes. The penalty therefore rests on nothing told before the request: it is sent at the tips until the answer
+ * names one of the member's own rungs with a confirmation again (note_input). This is the normal course at each
+ * depth report of its commitment, not only a reorganisation's; and it is done also when the request found no
+ * slot (chan-watch-cap): sending is the safe side. */
+static void asked_again(chp_chan_t *k, uint32_t pen)
+{
+    for (uint32_t i = 0; i < k->n_retry; i++)
+        if (k->retry[i].pen == pen) {
+            k->retry[i].conf = 0;
+            return;
+        }
+}
+
 /* Penalty `pen` is sent now and, with `keep`, kept to be sent at every tip (H-1), with a watch on its input to
  * the burial depth. Without `keep` (a revoked commitment over CHP_BREACHES) it is sent this once and takes no
  * slot. */
@@ -5981,6 +6244,7 @@ static gz_status_t send_penalty(chp_chan_t *k, gz_action_list_t *out, uint32_t p
     if (keep) {
         if (!queue_penalty(k, pen) && (st = log_line(out, "chan-retry-full", k, NULL)) != GZ_OK) return st;
         if ((st = watch_outpoint(k, out, q->prev_txid, q->prev_vout, CHP_BURY)) != GZ_OK) return st;
+        asked_again(k, pen);
     }
     b.u.broadcast.tx.data = gz_chw_raw(k->file, pen);
     b.u.broadcast.tx.len = q->len;
@@ -6264,6 +6528,11 @@ static gz_status_t cmd_locked_claims(gz_node_t *c, gz_bytes_t cmd, gz_action_lis
         /* CHP_BURY (6), the channel part's, which releases this watch: the larger of the two
          * burial depths (the locked watcher's LW_BURIAL is 3; C486 (3)) */
         if ((st = watch_outpoint(k, out, pen->prev_txid, pen->prev_vout, CHP_BURY)) != GZ_OK) break;
+        /* the chain view starts that outpoint from nothing (asked_again): no rung on it rests on what was told before */
+        for (uint32_t j = 0; j < k->n_retry; j++) {
+            const gz_chw_pen_t *q = &k->file->pen[k->retry[j].pen];
+            if (q->prev_vout == pen->prev_vout && memcmp(q->prev_txid, pen->prev_txid, 32) == 0) k->retry[j].conf = 0;
+        }
         st = lwc_line(out, "chan-lwclaim-recorded", k, (uint32_t)i, NULL);
     }
     return st == GZ_OK ? result(out, cmd, 200, NULL) : st;
@@ -6312,9 +6581,11 @@ static gz_status_t lwc_seen(gz_node_t *c, chp_chan_t *k, const gz_chain_event_t 
 }
 
 #ifdef GZ_TEST_KINDS
-/* The host's side of a channel output reported spent (host_watches): whoever spent it, and however deep, the channel is
- * over. It is stopped as the host's recovery stops one, saved in this step, so a start finds it stopped: no payment is
- * taken from this member or offered to it any more, and one waiting to be forwarded from it is not. */
+/* The host's side of a channel output reported spent (host_watches): whoever spent it, and however deep, in the mempool
+ * alone too, the channel is over. It is stopped as the host's recovery stops one, saved in this step, so a start finds it
+ * stopped: no payment is taken from this member or offered to it any more, and one waiting to be forwarded from it is
+ * not. The stop is for good: a spend that a reorganisation or a replacement takes away again starts nothing, since the
+ * member has shown that commitment and may send it again at any time. */
 static gz_status_t host_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_list_t *out)
 {
     chp_t *p = P(c);
@@ -6336,18 +6607,28 @@ static gz_status_t host_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_actio
     return st;
 }
 
-/* The view's word on that watch: its first answer lets a channel that waited for it be re-established. */
+/* The view's word on that watch: its first answer lets a channel that waited for it be re-established. While there is
+ * none that member's payments are held (pay_env, reestablish), and the log says so, once for each change. A watch put off
+ * ends at the view's next answer; one that failed is not asked for again in this run, so it holds until the host's
+ * program starts again. */
 static gz_status_t host_watch_word(gz_node_t *c, const gz_chain_event_t *ce, gz_action_list_t *out)
 {
     chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
     int mine = 0;
-    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && !ce->is_tx; i++) {
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && !ce->is_tx && st == GZ_OK; i++) {
         chp_chan_t *k = &p->ch[i];
+        uint8_t say;
         if (!host_watches(k) || !is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) continue;
         k->lv_sync = ce->kind == GZ_CHAIN_WATCH_SYNCED;                                       /* RULE-NODE:HOST_WATCH_ANSWERED */
         mine |= k->lv_sync;
+        say = k->lv_sync ? 0u : (uint8_t)ce->kind;
+        if (say == k->watch_said) continue;
+        k->watch_said = say;
+        st = log_line(out, say ? "chan-watch-lost" : "chan-watch-answered", k,
+                      !say ? NULL : ce->kind == GZ_CHAIN_WATCH_PENDING ? "why=put_off until=answered" : "why=failed until=restart");   /* RULE-NODE:HOST_WATCH_SAID */
     }
-    return mine ? reest_go(c, 0, out) : GZ_OK;
+    return st == GZ_OK && mine ? reest_go(c, 0, out) : st;
 }
 #endif
 
@@ -6412,6 +6693,13 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
         /* the breach recorded, beside any before it; over CHP_BREACHES it is answered this once and said,
          * and takes nothing from one recorded (a final spender frees the places: breach_final) */
         tracked = 1;
+        k->ev_retry = k->ev_watch = 0;
+        /* THE CONFIRMED BREACH (10.3b rule 8): a revoked commitment reported with a confirmation is the one
+         * the chain holds now. A report with none, of it or of another spender, takes that from nobody. */
+        if (w->what == GZ_CHW_BREACH && funding && ce->confirmations > 0) {
+            memcpy(k->lead, ce->txid, 32);
+            k->have_lead = 1;
+        }
         if (w->what == GZ_CHW_BREACH && funding && breach_at(k, ce->txid) < 0) {
             if (k->n_breach < CHP_BREACHES) {
                 memcpy(k->breach[k->n_breach++], ce->txid, 32);
@@ -6420,6 +6708,9 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
                 if ((st = log_line(out, "chan-breach-full", k, NULL)) != GZ_OK) break;
             }
         }
+        /* ... but the confirmed one is answered in full with or without a place in the table (rule 8): the set
+         * and the slots hold one commitment more than the table, so it takes nothing from a breach recorded */
+        if (!tracked && k->have_lead && memcmp(k->lead, ce->txid, 32) == 0) tracked = 1;
         /* the spender held follows the breaches answered, before the record of this step is written */
         if (funding) lv_follow_breach(k);
         /* Row 234: the spends recorded before they are made, and the channel
@@ -6480,6 +6771,15 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
                 st = log_text(out, &t);
             }
         }
+        /* what gave way to a recorded or the confirmed commitment (never one of theirs: rule 8), said */
+        if (st == GZ_OK && (k->ev_retry || k->ev_watch)) {
+            t_head(&t, "chan-unconfirmed-evicted", k);
+            t_str(&t, " resends=");
+            t_u64(&t, k->ev_retry);
+            t_str(&t, " watches=");
+            t_u64(&t, k->ev_watch);
+            st = log_text(out, &t);
+        }
         if (st == GZ_OK && p->spend_due) {
             p->spend_due = 0;
             st = pay_views(c, 0, out);
@@ -6488,6 +6788,53 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
                 st = save_spend(c, k, &p->spend_txids[0][0], p->spend_n, out);
             }
         }
+    }
+    return st;
+}
+
+/* A REORGANISATION TOOK A SPENDER AWAY (channel.md 10.3b rule 7; action.h, WATCHES): the outpoint, reported
+ * spent before, is spent nowhere the chain view sees. A penalty that rested on its own rung's confirmation
+ * there rests no longer: it is sent again from the next tip, until a spend of its input is CHP_BURY deep
+ * (note_input; a buried one is not in the set and nothing brings it back). Whichever transaction the report
+ * names as the one that left: sending a penalty once more costs a refused broadcast, resting one that has no
+ * confirmation costs the money. THE CHANNEL OUTPUT unspent (review of #427, b-1): no commitment is in the chain,
+ * so no penalty of the channel can have a confirmation, and the chain view may never say so for an output of a
+ * transaction it no longer knows: every penalty of the set that rested is sent again from the next tip.
+ * Nothing else changes: no breach is given up and no watch freed, also when the outpoint is the channel
+ * output and the revoked commitment itself is what left (rule 3). */
+static gz_status_t on_unspent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
+        chp_chan_t *k = &p->ch[i];
+        uint32_t back = 0;
+        text_t t;
+        if (!k->used || k->role != GZ_CH_SIDE_MEMBER) continue;
+        if (is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) {
+            for (uint32_t j = 0; j < k->n_retry; j++) {
+                if (k->retry[j].conf == 0) continue;
+                k->retry[j].conf = 0;
+                back++;
+            }
+        }
+        for (uint32_t j = 0; j < k->n_retry; j++) {
+            const gz_chw_pen_t *q = &k->file->pen[k->retry[j].pen];
+            if (q->prev_vout != ce->outpoint.vout || memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) continue;
+            k->retry[j].conf = 0;
+            back++;
+        }
+        if (!back) continue;
+        t_head(&t, "chan-penalty-unspent", k);
+        t_str(&t, " outpoint=");
+        t_txid(&t, ce->outpoint.txid);
+        t_str(&t, ":");
+        t_u64(&t, ce->outpoint.vout);
+        t_str(&t, " was=");
+        t_txid(&t, ce->txid);
+        t_str(&t, " resent=");
+        t_u64(&t, back);
+        st = log_text(out, &t);
     }
     return st;
 }
@@ -6563,29 +6910,53 @@ static gz_status_t on_spent_one_source(gz_node_t *c, const gz_chain_event_t *ce,
 /* exit.md 5.4 (rev2nd200 H-1): every new tip, each penalty of every breach
  * answered whose input no rung of the member's own has yet spent with a
  * confirmation is sent again (channel.md 10.3b); a one-rung penalty
- * (channel.md 10.3a) has no higher rung to move to. */
+ * (channel.md 10.3a) has no higher rung to move to.
+ * THE ORDER (rule 9): over all channels, first the penalties of the confirmed breaches, then the recorded
+ * breaches', then any other: the chain servers are asked slowly, and only a confirmed breach's can be taken.
+ * All but the confirmed breaches' are marked `again` (action.h): the program lets them wait behind everything
+ * else. A penalty at a report is never marked: it answers what a chain source has just shown. */
 static gz_status_t on_tip(gz_node_t *c, const gz_chain_event_t *ce, gz_action_list_t *out)
 {
     chp_t *p = P(c);
     gz_status_t st = GZ_OK;
-    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
+    uint8_t order[GZ_NODE_MAX_CHANNELS][CHP_RESENDS];   /* 0: the confirmed breach's, 1: a recorded breach's, 2: any other */
+    uint32_t n[GZ_NODE_MAX_CHANNELS] = {0}, sent[GZ_NODE_MAX_CHANNELS] = {0};   /* n: 0 for a channel with nothing to send */
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
         chp_chan_t *k = &p->ch[i];
-        uint32_t sent = 0;
-        text_t t;
+        const gz_chw_entry_t *lead, *kept[CHP_BREACHES] = {NULL};
         if (k->used) chp_env(c, k);   /* C463: every channel engine sees each tip */
         if (!k->used || k->role != GZ_CH_SIDE_MEMBER || !k->n_breach) continue;
-        for (uint32_t j = 0; j < k->n_retry && st == GZ_OK; j++) {
-            gz_action_t b = {.kind = GZ_ACTION_BROADCAST};
-            if (k->retry[j].conf > 0) continue;
-            b.u.broadcast.tx.data = gz_chw_raw(k->file, k->retry[j].pen);
-            b.u.broadcast.tx.len = k->file->pen[k->retry[j].pen].len;
-            st = gz_action_list_add(out, &b);
-            sent++;
+        lead = lead_entry(k);
+        for (uint32_t b = 0; b < k->n_breach; b++) kept[b] = gz_chw_find(k->file, k->breach[b]);
+        n[i] = k->n_retry;
+        for (uint32_t j = 0; j < n[i]; j++) {
+            uint32_t pen = k->retry[j].pen;
+            order[i][j] = 2;
+            for (uint32_t b = 0; b < k->n_breach; b++)
+                if (kept[b] && entry_has_pen(kept[b], pen)) order[i][j] = 1;
+            if (lead && entry_has_pen(lead, pen)) order[i][j] = 0;
         }
-        if (st != GZ_OK || sent == 0) continue;
-        t_head(&t, "chan-penalty-again", k);
+    }
+    for (uint8_t o = 0; o <= 2; o++) {
+        for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+            const chp_chan_t *k = &p->ch[i];
+            for (uint32_t j = 0; j < n[i]; j++) {
+                gz_action_t b = {.kind = GZ_ACTION_BROADCAST};
+                if (order[i][j] != o || k->retry[j].conf > 0) continue;
+                b.u.broadcast.tx.data = gz_chw_raw(k->file, k->retry[j].pen);
+                b.u.broadcast.tx.len = k->file->pen[k->retry[j].pen].len;
+                b.u.broadcast.again = o != 0;
+                if ((st = gz_action_list_add(out, &b)) != GZ_OK) return st;
+                sent[i]++;
+            }
+        }
+    }
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
+        text_t t;
+        if (sent[i] == 0) continue;
+        t_head(&t, "chan-penalty-again", &p->ch[i]);
         t_str(&t, " sent=");
-        t_u64(&t, sent);
+        t_u64(&t, sent[i]);
         t_str(&t, " tip=");
         t_u64(&t, ce->height);
         st = log_text(out, &t);
@@ -7249,6 +7620,9 @@ static gz_status_t lv_after(gz_node_t *c, gz_action_list_t *out)
             gz_lv_ask_t a = gz_lv_ask(&k->lv, &f, GZ_XQ_PERSON);                        /* RULE-NODE:LV_ASKED_AGAIN */
             accepted = a == GZ_LV_ASK_ACCEPT;
             if (!accepted && a != GZ_LV_ASK_WAIT && (st = lv_note(out, k, "given-back", (uint64_t)a)) != GZ_OK) break;
+        } else if (k->stop_why == CHP_STOP_RESTORED && !k->stop_due && !k->lv.q.saved && f.tip && p->lv_saves < CHP_LV_SAVES) {
+            /* exit.md 6.7: nobody asks for a restored channel's close; its request is made at the first tip */
+            accepted = gz_lv_ask(&k->lv, &f, GZ_XQ_RESTORED) == GZ_LV_ASK_ACCEPT;       /* RULE-NODE:RESTORED_ASKS_CLOSE */
         }
         if ((st = lv_carry(c, k, &f, accepted, out)) != GZ_OK) break;
         lv_facts(c, k, &f);
@@ -7524,6 +7898,7 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
         }
 #endif
         st = log_text(out, &t);
+        stop_restored(k);   /* before the payment engine or any message has it */
     }
 #ifdef GZ_TEST_KINDS
     if (st == GZ_OK && P(c)->have_psnap) {
@@ -7555,12 +7930,19 @@ static gz_status_t chp_handle(void *e, const gz_event_t *ev, gz_action_list_t *o
             return host_watch_word(c, &ev->u.chain, out);
 #endif
         if (ev->u.chain.kind == GZ_CHAIN_OUTPOINT_SPENT) return on_spent(c, &ev->u.chain, out);
-        if (ev->u.chain.kind == GZ_CHAIN_OUTPOINT_UNSPENT) return lv_unspent(c, &ev->u.chain, out);
+        if (ev->u.chain.kind == GZ_CHAIN_OUTPOINT_UNSPENT) {
+            /* the penalties that rested there go out again (10.3b rule 7), then what the member is shown (10.3b) */
+            if ((st = on_unspent(c, &ev->u.chain, out)) != GZ_OK) return st;
+            return lv_unspent(c, &ev->u.chain, out);
+        }
         if (ev->u.chain.kind == GZ_CHAIN_WATCH_SYNCED || ev->u.chain.kind == GZ_CHAIN_WATCH_PENDING ||
             ev->u.chain.kind == GZ_CHAIN_WATCH_FAILED)
             return lv_watch_word(c, &ev->u.chain, out);
         if (ev->u.chain.kind == GZ_CHAIN_SPEND_ONE_SOURCE) return on_spent_one_source(c, &ev->u.chain, out);
         if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP && (st = on_tip(c, &ev->u.chain, out)) != GZ_OK) return st;
+        if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP)
+            for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
+                if (P(c)->ch[i].used && P(c)->ch[i].live.unbound) P(c)->ch[i].live.due = 1;     /* RULE-NODE:OP_LIVE_BINDS_AGAIN */
         if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP || ev->u.chain.kind == GZ_CHAIN_TIP_SYNCED) {
 #ifdef GZ_TEST_KINDS
             if ((st = pay_ask_tip(c, out)) != GZ_OK) return st;                         /* RULE-NODE:PAY_AT_TIP */
@@ -7625,7 +8007,9 @@ static gz_status_t chp_resume_all(void *e, gz_action_list_t *out, int *more)
     P((gz_node_t *)e)->lv_saves = 0;
     st = chp_resume(e, out, more);
     if (st == GZ_OK) st = gate_failed_check(e, out);
-    return st == GZ_OK ? lv_after(e, out) : st;
+    if (st == GZ_OK) st = stop_after(e, out);
+    if (st == GZ_OK) st = lv_after(e, out);
+    return st == GZ_OK ? chan_notice(e, out) : st;
 }
 
 static gz_status_t chp_handle_all(void *e, const gz_event_t *ev, gz_action_list_t *out)
@@ -7634,7 +8018,9 @@ static gz_status_t chp_handle_all(void *e, const gz_event_t *ev, gz_action_list_
     P((gz_node_t *)e)->lv_saves = 0;
     st = chp_handle(e, ev, out);
     if (st == GZ_OK) st = gate_failed_check(e, out);
-    return st == GZ_OK ? lv_after(e, out) : st;
+    if (st == GZ_OK) st = stop_after(e, out);
+    if (st == GZ_OK) st = lv_after(e, out);
+    return st == GZ_OK ? chan_notice(e, out) : st;
 }
 
 static const gz_engine_ops_t CHP_OPS = {

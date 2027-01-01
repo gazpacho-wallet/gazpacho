@@ -4330,7 +4330,8 @@ static void test_g2_host_killed_anywhere(void)
 }
 
 /* The host waits at K-H3, before and after its own start, for a member's commitment 0 that never comes: it asks nobody
- * for a partial signature it has the result of, takes none again, and at the step's deadline blames that member alone. */
+ * for a partial signature it has the result of, takes none again, and at the step's deadline blames that member alone, or
+ * after a start nobody. */
 static void test_g2_saved_waits(void)
 {
     for (int started = 0; started <= 1; started++) {
@@ -4369,8 +4370,10 @@ static void test_g2_saved_waits(void)
         CHECK(hr && hr->state == GZ_SIGN_ROUND_ACTIVE);
         for (int t = 0; t < 3; t++) h_tick(&h, 0);
         hr = h_find(&h, 0, id);
-        CHECK(hr && hr->state == GZ_SIGN_ROUND_FAILED && gz_pset_has(&hr->blamed, 2));
-        for (uint8_t j = 1; hr && j <= 4; j++) CHECK(j == 2 || !gz_pset_has(&hr->blamed, j));
+        CHECK(hr && hr->state == GZ_SIGN_ROUND_FAILED && hr->why == GZ_SIGN_WHY_DEADLINE);
+        /* waited for in one run: that member's fault. After a start its commitment 0 is on record, so what is missing is
+         * this host's own (a channel its signer does not bind): nobody's; kills D2_RESUMED_BLAMES_NONE */
+        for (uint8_t j = 1; hr && j <= 4; j++) CHECK(gz_pset_has(&hr->blamed, j) == (!started && j == 2));
         CHECK(h_count_kind(&h, 0, GZ_SIGN_MSG_RESULT) == 0);
         h_free(&h);
     }

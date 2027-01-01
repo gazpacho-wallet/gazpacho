@@ -465,6 +465,68 @@ static void refused_after_resend(int who)
     CHECK(!S.host.e->p.failed && !S.member.e->p.failed && can_close(&S.member) && can_close(&S.host));
     sim_free(&S);
 }
+
+/* channel_ready on a channel opened over no round (ready_at_reest 0), between this side's channel_reestablish and the
+ * other's: refused, and its nonce not taken. The reconnection has just cleared the nonce, which is all that
+ * recv_ready itself looks at there, so the order check alone refuses it (12.1); kills op2-ready-before-reest */
+static void ready_before_reest(void)
+{
+    gz_che_msg_t m;
+    gz_che_err_t r;
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(sim_open(&S));
+    CHECK(!S.member.cfg.ready_at_reest);
+    CHECK(sim_reconnect_send(&S) == 0);
+    CHECK(S.member.e->p.reest == GZ_CHE_REEST_SENT && !S.member.e->p.have_vnonce && S.member.e->p.other_n == 0);
+    memset(&m, 0, sizeof m);
+    m.type = GZ_CHE_MSG_READY;
+    memset(m.vnonce, 0x02, 66);
+    memset(m.point, 0x02, 33);
+    r = gz_che_recv(S.member.e, &m, &S.out);
+    CHECK(r == GZ_CHE_E_STATE && !S.member.e->p.have_vnonce && S.member.e->p.reest == GZ_CHE_REEST_SENT);
+    CHECK(S.out.n == 0);
+    CHECK(sim_settle(&S) == 0 && S.member.e->p.have_vnonce && S.host.e->p.have_vnonce && agree());
+    sim_free(&S);
+}
+
+/* channel_ready answers a re-establishment only while BOTH sides are at commitment 0 (CH_READY_AT_0). The host's
+ * payment, and the connection lost: `far` 0, with its first commitment_signed: both are at 0 still, and each says it
+ * once more; 1, with the member's revocation: the member is at 1 and the host at 0, and neither says it, whichever
+ * number it looks at; kills op2-ready-own-any, op2-ready-other-any. The payment goes on both times. */
+static uint32_t readies(const sim_node_t *nd, uint32_t from)
+{
+    uint32_t c = 0;
+    for (uint32_t i = from; i < nd->n_sent; i++) c += nd->sent[i].type == GZ_CHE_MSG_READY;
+    return c;
+}
+
+static void ready_only_at_0(void)
+{
+    for (int far = 0; far <= 1; far++) {
+        uint8_t pre[32], hs[32];
+        uint32_t h0, m0;
+        CHECK(sim_init(&S, ctx, 1, 1));
+        CHECK(sim_open(&S));
+        S.host.e->cfg.ready_at_reest = S.member.e->cfg.ready_at_reest = 1;
+        CHECK(sim_reconnect(&S) == 0);
+        CHECK(!S.host.e->p.reest && !S.member.e->p.reest && S.host.e->p.have_vnonce && S.member.e->p.have_vnonce);
+        hash_of(pre, hs, 3);
+        CHECK(sim_call_add(&S, &S.host, 70000, hs, 700) == GZ_CHE_OK);
+        CHECK(sim_deliver(&S, &S.member) == 0);
+        CHECK(sim_call_commit(&S, &S.host) == 0);
+        if (far) CHECK(sim_deliver(&S, &S.member) == 0);
+        CHECK(S.member.e->p.own_n == (uint64_t)far && S.host.e->p.own_n == 0 && S.host.e->p.other_n == 1);
+        h0 = S.host.n_sent;
+        m0 = S.member.n_sent;
+        CHECK(sim_reconnect(&S) == 0);
+        CHECK(readies(&S.host, h0) == !far && readies(&S.member, m0) == !far);
+        CHECK(sim_sync(&S) == 0 && agree());
+        CHECK(sim_call_fulfill(&S, &S.member, S.host.e->p.next_id - 1, pre) == GZ_CHE_OK);
+        CHECK(sim_sync(&S) == 0 && agree() && S.member.e->p.own_state.member_balance == 70000);
+        CHECK(!S.host.e->p.failed && !S.member.e->p.failed);
+        sim_free(&S);
+    }
+}
 #endif
 
 int main(void)
@@ -482,6 +544,8 @@ int main(void)
     refused_after_resend(0);
     refused_after_resend(1);
     refused_after_resend(2);
+    ready_before_reest();
+    ready_only_at_0();
 #else
     switch (GZ_CH_RULE_OFF) {
     case GZ_CH_RULE_BEHIND: member_behind(); break;

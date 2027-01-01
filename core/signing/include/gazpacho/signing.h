@@ -687,6 +687,7 @@ struct gz_sign_round {
     /* host, design 2: the finals of the tier under way are combined, verified and saved (d2-open.md 3.2 R4), and
      * none has left. Its tier stays Signed until the release, so nothing that sends a Done tier's result sends it */
     uint8_t result_saved;
+    uint8_t resumed;                /* host: taken up again at a start (K-H3): its deadline blames no member */
     /* secret nonces: memory only; serial 0 = none */
     secp256k1_musig_secnonce secnonce[GZ_SIGN_MAX_ITEMS];
     uint64_t secnonce_serial[GZ_SIGN_MAX_ITEMS];

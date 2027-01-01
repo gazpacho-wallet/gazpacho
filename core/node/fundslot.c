@@ -272,6 +272,30 @@ int gz_fd_host_funding(const gz_node_t *c, const uint8_t scope[32], const uint8_
     return 0;
 }
 
+/* Host: 1 if the funding `op` is the one planned now for this lobby, and neither it nor any funding ever planned for the
+ * lobby was saved as signed or handed to a broadcast: the one entry stands before its outcome, and every end of the lobby
+ * is a Failed one. A Failed one may have been signed: with automatic funding gz_fund_host_h1 has the wallet sign while the
+ * entry still stands before its outcome, and a plan refused after that ends it Failed (gz_fund_host_drop). Those bytes
+ * never left the engine's memory: commit_signed alone saves and sends them, and it leaves Broadcast, which never ends
+ * Failed (tests/node/test_node_hostrec.c, test_attempts_real). 0 also when that cannot be shown: no such entry, or a list
+ * of ends that is full and may have dropped one. */
+int gz_fd_host_never_sent(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op)
+{
+    const gz_fund_t *f = c->fund;
+    int planned = 0;
+    if (!c->fund_on || !f || !c->cfg.host || f->n_ended >= GZ_FUND_MAX_ENDED) return 0;      /* RULE-NODE:UNSENT_ALL_KNOWN */
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) {
+        const gz_fund_factory_t *x = &f->fac[i];
+        if (!x->used || memcmp(x->scope, scope, 32) != 0) continue;
+        if (x->state != 0 || x->signed_len) return 0;                                      /* RULE-NODE:UNSENT_UNSIGNED */
+        if (memcmp(x->funding.txid, op->txid, 32) != 0 || x->funding.vout != op->vout) return 0;   /* RULE-NODE:UNSENT_THIS_ONE */
+        planned = 1;
+    }
+    for (size_t k = 0; k < f->n_ended; k++)
+        if (memcmp(f->ended[k].scope, scope, 32) == 0 && f->ended[k].state != GZ_FUND_ST_FAILED) return 0;   /* RULE-NODE:UNSENT_NO_END */
+    return planned;
+}
+
 /* ---- the member's Complete outcome --------------------------------------------- */
 
 static gz_status_t fd_acked_call(gz_node_t *c, void *a, gz_action_list_t *out)

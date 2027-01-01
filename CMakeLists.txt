@@ -270,14 +270,14 @@ set_tests_properties(hostile_channel_terms PROPERTIES LABELS hostile)
 # HH-33 (SL2-B9 B9b): the first channel's opening inside its creation round, both roles attacked, alone
 add_test(NAME hostile_channel_opening COMMAND test_node_lobby opening)
 set_tests_properties(hostile_channel_opening PROPERTIES LABELS hostile)
+# HH-33, its second part: channel_ready once the factory is Live, both roles attacked and killed, alone
+add_test(NAME hostile_channel_ready COMMAND test_node_lobby ready)
+set_tests_properties(hostile_channel_ready PROPERTIES LABELS hostile)
 # HH-42 (P4; safety-rule.md 3a): the zero-balance gate on a held solo round: an item of the path withheld or damaged,
 # a signature of another attempt, member, lobby or amount, alone (node_lobby runs it with everything else; the deeper
 # trees are tree_zero_balance_gate's)
 add_test(NAME hostile_solo_gate COMMAND test_node_lobby solo-gate)
 set_tests_properties(hostile_solo_gate PROPERTIES LABELS hostile)
-# HH-33, its second part: channel_ready once the factory is Live, both roles attacked and killed, alone
-add_test(NAME hostile_channel_ready COMMAND test_node_lobby ready)
-set_tests_properties(hostile_channel_ready PROPERTIES LABELS hostile)
 # Whose exit starts at the end date, of several completed attempts of one lobby (docs/notes/d2-open.md 6.5): every line of
 # the rule's table and 400 random runs of a member over a late, silent, wrong or reorganised chain view.
 add_test(NAME node_exit_choice COMMAND test_node_lobby exit-choice)
@@ -293,11 +293,15 @@ target_compile_options(test_node_solo PRIVATE ${GZ_NEW_CODE_WARNINGS})
 target_compile_definitions(test_node_solo PRIVATE GZ_TEST_KINDS GZ_CT_SOLO=1)
 add_test(NAME hostile_solo_channel COMMAND test_node_solo solo)
 set_tests_properties(hostile_solo_channel PROPERTIES LABELS hostile)
-# Payments on, opened by the zero-balance gate alone (docs/notes/d2-open.md 10; tests/node/chan_pay_on.h; HH-46): the same
+# Payments on, opened by the zero-balance gate alone (docs/notes/d2-open.md 10; tests/node/chan_pay_on.h; HH-47): the same
 # library, two members' channels of one transaction, killed at every record of a payment.
 add_test(NAME hostile_payments_on COMMAND test_node_solo pay-on)
 set_tests_properties(hostile_payments_on PROPERTIES LABELS hostile)
 add_test(NAME node_solo_locked COMMAND test_node_lobby solo)
+# The zero-balance gate's last question (safety-rule.md 3a; tests/node/solo_gate.h sgn_walk): a credit only while the exit
+# engine holds the plan and the payouts of this funding. The same cases as hostile_solo_gate, over the library that can
+# make such a plan; over the one every program links, hostile_solo_gate finds no credit at all.
+add_test(NAME node_solo_gate_walk COMMAND test_node_solo solo-gate)
 # Its member's end date in the whole node (exit.md 6.4a; tests/node/solo_walk.h): paid once at E over kills, a lying
 # source, a reorganisation, a full journal, a locked wallet and a second attempt; and that the library every program
 # links holds no payouts and no plan for a solo tree.

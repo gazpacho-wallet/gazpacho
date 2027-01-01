@@ -1609,6 +1609,11 @@ jobs:
   # in 36 shards, 71 %, over the alarm. 54 is the count --plan names (the
   # smallest within half the limit): 17.7 to 17.8 minutes in each shard,
   # 29.8 at worst (50 %). No weight, factor, alarm or limit is changed.
+  # 92 shards since 2026-12-31: the count --plan names for the 2,195 mutants of
+  # the list merged with channel_ready's, the solo channel's, the solo gate's
+  # and the host recovery's (29.9 minutes at worst, 50 %; 54 shards would be at
+  # 80 %, over the alarm). With the host's payments and the penalties sent
+  # again it is 2,329 mutants, 32.5 minutes at worst (54 %): 92 is kept.
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04

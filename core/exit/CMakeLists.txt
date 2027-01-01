@@ -160,6 +160,8 @@ set_tests_properties(hostile_solo_locked PROPERTIES LABELS hostile)
 if(GZ_PYTHON3)
   # nothing outside this library reaches the walk, and a solo-tree factory is still refused at load
   add_test(NAME exit_solo_unreachable COMMAND ${GZ_PYTHON3} ${GZ_EXIT_TESTS}/check_solo_unreachable.py ${PROJECT_SOURCE_DIR})
+  add_test(NAME exit_solo_unreachable_selftest COMMAND ${GZ_PYTHON3} ${GZ_EXIT_TESTS}/check_solo_unreachable.py --self-test)
+  add_test(NAME exit_begin_callers COMMAND ${GZ_PYTHON3} ${GZ_EXIT_TESTS}/check_begin_callers.py ${PROJECT_SOURCE_DIR})
 endif()
 
 # The host's recovery in a design-2 solo tree, first part (docs/design-2026-12/HOST-RECOVERY.md): the plan, the dates,
