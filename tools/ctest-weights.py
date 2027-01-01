@@ -9,10 +9,13 @@ shard ...)", "build (ON, shard ...)", "clang (plain, shard ...)" and "clang
 (ASan+UBSan, shard ...)" of ci.yml (and the unsharded "clang (plain)" and
 "clang (ASan+UBSan)" of older runs). Reads ctest's result lines ("12/535 Test
 #7: node ....   Passed   0.33 sec", or "***Failed" and the like) from those
-jobs' lines of `gh run view ID --log`, or from log files, and writes each
-test's time: the largest seen, rounded up to the second. Tests seen in none
-keep their old weight; --prune drops them. default_s, the weight of a test the
-file does not list, is set to the mean of the listed tests, rounded up.
+jobs' logs (read job by job, tools/ci_job_logs.py), or from log files (one job
+each), up to ctest's first "Total Test time": what a later step runs, such as
+the 1,000 receipts of build (OFF, shard serial), is not in the shards. Writes
+each test's time: the largest seen, rounded up to the second. Tests seen in
+none keep their old weight; --prune drops them. A test measured now leaves the
+file's "estimated" list. default_s, the weight of a test the file does not
+list, is set to the mean of the listed tests, rounded up.
 tools/ctest-shard.py --weights splits the tests into shards with the file. The
 times are of tests run 4 at a time on a 4-core runner, as in CI.
 Standard library only (and the gh command for --run).
@@ -22,14 +25,16 @@ import json
 import math
 import os
 import re
-import subprocess
 import sys
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/ci_job_logs.py, under python3 -I too
+import ci_job_logs  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LINE = re.compile(r"\bTest +#[0-9]+: ([A-Za-z0-9_.+-]+) \.*[ *]*[A-Za-z][A-Za-z ]*?\s+([0-9]+(?:\.[0-9]+)?) sec\s*$")
 JOBS = {"gcc-off": ("build (OFF, shard ",), "gcc-on": ("build (ON, shard ",),
-        "clang-plain": ("clang (plain, shard ", "clang (plain)\t"),
-        "clang-asan": ("clang (ASan+UBSan, shard ", "clang (ASan+UBSan)\t")}
+        "clang-plain": ("clang (plain, shard ", "clang (plain)"),
+        "clang-asan": ("clang (ASan+UBSan, shard ", "clang (ASan+UBSan)")}
 
 
 def path(config):
@@ -37,7 +42,10 @@ def path(config):
 
 
 def times(text, seen):
+    """Each test's time in one job's log, the largest kept in seen[name]: the job's first ctest run only."""
     for line in text.splitlines():
+        if "Total Test time (real)" in line:
+            return
         m = LINE.search(line)
         if m:
             name, secs = m.group(1), float(m.group(2))
@@ -58,10 +66,9 @@ def main():
         with open(p, errors="replace") as f:
             times(f.read(), seen)
     for run in a.run:
-        out = subprocess.run(["gh", "run", "view", run, "--log"], check=True,
-                             stdout=subprocess.PIPE, text=True, errors="replace").stdout
         # only this configuration's jobs: the other builds print the same kind of line
-        times("\n".join(x for x in out.splitlines() if x.startswith(JOBS[a.config])), seen)
+        for text in ci_job_logs.run_logs(run, JOBS[a.config]):
+            times(text, seen)
     if not seen:
         print("FAIL: no test result lines found")
         return 1
@@ -75,6 +82,8 @@ def main():
     for name, secs in seen.items():
         new[name] = int(math.ceil(secs))
     data["tests"] = dict(sorted(new.items()))
+    if "estimated" in data:   # a weight measured now is no longer an estimate
+        data["estimated"] = sorted(x for x in data["estimated"] if x in new and x not in seen)
     data["default_s"] = max(1, int(math.ceil(sum(new.values()) / len(new))))
     with open(f, "w") as fh:
         json.dump(data, fh, indent=1)

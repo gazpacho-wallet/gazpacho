@@ -464,6 +464,7 @@ gz_add_test(program_spendver ${CMAKE_SOURCE_DIR}/tests/program/test_spendver.c g
 gz_add_test(program_exitport ${CMAKE_SOURCE_DIR}/tests/program/test_exitport.c gazpacho_program_test)
 # The channel port's node-key ECDH and its secret-scan record (8.3; rev211m M1).
 gz_add_test(program_chan_port ${CMAKE_SOURCE_DIR}/tests/program/test_chan_port.c gazpacho_program_test)
+target_link_libraries(test_program_chan_port PRIVATE gazpacho_signer_fake_node_keys)
 # The round signer (S1-A A1a part 2, piece 3): a member's ready by the signer only; the signer made again at a
 # new epoch or freeze, its slots registered at a lobby's first ready and dropped with the lobby.
 gz_add_test(program_rsigner ${CMAKE_SOURCE_DIR}/tests/program/test_rsigner.c gazpacho_program_test)

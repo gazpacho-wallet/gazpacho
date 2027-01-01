@@ -49,7 +49,7 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"--t
                 b"--test-close-bad-answer", b"--test-close-skip-h23", b"--test-close-answer-balance",
                 b"--test-spend-coin", b"sweep-spend", b"spend-coin",
                 # rev206b M-2: the design-2 payment switch and its decoded-invoice log (test builds only)
-                b"--test-pay-live", b"--test-pay-refuse", b"pay-test-invoice decoded=",
+                b"--test-pay-live", b"--test-pay-refuse", b"pay-test-invoice decoded=", b"pay-test-invoice signed=",
                 # SL2-E4, SL2-E5: the payer's short final expiry, the kill after a channel message, the
                 # journal dump's money lines (test builds only)
                 b"--test-final-cltv-short", b"--test-kill-after-send", b"test-kill after-send kind=",
