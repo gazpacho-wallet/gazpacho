@@ -982,6 +982,33 @@ static void ct_told(uint64_t at, const char *word)
     CHECK(w_cmd(CT_M, GZ_CMD_PAY_SEND, a, 4) == 409 && h_said(&N[CT_M], m, want));
 }
 
+/* A restored wallet holds its old channel beside the new one, and in front of it (rev463f L-1): `ch`, which dates the
+ * restore, is copied to a later slot and made the older one itself, of the epoch before the restore or come with the
+ * backup. The new one behind it still counts, and without it nothing does. */
+static void ct_since_behind(gz_node_t *c, uint32_t ch, uint32_t older)
+{
+    static chp_chan_t keep;                                        /* large: not on the stack */
+    chp_chan_t *k = &c->chp->ch[ch], *l = &c->chp->ch[GZ_NODE_MAX_CHANNELS - 1];
+    const uint32_t epoch = k->key_epoch;
+    const int from_backup = k->from_backup;
+    CHECK(k < l && !l->used && older != epoch && !from_backup);
+    if (k >= l || l->used) return;
+    keep = *l;
+    *l = *k;
+    k->key_epoch = older;
+    CHECK(gz_chp_opened_since(c));                                 /* kills payonce-since-older-first */
+    l->used = 0;
+    CHECK(!gz_chp_opened_since(c));
+    l->used = 1;
+    k->key_epoch = epoch;
+    k->from_backup = 1;
+    CHECK(gz_chp_opened_since(c));                                 /* kills payonce-since-backup-first */
+    l->used = 0;
+    CHECK(!gz_chp_opened_since(c));
+    k->from_backup = from_backup;
+    *l = keep;
+}
+
 /* A clock and a chain that are both behind agree (rev463c M1): the clock a month behind at the restore, and the chain
  * source, catching up, at a block of an hour before that clock. The payments of the month are on no record. So a tip
  * dates the restore only once the chain has shown the funding of a channel made since: its member key is of the epoch
@@ -1017,6 +1044,7 @@ static void ct_restore_since(gz_pay_t *pay, uint32_t ch, const np_t *was)
      * run, reorganised out: no proof */
     k->live.shown = 1;
     CHECK(gz_chp_opened_since(c));                                 /* kills payonce-since-late */
+    ct_since_behind(c, ch, epoch);
     k->in_round = 1;
     k->live.have = 0;
     CHECK(!gz_chp_opened_since(c));                                /* kills payonce-since-live */
