@@ -500,6 +500,7 @@ typedef struct {
      * due, this run's: it is to be re-established, which says channel_ready, once its funding stands (op_live_go) */
     struct {
         uint8_t have, due;
+        uint8_t shown;              /* this run: the chain reported the funding Live (payment.md PM-4a, gz_chp_opened_since) */
         uint8_t refused;            /* this run: the funding was reported Live and the channel is not: GZ_UNUSABLE_* */
         uint8_t unbound;            /* this run: Live, and its signer did not bind it; tried again at each new tip */
         uint64_t alias;

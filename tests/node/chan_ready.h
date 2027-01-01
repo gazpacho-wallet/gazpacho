@@ -1243,6 +1243,7 @@ static void rd_backup(const ct_world_t *w)
     rd_open(w);
     rd_live(0, w, 0x3d);
     rd_live(1, w, 0x3d);
+    CHECK(ct_chan(RD_WHO)->live.shown);   /* payment.md PM-4a: this run's chain has the funding. Kills payonce-since-reported */
     rd_pump();
     rd_down();
     CHECK(!rd_notice(other, "rc", &why) && !rd_notice(other, "cu", &why));
@@ -1271,8 +1272,11 @@ static void rd_backup(const ct_world_t *w)
         ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
         ev.u.chain.height = 1002;
         ev.u.chain.block_time = (uint32_t)(NOW / 1000u);
+        CHECK(!ct_chan(SCRATCH)->live.shown);   /* an earlier run's chain showed it, not this one's */
+        ct_chan(SCRATCH)->live.shown = 1;
         CHECK(ct_chan(SCRATCH)->live.have && !gz_chp_opened_since(N[SCRATCH].n));   /* kills payonce-since-backup */
         CHECK(w_event(SCRATCH, &ev) == GZ_OK && N[SCRATCH].n->np.restore_open && np_restored_at(N[SCRATCH].n) == UINT64_MAX);
+        ct_chan(SCRATCH)->live.shown = 0;
     }
     if (RD_MODE == 3) {
         rd_guard(other, w, 0x3d, GZ_FUND_G_REORGED);

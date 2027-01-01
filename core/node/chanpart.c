@@ -4327,17 +4327,22 @@ static gz_status_t pay_refused(gz_node_t *c, gz_action_list_t *out, gz_bytes_t c
 
 /* payment.md PM-4a, D-fix463-1: the restore batch draws a new key epoch, so a channel of the node's epoch has a member
  * key made after the last restore, and its factory's funding, whose output commits to that key, is younger than the
- * restore. Asked as a payment asks: the factory is Live, and the chain has shown its funding buried in this run. */
+ * restore. The factory must be Live and the chain must have shown that funding, buried, in this run: a funding that is
+ * no longer watched is no word of this run's chain, which may be behind and not hold it. */
 int gz_chp_opened_since(const gz_node_t *c)
 {
     if (!c->chp_on || c->cfg.host || !c->np.have_epoch) return 0;
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
         const chp_chan_t *k = &c->chp->ch[i];
+        int word;
         if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER) continue;
         if (k->key_epoch != c->np.epoch) continue;                                          /* RULE-NODE:SINCE_EPOCH */
         if (k->from_backup) continue;   /* stopped as restored (channel.md 12.3): RULE-NODE:SINCE_BACKUP */
         if (op_waits(c, k)) continue;                                                       /* RULE-NODE:SINCE_LIVE */
-        if (gz_fd_payments_stopped(c, k->scope) || gz_fd_payments_unsure(c, k->scope)) continue;   /* RULE-NODE:SINCE_SHOWN */
+        /* Its own funding, seen in this run: buried under the guard now, or let go by the guard (100 deep, or for room)
+         * after it was reported Live in this run. One let go in an earlier run is not watched: no word of this chain. */
+        word = gz_fd_funding_word(c, k->scope, &k->fund_op);
+        if (word != GZ_FD_W_LIVE && !(word == GZ_FD_W_NONE && k->live.shown)) continue;     /* RULE-NODE:SINCE_SHOWN */
         return 1;
     }
     return 0;
@@ -5248,6 +5253,7 @@ gz_status_t gz_op_live(gz_node_t *c, void *arg, gz_action_list_t *out)
             st = log_line(out, "chan-live-refused", k, "why=unguarded");                     /* RULE-NODE:OP_LIVE_GUARDED */
             continue;
         }
+        k->live.shown = 1;                                                                   /* RULE-NODE:SINCE_LIVE_NOW */
         st = op_set_live(c, k, out);
     }
     return st;
