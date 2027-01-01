@@ -2506,6 +2506,7 @@ static void test_partials_out_two_lobbies(void)
 #include "wb_survivors.h"
 #include "wb_survivors_review.h"
 #include "wb_safety.h"
+#include "wb_survivors_nights.h"
 
 static void test_mem(void)
 {
@@ -2533,7 +2534,7 @@ int main(int argc, char **argv)
         rest = argc < 2 || strcmp(argv[1], "main") == 0;
     setvbuf(stdout, NULL, _IONBF, 0);
     if (!surv && !safe && !rest) { fprintf(stderr, "usage: %s [survivors|safety|main]\n", argv[0]); return 2; }
-    if (surv) { test_wb_survivors(); test_wb_survivors_review(); }
+    if (surv) { test_wb_survivors_nights(); test_wb_survivors(); test_wb_survivors_review(); }
     if (safe) test_wb_safety();
     if (rest) test_wb_main();
     printf("  illegal-argument callbacks: %d\n", g_illegal);
