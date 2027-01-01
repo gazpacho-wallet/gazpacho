@@ -691,7 +691,7 @@ static void test_check_before_funding(void)
     gz_sign_item_txw(&r->def, 2)[10] ^= 1;
     /* a transaction with no final signature */
     r->have_final[0] = 0;
-    CHECK(is(check_saving(r), "exit-plan-refused-tree"));
+    CHECK(is(check_saving(r), "exit-plan-refused-unsigned"));   /* a cause of its own: not "another tree" (kills exit-unsigned-as-tree) */
     r->have_final[0] = 1;
     /* one transaction fewer */
     r->def.n_items--;

@@ -14,6 +14,10 @@ Companion documents: `safety-rule.md`, `watchtower.md` (the tower, 2026-12-07), 
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in BOLT 0 (RFC 2119). "The writer" is the party that builds, signs or sends something; "the reader" is the party that receives, checks or watches it. Each section ends with its **rationale**.
 
+## Changes, 2026-12-30: the end-date walk in the member's node (solo-4 part 2d, first half)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane; not itself reviewed. 6.4a says how a member's node runs the walk, as built: which channel's balance it is told and when, what a false tip leaves behind, and what a program must still give it. 4.4a's dates have one computation, `gz_xf_dates`, for the exit plan, the channel and the host. No rule changes. Rows D-enddatewalk-1 to D-enddatewalk-7 (`docs/design-2026-12/SOLO-TREE.md` 8).
+
 ## Changes, 2026-12-29: leaving a solo tree before the end date (solo-4 part 2c)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane; not itself reviewed. 6.3 gains how the engine leaves a solo-tree factory before E, as built: the path only, never the commitment yet (D-solo4c-1), each step judged by step 0 with the steps still missing, and the walk of 6.4a from E. 4.4a says where the host's forcing window is decided: once, in the host's recovery of pull request #443 (D-solo4c-9, for the owner). 6.6 says what a wallet that locks half way cannot do. Rows D-solo4c-1 to D-solo4c-13 (`docs/design-2026-12/SOLO-TREE.md` 8).
@@ -1397,7 +1401,7 @@ From T_dl ≥ E, for each solo-tree factory in which the member's payout path ha
 4. Rebroadcast every block until each payout is confirmed and buried, then record the result (6.4 step 4). There is no spare payout (6.4 step 3 does not apply).
 5. Sweep the payout outputs to the payout destination when unlocked (6.4 step 5).
 
-**As built in the engine (2026-12-28, solo-4 part 2a; `core/exit/exit_engine.c`, tentative; rows D-solo4b-1 to D-solo4b-12 in `docs/design-2026-12/SOLO-TREE.md` 8).** Library code behind a switch (`gz_xe_solo_on`) that no program calls; the load refusal stands.
+**As built in the engine (2026-12-28, solo-4 part 2a; `core/exit/exit_engine.c`, tentative; rows D-solo4b-1 to D-solo4b-12 in `docs/design-2026-12/SOLO-TREE.md` 8).** Library code behind a switch (`gz_xe_solo_on`) that no program reaches; the load refusal stands.
 - **When.** One decision for the one payout due, once in each block (its height and its hash), at a synced tip at or above E, once every watch from the funding output down to the first output no path transaction spends has answered. A watch lower on the path holds nothing up. Below E nothing is sent, also after a reorganisation or a start there.
 - **The push.** The due payout goes at every block, whatever the last answer: with the child the wallet holds (the same bytes, D-350-9), else with its anchor-only child. No back-off, no bid at once on a refusal, and never "held back". In the block after a start the payout can go twice: once before the watches answer, then by the decision; it is the same payout.
 - **The save.** A new child's bytes, its `exit_spend` (field 2 = 3, or 5 for the person's choice), H, its txid in `payout_hold`, and at the first push the payout's own `exit_step` and `exit_spend`, are one save before the broadcast.
@@ -1406,7 +1410,15 @@ From T_dl ≥ E, for each solo-tree factory in which the member's payout path ha
 - **The race after E at the channel output.** The race is on while the chain view shows another spend of it in a mempool, or two of the wallet's servers agree on one. No child then takes more than the channel payout's output less b, and none goes while b is not told (`gz_xe_solo_race_cap`): neither a new one nor one signed and held before the race, or before b was told or changed. In its place the payout goes with its anchor-only child. After a start, or with a late source, a held child above that goes only once the channel output's own watch has answered and shows no race. The person's choice above it is refused, and one made earlier is not pushed, when b is told; while b is not told it stands. With no race the held child is pushed as ever. A child already in other mempools cannot be called back.
 - **The fee cap.** An automatic child takes at most what the absolute cap leaves beside the payout's own fee, whatever the preset; what a limit above the cap (High, Off, the person's own) would add is asked about once in each run of the program (`exit_payout_ask`; `SOLO-TREE.md` D-solo4b-18).
 
-The host (reader) MUST NOT treat a member's payout as a fault. Tests: `docs/design-2026-12/SOLO-TREE.md` 6, solo-4 (RS-1, RS-3 to RS-3i, RS-4).
+**As built in the member's node (2026-12-30, solo-4 part 2d, first half; `core/node/exitslot.c`, `core/node/signslot.c`, `core/node/chanpart.c`; tentative, rows D-enddatewalk-1 to -7).** Only in a build that loads a solo tree (`GZ_CT_SOLO`, 0 in every program).
+- **What is saved.** At `round_ack` the member's payouts (`payouts_held`) and its plan (`exit_plan`), as for a leaf pair; from E the walk's own records, `payout_hold` among them. A start loads them and the walk goes on.
+- **b.** Before every event the walk may act on, the node tells it b of this plan's own channel, found by the output it spends: the most either side's latest commitment pays the member, every payment in flight counted as the member's, and never more than the output holds. A channel whose record cannot be read counts as the whole output, so nothing is bid. Without a channel b is not told. So the first tip after a start already finds b known (D-solo4b-17).
+- **Several creations of one lobby.** The walk's state (H, the children, a hold) and b belong to one attempt. An exit set aside for another attempt's takes them with it.
+- **A tip that lied.** Blocks counted from a height that is gone are counted again from the first true one: a raise, a hold, its end and the word that a source is late wait their own blocks, never until the chain is that high. The same rule makes a wait shorter when a source first says too low a height and then the true one; a source that lies about the height can do that anyway by saying too high a one, and the preset's limit and the fee cap bound what is bid.
+- **Leaving early.** Not offered for a solo tree: the person's command answers 409 `not_tree_half`, a failed gate is said once (`gate-failed-waits-end-date`), and the payouts go at E.
+- **The wallet and its servers.** The node takes them from the program when it gives them (`gz_node_config_t.exit_solo`). As built no program does, and then every payout goes with its anchor-only child.
+
+The host (reader) MUST NOT treat a member's payout as a fault. Tests: `docs/design-2026-12/SOLO-TREE.md` 6, solo-4 (RS-1, RS-3 to RS-3i, RS-4); `tests/node/solo_walk.h` (HH-45).
 
 ### 6.5 Pause and the planner
 

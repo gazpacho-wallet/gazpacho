@@ -9,6 +9,11 @@
  * signers (signer/tests/d2_sign.h). The gate then reads the saved proposal, rebuilds, compares every byte,
  * verifies every signature of the member's path again, and asks whether the round is Live.
  *
+ * Two builds run it (as chan_solo.h's): test_node_solo, whose library loads a solo tree, gives the credit where every
+ * condition holds, the last of them that the exit engine has the plan and the payouts of this funding (sgn_walk).
+ * test_node_lobby links the library every program links: no plan of a solo tree is ever made there, so where the other
+ * build credits this one says NO_WALK, and nothing is credited.
+ *
  * Three members: member 1's channel is on the root (depth 1), members 2 and 3 one node down (depth 2). The
  * deeper trees are core/tree's (tests/tree/solo_gate.h). */
 #ifndef GZ_TESTS_NODE_SOLO_GATE_H
@@ -155,7 +160,14 @@ static int sgn_is(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *fo
     return ok;
 }
 #define SGN_ANY (-2)
+#define SGN_NO_WALK(c, scope, fo) sgn_is(c, scope, fo, GZ_ZB_REFUSED, GZ_PROFILE_SOLO, GZ_ZBW_NO_WALK, GZ_ZB_ITEM_NONE, -1)
+#if defined(GZ_CT_SOLO) && GZ_CT_SOLO
+#define SGN_LOADS 1
 #define SGN_CREDIT(c, scope, fo) sgn_is(c, scope, fo, GZ_ZB_OK, GZ_PROFILE_SOLO, GZ_ZBW_OK, GZ_ZB_ITEM_NONE, -1)
+#else
+#define SGN_LOADS 0
+#define SGN_CREDIT(c, scope, fo) SGN_NO_WALK(c, scope, fo)
+#endif
 #define SGN_NO(c, scope, fo, why, what, item) sgn_is(c, scope, fo, GZ_ZB_REFUSED, GZ_PROFILE_UNKNOWN, why, what, item)
 
 static uint8_t sgn_what(uint16_t i)
@@ -166,6 +178,187 @@ static uint8_t sgn_what(uint16_t i)
     case GZ_PAYOUT_CHANNEL: return GZ_ZB_ITEM_CHANNEL_PAYOUT;
     default: return GZ_ZB_ITEM_TREE_PAYOUT;
     }
+}
+
+/* ---- the exit engine's plan and payouts (exit.md 6.4a), the gate's last question ---------------------------------- */
+
+static char SGN_LINES[2048];
+
+/* The ack of round r as the node makes it: the payouts by the held hook, then the plan in the same batch. 1 when both
+ * are there. What was said is in SGN_LINES. */
+static int sgn_ack(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r)
+{
+    gz_record_t recs[4];
+    gz_action_list_t al;
+    size_t n = 0;
+    const gz_xe_t *x;
+    memset(recs, 0, sizeof recs);
+    memset(c->xs_pend, 0, sizeof c->xs_pend);
+    if (zd_held(c, r, recs) != 1) return 0;
+    gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+    CHECK(gz_xs_plan_at_ack(c, scope, &al) == GZ_OK);
+    SGN_LINES[0] = 0;
+    for (size_t k = 0; k < al.count; k++) {
+        char t[200];
+        if (al.slots[k].kind != GZ_ACTION_NOTIFY || al.slots[k].u.notify.code != GZ_NOTIFY_LOG) continue;
+        h_text(al.slots[k].u.notify.bytes, 0, t, sizeof t);
+        n += (size_t)snprintf(SGN_LINES + n, sizeof SGN_LINES - n, "%s\n", t);
+        if (n >= sizeof SGN_LINES) break;
+    }
+    x = gz_xs_find(c, scope);
+    return x && x->have_plan;
+}
+
+/* The exit engine of member 1's node, empty. */
+static void sgn_exit_new(gz_node_t *c)
+{
+    if (!N[1].cfg.exit_mem) {
+        N[1].cfg.exit_mem = c->cfg.exit_mem = calloc(1, gz_node_exit_size());
+        if (!N[1].cfg.exit_mem) abort();
+        N[1].cfg.exit_mem_size = c->cfg.exit_mem_size = gz_node_exit_size();
+    }
+    memset(c->xs_mem ? c->xs_mem : c->cfg.exit_mem, 0, gz_node_exit_size());
+    CHECK(gz_xs_init(c) == GZ_OK);
+    c->xs_att_cap = GZ_NODE_MAX_CHANNELS;
+    memset(c->xs_used, 0, sizeof c->xs_used);
+    memset(c->xs_live, 0, sizeof c->xs_live);
+    memset(c->xs_mark, 0, sizeof c->xs_mark);
+}
+static void sgn_exit_end(gz_node_t *c)
+{
+    free(N[1].cfg.exit_mem);
+    N[1].cfg.exit_mem = c->cfg.exit_mem = c->xs_mem = NULL;
+    N[1].cfg.exit_mem_size = c->cfg.exit_mem_size = 0;
+    c->xs_cap = c->xs_att_cap = 0;
+    memset(c->xs_used, 0, sizeof c->xs_used);
+    memset(c->xs_live, 0, sizeof c->xs_live);
+}
+
+/* Round r is Live, whole and signed; everything the gate asked before this piece holds. Without the exit engine's plan
+ * and payouts of THIS funding: no credit, by name, whatever kept them away. At the end the engine holds both. */
+static void sgn_walk(gz_node_t *c, slot_t *s, const uint8_t scope[32], gz_sign_round_t *r, const gz_outpoint_t *fo,
+                     const gz_outpoint_t *fo_other)
+{
+    gz_action_list_t al;
+    gz_xe_t *x;
+    static gz_sign_round_t keep;
+    char want[16];
+    /* no exit engine at all. Kills zb-solo-walk-unasked. */
+    CHECK(SGN_NO_WALK(c, scope, fo));
+    /* acked by nobody yet: an engine, no plan */
+    sgn_exit_new(c);
+    CHECK(SGN_NO_WALK(c, scope, fo));
+    CHECK(gz_c_zb_credit(c, scope, fo, 0, 0, NULL) == GZ_ZB_OK);
+    CHECK(gz_c_zb_credit(c, scope, fo, 100000, 100000, NULL) == GZ_ZB_GATE_FAILED);     /* a balance held fails closed */
+    if (!SGN_LOADS) return;      /* the library every program links: no solo plan is ever made; every credit below is NO_WALK */
+    /* every place of the exit table taken by another factory: the payouts are held and acked, the plan is not made */
+    for (size_t k = 0; k < c->xs_cap; k++) {
+        uint8_t other[32];
+        memset(other, 0xc0, 32);
+        other[31] = (uint8_t)k;
+        CHECK(gz_xe_init((gz_xe_t *)(void *)((uint8_t *)c->xs_mem + k * c->xs_stride), other, NULL) == GZ_OK);
+        c->xs_used[k] = 1;
+    }
+    CHECK(c->xs_cap == GZ_NODE_EXIT_PLANS);
+    CHECK(!sgn_ack(c, scope, r) && strstr(SGN_LINES, "exit-table-full"));
+    CHECK(SGN_NO_WALK(c, scope, fo));
+    /* each reason the member's exit input can have (GZ_SG_EXIT_*), true at the ack and gone when the gate is asked.
+     * TOO_DEEP is not here: no tree the signer signs is that deep, and the next cause of the same line stands for it. */
+    for (int e = GZ_SG_EXIT_NO_ROUND; e <= GZ_SG_EXIT_TERMS; e++) {
+        gz_record_t recs[4];
+        gz_tree_t *tree = c->sg_tree;
+        uint16_t own = 0;
+        if (e == GZ_SG_EXIT_TOO_DEEP) continue;
+        sgn_exit_new(c);
+        memset(recs, 0, sizeof recs);
+        memset(c->xs_pend, 0, sizeof c->xs_pend);
+        CHECK(zd_held(c, r, recs) == 1);                                /* the payouts are held: the ack may go */
+        while (!r->have_final[own]) own++;
+        CHECK(own < ZD_T.n_nodes);
+        gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+        keep = *r;
+        if (e == GZ_SG_EXIT_NO_ROUND) r->state = GZ_SIGN_ROUND_ACTIVE;
+        if (e == GZ_SG_EXIT_NO_LOBBY) s->lobby.m.seat_key_saved = 0;
+        if (e == GZ_SG_EXIT_PROPOSAL) r->proposal_len -= 70u;
+        if (e == GZ_SG_EXIT_NOT_OURS) s->lobby.m.factory_key[9] ^= 1;
+        if (e == GZ_SG_EXIT_TREE) c->sg_tree = NULL;
+        if (e == GZ_SG_EXIT_FINALS) r->have_final[own] = 0;
+        if (e == GZ_SG_EXIT_TERMS) s->lobby.m.terms.channel_sat++;
+        if (e == GZ_SG_EXIT_OTHER_FUNDING) CHECK(gz_c_exit_live_scope(c, scope, fo_other, &al) == GZ_OK);
+        else CHECK(gz_xs_plan_at_ack(c, scope, &al) == GZ_OK);
+        *r = keep;
+        if (e == GZ_SG_EXIT_NO_LOBBY) s->lobby.m.seat_key_saved = 1;
+        if (e == GZ_SG_EXIT_NOT_OURS) s->lobby.m.factory_key[9] ^= 1;
+        if (e == GZ_SG_EXIT_TREE) c->sg_tree = tree;
+        if (e == GZ_SG_EXIT_TERMS) s->lobby.m.terms.channel_sat--;
+        snprintf(want, sizeof want, "why=%d", e);
+        {
+            int said = 0;
+            for (size_t k = 0; k < al.count; k++) {
+                char t[200];
+                if (al.slots[k].kind != GZ_ACTION_NOTIFY || al.slots[k].u.notify.code != GZ_NOTIFY_LOG) continue;
+                h_text(al.slots[k].u.notify.bytes, 0, t, sizeof t);
+                said += strstr(t, want) != NULL && strstr(t, "exit-") != NULL;
+            }
+            CHECK(said == 1);
+        }
+        CHECK(SGN_NO_WALK(c, scope, fo));
+    }
+    /* the plan and payouts of another attempt of the same lobby, on another funding output. Kills zb-walk-any-funding. */
+    sgn_exit_new(c);
+    keep = *r;
+    *r = SGN_OTHER;
+    CHECK(sgn_ack(c, scope, r));
+    *r = keep;
+    CHECK((x = gz_xs_find(c, scope)) != NULL && x->have_plan && x->have_held);
+    CHECK(SGN_NO_WALK(c, scope, fo));
+    /* this one's: its plan with its payouts, and the credit. Another factory has the first place of the table, so this
+     * one's is found by its scope. Kills zb-walk-any-place. */
+    sgn_exit_new(c);
+    {
+        uint8_t other[32];
+        memset(other, 0xc0, 32);
+        CHECK(gz_xe_init((gz_xe_t *)c->xs_mem, other, NULL) == GZ_OK);
+        c->xs_used[0] = 1;
+    }
+    CHECK(sgn_ack(c, scope, r));
+    CHECK((x = gz_xs_find(c, scope)) != NULL);
+    if (!x) return;
+    CHECK(SGN_CREDIT(c, scope, fo));
+    /* the plan without its payouts in use, and the payouts without a plan. Kills zb-walk-no-payouts, zb-walk-no-plan. */
+    x->have_held = 0;
+    CHECK(SGN_NO_WALK(c, scope, fo));
+    x->have_held = 1;
+    x->have_plan = 0;
+    CHECK(SGN_NO_WALK(c, scope, fo));
+    x->have_plan = 1;
+    /* a walk that runs is one that pays; one that has ended pays nothing more. Kills zb-walk-ended. */
+    x->started = 1;
+    CHECK(SGN_CREDIT(c, scope, fo));
+    x->ended = 1;
+    CHECK(SGN_NO_WALK(c, scope, fo));
+    x->started = x->ended = 0;
+    CHECK(SGN_CREDIT(c, scope, fo));
+    /* known as over, whatever stands in the table. Kills zb-walk-over. */
+    CHECK(c->xs_ended_next == 0);
+    memcpy(c->xs_ended[c->xs_ended_next++], scope, 32);
+    CHECK(SGN_NO_WALK(c, scope, fo));
+    /* its place given to another factory (xs_retire_ended), and then, as at the next start, a plan asked for again with the
+     * round still held: none is made, and the gate still says no. Kills zb-plan-ended. */
+    for (size_t k = 0; k < c->xs_cap; k++)
+        if ((gz_xe_t *)(void *)((uint8_t *)c->xs_mem + k * c->xs_stride) == x) c->xs_used[k] = 0;
+    CHECK(gz_xs_find(c, scope) == NULL);
+    memset(c->xs_pend, 0, sizeof c->xs_pend);
+    gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+    CHECK(gz_xs_plan_at_ack(c, scope, &al) == GZ_OK && al.count == 0);
+    CHECK(gz_xs_find(c, scope) == NULL);
+    CHECK(SGN_NO_WALK(c, scope, fo));
+    /* and as before for the cases that follow */
+    memset(c->xs_ended, 0, sizeof c->xs_ended);
+    c->xs_ended_next = 0;
+    sgn_exit_new(c);
+    CHECK(sgn_ack(c, scope, r));
+    CHECK(SGN_CREDIT(c, scope, fo));
 }
 
 static void sgn_gate_at(uint32_t seat)
@@ -242,9 +435,10 @@ static void sgn_gate_at(uint32_t seat)
      * zb-solo-decide-plain, zb-held-never-solo, zb-held-solo-as-pair, zb-solo-in-form, zb-solo-in-rule,
      * zb-solo-in-capacity, zb-solo-why-null. */
     r->state = GZ_SIGN_ROUND_LIVE;
+    sgn_walk(c, s, t.scope, r, &fo, &fo_other);
     CHECK(SGN_CREDIT(c, t.scope, &fo));
-    CHECK(gz_c_zb_credit(c, t.scope, &fo, 100000, 100500, NULL) == GZ_ZB_OK);
-    CHECK(gz_c_zb_credit(c, t.scope, &fo, 100500, 100000, NULL) == GZ_ZB_OK);
+    CHECK(gz_c_zb_credit(c, t.scope, &fo, 100000, 100500, NULL) == (SGN_LOADS ? GZ_ZB_OK : GZ_ZB_GATE_FAILED));
+    CHECK(gz_c_zb_credit(c, t.scope, &fo, 100500, 100000, NULL) == (SGN_LOADS ? GZ_ZB_OK : GZ_ZB_GATE_FAILED));
 
     /* ---- each held item of the path removed in turn, then damaged in turn: no credit, the reason names it; a
      * factory that holds a balance fails closed. An item that is not of the path is not held and not needed. */
@@ -491,11 +685,13 @@ static void sgn_gate_at(uint32_t seat)
     c->cfg.host = 1;
     CHECK(SGN_NO(c, t.scope, &fo, GZ_ZBW_NOT_HELD, GZ_ZB_ITEM_NONE, -1));
     c->cfg.host = 0;
+    sgn_exit_end(c);
     memset(r, 0, sizeof *r);
     w_free(3);
 }
 
-/* The ctest hostile_solo_gate (HH-42) and a part of node_lobby. */
+/* The ctest hostile_solo_gate (HH-42) and a part of node_lobby, over the library every program links; the ctest
+ * node_solo_gate_walk over the one that loads a solo tree. */
 static void test_solo_gate(void)
 {
     for (uint32_t seat = 1; seat <= 3; seat++) sgn_gate_at(seat);

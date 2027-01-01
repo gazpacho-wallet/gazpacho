@@ -2435,6 +2435,50 @@ static void test_reorg_wait(void)
     CHECK(n_ev(&d, GZ_XSO_EV_ASK) == 0 && !st.asked);
 }
 
+/* rev444a: a source that said a height far above the chain's. What was counted from that height is counted from the
+ * first true block: a raise, a hold and the end of a hold each wait their own blocks, not until the chain is there. */
+static void test_false_tip(void)
+{
+    gz_xso_state_t st;
+    gz_xso_obs_t o;
+    gz_xso_decision_t d;
+    gz_xso_limits_t no = lim_of(GZ_XSO_NORMAL);
+    /* a raise: the first child signed at the false height */
+    fresh(&st, &CP);
+    obs_calm(&o, 900000, 2000);
+    step(&no, &st, &o, &d);
+    CHECK(d.action == GZ_XSO_ACT_CHILD && d.fee == 457 && st.sign_tip == 900000);
+    for (int i = 0; i < 3; i++) o.srv[i].estimate = 20000;
+    for (o.tip = 300001; o.tip < 300004; o.tip++) {
+        step(&no, &st, &o, &d);
+        CHECK(d.action == GZ_XSO_ACT_RESEND && d.fee == 457);          /* never sooner than the preset's blocks */
+    }
+    step(&no, &st, &o, &d);
+    CHECK(d.action == GZ_XSO_ACT_CHILD && d.fee == 4687);              /* Kills xso-false-tip-raise */
+    /* a hold: someone's child at the ordinary rate, first seen at the false height, two blocks unmined */
+    fresh(&st, &CP);
+    obs_calm(&o, 900000, 10000);
+    for (int i = 0; i < 3; i++) conflict(&o, i, GZ_XSO_CONTEST_OCCUPANT, 0x44, 50000, 1000);
+    step(&no, &st, &o, &d);
+    CHECK(!st.live && st.cand_set && st.cand_since == 900000);
+    o.tip = 300001;
+    step(&no, &st, &o, &d);
+    CHECK(!st.live);
+    o.tip = 300003;
+    step(&no, &st, &o, &d);
+    CHECK(st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1);                   /* Kills xso-false-tip-hold */
+    /* its end: the output clear, first at the false height */
+    obs_calm(&o, 900000, 10000);
+    step(&no, &st, &o, &d);
+    CHECK(st.live && st.clear_set);
+    o.tip = 300004;
+    step(&no, &st, &o, &d);
+    CHECK(st.live);
+    o.tip = 300006;
+    step(&no, &st, &o, &d);
+    CHECK(!st.live && n_ev(&d, GZ_XSO_EV_RESOLVED) == 1);              /* Kills xso-false-tip-clear */
+}
+
 /* Every server reports the wallet's own tree step on the output, in this package. */
 static void own_step(gz_xso_obs_t *o, uint64_t fee, uint32_t vsize)
 {
@@ -2530,6 +2574,7 @@ int main(void)
     test_hold_restart();
     test_two_servers();
     test_reorg_wait();
+    test_false_tip();
     test_own_step();
     return check_done();
 }

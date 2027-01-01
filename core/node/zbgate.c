@@ -176,7 +176,7 @@ gz_zb_t gz_c_zb_credit_why(gz_node_t *c, const uint8_t scope[32], const gz_outpo
         if (w.why == GZ_ZBW_OK && p != GZ_PROFILE_DESIGN2) w.why = GZ_ZBW_KICKOFF;
         if (d2 == GZ_SG_HELD_SOLO) {
             /* P4 (safety-rule.md 3a): the records name the solo tree, so the bytes must (revssb M5); then the
-             * whole path signed and verified; then Live */
+             * whole path signed and verified; then Live; then the exit engine's plan and payouts of this funding */
             if (p != GZ_PROFILE_SOLO) {                                                 /* RULE-NODE:ZB_SOLO_FORM_AGREES */
                 p = GZ_PROFILE_UNKNOWN;
                 if (gz_tree_held_solo_check(&c->sg_d2->held, &w)) w.why = GZ_ZBW_PROFILE;   /* the reason, named */
@@ -184,6 +184,8 @@ gz_zb_t gz_c_zb_credit_why(gz_node_t *c, const uint8_t scope[32], const gz_outpo
                 p = GZ_PROFILE_UNKNOWN;
             } else if (r->state != GZ_SIGN_ROUND_LIVE) {                                /* RULE-NODE:ZB_SOLO_LIVE */
                 w.why = GZ_ZBW_NOT_LIVE;
+            } else if (!gz_xs_solo_walk_held(c, scope, funding)) {                      /* RULE-NODE:ZB_SOLO_WALK_HELD */
+                w.why = GZ_ZBW_NO_WALK;      /* the exit engine holds no plan or no payouts of it: nothing pays at E */
             } else {
                 solo_live = 1;
             }

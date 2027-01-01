@@ -14,6 +14,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The order rule (docs/design-2026-12/SOLO-TREE.md 6): no build rebuilds a solo-tree factory before the piece that
+ * loads one raises GZ_TREE_BUILDER_VERSION_MAX to 3 (the switch, with RULE:SOLO_NOT_LOADED and the signer's
+ * GZ_SG_SOLO_HOLD). Until then a saved proposal with record 54 gives a channel no terms (chanterms.c), and a member no
+ * exit plan and no end-date walk (signslot.c, exitslot.c), in every program; the node's own solo test library
+ * (gazpacho_node_test_solo) defines it to 1 to run that code, as the signer's test does with GZ_SG_SOLO_HOLD; no
+ * program links that library. */
+#ifndef GZ_CT_SOLO
+#define GZ_CT_SOLO (GZ_TREE_BUILDER_VERSION_MAX >= 3u)
+#endif
+
 typedef struct {
     uint8_t factory;                /* 1: a factory's; 0: a test build's stand-in, or none (n == 0) */
     /* what is saved (channel_terms field 4, journal.md 9.2) */
@@ -54,6 +64,14 @@ int gz_ct_finish(gz_ct_t *t);
  * last tree transaction, whose output out->vout is the channel, and *kick is -1: there is no kickoff (CN-1a). */
 const char *gz_ct_of_tree(const gz_tree_t *t, const gz_tree_proposal_t *p, const gz_tree_params_t *prm, uint32_t m,
                           gz_ct_t *out, int *leaf, int *kick);
+/* A solo tree is rebuilt from what was saved; whatever rebuilds one holds the saved fee rate, fixed levels and funding
+ * amount to the frozen terms `o` of `n` members first, and this is the one place that does (the signing check asks the
+ * same, safety-rule.md 3a C8). A tree built, funded and signed at another rate agrees with itself, and its payouts and
+ * its channel give the member less than the terms say. GZ_CT_TERMS_NONE: the terms give no solo tree of n members;
+ * _DIFFER: one of the three is not theirs; _SAME, with the tree's parameters in *prm. */
+enum { GZ_CT_TERMS_NONE = 0, GZ_CT_TERMS_DIFFER, GZ_CT_TERMS_SAME };
+int gz_ct_solo_terms(const gz_terms_outer_t *o, uint32_t n, uint64_t rate, uint32_t fixed_levels, uint64_t funding_amount,
+                     gz_tree_params_t *prm);
 /* D of a factory whose signed terms are `o`, for a channel that has `saved` (0: one being opened). An opening needs
  * terms a member may join under as far as D goes (gz_claim_delay_ok). A channel already open keeps what its terms say
  * without that judgement, so that no later floor takes a channel, and its claims, away from its owner; terms from

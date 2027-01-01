@@ -441,6 +441,10 @@ typedef struct {
     const void *exit_port;
     int (*exit_owed)(void *ctx, uint32_t member);
     void *exit_owed_ctx;
+    /* A member's end-date walk of a solo-tree factory (exit.md 6.4a): a gz_node_exit_solo_t (node_exit.h), what the
+     * walk asks of the program, for the node's whole life. NULL: nothing, so every payout goes with its anchor-only
+     * child. Read only by a build that loads a solo-tree factory (chanterms.h GZ_CT_SOLO): no release build. */
+    const void *exit_solo;
     /* The cooperative close (spec/close.md; closeslot.c): its state, in the
      * caller's memory, at least gz_node_close_size() bytes, suitably aligned,
      * for the node's whole life. NULL: no close (its commands answer 503
@@ -650,6 +654,13 @@ int gz_node_version_older(const gz_node_t *node);
  * (program/lwatch.c), which must not read a record another version needs
  * read whole. */
 int gz_node_chan_fields_known(const gz_record_t *rec, uint64_t *unknown);
+
+/* Test builds only (GZ_TEST_KINDS; a release's node library holds no such function), as its one caller is (SOLO-SWITCHES.md
+ * row 35). Member: 1 while the journal names a design-2 channel of its own that was opened and whose round was not given up
+ * (a channel_index reservation in state "used"): a factory that may pay it at its end date by the script its
+ * payout_index record promised, also after that factory has ended. Known once the start has read the journal. A host, or a
+ * member of INTERIM factories only: 0. */
+int gz_node_payout_held(const gz_node_t *node);
 
 /* test_layout_skew (test builds only): the build a test pretends to be. */
 #define GZ_TEST_SKEW_TAG 1u           /* the layout tag with its lowest bit flipped */

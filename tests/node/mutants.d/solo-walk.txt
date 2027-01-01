@@ -1,0 +1,38 @@
+# The solo tree's end-date walk in the member's node (spec/exit.md 6.4a; D-enddatewalk-1 to -7): the switch, the
+# plan and the payouts of the ack, what the channel owes and when the walk is told, leaving early, the exit begun
+# late after a false tip (D-exitreorg-6), and a walk's state that belongs to one attempt. Format: mutants.txt.
+# Killed by test_node_solo (ctest hostile_solo_node; tests/node/solo_walk.h); node-solo-switch-open and the false-tip ones by test_node_lobby.
+node-solo-switch-open	core/node/chanterms.c	    if (!GZ_CT_SOLO) return 0;                                                            /* RULE-NODE:XS_SOLO_SWITCH */	    (void)0;
+node-exit-d2-unplanned	core/node/signslot.c	    in->d2 = p->has_distribution != 0;	    in->d2 = 0;
+node-exit-solo-unsaid	core/node/signslot.c	    in->solo = sg_solo(c->sg_tree);	    in->solo = 0;
+node-owed-any-output	core/node/chanpart.c	        if (op && (k->chan_vout != op->vout || memcmp(k->chan_txid, op->txid, 32) != 0)) continue;   /* RULE-NODE:OWED_OWN_OUTPUT */	        (void)op;
+node-owed-vout-only	core/node/chanpart.c	        if (op && (k->chan_vout != op->vout || memcmp(k->chan_txid, op->txid, 32) != 0)) continue;   /* RULE-NODE:OWED_OWN_OUTPUT */	        if (op && k->chan_vout != op->vout) continue;
+node-owed-unread-zero	core/node/chanpart.c	        if (!k->active && !k->have_snap) { *sat = UINT64_MAX; continue; }	        if (!k->active && !k->have_snap) continue;
+node-owed-own-only	core/node/chanpart.c	        *sat = sat_add(*sat, own > other ? own : other);	        *sat = sat_add(*sat, own);
+node-owed-other-only	core/node/chanpart.c	        *sat = sat_add(*sat, own > other ? own : other);	        *sat = sat_add(*sat, other);
+node-owed-not-told	core/node/exitslot.c	            xs_tell_owed(c, xs_at(c, i));                                               /* RULE-NODE:OWED_BEFORE_ACTING */\n            if ((st = gz_xe_handle(xs_at(c, i), ev, out)) != GZ_OK) return st;	            if ((st = gz_xe_handle(xs_at(c, i), ev, out)) != GZ_OK) return st;
+node-owed-uncapped	core/node/exitslot.c	    if (b > p->node[p->n_nodes - 1u].chan_amount) b = p->node[p->n_nodes - 1u].chan_amount;   /* RULE-NODE:OWED_CAPPED */	    (void)0;
+node-state-constant	core/node/exitslot.c	    *has_channel = gz_chp_owed(c, scope, NULL, balance_sat) > 0;	    *has_channel = 0; *balance_sat = 0; (void)c; (void)scope;
+node-solo-leaves	core/node/exitslot.c	    if (x->plan.solo) return np_command_result(out, cmd, 409, "not_tree_half");         /* RULE-NODE:SOLO_NO_LEAVE */	    (void)0;
+node-solo-gate-leaves	core/node/exitslot.c	        if (x->plan.solo) {\n            /* D-solo4c-1	        if (0) {\n            /* D-solo4c-1
+node-leave-after-false-tip	core/node/exitslot.c	    if (!gz_xe_may_begin(x, GZ_XE_WHY_USER)) return np_command_result(	    if (x->started || x->ended) return np_command_result(
+node-gate-after-false-tip	core/node/exitslot.c	        if (!gz_xe_may_begin(x, GZ_XE_WHY_GATE_FAILED)) {	        if (x->started || x->ended) {
+node-gate-lost	core/node/exitslot.c	            if (!gz_xe_at_end(x) || (x->reason != GZ_XE_WHY_PAYOUT && x->reason != GZ_XE_WHY_USER))   /* RULE-NODE:GATE_NOT_LOST */	
+node-gate-lost-person	core/node/exitslot.c	(x->reason != GZ_XE_WHY_PAYOUT && x->reason != GZ_XE_WHY_USER))	(x->reason != GZ_XE_WHY_PAYOUT))
+node-gate-near-end	core/exit/exit_engine.c	    return x->tip_synced && (uint64_t)x->tip + (uint64_t)x->plan.n_steps * x->plan.c.A < x->plan.end_height;   /* RULE-EXIT:AGAIN_NOT_NEAR_E */	    return x->tip_synced;
+node-gate-unsynced	core/exit/exit_engine.c	    return x->tip_synced && (uint64_t)x->tip + 	    return (uint64_t)x->tip + 
+node-owed-no-flight-own	core/node/chanpart.c	        own = sat_add(s->own_state.member_balance, state_flight(&s->own_state));	        own = s->own_state.member_balance;
+node-owed-no-flight-other	core/node/chanpart.c	        other = sat_add(s->other_state.member_balance, state_flight(&s->other_state));	        other = s->other_state.member_balance;
+node-solo-no-walk	core/node/exitslot.c	    if (gz_xs_on(c) && !c->xs_att_cap && h->leaf_len == 0) return 0;                    /* RULE-NODE:SOLO_NEEDS_WALK */	    (void)0;
+node-hold-refused	core/node/exitslot.c	    case GZ_XSO_REC_HOLD:                         /* payout_hold: the solo walk's, a member's */   /* RULE-NODE:PAYOUT_HOLD_LOADED */\n        if (gz_xs_host_on(c)) return GZ_ERR_CORRUPT;\n        break;	    case GZ_XSO_REC_HOLD: return GZ_ERR_CORRUPT;
+node-hold-at-host	core/node/exitslot.c	        if (gz_xs_host_on(c)) return GZ_ERR_CORRUPT;\n        break;\n#endif	        break;\n#endif
+node-sign-tip-kept	core/exit/exit_solo.c	    if (st->sign_tip > obs->tip) st->sign_tip = obs->tip;                               /* RULE:SOLO_SIGN_TIP_GONE */	    (void)0;
+node-solo-state-kept	core/exit/exit_engine.c	    memset(s, 0, sizeof *s);\n    s->params = params;	    s->params = params;
+node-solo-owed-kept	core/exit/exit_engine.c	    x->owed_known = 0;                                                          /* RULE-EXIT:SOLO_OWED_ONE_CHANNEL */	    (void)0;
+# SOLO-SWITCHES.md row 33, the node's half: every rebuild of a solo tree asks gz_ct_solo_terms (core/node/chanterms.c).
+# Killed by test_node_solo solo-walk (tests/node/solo_walk.h sw_terms); the host's caller by node_hostrec. The three
+# comparisons' own mutants are zb-solo-terms-rate, -levels and -funding (solo-gate.txt), which end here too.
+solo-terms-rate-any	core/node/chanterms.c	    if (same == GZ_CT_TERMS_DIFFER) return GZ_CT_HELD_TERMS;                              /* RULE-NODE:CT_SOLO_TERMS */\n    if (same != GZ_CT_TERMS_SAME) return 0;	    if (same == GZ_CT_TERMS_NONE) return 0;
+solo-terms-held-unnamed	core/node/signslot.c	 == GZ_CT_HELD_TERMS && c->sg_out && c->sg_line_st == GZ_OK)	 == GZ_CT_HELD_TERMS && 0)
+solo-terms-exit-unnamed	core/node/signslot.c	 == GZ_CT_HELD_TERMS) return GZ_SG_EXIT_TERMS; 	 == GZ_CT_HELD_TERMS) return GZ_SG_EXIT_TREE; 
+solo-terms-chan-unnamed	core/node/chanterms.c	        if (got == GZ_CT_HELD_TERMS) *why = "terms";\n	

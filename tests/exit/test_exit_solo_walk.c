@@ -341,6 +341,17 @@ static void hh_source(void)
     /* mutant xsw-late-unsaid, xsw-late-repeats */
     CHECK_EQ(NPU, 0); CHECK_EQ(logs("exit_payout_source_late"), 1);                 /* not in silence, and said once */
     LATE = 0; answer(); CHECK_EQ(pushes_now(d), 1);
+    /* late since a height far above the chain's, which the source said and took back: said by the chain's own blocks */
+    world(0, E0 + 600);
+    LATE = 1;
+    step(); next();
+    CHECK(X.started && NPU == 0);
+    TIP = E0; FORK++;
+    step(); next(); next(); CHECK_EQ(logs("exit_payout_source_late"), 0);
+    /* mutant xsw-late-false-tip */
+    next(); CHECK_EQ(logs("exit_payout_source_late"), 1);
+    LATE = 0; answer(); CHECK_EQ(pushes_now(d), 1);
+    sound();
     /* one watch lower on the path unanswered: the distribution needs the funding output's alone */
     world(0, E0);
     MUM_ON = 1; memcpy(MUM_OP.txid, PLAN.node[0].txid, 32); MUM_OP.vout = PLAN.node[1].parent_vout;

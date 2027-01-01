@@ -84,7 +84,8 @@ static void ct_rec_host(const ct_world_t *w)
     static gz_ch_state_t vs;
     static gz_che_persist_t was;
     gz_che_ver_t first, mid;
-    chp_chan_t *k = NULL;
+    chp_chan_t *k = NULL, *q = NULL;
+    gz_outpoint_t op;
     uint8_t key[33], scope[32], script[34];
     size_t b0;
     int at;
@@ -94,15 +95,17 @@ static void ct_rec_host(const ct_world_t *w)
     const uint32_t ch = (uint32_t)(k - c->chp->ch);
     memcpy(key, k->peer.key, 33);
     memcpy(scope, w->scope, 32);
+    memcpy(op.txid, k->chan_txid, 32);                       /* the output the plan names for this member */
+    op.vout = k->chan_vout;
 
     /* the member's commitments are told whatever the host's own is worth; a signature that is none: not publishable */
     memset(script, 0, sizeof script);
     ct_rec_name(k);
-    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && !d.present && !d.may_publish && !d.stopped);
+    CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 1 && !d.present && !d.may_publish && !d.stopped);
     CHECK(d.n_theirs >= 1 && !memcmp(d.theirs[0].txid, k->e.p.other_txid, 32) && !d.theirs[0].revoked);
     CHECK(d.theirs[0].value > 0);
     ct_rec_sign(k, script);
-    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present && d.tx == tx && d.len > 0);
+    CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present && d.tx == tx && d.len > 0);
     CHECK(!memcmp(d.own_txid, k->e.p.own_txid, 32) && d.own_n == k->e.p.own_n && d.local_delay == 144);
     /* the commitment the recovery would publish holds the factory's own claim delay (term 44; this body runs at
      * D = 144 and at D = 180), and the host's delayed output waits W all the same: R4 counts 144 blocks, never D */
@@ -110,10 +113,10 @@ static void ct_rec_host(const ct_world_t *w)
     CHECK(d.may_publish == gz_pay_may_force(&c->chp->pay, ch) && d.may_publish);
     /* H22: a channel whose latest state a restore left unproven is never published */
     c->chp->pay.p.h22_stale = 1u << ch;
-    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present && !d.may_publish);   /* kills rec-h22 */
+    CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present && !d.may_publish);   /* kills rec-h22 */
     c->chp->pay.p.h22_stale = 0;
     /* a buffer too short is no commitment */
-    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, 10) == 1 && !d.present && !d.may_publish);          /* kills rec-cap-tx */
+    CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, 10) == 1 && !d.present && !d.may_publish);          /* kills rec-cap-tx */
 
     /* rev443g M-1: a number of the member's commitment taken back twice (#442: two payments refused in one signed
      * batch, the refusals apart). The member holds the host's signature for the first version, the middle one and
@@ -128,7 +131,7 @@ static void ct_rec_host(const ct_world_t *w)
     k->e.p.held_more[0] = mid;
     k->e.p.n_held_more = 1;
     CHECK(mid.value > 0 && mid.value != first.value && memcmp(mid.txid, first.txid, 32) != 0);
-    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present);
+    CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present);
     CHECK(ct_rec_told(&d, k->e.p.other_txid) == 0 && ct_rec_told(&d, first.txid) > 0);
     at = ct_rec_told(&d, mid.txid);
     CHECK(at > 0 && !d.theirs[at].revoked && d.theirs[at].value == mid.value && d.theirs[at].vout == mid.vout);
@@ -137,21 +140,21 @@ static void ct_rec_host(const ct_world_t *w)
     /* another member's key, another factory: not this channel, neither read nor stopped */
     b0 = N[SCRATCH].n_batches;
     key[5] ^= 1;
-    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 0);                                   /* kills rec-chan-key */
-    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &N[SCRATCH].list));
+    CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 0);                                   /* kills rec-chan-key */
+    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &op, &N[SCRATCH].list));
     key[5] ^= 1;
     scope[5] ^= 1;
-    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 0);                                   /* kills rec-chan-scope */
-    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &N[SCRATCH].list));
+    CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 0);                                   /* kills rec-chan-scope */
+    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &op, &N[SCRATCH].list));
     scope[5] ^= 1;
     CHECK(!k->e.p.stopped && N[SCRATCH].n_batches == b0);
 
     /* the stop: saved, once, and still there after a start */
-    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &N[SCRATCH].list));
+    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &op, &N[SCRATCH].list));
     CHECK(k->e.p.stopped && N[SCRATCH].n_batches == b0 + 1);                                                 /* kills rec-stop-unsaved */
     CHECK(h_said(&N[SCRATCH], 0, "chan-stopped"));
-    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.stopped);                      /* kills rec-stop-unsaid */
-    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &N[SCRATCH].list));
+    CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.stopped);                      /* kills rec-stop-unsaid */
+    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &op, &N[SCRATCH].list));
     CHECK(N[SCRATCH].n_batches == b0 + 1);                                                                   /* kills rec-stop-again */
     c = ct_rec_restart();
     k = &c->chp->ch[ch];
@@ -159,11 +162,11 @@ static void ct_rec_host(const ct_world_t *w)
     /* and the middle version with it, across the restart: before the member revokes that number, and after, when
      * it is an old state (old_commitment) */
     CHECK(k->e.p.n_held_more == 1 && !memcmp(&k->e.p.held_more[0], &mid, sizeof mid));
-    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present);
+    CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present);
     at = ct_rec_told(&d, mid.txid);
     CHECK(at > 0 && !d.theirs[at].revoked && d.theirs[at].value == mid.value);
     k->e.p.other_revoked = k->e.p.held_n;
-    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1);
+    CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 1);
     at = ct_rec_told(&d, mid.txid);
     CHECK(at > 0 && d.theirs[at].revoked && d.theirs[at].value == mid.value);
     k->e.p.other_revoked = GZ_CHE_NONE;
@@ -176,7 +179,7 @@ static void ct_rec_host(const ct_world_t *w)
     k->e.p.stopped = 0;
     c->cfg.test_layout_skew = GZ_TEST_SKEW_HELD;
     b0 = N[SCRATCH].n_batches;
-    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &N[SCRATCH].list));
+    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &op, &N[SCRATCH].list));
     CHECK(N[SCRATCH].n_batches == b0 + 1);
     c = ct_rec_restart();
     k = &c->chp->ch[ch];
@@ -187,8 +190,39 @@ static void ct_rec_host(const ct_world_t *w)
           !memcmp(&k->e.p.own_state, &was.own_state, sizeof was.own_state) && k->e.p.own_n == was.own_n &&
           !memcmp(&k->e.p.other_state, &was.other_state, sizeof was.other_state) &&
           !memcmp(&k->e.p.held_state, &was.held_state, sizeof was.held_state));
-    CHECK(gz_chp_rec_read(c, scope, key, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present);
+    CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.present);
     CHECK(ct_rec_told(&d, mid.txid) < 0 && ct_rec_told(&d, first.txid) > 0 && ct_rec_told(&d, k->e.p.other_txid) == 0);
+
+    /* SOLO-SWITCHES.md row 16: a failed attempt's channel with the same member stands before the funded one's, both
+     * active. The recovery reads and stops the one on its plan's output, and never the other: read the failed one and
+     * nothing is recovered at E, stop it and the funded one goes on taking payments. */
+    for (int i = (int)ch + 1; i < GZ_NODE_MAX_CHANNELS && !q; i++)
+        if (!c->chp->ch[i].used) q = &c->chp->ch[i];
+    CHECK(q != NULL);
+    if (!q) { ct_replay_end(); return; }
+    *q = *k;                                                 /* the funded attempt's: another output, another state */
+    q->file = k->file + (q - k);
+    q->channel_id[3] ^= 1;
+    q->chan_txid[3] ^= 1;
+    k->e.p.stopped = 1;                                      /* the failed one's; the funded one still takes payments */
+    q->e.p.stopped = 0;
+    CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 1 && d.stopped);
+    memcpy(op.txid, q->chan_txid, 32);
+    CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 1 && !d.stopped);      /* kills rec-chan-first */
+    k->e.p.stopped = 0;
+    b0 = N[SCRATCH].n_batches;
+    at = (int)N[SCRATCH].n_log;
+    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, scope, key, &op, &N[SCRATCH].list));
+    CHECK(q->e.p.stopped && !k->e.p.stopped && N[SCRATCH].n_batches == b0 + 1);
+    {
+        char id[9];
+        for (int i = 0; i < 4; i++) snprintf(id + 2 * i, 3, "%02x", q->channel_id[i]);
+        CHECK(h_said(&N[SCRATCH], (size_t)at, "chan-stopped") && h_said(&N[SCRATCH], (size_t)at, id));   /* the funded one named */
+    }
+    /* two channels of one transaction: the other output is the neighbour's */
+    op.vout ^= 1u;
+    CHECK(gz_chp_rec_read(c, scope, key, &op, script, &hp, &hw, &d, tx, sizeof tx) == 0);              /* kills rec-chan-any-vout */
+    q->used = 0;
     ct_replay_end();
 }
 

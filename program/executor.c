@@ -144,6 +144,14 @@ static void port_payout_floor(void *ctx, uint32_t next)
     gzp_exec_t *ex = ctx;
     gzp_log("payout-floor-told next=%u", (unsigned)next);
     if (ex->wport) gzp_wport_payout_floor_known(ex->wport, next);
+#ifdef GZP_TEST_BUILD
+    /* A member with a design-2 factory opens its payout wallet again at every start (SOLO-SWITCHES.md row 35): what the
+     * end date paid it is on chain at an index only that wallet's scan reads. Any other member opens none (revb9a M-1). */
+    if (ex->payout_wport_get && gz_node_payout_held(ex->node)) {
+        gzp_wport_t *w = ex->payout_wport_get(ex->payout_wport_ctx);
+        if (w) gzp_wport_set_payout_floor(w, next);
+    }
+#endif
 }
 
 /* The key port (ports.h; docs/notes/keys.md): per-lobby keys derived from
@@ -908,6 +916,17 @@ static void execute_one(void *ctx, const gz_action_t *a)
 #endif
         break;
     case GZ_ACTION_BROADCAST_PACKAGE:
+#ifdef GZP_TEST_BUILD
+        {
+            /* The run's record names every transaction sent: the parent's bytes, then the child's (row 36). */
+            size_t n = a->u.broadcast_package.txs.len;
+            char *hex = malloc(2 * n + 1);
+            if (!hex) abort();
+            gzp_hex(a->u.broadcast_package.txs.data, n, hex);
+            gzp_log("test-broadcast-package len=%zu parent_len=%u hex=%s", n, (unsigned)a->u.broadcast_package.parent_len, hex);
+            free(hex);
+        }
+#endif
         chain_answer(ex, gzp_chain_broadcast_package(ex->chain, a->u.broadcast_package.txs.data,
                                                      a->u.broadcast_package.txs.len,
                                                      a->u.broadcast_package.parent_len),

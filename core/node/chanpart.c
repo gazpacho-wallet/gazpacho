@@ -674,6 +674,15 @@ int gz_chp_leaf_over(const gz_node_t *c, const uint8_t txid[32], uint32_t vout)
     return x && x->state == 3u;
 }
 
+#ifdef GZ_TEST_KINDS
+int gz_node_payout_held(const gz_node_t *c)
+{
+    for (uint32_t i = 0; c && c->chp_on && !c->cfg.host && i < CHP_IDX_MAX; i++)
+        if (c->chp->idx[i].used && c->chp->idx[i].role == 2u && c->chp->idx[i].state == 2u) return 1;   /* RULE-NODE:PAYOUT_HELD */
+    return 0;
+}
+#endif
+
 static chp_idx_t *idx_by_c(chp_t *p, uint32_t epoch, uint32_t ci)
 {
     for (uint32_t i = 0; i < CHP_IDX_MAX; i++)
@@ -4366,6 +4375,26 @@ static uint64_t state_flight(const gz_ch_state_t *s)
     return sum;
 }
 
+int gz_chp_owed(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op, uint64_t *sat)
+{
+    int n = 0;
+    *sat = 0;
+    if (!c->chp_on) return 0;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        const chp_chan_t *k = &c->chp->ch[i];
+        const gz_che_persist_t *s = k->active ? &k->e.p : &k->snap;
+        uint64_t own, other;
+        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;
+        if (op && (k->chan_vout != op->vout || memcmp(k->chan_txid, op->txid, 32) != 0)) continue;   /* RULE-NODE:OWED_OWN_OUTPUT */
+        n++;
+        if (!k->active && !k->have_snap) { *sat = UINT64_MAX; continue; }                   /* RULE-NODE:OWED_UNREADABLE */
+        own = sat_add(s->own_state.member_balance, state_flight(&s->own_state));
+        other = sat_add(s->other_state.member_balance, state_flight(&s->other_state));
+        *sat = sat_add(*sat, own > other ? own : other);                                    /* RULE-NODE:OWED_THE_MOST */
+    }
+    return n;
+}
+
 /* What stands against a cooperative close of factory `scope` in this member's channels (the close's fail-closed
  * gate before balances, closeslot.c recorded_balance; fix round 1 of the audit of #382: review b M-1, M-2, review
  * a M-3, L-4). Unlike gz_chp_member_held (the guard's amount lost, which reads active channels only), every used
@@ -4412,22 +4441,26 @@ int gz_chp_close_held(gz_node_t *c, const uint8_t scope[32], uint64_t *sat)
 #ifdef GZ_TEST_KINDS
 /* ---- the host's recovery (recslot.c; HOST-RECOVERY.md part 2) ---- */
 
-static chp_chan_t *rec_chan(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33])
+/* The host's channel with the member `key` in factory `scope` on the output `op`, the plan's own. A lobby whose attempt
+ * failed can still have that attempt's channel with the same member beside the funded one's (d2-open.md 6.4): without
+ * the output the recovery would read, and stop, whichever comes first. */
+static chp_chan_t *rec_chan(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op)
 {
     if (!c->chp_on || !c->cfg.host) return NULL;
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
         chp_chan_t *k = &P(c)->ch[i];
         if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0 &&
-            memcmp(k->peer.key, key, 33) == 0)
+            memcmp(k->peer.key, key, 33) == 0 && k->chan_vout == op->vout &&
+            memcmp(k->chan_txid, op->txid, 32) == 0)                                              /* RULE-NODE:REC_OWN_OUTPUT */
             return k;
     }
     return NULL;
 }
 
-int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const uint8_t script[34],
+int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op, const uint8_t script[34],
                     gz_chhp_t *h, gz_chhp_scratch_t *sc, gz_xhr_chan_t *out, uint8_t *tx, size_t cap)
 {
-    chp_chan_t *k = rec_chan(c, scope, key);
+    chp_chan_t *k = rec_chan(c, scope, key, op);
     if (!k) return 0;
     /* no copy of the guard is kept here (H22): after a restore the payment engine blocks every channel */
     (void)gz_chhp_read(&k->e, script, GZ_CHE_NONE, h, sc);
@@ -4461,9 +4494,10 @@ int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33]
     return 1;
 }
 
-gz_status_t gz_chp_rec_stop(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], gz_action_list_t *out)
+gz_status_t gz_chp_rec_stop(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op,
+                            gz_action_list_t *out)
 {
-    chp_chan_t *k = rec_chan(c, scope, key);
+    chp_chan_t *k = rec_chan(c, scope, key, op);
     gz_status_t st;
     if (!k || k->e.p.stopped || gz_che_host_stop(&k->e) != GZ_CHE_OK) return GZ_OK;
     if ((st = save_batch(c, k, 0, &k->e.p, NULL, out)) != GZ_OK) return st;                        /* RULE-NODE:REC_STOP_SAVED */
