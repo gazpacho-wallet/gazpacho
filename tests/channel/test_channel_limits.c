@@ -66,6 +66,39 @@ static void start(uint64_t max_in_flight, uint64_t host_reserve)
 
 static gz_che_env_t *env(void) { return &S.member.e->env; }
 
+/* A host that keeps no rule of its own before it offers (neither the reserve it was told nor rule 39): the payment
+ * goes into its log and to the member as gz_che_add would put it there, and its next signature covers it. The host of
+ * HH-41: since rule 39 an honest host stops a few satoshis short of the line these tests are about (rev450c M1). */
+static int rogue_host;
+static int rogue_add(uint64_t amount, const uint8_t hash[32], uint32_t cltv)
+{
+    gz_che_t *e = S.host.e;
+    gz_che_upd_t *u;
+    gz_che_msg_t m;
+    if (e->p.n_upd == GZ_CHE_MAX_UPD) return GZ_CHE_E_FULL;
+    u = &e->p.upd[e->p.n_upd++];
+    memset(u, 0, sizeof *u);
+    u->kind = GZ_CHE_ADD;
+    u->from = GZ_CH_SIDE_HOST;
+    u->id = e->p.next_id++;
+    u->amount = amount;
+    u->cltv = cltv;
+    memcpy(u->hash, hash, 32);
+    memset(&m, 0, sizeof m);
+    m.type = GZ_CHE_MSG_ADD;
+    m.id = u->id;
+    m.amount = amount;
+    m.cltv = cltv;
+    memcpy(m.hash, hash, 32);
+    S.member.in.m[S.member.in.tail++ % SIM_QUEUE] = m;
+    return GZ_CHE_OK;
+}
+
+static int host_add(uint64_t amount, const uint8_t hash[32], uint32_t cltv)
+{
+    return rogue_host ? rogue_add(amount, hash, cltv) : sim_call_add(&S, &S.host, amount, hash, cltv);
+}
+
 /* The host offers `amount` and signs; the member's answer: 0 committed, a
  * GZ_CHE_WHY_* refusal otherwise. The commitment then completes either
  * way (without the refused payment). */
@@ -76,7 +109,7 @@ static uint64_t offer(uint64_t amount, uint32_t cltv, uint64_t *id)
     uint32_t i, sent = S.member.n_sent;
     hash_of(pre, hs, ++seq);
     *id = S.host.e->p.next_id;
-    CHECK(sim_call_add(&S, &S.host, amount, hs, cltv) == GZ_CHE_OK);
+    CHECK(host_add(amount, hs, cltv) == GZ_CHE_OK);
     CHECK(sim_sync(&S) == 0);
     for (i = sent; i < S.member.n_sent; i++)
         if (S.member.sent[i].type == GZ_CHE_MSG_REFUSED && S.member.sent[i].id == *id) why = S.member.sent[i].amount;
@@ -98,7 +131,7 @@ static void pay(uint64_t amount)
     uint64_t id;
     hash_of(pre, hs, ++seq);
     id = S.host.e->p.next_id;
-    CHECK(sim_call_add(&S, &S.host, amount, hs, 900) == GZ_CHE_OK);
+    CHECK(host_add(amount, hs, 900) == GZ_CHE_OK);
     CHECK(sim_sync(&S) == 0);
     env()->copy_through = S.member.e->p.other_revoked;
     CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);
@@ -116,11 +149,88 @@ static uint64_t host_keeps(void)   /* the host's own part of the newest commitme
     return left;
 }
 
+/* The most the host's own engine offers now (every rule of its own), and the highest rate it sets, on a copy. */
+static uint64_t host_most(int fee)
+{
+    static gz_che_t probe;
+    static gz_che_out_t out;
+    uint64_t lo = 0, hi = fee ? 1000000 : 1000000 - 1;
+    uint8_t pre[32], hs[32];
+    hash_of(pre, hs, 60000);
+    while (lo < hi) {
+        const uint64_t mid = (lo + hi + 1) / 2;
+        probe = *S.host.e;
+        if ((fee ? gz_che_update_fee(&probe, mid, &out) : gz_che_add(&probe, mid, hs, 900, &out)) == GZ_CHE_OK) lo = mid;
+        else hi = mid - 1;
+    }
+    return lo;
+}
+
+/* The host's own output, after every fee, on both newest commitments: the smaller. */
+static uint64_t host_output(void)
+{
+    gz_ch_commit_t a, b;
+    CHECK(gz_ch_build_commitment(ctx, &S.member.e->p.own_state, GZ_CH_SIDE_MEMBER, &a) == GZ_CH_OK);
+    CHECK(gz_ch_build_commitment(ctx, &S.member.e->p.other_state, GZ_CH_SIDE_HOST, &b) == GZ_CH_OK);
+    return a.host_main < b.host_main ? a.host_main : b.host_main;
+}
+
+/* A fee change the reserve does not cover (D-fix450m-3; D-fix456-4 is the owner's): an honest host told a reserve sets
+ * no rate that would be paid from it, and offers nothing at a raised rate that would. The same host told of none does.
+ * The member's own check of an update_fee is what it was: nothing here fails a channel. */
+static void reserve_and_fees(void)
+{
+    static const uint64_t told[] = {2337, 11737, 50000};
+    for (size_t i = 0; i < sizeof told / sizeof told[0]; i++) {
+        uint8_t pre[32], hs[32];
+        uint64_t top, free_top, most;
+        start(0, told[i]);
+        pay(900000);
+        free_top = host_most(1);                                            /* told of none: down to P(r) or dust */
+        S.host.e->cfg.host_reserve = told[i];
+        top = host_most(1);
+        CHECK(top > 100 && top < free_top);                                 /* Kills hostres-fee-ahead */
+        /* at that rate the member fills its four places with payments that have an output: the worst it can do */
+        CHECK(sim_call_fee(&S, &S.host, top + 1) == GZ_CHE_E_REFUSED && S.host.e->p.n_upd == 0);
+        CHECK(sim_call_fee(&S, &S.host, top) == GZ_CHE_OK);
+        for (int k = 0; k < (int)GZ_CHE_MAX_EACH_WAY; k++) {
+            hash_of(pre, hs, ++seq);
+            CHECK(sim_call_add(&S, &S.member, gz_ch_htlc_min(S.host.e->cfg.base.penalty_rate), hs, 900) == GZ_CHE_OK);
+        }
+        CHECK(sim_sync(&S) == 0 && S.member.e->p.own_state.commit_feerate == top &&
+              S.member.e->p.own_state.n_htlcs == GZ_CHE_MAX_EACH_WAY);
+        CHECK(host_output() >= told[i]);                                    /* the whole reserve, after every fee */
+        CHECK(host_output() < told[i] + 1500);                              /* and no more kept than the rule asks */
+        /* lower is never refused, down to the factory's own rate; the line there is L2a's again */
+        CHECK(sim_call_fee(&S, &S.host, 100) == GZ_CHE_OK && sim_sync(&S) == 0);
+        CHECK(S.member.e->p.own_state.commit_feerate == 100 && !S.member.e->p.failed && !S.host.e->p.failed);
+        sim_free(&S);
+
+        /* a raised rate first, then the most the host pays in at it */
+        start(0, told[i]);
+        S.host.e->cfg.host_reserve = told[i];
+        pay(800000);
+        CHECK(sim_call_fee(&S, &S.host, 5000) == GZ_CHE_OK && sim_sync(&S) == 0);
+        most = host_most(0);
+        CHECK(most > 100000 && most < 200000 - told[i]);
+        pay(most);
+        CHECK(host_output() >= told[i]);                                    /* Kills hostres-fee-offer */
+        sim_free(&S);
+    }
+    /* told more than any channel holds: no rise at all, and no wrap */
+    start(0, 0);
+    pay(100000);
+    S.host.e->cfg.host_reserve = UINT64_MAX;
+    CHECK(sim_call_fee(&S, &S.host, 101) == GZ_CHE_E_REFUSED && sim_call_fee(&S, &S.host, 100) == GZ_CHE_OK);
+    sim_free(&S);
+}
+
 static void host_reserve(void)
 {
     uint8_t pre[32], hs[32];
-    uint64_t id, mine;
+    uint64_t id, mine, rule39;
     const uint64_t most = 1000000 - 2337;
+    rogue_host = 1;
     /* to the line, exactly; one sat above it is never on a commitment */
     start(0, 2337);
     CHECK(S.host.e->cfg.host_reserve == 0);
@@ -142,6 +252,20 @@ static void host_reserve(void)
     pay(97663);
     CHECK(sim_call_fail(&S, &S.host, mine) == GZ_CHE_OK && sim_sync(&S) == 0);
     CHECK(S.member.e->p.own_state.member_balance == most && host_keeps() == 2337);
+    sim_free(&S);
+    rogue_host = 0;
+    /* the honest host keeps both rules and stops at the tighter of the two. 2,337: rule 39's margin for payments still
+     * to come is a little more at this rate, told of the reserve or not; 11,737: the reserve, to the satoshi. What it
+     * offers is committed: the member's line is never met */
+    start(0, 2337);
+    pay(900000);
+    rule39 = host_most(0);
+    CHECK(rule39 < most - 900000);
+    S.host.e->cfg.host_reserve = 2337;
+    CHECK(host_most(0) == rule39);
+    S.host.e->cfg.host_reserve = 11737;
+    CHECK(host_most(0) == 1000000 - 11737 - 900000);                         /* Kills hostres-host-offer, hostres-fee-at-r */
+    CHECK(offer(host_most(0), 900, &id) == 0 && host_keeps() == 11737);
     sim_free(&S);
     /* the honest host, told the same value, offers to the line and no further */
     start(0, 2337);
@@ -808,6 +932,7 @@ int main(void)
 #if GZ_CH_RULE_OFF == 0
     caps();
     host_reserve();
+    reserve_and_fees();
     budget();
     expiry();
     no_env();

@@ -44,3 +44,15 @@ hostres-view-joined	core/node/view.c	    if (m->joined) {\n        if (m->has_ho
 hostres-evidence-held	core/node/chanpart.c	        if (said_tried) (void)said_settle(k, said_was, NULL);\n	
 hostres-evidence-settle	core/node/chanpart.c	if (k->e.p.failed || !(k->e.p.open_flags & 2)) {                                    /* RULE-NODE:RESERVE_EVIDENCE_TAKEN */	if (0) {
 hostres-evidence-failed-saved	core/node/chanpart.c	if (k->said_unsaved && !k->e.p.failed && (k->e.p.open_flags & 2) && (st = save_said(c, k, out)) != GZ_OK) return st;	if (k->said_unsaved && (st = save_said(c, k, out)) != GZ_OK) return st;
+# After the merge with the round's own opening, the solo tree's channel and rule 39 (D-fix450m-1 to 5): the evidence kept by
+# a round's opening too (chan_opening.h op_reserve_said), the saved reserve compared at a start (chan_terms.h
+# ct_reserve_at_start), a solo tree's channel carrying it (chan_solo.h, test_node_solo), and a raised fee that would be
+# paid from it (test_channel_limits.c reserve_and_fees, host_reserve).
+hostres-op-evidence	core/node/chanpart.c	        said_tried = said_take(k, kind, rec, &said_was);                                     /* RULE-NODE:OP_RESERVE_EVIDENCE */\n	
+hostres-op-settle	core/node/chanpart.c	    if (said_tried && (st = said_settle(k, said_was, out)) != GZ_OK) return st;\n    return op_after(c, k, out);	    (void)said_tried;\n    return op_after(c, k, out);
+hostres-start-same	core/node/chanterms.c	if (!opening && out->host_reserve != saved) return GZ_CT_WRONG;	(void)saved;
+hostres-start-no-seat	core/node/chanterms.c	if (!opening && !s->lobby.m.joined) out->host_reserve = saved;	
+hostres-solo-dropped	core/node/chanterms.c	out->host_reserve = q->host_reserve;	out->host_reserve = out->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? 0 : q->host_reserve;
+hostres-fee-ahead	core/channel/chan_engine.c	        st->payout_reserve = e->cfg.host_reserve;   /* RULE-CH:AHEAD_RESERVE */	        (void)0;
+hostres-fee-offer	core/channel/chan_engine.c	st->commit_feerate > e->cfg.tree_rate && e->cfg.host_reserve > st->payout_reserve	e->p.upd[e->p.n_upd - 1].kind == GZ_CHE_FEE && e->cfg.host_reserve > st->payout_reserve
+hostres-fee-at-r	core/channel/chan_engine.c	st->commit_feerate > e->cfg.tree_rate && e->cfg.host_reserve > st->payout_reserve	e->cfg.host_reserve > st->payout_reserve

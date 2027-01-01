@@ -1766,6 +1766,36 @@ static void ct_sign_both(gz_che_t *h, gz_che_t *m, gz_che_out_t *out)
     }
 }
 
+/* gz_che_add by a host that keeps no rule of its own first (rev450c M1: rule 39 would stop it short of the line): the
+ * payment in its log and the message to the member. It keeps what its next commitment cannot do without: 1,000 sat,
+ * far under the reserve, for the fee, the anchor and dust. */
+static int ct_rogue_add(gz_che_t *h, uint64_t amount, const uint8_t hash[32], uint32_t cltv, gz_che_out_t *out)
+{
+    gz_che_upd_t *u;
+    gz_che_msg_t *m;
+    uint64_t left = h->p.own_state.funding_amount - h->p.own_state.member_balance;
+    for (uint32_t k = 0; k < h->p.own_state.n_htlcs; k++) left -= h->p.own_state.htlcs[k].amount;
+    if (h->p.n_upd == GZ_CHE_MAX_UPD || left < amount + 1000u) return GZ_CHE_E_REFUSED;
+    u = &h->p.upd[h->p.n_upd++];
+    memset(u, 0, sizeof *u);
+    u->kind = GZ_CHE_ADD;
+    u->from = GZ_CH_SIDE_HOST;
+    u->id = h->p.next_id++;
+    u->amount = amount;
+    u->cltv = cltv;
+    memcpy(u->hash, hash, 32);
+    out->n = 1;
+    memset(&out->act[0], 0, sizeof out->act[0]);
+    out->act[0].kind = GZ_CHE_ACT_SEND;
+    m = &out->act[0].msg;
+    m->type = GZ_CHE_MSG_ADD;
+    m->id = u->id;
+    m->amount = amount;
+    m->cltv = cltv;
+    memcpy(m->hash, hash, 32);
+    return GZ_CHE_OK;
+}
+
 /* A host that takes no notice of the join's record 10 (its engine told of none) pays the member all it will keep: 500
  * sat at a time, then less, down to the last sat (small ones, which need no second-stage signature of the stand-in
  * signer; test_channel_limits.c has the large ones, with real signatures). Each is committed and released. What the
@@ -1804,7 +1834,7 @@ static uint64_t ct_grind(const gz_ct_t *e)
         gz_che_set_env(&m, &env);
         gz_put_u32(pre, i);
         gz_ch_sha256(pre, 32, hash);
-        rc = gz_che_add(&h, step, hash, env.tip + 1000, &out);
+        rc = gz_che_offer_waits(&h) ? GZ_CHE_E_WAIT : ct_rogue_add(&h, step, hash, env.tip + 1000, &out);
         if (rc == GZ_CHE_E_WAIT) {                    /* a refusal's round still open: closed first, the same step again */
             ct_sign_both(&h, &m, &out);
             continue;
@@ -1832,6 +1862,45 @@ static uint64_t ct_grind(const gz_ct_t *e)
     }
     CHECK(step == 0);
     return least;
+}
+
+/* Node n's journal started again with the round held: the saved reserve is one of the channel's terms and is compared
+ * with the join's of the seat that signed the round, as the rest are with the tree. Another value, either way, and the
+ * channel is not set up: nothing is bound, so nothing is signed. A member's seat given up with its key epoch has no
+ * join left: the saved value stands. */
+static void ct_reserve_at_start(int n, const ct_world_t *w)
+{
+    chp_chan_t *k;
+    CHECK(ct_replay(n, N[n].n_batches, &k) == GZ_OK && k != NULL);
+    if (k) {
+        gz_node_t *c = N[SCRATCH].n;
+        slot_t *s = &c->slots[gz_route_slot_by_scope(c, w->scope)];
+        const gz_ct_t was = k->ct;
+        uint64_t *join = &s->lobby.m.host_reserve;
+        memcpy(&c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1], &N[n].n->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1], sizeof(gz_sign_round_t));
+        for (uint16_t i = 0; n == 0 && i < s->lobby.h.n_seats; i++)
+            if (s->lobby.h.seats[i].has_host_reserve) join = &s->lobby.h.seats[i].host_reserve;
+        CHECK(was.host_reserve == 2337 && *join == 2337);
+        CHECK(zd_start(c) == GZ_OK && zd_line("chan-resumed", "") && !zd_line("chan-terms-refused", ""));
+        for (int i = 0; i < 5; i++) {
+            static const uint64_t saved[] = {0, 2336, 2338, 2337, 2337}, seat[] = {2337, 2337, 2337, 0, 2338};
+            const uint32_t bound = CT_SG[n].bound;
+            k->active = 0;
+            k->ct = was;
+            k->ct.host_reserve = saved[i];
+            *join = seat[i];
+            CHECK(zd_start(c) == GZ_OK && zd_line("chan-terms-refused", "why=reserve") && !zd_line("chan-resumed", ""));   /* Kills hostres-start-same */
+            CHECK(!k->active && CT_SG[n].bound == bound);
+        }
+        k->ct = was;
+        if (n == 1) {
+            *join = 0;
+            s->lobby.m.joined = 0;
+            CHECK(zd_start(c) == GZ_OK && zd_line("chan-resumed", "") && !zd_line("chan-terms-refused", ""));   /* Kills hostres-start-no-seat */
+            CHECK(k->ct.host_reserve == 2337 && k->e.cfg.host_reserve == 2337);
+        }
+    }
+    ct_replay_end();
 }
 
 static void ct_reserve_body(const ct_world_t *w)
@@ -2106,6 +2175,7 @@ static void ct_reserve_body(const ct_world_t *w)
             gz_put_u64(rb + (f.data - rec->bytes.data), i == 0 ? 0 : i == 1 ? 50001 : 50000);
             CHECK(ct_start_with(n, rec, rb, len) == (i == 2 ? GZ_OK : GZ_ERR_CORRUPT));   /* Kills hostres-load-cap */
         }
+        ct_reserve_at_start(n, w);
     }
     memcpy(hr, &dead, sizeof *hr);
 }

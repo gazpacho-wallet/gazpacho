@@ -946,6 +946,10 @@ static int floor_ahead(gz_che_t *e)
         sum += u->amount;
     }
     if (most > e->cfg.base.funding_amount) return 0;
+    /* 7.2 (D-fix450m-3): above the factory's own rate, the fee is not paid from the reserve the member required. The
+     * host's own output, after every fee, keeps the larger of the two; at the factory's rate L2a's line alone stands */
+    if (me(e) == GZ_CH_SIDE_HOST && st->commit_feerate > e->cfg.tree_rate && e->cfg.host_reserve > st->payout_reserve)
+        st->payout_reserve = e->cfg.host_reserve;   /* RULE-CH:AHEAD_RESERVE */
     if (me(e) == GZ_CH_SIDE_HOST && hmin) {   /* RULE-CH:AHEAD_FREE_SLOTS */
         k = used < GZ_CHE_MAX_EACH_WAY ? GZ_CHE_MAX_EACH_WAY - used : 0;
         if (k > most / hmin) k = most / hmin;

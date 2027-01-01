@@ -272,6 +272,25 @@ static void cap(void)
     CHECK(sp_bal(&S.payee, 0) == CAP);
     clean();
     sp_free(&S);
+    /* the reserve the member required of the host (terms.md 4.2a): under the cap it binds only where it is almost the
+     * channel, as when an accept_channel says more than its join (the host goes by the larger): 4,000 are left to pay.
+     * One satoshi more is refused with nothing saved; 4,000 are paid, and then nothing. Kills hostres-host-offer too */
+    start(&inv, 4000);
+    S.host.e[SP_B]->cfg.host_reserve = 1000000u - 4000u;
+    big = inv;
+    big.amount_msat = 4001000u;
+    saves = S.host.n_saves;
+    acts = S.host.acts;
+    CHECK(sp_host_pay(&S, SP_B, 1, &big, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ABOVE_RECEIVABLE);
+    untouched(saves, acts);
+    CHECK(sp_host_pay(&S, SP_B, 2, &inv, &why) == GZ_PAY_OK && sp_sync(&S) == 0);
+    CHECK(sp_bal(&S.payee, 0) == 4000 && state_of(2) == GZ_PAY_OUT_DONE);
+    one = inv;
+    one.hash[1] ^= 1;
+    one.amount_msat = 1000000u;
+    CHECK(sp_host_pay(&S, SP_B, 3, &one, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ABOVE_RECEIVABLE);
+    CHECK(sp_bal(&S.payee, 0) == 4000 && state_of(3) == 0);
+    sp_free(&S);
     /* whatever cap the channel's signer is configured with (a stand-in's is lifted, MT-54): the host's own
      * payment keeps the member's sum at UNPROTECTED_MAX, pending payments counted. Kills hostpay-cap,
      * hostpay-cap-over, hostpay-cap-pending */

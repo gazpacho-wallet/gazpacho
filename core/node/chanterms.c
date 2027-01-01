@@ -391,9 +391,11 @@ int gz_ct_from_round(gz_node_t *c, const chp_idx_t *x, gz_ct_t *out, gz_ct_leaf_
     if (!gz_ct_channel_id(txid, out->vout, id) || memcmp(id, x->channel_id, 32) != 0) return GZ_CT_WRONG;   /* RULE-NODE:CT_OWN_LEAF */
     *why = "depth";
     if (!s->host && x->d != out->d) return GZ_CT_WRONG;                                   /* RULE-NODE:CT_SAVED_DEPTH */
-    if (opening) {
+    {
         /* terms.md 4.2a: the value declared in the join of the seat this round signed with, never the setting or the
-         * planning rate now. A seat that is not this round's has none to give: refused, never taken for 0 */
+         * planning rate now. A seat that is not this round's has none to give: refused, never taken for 0. At a start
+         * the saved value is the channel's, and the seat must still say the same */
+        const uint64_t saved = out->host_reserve;
         *why = "seat";
         if (s->host) {
             const gz_lobby_host_t *h = &s->lobby.h;
@@ -405,9 +407,12 @@ int gz_ct_from_round(gz_node_t *c, const chp_idx_t *x, gz_ct_t *out, gz_ct_leaf_
         } else {
             if (memcmp(s->lobby.m.ckey, p->participants[m].contribution_key, 33) != 0) return GZ_CT_WRONG;
             out->host_reserve = s->lobby.m.host_reserve;
+            /* a seat given up with its key epoch (BD2) has no join left to compare: the saved value stands */
+            if (!opening && !s->lobby.m.joined) out->host_reserve = saved;                /* RULE-NODE:CT_RESERVE_NO_SEAT */
         }
         *why = "reserve";
         if (out->host_reserve > o->channel_sat / 2) return GZ_CT_WRONG;                   /* RULE-NODE:CT_RESERVE_CAP */
+        if (!opening && out->host_reserve != saved) return GZ_CT_WRONG;                   /* RULE-NODE:CT_RESERVE_SAME */
     }
     lf->leaf = c->sg_tree->node[leaf].tx;
     lf->leaf_len = c->sg_tree->node[leaf].tx_len;
