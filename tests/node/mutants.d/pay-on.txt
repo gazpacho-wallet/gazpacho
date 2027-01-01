@@ -68,3 +68,16 @@ payon-live-answered	core/node/chanpart.c	    if (stand_in_live(c, k) && !c->cfg.
 # The member's own commitment in a test build's log, at its two places (SOLO-PAYMENT-RUN.md request 5).
 payon-own-raw-open	core/node/chanpart.c	            if (st == GZ_OK && (a->records & (GZ_CHE_REC_S2	            if (st == GZ_OK && k->role == GZ_CH_SIDE_HOST && (a->records & (GZ_CHE_REC_S2
 payon-own-raw-pay	core/node/chanpart.c	        if (st == GZ_OK && (b->flags & (GZ_CHE_REC_S2	        if (st == GZ_OK && k->role == GZ_CH_SIDE_HOST && (b->flags & (GZ_CHE_REC_S2
+# D-fix462b-2: a payment the host left pending on a channel whose spend is buried frees its record when a paid one would (test_payment_hostpay, po_pending_over)
+hostpay-over-tip	core/payment/pay_hostpay.c	        return o->h_out;               /* D-fix462b-2 */	        return o->h_out - 1u;
+hostpay-over-clock	core/payment/pay_hostpay.c	if (h && p->now >= expiry_of(o) && p->tip > h) return i;	if (h && (p->now >= expiry_of(o) || o->state == GZ_PAY_OUT_PENDING) && p->tip > h) return i;
+hostpay-over-any	core/payment/pay_hostpay.c	 && p->cfg.ch[o->ch].over)	)
+hostpay-over-never	core/payment/pay_hostpay.c	 && p->cfg.ch[o->ch].over)	 && 0)
+payon-over-early	core/node/chanpart.c	k->spent_deep = ce->confirmations >= CHP_BURY;	k->spent_deep = 1;
+payon-over-untold	core/node/chanpart.c	.over = p->ch[i].spent_deep;	.over = 0;
+payon-over-kept	core/node/chanpart.c	            p->ch[i].spent_deep = 0; 	            (void)0; 
+# D-fix462b-5: a channel keeps its slot across a start, since the payment records name it by that (po_restart, po_slot_saved)
+open-slot-unsaved	core/node/chanpart.c	            PUT(35, &slot, 1);	            (void)slot;
+open-slot-unread	core/node/chanpart.c	        k = &P(c)->ch[v.data[0]];	        k = find_free(P(c));
+open-slot-past-end	core/node/chanpart.c	v.data[0] >= GZ_NODE_MAX_CHANNELS || P(c)->ch[v.data[0]].used	(v.data[0] < GZ_NODE_MAX_CHANNELS && P(c)->ch[v.data[0]].used)
+open-slot-twice	core/node/chanpart.c	v.data[0] >= GZ_NODE_MAX_CHANNELS || P(c)->ch[v.data[0]].used	v.data[0] >= GZ_NODE_MAX_CHANNELS

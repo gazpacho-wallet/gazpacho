@@ -43,7 +43,12 @@ static int present(const gz_pay_t *p, const gz_pay_outp_t *o, gz_che_htlc_t *inf
  * never (it may be paid, and the channel needs it), also when its channel
  * has ended on chain: the payee's side can claim its output there until the
  * payer's own claim is buried, and nothing here is told of that yet
- * (D-fix463-2). What is forgotten leaves its invoice's expiry behind, the mark, kept in the
+ * (D-fix463-2). But the host's pending one on a channel whose output is
+ * spent and buried (gz_pay_chan_t.over) goes as a paid one does
+ * (D-fix462b-2): that channel takes no part in any payment again, and a
+ * host pays many members, so each one that closed would take a place for
+ * good. Whether the member took the money is then told by the chain alone;
+ * the mark holds all the same. What is forgotten leaves its invoice's expiry behind, the mark, kept in the
  * record that takes its place and in every later one there. No invoice that
  * expires at or before a mark is paid (pay_once_why): a forgotten paid
  * invoice expires at or before its mark, so it is never paid again, whatever
@@ -94,9 +99,11 @@ uint8_t pay_once_why(const gz_pay_t *p, uint64_t expires_at)
 }
 
 /* The tip above which record `o`, not failed, may be forgotten; 0: at no tip. */
-static uint32_t kept_through(const gz_pay_outp_t *o)
+static uint32_t kept_through(const gz_pay_t *p, const gz_pay_outp_t *o)
 {
     if (expiry_of(o) == 0) return 0;   /* not known: an older build's record */
+    if (o->state == GZ_PAY_OUT_PENDING && p->cfg.role == GZ_CH_SIDE_HOST && o->ch < p->cfg.n_ch && p->cfg.ch[o->ch].over)
+        return o->h_out;               /* D-fix462b-2 */
     return o->state == GZ_PAY_OUT_DONE ? o->h_out : 0;
 }
 
@@ -111,7 +118,7 @@ int pay_once_place(const gz_pay_t *p)
         if (p->p.outp[i].state == GZ_PAY_OUT_FAILED) return i;
     for (i = 0; i < (int)GZ_PAY_MAX_OUTP; i++) {
         const gz_pay_outp_t *o = &p->p.outp[i];
-        uint32_t h = kept_through(o);
+        uint32_t h = kept_through(p, o);
         if (h && p->now >= expiry_of(o) && p->tip > h) return i;
     }
     return -1;
@@ -126,7 +133,7 @@ void gz_pay_records_wait(const gz_pay_t *p, gz_pay_wait_t *w)
     if (!p) return;
     for (i = 0; i < GZ_PAY_MAX_OUTP; i++) {
         const gz_pay_outp_t *o = &p->p.outp[i];
-        uint32_t h = o->used && o->state != GZ_PAY_OUT_FAILED ? kept_through(o) : 0;
+        uint32_t h = o->used && o->state != GZ_PAY_OUT_FAILED ? kept_through(p, o) : 0;
         uint64_t at;
         if (o->used && o->state == GZ_PAY_OUT_PENDING && !h) w->pending++;
         if (!h) continue;

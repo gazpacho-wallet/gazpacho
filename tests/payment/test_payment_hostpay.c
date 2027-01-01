@@ -1502,6 +1502,32 @@ static void full(void)
     CHECK(sp_invoice(&S, 100000u, &y, &why) == GZ_PAY_OK);
     CHECK(sp_host_pay(&S, SP_B, 100, &y, &why) == GZ_PAY_E_FULL && why == GZ_PAY_WHY_RECORDS_FULL && S.out->n == 0);
     CHECK(state_of(90) == GZ_PAY_OUT_PENDING);
+    /* (f2) D-fix462b-2: its channel's output is spent and that is buried. It frees its record once its invoice has
+     * expired by the clock and the tip is past its own expiry, and not before either; then it is never paid again,
+     * whatever the clock says. Until the spend is buried, or when it is gone again, nothing is freed. */
+    {
+        const uint32_t past = h_out_of(90) + 1u;
+        gz_pay_wait_t w;
+        for (int ended = 0; ended < 2; ended++) {
+            S.host.pay->cfg.ch[SP_B].over = (uint8_t)ended;
+            at(past - 1u, x.expires_at + 1u);                          /* kills hostpay-over-tip */
+            CHECK(sp_host_pay(&S, SP_B, 100, &y, &why) == GZ_PAY_E_FULL && why == GZ_PAY_WHY_RECORDS_FULL && S.out->n == 0);
+            S.now = x.expires_at - 1u;
+            sp_set_tip(&S, past);                                      /* kills hostpay-over-clock */
+            CHECK(sp_host_pay(&S, SP_B, 100, &y, &why) == GZ_PAY_E_FULL && why == GZ_PAY_WHY_RECORDS_FULL && S.out->n == 0);
+            gz_pay_records_wait(S.host.pay, &w);
+            CHECK(ended ? w.pending == 0 && w.expires_at == x.expires_at && w.block == past : w.pending == 1);
+            at(past, x.expires_at + 1u);
+            if (!ended) CHECK(sp_host_pay(&S, SP_B, 100, &y, &why) == GZ_PAY_E_FULL && why == GZ_PAY_WHY_RECORDS_FULL);   /* kills hostpay-over-any */
+        }
+        S.hold_fulfill_b = 0;
+        /* the other member's channel goes on: its payment takes the record (the sim has one payee, so the same one here) */
+        CHECK(sp_host_pay(&S, SP_B, 100, &y, &why) == GZ_PAY_OK && why == GZ_PAY_WHY_NONE);   /* kills hostpay-over-never */
+        CHECK(state_of(90) == 0 && state_of(100) == GZ_PAY_OUT_PENDING);
+        for (i = 0; i < N16 - 1u; i++) CHECK(state_of((uint8_t)(i + 1u)) == GZ_PAY_OUT_DONE);
+        at(S.tip, x.expires_at - 1u);                                  /* the clock set back: still not paid twice */
+        CHECK(sp_host_pay(&S, SP_B, 110, &x, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_MAYBE_PAID && S.out->n == 0);
+    }
     sp_free(&S);
     /* (g) rev454c M1: the longest invoices taken. Six days on the records are still used, and the wait told is a
      * time and a block no further off than the bound; at both, a record is free. */

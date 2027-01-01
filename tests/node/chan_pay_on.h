@@ -597,6 +597,8 @@ static int po_restart(int n, size_t upto)
 {
     h_t *h = &N[n];
     gz_status_t st;
+    int was[NN];
+    for (int i = 1; i < 3; i++) was[i] = po_ch(n, PO_NODE[i]) ? (int)(po_ch(n, PO_NODE[i]) - h->n->chp->ch) : -1;
     PO_ROUND[n] = *po_round(n);
     ALIVE[n] = 0;
     po_cut_links(n);
@@ -627,8 +629,44 @@ static int po_restart(int n, size_t upto)
     rd_guard(n, PO_W, 0x3d, GZ_FUND_G_LIVE);
     CHECK(po_round(n)->state == PO_ROUND[n].state);
     if (!po_ch(n, n ? n : PO_A)) return 0;
+    for (int i = 1; i < 3; i++)                                    /* the payment records name a channel by its slot */
+        CHECK((po_ch(n, PO_NODE[i]) ? (int)(po_ch(n, PO_NODE[i]) - h->n->chp->ch) : -1) == was[i]);   /* kills open-slot-unsaved, open-slot-unread */
     if (!PO_NO_WORD) po_synced(n);
     return 1;
+}
+
+/* D-fix462b-5: the slot in a saved channel_open. 0: taken out of every one, as an older program left them; 1: one no node
+ * has; 2: the other channel's. The first starts, in the order of the records; the others are no journal of ours. */
+static int PO_SLOT_BAD;
+static void po_slot_saved(const ct_world_t *w)
+{
+    h_t *h = &N[PO_H];
+    uint8_t *val[2] = {NULL, NULL};
+    gz_bytes_t *rec[2] = {NULL, NULL};
+    int got = 0;
+    gz_bytes_t v;
+    if (!po_ready(w)) return;
+    for (size_t b = 0; b < h->n_batches; b++)
+        for (size_t k = 0; k < h->batches[b].n; k++) {
+            if (h->batches[b].recs[k].type != 0x00050002u || got == 2) continue;
+            rec[got] = (gz_bytes_t *)(uintptr_t)&h->batches[b].recs[k].bytes;
+            CHECK(gz_rec_find(*rec[got], 35, &v) == 1 && v.len == 1 && v.data == rec[got]->data + rec[got]->len - 1);
+            val[got++] = (uint8_t *)(uintptr_t)v.data;
+        }
+    CHECK(got == 2 && val[0] && val[1] && *val[0] != *val[1]);
+    if (got != 2 || !val[1]) return;
+    if (PO_SLOT_BAD == 0) { rec[0]->len -= 3; rec[1]->len -= 3; }   /* type, length, value: the last field */
+    if (PO_SLOT_BAD == 1) *val[1] = GZ_NODE_MAX_CHANNELS;           /* kills open-slot-past-end */
+    if (PO_SLOT_BAD == 2) *val[1] = *val[0];                        /* kills open-slot-twice */
+    PO_ROUND[PO_H] = *po_round(PO_H);
+    ALIVE[PO_H] = 0;
+    po_cut_links(PO_H);
+    NT[PO_H] = 0;
+    view_restart(PO_H);
+    h_new_node(h);
+    po_conditions(PO_H);
+    CHECK(w_start(PO_H) == (PO_SLOT_BAD ? GZ_ERR_CORRUPT : GZ_OK));
+    if (!PO_SLOT_BAD) CHECK(po_ch(PO_H, PO_A) && po_ch(PO_H, PO_B));
 }
 
 /* ---- killed at every saved record of a payment ------------------------------------------------------------------ */
@@ -1163,6 +1201,54 @@ static void po_cheats(const ct_world_t *w)
         CHECK(po_ch(PO_B, PO_B)->e.p.own_state.member_balance == 10);
         if (!i) CHECK(po_restart(PO_H, N[PO_H].n_batches));
     }
+}
+
+/* D-fix462b-2: a payment the host offered is still pending when its member's commitment is on chain. It holds one of the
+ * host's 16 records until the spend is buried, in each run, and no longer: what the host's person is told of a full list
+ * counts it, or gives the time and the block at which it makes room. */
+static int po_waits(void)   /* the payments of the host that no time and no block frees */
+{
+    gz_pay_wait_t w;
+    gz_pay_records_wait(&N[PO_H].n->chp->pay, &w);
+    return (int)w.pending;
+}
+static int po_held(void)
+{
+    const gz_pay_t *y = &N[PO_H].n->chp->pay;
+    for (uint32_t i = 0; i < GZ_PAY_MAX_OUTP; i++)
+        if (y->p.outp[i].used && y->p.outp[i].state == GZ_PAY_OUT_PENDING && y->p.outp[i].committed) return 1;
+    return 0;
+}
+static void po_pending_over(const ct_world_t *w)
+{
+    uint8_t a[GZ_PAY_CMD_INVOICE_LEN];
+    if (!po_ready(w)) return;
+    CHECK(po_give(PO_A, 500, "a") && po_invoice(PO_A, 7, a) == 201 && po_waits() == 0);
+    CHECK(po_hostpay(PO_A, a, "held") == 202);
+    while (!po_held() && po_step()) {}                             /* in a commitment the member has signed for */
+    CHECK(po_held());
+    ALIVE[PO_A] = 0;                                               /* it never answers */
+    po_cut_links(PO_A);
+    po_turns();
+    CHECK(po_waits() == 1);
+    for (int run = 0; run < 2; run++) {
+        PO_CONF = CHP_BURY - 1u;
+        po_word(PO_H, PO_A, GZ_CHAIN_OUTPOINT_SPENT);
+        w_tip(PO_H, 1001 + 10 * (uint32_t)run);
+        CHECK(po_waits() == 1);                                    /* kills payon-over-early */
+        PO_CONF = CHP_BURY;
+        po_word(PO_H, PO_A, GZ_CHAIN_OUTPOINT_SPENT);              /* of a channel stopped already; kills payon-over-untold */
+        w_tip(PO_H, 1002 + 10 * (uint32_t)run);
+        CHECK(po_waits() == 0);
+        po_word(PO_H, PO_A, GZ_CHAIN_OUTPOINT_UNSPENT);
+        w_tip(PO_H, 1003 + 10 * (uint32_t)run);
+        CHECK(po_waits() == 1);                                    /* kills payon-over-kept */
+        PO_CONF = 1;
+        if (run) break;
+        CHECK(po_restart(PO_H, N[PO_H].n_batches) && po_waits() == 1);
+    }
+    po_turns();
+    CHECK(po_ch(PO_H, PO_A)->e.p.stopped && po_give(PO_B, 5, "b-goes-on"));
 }
 
 /* The same while the host was down: it comes back, and before its view has answered nothing is taken. `PO_SPENT` says
@@ -1710,6 +1796,8 @@ static void test_pay_on(void)
     PO_HOST_SEES = -1;
     po_run(po_cheats);                                             /* kills payon-spent-unconfirmed */
     PO_CONF = 1;
+    po_run(po_pending_over);
+    for (PO_SLOT_BAD = 0; PO_SLOT_BAD < 3; PO_SLOT_BAD++) po_run(po_slot_saved);
     for (PO_SPENT = 0; PO_SPENT < 2; PO_SPENT++) po_run(po_cheats_host_down);
     for (PO_SPENT = 0; PO_SPENT < 2; PO_SPENT++) po_run(po_watch_lost);
     for (int i = 1; i < 3; i++) {

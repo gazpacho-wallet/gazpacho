@@ -297,30 +297,33 @@ static void op_restarts(int n)
     }
 }
 
-/* channel_open's field 34 is its last: of another length, or no receive index (the host's is 0), the journal is
+/* channel_open's field 34, before its last (35, the slot, 3 bytes): of another length, or no receive index (the host's is 0), the journal is
  * corrupt. */
 static void op_bad_field34(int n)
 {
     int open = op_batch_of(n, OP_REC_OPEN, 0, 0, 0);
     gz_record_t *r = NULL;
-    uint8_t *v, was[4];
+    uint8_t *v, was[7];
     chp_chan_t *k;
     for (size_t i = 0; open >= 0 && i < N[n].batches[open].n; i++)
         if (N[n].batches[open].recs[i].type == OP_REC_OPEN) r = &N[n].batches[open].recs[i];
     CHECK(r && r->bytes.len > 6);
     if (!r) return;
-    v = (uint8_t *)(uintptr_t)r->bytes.data + r->bytes.len - 4;
-    CHECK(v[-2] == 34 && v[-1] == 4);
+    v = (uint8_t *)(uintptr_t)r->bytes.data + r->bytes.len - 7;
+    CHECK(v[-2] == 34 && v[-1] == 4 && v[4] == 35 && v[5] == 1);
     memcpy(was, v, 4);
     gz_put_u32(v, n ? GZ_LOBBY_PAYOUT_INDEX_END : 1);
     CHECK(ct_replay(n, N[n].n_batches, &k) == GZ_ERR_CORRUPT);     /* kills b9b3-f34-range */
     ct_replay_end();
     memcpy(v, was, 4);
+    memcpy(was, v, 7);
     v[-1] = 3;
+    memmove(v + 3, v + 4, 3);
     r->bytes.len--;
     CHECK(ct_replay(n, N[n].n_batches, &k) == GZ_ERR_CORRUPT);     /* kills b9b3-f34-length */
     ct_replay_end();
     v[-1] = 4;
+    memcpy(v, was, 7);
     r->bytes.len++;
 }
 

@@ -313,17 +313,17 @@ static chp_chan_t *find_free(chp_t *p)
     return NULL;
 }
 
-/* A free slot, cleared, bound to its penalty file (sg_mem_t.files, by slot). */
+/* Slot `k`, free, cleared and bound to its penalty file (sg_mem_t.files, by slot); NULL for NULL. */
 static int op_waits(const gz_node_t *c, const chp_chan_t *k);
-static chp_chan_t *take_slot(gz_node_t *c)
+static chp_chan_t *clear_slot(gz_node_t *c, chp_chan_t *k)
 {
     chp_t *p = P(c);
-    chp_chan_t *k = find_free(p);
     if (!k) return NULL;
     memset(k, 0, sizeof *k);
     k->file = &((sg_mem_t *)c->cfg.sign_mem)->files[k - p->ch];
     return k;
 }
+static chp_chan_t *take_slot(gz_node_t *c) { return clear_slot(c, find_free(P(c))); }
 
 /* The stand-in leaf: the kickoff (version 3, its input a label of the
  * scope, output 0 the 2-of-2 key and a P2A) and the leaf transaction
@@ -1210,6 +1210,10 @@ static gz_status_t save_open(gz_node_t *c, const chp_chan_t *k, const gz_ch_base
         if (k->in_round) {      /* B9b: opened by its creation round; K's receive index (the host: 0) */
             gz_put_u32(u32, k->k_index);
             PUT(34, u32, 4);                                                                /* RULE-NODE:OP_SAVED_IN_ROUND */
+            /* its slot, by which the payment records name it (odd: an older program passes it over). These channels are
+             * saved in the order their openings are answered, not in the order they took their slots */
+            const uint8_t slot = (uint8_t)(k - P(c)->ch);
+            PUT(35, &slot, 1);                                                              /* RULE-NODE:OPEN_SLOT_SAVED */
         }
     }
 #undef PUT
@@ -1256,8 +1260,17 @@ static gz_status_t load_open(gz_node_t *c, const gz_record_t *rec)
     if (!gz_rec_valid(rec->bytes)) return GZ_ERR_CORRUPT;
     if (!open_known(rec, &unknown)) return GZ_ERR_VERSION;                                  /* RULE-NODE:OPEN_EVEN_UNKNOWN */
     if (!fix(rec->bytes, 2, 32, &v) || find_id(P(c), v.data)) return GZ_ERR_CORRUPT;
-    if (!(k = take_slot(c))) return GZ_ERR_CORRUPT;
-    memcpy(k->channel_id, v.data, 32);
+    const uint8_t *const id = v.data;
+    switch (gz_rec_find(rec->bytes, 35, &v)) {
+    case 0: k = find_free(P(c)); break;   /* an older program's: in the order of the records, as it was */
+    case 1:                               /* the slot it was saved in, or the payment records would name another channel */
+        if (v.len != 1 || v.data[0] >= GZ_NODE_MAX_CHANNELS || P(c)->ch[v.data[0]].used) return GZ_ERR_CORRUPT;   /* RULE-NODE:OPEN_SLOT_KEPT */
+        k = &P(c)->ch[v.data[0]];
+        break;
+    default: return GZ_ERR_CORRUPT;
+    }
+    if (!(k = clear_slot(c, k))) return GZ_ERR_CORRUPT;
+    memcpy(k->channel_id, id, 32);
     if (!fix(rec->bytes, 4, 1, &v) || v.data[0] > 1) return GZ_ERR_CORRUPT;
     k->role = v.data[0];
     if ((k->role == GZ_CH_SIDE_HOST) != (c->cfg.host != 0)) return GZ_ERR_CORRUPT;
@@ -3479,8 +3492,10 @@ static void pay_env(gz_node_t *c)
 #ifdef GZ_TEST_KINDS
         /* a host whose view does not answer the watch now (not yet, put off or failed) forwards nothing from that
          * member or to it: the stop date is taken as come, so what is offered is failed back */
-        if (host_watches(&p->ch[i]) && paid_slot(p, &p->ch[i]))
+        if (host_watches(&p->ch[i]) && paid_slot(p, &p->ch[i])) {
+            p->pay.cfg.ch[slot_of(p, &p->ch[i])].over = p->ch[i].spent_deep;                 /* RULE-NODE:HOST_SPENT_OVER */
             p->pay.cfg.ch[slot_of(p, &p->ch[i])].host_stop_credit = p->ch[i].lv_sync ? gz_ct_stop(&p->ch[i].ct, 0) : 0;   /* RULE-NODE:HOST_WATCH_LOST */
+        }
 #endif
     }
     gz_pay_set_restored(&p->pay, np_restored_at(c));   /* PM-4a */
@@ -6680,6 +6695,7 @@ static gz_status_t host_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_actio
         text_t t;
         if (!host_watches(k) || !is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) continue;
         k->lv_sync = 1;   /* the view's answer; one not bound yet is watched again when it is (op_live_go) */
+        k->spent_deep = ce->confirmations >= CHP_BURY;                                           /* RULE-NODE:HOST_SPENT_DEEP */
         if (!k->active || k->e.p.stopped || gz_che_host_stop(&k->e) != GZ_CHE_OK) continue;      /* RULE-NODE:HOST_SPENT_STOPS */
         if ((st = save_batch(c, k, 0, &k->e.p, NULL, out)) != GZ_OK) break;                      /* RULE-NODE:HOST_SPENT_SAVED */
         t_head(&t, "chan-stopped", k);
@@ -6690,6 +6706,15 @@ static gz_status_t host_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_actio
         st = log_text(out, &t);
     }
     return st;
+}
+
+/* That spend is gone from the view: the stop stays, but a payment still pending there keeps its record again. */
+static void host_unspent(gz_node_t *c, const gz_chain_event_t *ce)
+{
+    chp_t *p = P(c);
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
+        if (host_watches(&p->ch[i]) && is_funding(&p->ch[i], ce->outpoint.txid, ce->outpoint.vout))
+            p->ch[i].spent_deep = 0;                                                         /* RULE-NODE:HOST_SPENT_GONE */
 }
 
 /* The view's word on that watch: its first answer lets a channel that waited for it be re-established. While there is
@@ -8012,6 +8037,7 @@ static gz_status_t chp_handle(void *e, const gz_event_t *ev, gz_action_list_t *o
     case GZ_EVENT_CHAIN:
 #ifdef GZ_TEST_KINDS
         if (c->cfg.host && ev->u.chain.kind == GZ_CHAIN_OUTPOINT_SPENT) return host_spent(c, &ev->u.chain, out);
+        if (c->cfg.host && ev->u.chain.kind == GZ_CHAIN_OUTPOINT_UNSPENT) host_unspent(c, &ev->u.chain);
         if (c->cfg.host && (ev->u.chain.kind == GZ_CHAIN_WATCH_SYNCED || ev->u.chain.kind == GZ_CHAIN_WATCH_PENDING ||
                             ev->u.chain.kind == GZ_CHAIN_WATCH_FAILED))
             return host_watch_word(c, &ev->u.chain, out);
