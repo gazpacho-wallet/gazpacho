@@ -3,35 +3,41 @@
 last satoshi on the chain (docs/design-2026-12/SOLO-PAYMENT-RUN.md, which says what no step here can see). Built on
 tentative owner decisions (2026-12-07).
 
-    python3 -I solo_payments_regtest.py GAZPACHO_TEST WORK_DIR BITCOIN_BIN_DIR [--until-the-switch | --until-payments]
+    python3 -I solo_payments_regtest.py GAZPACHO_TEST WORK_DIR BITCOIN_BIN_DIR [--ending=stays | --ending=gone]
+                                        [--until-the-switch | --until-payments]
 
 It goes on from solo_factory_regtest.py: its lobby, its factory (a host and three members, four programs with their own
 signers, channels of 1,000,000 sat, every balance 0), buried, Live, killed and restarted. Nothing here opens a channel,
-fakes a hold or passes a gate: no --test-pay-live. Exits 77 (skipped) without bitcoind. Test builds only.
+fakes a hold or passes a gate: no --test-pay-live, asserted of every process. Exits 77 (skipped) without bitcoind. Test
+builds only.
 
 Both runs:
-  - the host pays the members' invoices: 6,000, 5,000 and 4,000 sat;
+  - the host pays the members' invoices: 200 (dust), 6,000, 4,800 and 4,000 sat;
   - m1 to m2, m2 to m3, m3 to m1, 2,300 sat and more, and one of 21 sat;
   - the payer killed after its add, the host with the payment taken and not yet offered on, the payee after its
     fulfil, each once in the middle of a payment; then all four, and one more payment;
   - refused, nothing moved: one satoshi over a balance, one over the cap (at the payee, at the host that pays, at the
-    host that forwards), an invoice paid already.
-  1 the host stays. After the stop date every payment is refused. The host gives notice, then publishes each
-    member's latest state before the end date E: each member gets exactly its balance.
-  2 the host is gone after the last payment. m2's wallet is locked before E. Each of the three, the locked one too,
-    sends the distribution by itself; each member gets a third of the funding, its whole channel and more.
+    host that forwards), an invoice paid already; then m1 filled exactly to the cap, and one satoshi more refused.
+  1 (stays) the host stays. Every pair of payer and payee pays once at the last height its dates allow and is refused
+    at the next (run_dates.py). The host gave notice, and publishes each member's latest state before the end date E:
+    each member gets exactly its balance.
+  2 (gone) the host is gone after the last payment. m2's wallet is locked before E. Each of the three, the locked one
+    too, sends the distribution by itself; each member gets a third of the funding, its whole channel and more.
+At the end of both, each member's OWN wallet, after a restart: its API shows the amount and the coin, its words give the
+coin's script, and Bitcoin Core spends the coin from those words alone (pay_wallet.py).
 
 Two ledgers. pay_ledger.Book is kept from the payments alone, with the fee of the terms this test wrote, and compared
-after every step with both ends of every channel, both commitments by txid, the host's signed commitment output by
-output, every journal, and every payment on record. tools/chain-ledger.py counts the end from the chain alone: every
-output in a named group with its total from the Book, every anchor, every fee. After every step every program that
-should run must run.
+after every step with both ends of every channel, both commitments of each, output by output, every journal, and every
+payment on record. tools/chain-ledger.py counts the end from the chain alone: every output in a named group with its
+total from the Book, every anchor, every fee. What each program says it sent is compared with what it should have sent.
 
-TODAY (--until-the-switch, as the ctest runs it): no build forms the factory. The test passes only when it stops at the
-host's refusal to fund it, by name, as solo_factory_regtest.py has it. EVERYTHING AFTER THAT HAS NEVER RUN on a real
+TODAY (--until-the-switch, as the two ctests run it): no build forms the factory. The test passes only when it stops at
+the host's refusal to fund it, by name, as solo_factory_regtest.py has it. EVERYTHING AFTER THAT HAS NEVER RUN on a real
 factory. The payment steps have run over the stand-in (solo_payments_rehearsal.py), the ledger against planted errors
-(pay_ledger_test.py). The change that opens the switch puts --until-payments in place of the option: then the
-factory must live at zero and the first invoice be refused, not_live. The change that turns payments on takes that out.
+(pay_ledger_test.py), the dates as arithmetic (run_dates.py), the wallet's questions on a node (pay_wallet_regtest.py).
+The change that opens the switch puts --until-payments in place of the option: then the factory must live at zero, every
+channel have its terms and its channel_ready at both ends, and the first invoice be refused, not_live. The change that
+turns payments on takes that out.
 """
 import os
 import sys
@@ -41,7 +47,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import d2_ready_regtest as D  # noqa: E402
 import pay_ledger as L  # noqa: E402
 import pay_steps as P  # noqa: E402
+import pay_wallet as PW  # noqa: E402
 import payments_harness as H  # noqa: E402
+import run_dates as RD  # noqa: E402
 import solo_factory_regtest as S  # noqa: E402
 from gzp_harness import kill_all  # noqa: E402
 from lobby import parse_tlv, started  # noqa: E402
@@ -49,7 +57,8 @@ from slice1 import Regtest, bury, chain_tx  # noqa: E402
 
 check = S.check
 TERM_FEE_BASE, TERM_FEE_PPM = 66, 68              # terms.md 4.6, in the current values
-A, B, M, M_HOST, PAY_STOP = 6, 3, 14, 8, 6        # exit.md 4.3, signet's
+LAST_SAT = {"m1": 300, "m2": 100, "m3": 100, "host": 100}     # what each pays at its last height: m1, at the cap, pays first
+WIND_DOWN = 36                                    # lobby.T1's, as written there
 UNTIL_PAYMENTS = False
 
 
@@ -63,7 +72,8 @@ class Run(S.Run):
     def start_member(self, n, *extra):
         store = os.path.join(self.w.work, "keystore-" + n)
         os.makedirs(store, exist_ok=True)
-        self.ms[n] = self.clock.add(D.member(self.w, n, S.TICK + tuple(self.clock.args()) + ("--test-key-store", store) + extra))
+        words = () if D.WORDS[n][0] else PW.entropy(n)      # D.member gives m1 and m2 theirs; here every member has some
+        self.ms[n] = self.clock.add(D.member(self.w, n, S.TICK + tuple(self.clock.args()) + ("--test-key-store", store) + words + extra))
         return self.ms[n]
 
 
@@ -108,68 +118,145 @@ class Factory(P.Steps):
         self.check(sorted(self.depth.values()) == [1, 2, 2] and len(set(self.book.funding.values())) == 3,
                    "three channels, three outputs, two of them of one transaction (%s)" % self.book.funding)
 
-    def force_by(self, n):
-        """exit.md 4.4a: the last height the host may start at for n: the tree steps, then the commitment."""
-        return self.r.E - (B - 1) - (self.depth[n] + 1) * A - M_HOST
+    def runs(self, name):
+        """Every program `name` has had, in order."""
+        return [p for p in self.r.w.procs if p.name.rsplit("-", 1)[0] == name]
 
     def sent(self, name):
-        """The txids of every transaction `name`'s programs said they broadcast."""
-        out = set()
-        for p in self.r.w.procs:
-            if p.name.rsplit("-", 1)[0] == name:
-                out |= {L.CL.parse_tx(bytes.fromhex(m.group(1)))["txid"] for _, m in S.lines(p, r"test-broadcast-raw len=\d+ hex=(\w+)")}
+        """Every transaction `name`'s programs said they broadcast, packages too."""
+        out = []
+        for p in self.runs(name):
+            with p.cv:
+                lines = list(p.lines)
+            out += L.broadcasts(lines)
         return out
 
+    def ready(self):
+        """Each channel has its terms and its channel_ready at both ends: what refuses a payment is none of these."""
+        for n, m in self.members.items():
+            for who in (n, "host"):
+                said = [any(p.count(line % m.chan) for p in self.runs(who)) for line in (r"chan-terms channel=%s ", r"chan-ready channel=%s\b")]
+                self.check(all(said), "%s's channel has its terms and its channel_ready at %s (%s)" % (n, who, said))
 
-def after_the_stop_date(r, f):
-    """Every invoice made before it, every payment tried at the last member's stop date: refused, nothing moved."""
-    stop = {n: f.force_by(n) - PAY_STOP - (M - M_HOST) for n in f.members}      # a member counts M where the host counts M_host
+
+def the_dates(r, f):
+    """Each payer and payee once at the last height its dates allow, once refused at the next; all before the host may
+    start. The first height at which the host may start, or None when the run cannot go on."""
+    first = r.E
     for n, m in f.members.items():
-        for who, p, want in ((n, m.proc, stop[n]), ("the host", f.host.proc, f.force_by(n) - PAY_STOP)):
-            got = p.find(r"chan-terms channel=%s .* end=%d .* stop=(\d+) force_by=%d$" % (m.chan, r.E, f.force_by(n)))[1]
+        d, force_by = f.depth[n], RD.force_by(r.E, f.depth[n])
+        for who, p, want in ((n, m.proc, RD.own_stop(r.E, d)), ("the host", f.host.proc, RD.host_stop(r.E, d))):
+            got = p.find(r"chan-terms channel=%s .* end=%d .* stop=(\d+) force_by=%d$" % (m.chan, r.E, force_by))[1]
             check(got is not None and int(got.group(1)) == want, "%s's stop date for %s is %d (%s)"
                   % (who, n, want, got.group(1) if got else None))
+        said, end, notes = r"rec-notice .*from=(\d+) by=(\d+) why=end_of_life", time.time() + 30, []
+        while not notes and time.time() < end:
+            notes = [x for p in f.runs(n) for _, x in S.lines(p, said)]
+            time.sleep(0 if notes else 0.5)
+        if check(notes, "%s has the host's notice" % n):
+            start, by = (int(x) for x in notes[-1].groups())
+            check(by == force_by, "%s: the last start it names is %d (%s)" % (n, force_by, by))
+            first = min(first, start)
+    plan = RD.steps(r.E, f.depth)
+    bad = RD.problems(plan, r.E, f.depth, first) + RD.recovery_problems(r.E, f.depth, first)
+    if not check(not bad and r.clock.net.tip() < plan[0][0], "every last payment comes before E - %d, the first start the notices name, and "
+                 "is still ahead at E - %d (%s)" % (r.E - first, r.E - r.clock.net.tip(), bad)):
+        return None
     invs = {n: f.invoice(n, 100, expires=P.WEEK) for n in f.members}
-    if not all(invs.values()) or not r.to(max(f.force_by(n) - PAY_STOP for n in f.members)):
-        return False
-    for payer, payee in (("m1", "m2"), ("m2", "m3"), ("m3", "m1")):
-        f.refuse(payer, invs[payee], 100, "too_close_to_end", "after the stop date: %s pays %s" % (payer, payee))
-        f.host_refuse(payee, invs[payee], "too_close_to_end", "after the stop date: the host pays %s" % payee)
-    return True
+    if not all(invs.values()):
+        return None
+    for n, inv in invs.items():
+        c = int.from_bytes(inv[73:77], "big")
+        check(c == RD.invoice_c(f.depth[n]), "%s's invoice asks for %d blocks (%d)" % (n, RD.invoice_c(f.depth[n]), c))
+
+    def refused(payer, payee, when):
+        if payer == "host":
+            f.host_refuse(payee, invs[payee], RD.AFTER, "%s the host pays %s" % (when, payee))
+        else:
+            f.refuse(payer, invs[payee], 100, RD.AFTER, "%s %s pays %s" % (when, payer, payee))
+
+    for height, payer, payee, what in plan:
+        if not r.to(height):
+            return None
+        at, sat = "at E - %d" % (r.E - height), LAST_SAT[payer]
+        if what == RD.AFTER:
+            refused(payer, payee, at)
+        elif not check((f.host_pay(payee, sat, block=False) is not None) if payer == "host" else f.pay(payer, payee, sat, block=False),
+                       "%s %s still pays %s" % (at, payer, payee)):
+            return None
+        check(r.clock.net.tip() == height, "no block came between")
+    if not r.to(first - 1):
+        return None
+    for payer, payee in sorted({(a, b) for _, a, b, _ in plan}):
+        refused(payer, payee, "still at E - %d, the last block before the host may start," % (r.E - first + 1))
+    return first
+
+
+def wallets(r, f, paid):
+    """Each member's OWN wallet, all started again. paid: {member: (txid, vout, sat, script)}, the coin the end gave it.
+    The API's answer is a named check of its own: program/main.c:1455 opens a wallet port for a host alone, so a
+    member's GET /wallet is 0 and empty whatever it owns, and THIS RUN FAILS HERE until that is cured."""
+    for n in f.members:
+        if n not in f.gone and f.up(n):
+            f.stop(f.members[n])
+        f.start(f.members[n])
+    for n, (txid, vout, sat, script) in sorted(paid.items()):
+        p = f.members[n].proc
+        check(p.wait_for(r"member-payout-wallet opened", timeout=30) is not None and not p.count(r"payout-index-take"),
+              "%s, started again, opens its payout wallet and takes no new index" % n)
+        check(p.wait_for(r"wallet-coins count=1 total_sat=%d\b" % sat, timeout=60) is not None, "%s's wallet finds the coin, %d sat, by its own scan" % (n, sat))
+        check(script in PW.scripts(n), "%s's %d sat are at a script its own words give" % (n, sat))
+        ok, said = PW.shows(r.w.ports[n], {(txid, vout): sat})
+        check(ok, "MEMBER-WALLET-API %s's own wallet, started again, shows %d sat and that coin alone (%s)" % (n, sat, said))
+        ok, why = PW.spend(r.rt, n, (txid, vout), "end")
+        check(ok, "%s's words alone spend the coin, mined and confirmed (%s)" % (n, why))
+
+
+def paid_by(r, txid, script):
+    """(txid, vout, sat, script) of the one output of `txid` to this script; 0 sat when there is none."""
+    if not txid:
+        return None, None, 0, script
+    t = L.CL.parse_tx(bytes.fromhex(r.rt.esplora("/tx/%s/hex" % txid)))
+    got = [(txid, i, o["value"], script) for i, o in enumerate(t["outputs"]) if o["script"] == script]
+    return got[0] if len(got) == 1 else (txid, None, 0, script)
 
 
 def run_1_end(r, f):
-    """The host gives notice, waits, and publishes each member's latest state before E."""
-    book, first = f.book, None
-    for n in f.members:
-        note = f.members[n].proc.wait_for(r"rec-notice .*from=(\d+) by=(\d+) why=end_of_life", timeout=30)
-        if check(note is not None, "%s has the host's notice" % n):
-            check(int(note.group(2)) == f.force_by(n), "%s: the last start it names is %d (%s)" % (n, f.force_by(n), note.group(2)))
-            first = min(first or r.E, int(note.group(1)))
-    if first is None or not check(r.clock.net.tip() < first < r.E, "the first start it names is still ahead (%s)" % first):
+    """Every last payment, then the host publishes each member's latest state before E."""
+    book, first = f.book, the_dates(r, f)
+    if first is None:
         return
-    if not r.to(first - 1):
-        return
-    check(not r.spender(r.funding, 0).get("spent"), "nothing spends the funding before the height the notice names")
-    last = {n: f.raw(n) for n in f.members}
+    check(not r.spender(r.funding, 0).get("spent"), "nothing spends the funding before the height the notices name")
+    last, mine = {n: f.raw(n) for n in f.members}, f.view().own
     if not r.to(r.E + 12):
         return
     f.everyone("after the end date")
+    commit = {n: L.CL.parse_tx(bytes.fromhex(x))["txid"] for n, x in last.items()}
+    on = {}
     for n in f.members:
         s = r.spender(*book.funding[n])
-        want = L.CL.parse_tx(bytes.fromhex(last[n]))["txid"]
-        check(s.get("spent") and s["txid"] == want, "%s's channel ends with the host's latest commitment, no older one" % n)
-        check(s.get("spent") and s["status"]["block_height"] <= r.E - (B - 1), "%s: confirmed in time to be buried by E" % n)
-    known = {r.funding, *(book.funding[n][0] for n in f.members), *(L.CL.parse_tx(bytes.fromhex(x))["txid"] for x in last.values())}
-    root = r.spender(r.funding, 0).get("txid")
-    check(f.sent("host") <= known | {root}, "the host sent the funding, the tree and the latest commitments, nothing else (%s)"
-          % sorted(f.sent("host") - known - {root}))
+        on[n] = s.get("txid")
+        check(s.get("spent") and s["txid"] == commit[n], "%s's channel ends with the host's latest commitment, no older one" % n)
+        check(s.get("spent") and s["status"]["block_height"] <= r.E - (RD.B - 1), "%s: confirmed in time to be buried by E" % n)
+    tree = {r.spender(r.funding, 0).get("txid"), *(x[0] for x in book.funding.values())}
+    check(len(tree) == S.TREE_TXS, "the tree is %d transactions" % S.TREE_TXS)
     for n in f.members:
-        check(f.sent(n) <= {root, *(x[0] for x in book.funding.values())}, "%s sent no commitment and no payout" % n)
-    groups, expect = book.chain_forced(last, S.TREE_TXS, S.TREE_TX_FEE)
-    ok, err = S.ledger(r, "payments", groups, expect)
-    check(ok, "every satoshi of %d: %s %s" % (S.FUNDING_SAT, ", ".join("%s %d" % x for x in expect), err))
-    check(sum(v for _, v in expect) == S.FUNDING_SAT, "the ledger's own groups add up to the funding")
+        at, vout = book.funding[n]
+        if check(at in tree and r.spender(r.funding, 0).get("spent"), "%s's channel output is on the chain" % n):
+            o = L.CL.parse_tx(bytes.fromhex(r.rt.esplora("/tx/%s/hex" % at)))["outputs"][vout]
+            check(mine[n][0].signed_for(o["script"], o["value"]), "%s's own latest commitment was signed for that output: it could have left alone" % n)
+    bad = L.sent_problems(f.sent("host"), [r.funding, *sorted(x for x in tree if x), *commit.values()])
+    check(not bad, "the host sent the funding, the tree and the latest commitments, and nothing else but their anchors' children (%s)" % bad)
+    for n in f.members:
+        bad = L.sent_problems(f.sent(n), [], [x for x in tree if x])
+        check(not bad, "%s sent at most tree steps and their anchors' children: no commitment, no payout (%s)" % (n, bad))
+    check(sum(v for _, v in book.chain_forced(last, S.TREE_TXS, S.TREE_TX_FEE)[1]) == S.FUNDING_SAT, "the ledger's own groups add up to the funding")
+    ok, err = book.chain_end(lambda groups, expect: S.ledger(r, "payments", groups, expect), r.funding, last, S.TREE_TXS, S.TREE_TX_FEE)
+    check(ok, "every satoshi of %d: %s to the members, the rest the host's, the anchors and the fees %s" % (S.FUNDING_SAT, book.bal, err))
+    paid = {n: paid_by(r, on[n], book.scripts[n]) for n in f.members}
+    for n in f.members:
+        check(paid[n][2] == book.bal[n], "%s got exactly its balance, %d (%d)" % (n, book.bal[n], paid[n][2]))
+    wallets(r, f, paid)
 
 
 def run_2_end(r, f):
@@ -196,7 +283,7 @@ def run_2_end(r, f):
     end, sent = time.time() + 60, {}
     while time.time() < end and len(sent) < 3:
         tx = r.spender(r.funding, 0).get("txid")
-        sent = {n for n in f.members if tx and tx in f.sent(n)}
+        sent = {n for n in f.members if tx and tx in {t["txid"] for t in f.sent(n)}}
         time.sleep(0.5)
     check(sent == set(f.members), "each member's own program sends the distribution, the locked one too (%s)" % sorted(sent))
     if not r.to(r.E + 12):
@@ -206,15 +293,19 @@ def run_2_end(r, f):
     share = (S.FUNDING_SAT - S.ANCHOR_SAT - S.DISTRIBUTION_FEE) // 3
     check(all(share >= b for b in owed.values()), "each member's share, %d or more, covers what it was owed, %s; the rest, %d, "
           "is what the host lost by staying away" % (share, owed, S.FUNDING_SAT - S.ANCHOR_SAT - S.DISTRIBUTION_FEE - sum(owed.values())))
-    f.stop(f.members["m2"])
-    f.start(f.members["m2"])
+    tx = r.spender(r.funding, 0).get("txid")
+    for n in f.members:
+        bad = L.sent_problems(f.sent(n), [tx])
+        check(not bad, "%s sent the distribution and nothing else but its anchor's child (%s)" % (n, bad))
+    if tx:
+        wallets(r, f, {n: paid_by(r, tx, f.book.scripts[n]) for n in f.members})
     f.everyone("m2 unlocked again")
 
 
 def case(exe, work, rt, name, folder, host_stays):
     r = Run(exe, work, rt, name, folder)
     try:
-        r.stop = None
+        r.stop, r.formed_at = None, rt.cli("getblockcount") + 1      # the block that pays the host its coin; no other until the funding
         r.funding = S.form(r)
         if r.funding is None:
             S.stopped(r)
@@ -228,47 +319,52 @@ def case(exe, work, rt, name, folder, host_stays):
             return
         if not S.restart_all(r):
             return
+        low, high = RD.end_bounds(r.formed_at, S.LIFE + WIND_DOWN, max(RD.DEPTH.values()))
+        r.ok(low <= r.E <= high, "the end date every party saved, %d, is within what the terms give: %d to %d" % (r.E, low, high))
+        ok, said = PW.shows(r.w.ports["host"], {(r.funding, 1): r.change[1]})
+        r.ok(ok, "the host's own wallet holds the change, %d, and no other coin (%s)" % (r.change[1], said))
         f = Factory(r)
         f.places()
         f.check_money("%s: every balance 0" % name)
         if UNTIL_PAYMENTS:
+            f.ready()
             f.invoice("m1", 6000, refused="not_live")
             f.check_money("payments are shut")
         else:
             live = f.first_balances() and f.payments()
             if live:
                 f.refusals()
-            if r.ok(live, "every payment was made") and (not host_stays or after_the_stop_date(r, f)):
+            if r.ok(live, "every payment was made"):
                 (run_1_end if host_stays else run_2_end)(r, f)
         r.w.clean(name)
     finally:
+        r.ok(r.w.procs and not any("--test-pay-live" in p.p.args for p in r.w.procs), "no program was ever given --test-pay-live")
         r.w.stop()
         kill_all(r.w.procs)
 
 
 def main():
     global UNTIL_PAYMENTS
-    a = [x for x in sys.argv[1:] if not x.startswith("--until-")]
-    S.UNTIL, UNTIL_PAYMENTS = "--until-the-switch" in sys.argv, "--until-payments" in sys.argv
-    if len(sys.argv) - 1 - len(a) != S.UNTIL + UNTIL_PAYMENTS or S.UNTIL and UNTIL_PAYMENTS:
-        print("usage: one of --until-the-switch, --until-payments")
+    a = [x for x in sys.argv[1:] if not x.startswith("--")]
+    words = [x for x in sys.argv[1:] if x.startswith("--")]
+    S.UNTIL, UNTIL_PAYMENTS = "--until-the-switch" in words, "--until-payments" in words
+    runs = [x for x in (("1 the host stays", "stays", True), ("2 the host is gone", "gone", False)) if "--ending=" + x[1] in words]
+    known = {"--until-the-switch", "--until-payments", "--ending=stays", "--ending=gone"}
+    if set(words) - known or len(words) != len(set(words)) or len(a) not in (2, 3) or len(runs) != 1 or S.UNTIL and UNTIL_PAYMENTS:
+        print("usage: GAZPACHO_TEST WORK_DIR [BITCOIN_BIN_DIR], one --ending=stays or --ending=gone, at most one of --until-the-switch, --until-payments")
         return 2
     exe, work, bindir = os.path.abspath(a[0]), os.path.abspath(a[1]), a[2] if len(a) > 2 else os.environ.get("GZ_BITCOIN_BIN", "")
     if not bindir or not os.path.exists(os.path.join(bindir, "bitcoind")):
         print("SKIP: no bitcoind (give BITCOIN_BIN_DIR or GZ_BITCOIN_BIN)")
         return 77
-    os.makedirs(work, exist_ok=True)
-    # Up to a shut lock the two runs are the same: one is enough.
-    runs = (("1 the host stays", "stays", True), ("2 the host is gone", "gone", False))
-    for name, folder, host_stays in runs[:1] if S.UNTIL or UNTIL_PAYMENTS else runs:
-        sub = os.path.join(work, folder)
-        os.makedirs(sub, exist_ok=True)
-        rt = Regtest(bindir, sub)
+    for name, folder, host_stays in runs:
+        os.makedirs(work, exist_ok=True)
+        rt = Regtest(bindir, work)
         try:
-            case(exe, sub, rt, name, folder, host_stays)
+            case(exe, work, rt, name, folder, host_stays)
         finally:
             rt.stop()
-    return check.result("program_solo_payments_regtest", work)
+    return check.result("program_solo_payments_%s_regtest" % runs[0][1], work)
 
 
 if __name__ == "__main__":

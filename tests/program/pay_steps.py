@@ -4,14 +4,16 @@ Test side only. solo_payments_regtest.py runs them on a real factory; its rehear
 (solo_payments_rehearsal.py) runs the same steps over the stand-in, so that the
 steps themselves are known to work. After every step check_money compares the
 expected ledger (pay_ledger.Book) with both ends of every channel, the two ends'
-commitments, the host's signed commitment, every journal and every payment on
-record, and everyone() says that every program that should run does.
+commitments, the host's signed commitment, the member's own as its journal holds
+it (own_commit.py), every journal and every payment on record, and everyone()
+says that every program that should run does.
 """
 import struct
 import time
 
 import composite as C
 import hostpay as HP
+import own_commit as OC
 import payments_harness as H
 import pay_ledger as L
 from gzp_harness import cmd, peer_id
@@ -21,8 +23,10 @@ F_TEMPORARY = 0x1007                  # GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE
 KINDS = {"add": 1034, "fulfill": 1036, "revoke": 1046}
 WEEK = 604800
 
-# The run's payments (plan 2.2). The three members never pass the cap of 10,000 and never go below 2,300.
-FIRST = (("m1", 6000), ("m2", 5000), ("m3", 4000))
+# The run's payments (plan 2.2). m2's first balance is dust, 200 sat: its commitments then pay it 330 (channel.md 4.2).
+# After that the three members never go below 2,300, and m1 ends exactly at the cap of 10,000.
+DUSTY = ("m2", 200)
+FIRST = (("m1", 6000), ("m2", 4800), ("m3", 4000))
 TINY = 21
 PLAIN = (("m1", "m2", 2300), ("m2", "m3", 2500), ("m3", "m1", 3000), ("m1", "m2", TINY))
 # (payer, payee, sat, who is killed, once which of its messages has gone, where that is)
@@ -36,7 +40,7 @@ class Steps(H.Factory):
     """What a factory needs beyond H.Factory: set_up() once its members' channels are known."""
 
     real = True          # False over the stand-in, whose members' signers have no cap
-    tiny = TINY          # the stand-in takes no payment below 100 sat; a factory whose terms set no least takes 1
+    tiny, least = TINY, 1     # the stand-in takes no payment below 100 sat; a factory whose terms set no least takes 1
 
     def set_up(self, book):
         self.book, self.gone, self.hosts, self.probe = book, set(), [self.host.proc], None
@@ -85,9 +89,9 @@ class Steps(H.Factory):
         already_paid, a member anything but WAIT. Nothing is saved by either."""
         end, left = time.time() + timeout, [n for n in self.members if n not in self.gone]
         while left and time.time() < end:
-            _, _, mwhy = self._call(self.members[left[0]].proc, C.PAY_CHECK, (12, self.probe), (14, H.u64(10000)))
+            _, said, mwhy = self._call(self.members[left[0]].proc, C.PAY_CHECK, (12, self.probe), (14, H.u64(10000)))
             _, hwhy = HP.host_send(self, left[0], self.probe)
-            if mwhy not in WAIT and hwhy == "already_paid":
+            if said is not None and mwhy not in WAIT and hwhy == "already_paid":
                 left.pop(0)
             else:
                 time.sleep(0.3)
@@ -111,23 +115,28 @@ class Steps(H.Factory):
             b = self.status(self.host.proc, m.chan) if self.up("host") else {}
             live[n] = tuple(int(s["member_balance"]) if "member_balance" in s else None for s in (a, b))
             txids[n] = ((b.get("own_txid"), a.get("other_txid")), (a.get("own_txid"), b.get("other_txid")))
-        said = {p.name: self.journal_money(p) for p in self.parties()}
+        dumps = {p.name: self.dump(p) or [] for p in self.parties()}
+        said = {p.name: self.journal_money(p, dumps[p.name]) for p in self.parties()}
+        own = {n: tuple(OC.own(dumps[w], m.chan, self.real) for w in (n, "host")) for n, m in self.members.items()}
         journal = {n: tuple((said[w][0] or {}).get(m.chan[:16]) for w in (n, "host")) for n, m in self.members.items()}
-        return L.View(live, journal, txids, {n: self.raw(n) for n in self.members},
+        return L.View(live, journal, txids, {n: self.raw(n) for n in self.members}, own,
                       {w: s[1] for w, s in said.items()}, self.gone)
 
     def check_money(self, step):
         self.everyone(step)
-        end = time.time() + 40
+        end = time.time() + 90
         while True:
-            bad = self.book.problems(self.view())
+            v = self.view()
+            bad = self.book.problems(v)
             if not bad or time.time() > end:
                 break
             time.sleep(0.3)
         for b in bad:
             self.check(False, "%s: %s" % (step, b))
+        if not bad and not self.book.keys:
+            self.book.keys = {n: own[0].keys for n, own in v.own.items()}      # no payment changes them
         self.everyone(step)
-        return self.check(not bad, "%s: both ends of every channel, the commitments, the journals and the payments on "
+        return self.check(not bad, "%s: both ends of every channel, both commitments of each, the journals and the payments on "
                           "record are the ledger's %s, the host gave %d and earned %d"
                           % (step, self.book.bal, self.book.given, self.book.earned))
 
@@ -146,7 +155,7 @@ class Steps(H.Factory):
         if refused:
             self.check(self.said == (409, refused), "%s issues no invoice of %d: %s %s" % ((payee, sat) + self.said))
             return None
-        dec = p.wait_for(r"pay-test-invoice decoded=([0-9a-f]{342})", start=at, timeout=5) if self.said[0] == 201 else None
+        dec = p.wait_for(r"pay-test-invoice decoded=([0-9a-f]{342})", start=at, timeout=30) if self.said[0] == 201 else None
         if not self.check(dec is not None, "%s issues an invoice of %d, and the test can read it %s" % (payee, sat, self.said)):
             return None
         inv = bytes.fromhex(dec.group(1))
@@ -172,9 +181,10 @@ class Steps(H.Factory):
 
     # ---- steps -----------------------------------------------------------
 
-    def host_pay(self, payee, sat):
+    def host_pay(self, payee, sat, block=True):
         step = "the host pays %s %d" % (payee, sat)
-        self.block()
+        if block:
+            self.block()
         inv = self.invoice(payee, sat)
         if inv is None:
             return None
@@ -190,10 +200,12 @@ class Steps(H.Factory):
         self.check_money(step)
         return inv
 
-    def pay(self, payer, payee, sat, kill=None):
-        """One payment. kill: (who, its message, where), killed once and started again in the middle."""
+    def pay(self, payer, payee, sat, kill=None, block=True):
+        """One payment, a block mined first unless told not to. kill: (who, its message, where), killed once and started
+        again in the middle."""
         step = "%s pays %s %d%s" % (payer, payee, sat, ", killed: %s" % kill[2] if kill else "")
-        self.block()
+        if block:
+            self.block()
         if kill:
             self.stop(self.party(kill[0]))
             self.forget(self.party(kill[0]).proc)
@@ -258,7 +270,7 @@ class Steps(H.Factory):
 
     def first_balances(self):
         """False: no payment could be made at all."""
-        for n, sat in FIRST:
+        for n, sat in (DUSTY,) + FIRST:
             if self.host_pay(n, sat) is None:
                 return False
         self.host_refuse("m1", self.probe, "already_paid", "the host is told to pay m1's first invoice again")
@@ -294,6 +306,14 @@ class Steps(H.Factory):
             self.host_refuse("m1", over, "above_receivable", "the host told to pay m1 one satoshi over the cap")
             if self.real:
                 self.over_forwarded("m3", "m1", over, room + 1)
+        # the control: exactly at the cap it is paid and forwarded, and the next least payment is not
+        spare = self.invoice("m1", self.tiny)
+        if spare and self.pay("m3", "m1", room):
+            self.check(bal["m1"] == cap, "m1 holds exactly the cap, %d" % cap)
+            over = HP.forged(spare, amount_msat=self.least * 1000)
+            self.host_refuse("m1", over, "above_receivable", "the host told to pay m1 %d more, at the cap" % self.least)
+            if self.real:
+                self.over_forwarded("m3", "m1", over, self.least)
 
     def over_forwarded(self, payer, payee, inv, sat):
         step = "%s pays %s one satoshi over the cap" % (payer, payee)

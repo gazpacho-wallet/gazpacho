@@ -6,7 +6,8 @@ payments_harness.py, so that the steps are known to work before a real factory e
 
 It proves nothing about a real factory: --test-pay-live opens the channels, passes the gate and lifts the signers' cap,
 so the two refusals a member's own cap gives are left out, and so are every block, date and end. The stand-in's host
-charges no fee, and its least payment is 100 sat. The same steps, the same ledger and the same comparison as the run otherwise. Then the comparison itself:
+charges no fee, and its least payment is 100 sat. The same steps, the same ledger and the same comparison as the run
+otherwise, each member's own commitment read from its real journal with them. Then the comparison itself:
 the last true view with one thing altered at a time must be refused each time.
 [MILESTONE-ONLY] MT-54: it goes with the stand-in; solo_payments_regtest.py replaces it.
 """
@@ -24,7 +25,7 @@ CHP_FUNDING = 1000500       # the stand-in leaf's channel output (core/node/chan
 
 
 class StandIn(P.Steps):
-    real, tiny = False, 100
+    real, tiny, least = False, 100, 100
 
 
 def main():

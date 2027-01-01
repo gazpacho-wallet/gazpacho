@@ -6,20 +6,26 @@ program what an amount should be: it is told what the test ordered, takes the
 host's fee from the terms the test wrote, and works out
 
   - what each member holds, and what the host has given and earned;
-  - what each channel's latest host commitment must pay, output by output;
+  - what each channel's two latest commitments, the host's and the member's own, must pay, output by output;
   - what each channel output must become on the chain at the end.
 
 problems() compares that with what the programs say (a View), as sentences: none
 means everything agrees to the satoshi. The chain's side is counted by
 tools/chain-ledger.py, which refuses an output in no named group; chain_forced()
-gives it the groups and their totals.
+gives it the groups and their totals, chain_end() holds each transaction's fee and
+every burned anchor to what this run may do. sent_problems() does the same for
+what a program said it broadcast.
 """
 import importlib.util
+import json
 import os
+import re
 
 ANCHOR_SAT, DUST = 240, 330
 P2A = "51024e73"
 COMMIT_VB = {1: 124, 2: 167}     # a commitment with one or two outputs beside its anchor (terms.md 4.2)
+OWN_VB = {1: 154, 2: 197}        # a member's own: its anchor is a P2TR output of DUST, 30 vB more than P2A (channel.md 4.2)
+CHILD_OUT = [{"value": 0, "script": "6a03000000"}]     # an anchor-only child's one output: its whole input is fee
 
 _spec = importlib.util.spec_from_file_location(
     "chain_ledger", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools", "chain-ledger.py"))
@@ -35,6 +41,46 @@ def flip(txid):
     return bytes.fromhex(txid)[::-1].hex()
 
 
+class Unnamed(Exception):
+    """A broadcast line in a form this reader does not know: what was sent cannot be said."""
+
+
+def broadcasts(lines):
+    """Every transaction a program said it broadcast, parsed, in order: one line for a single transaction, one for a
+    package, the parent's bytes and then the child's (program/executor.c, program/lwatch.c)."""
+    out = []
+    for line in lines:
+        if "test-broadcast-" not in line:
+            continue
+        m = re.search(r"test-broadcast-(raw|package) len=(\d+) (?:parent_len=(\d+) )?hex=((?:[0-9a-f]{2})+)$", line)
+        if m is None or len(m.group(4)) != 2 * int(m.group(2)) or (m.group(1) == "package") != (m.group(3) is not None):
+            raise Unnamed(line[:120])
+        raw, cut = bytes.fromhex(m.group(4)), int(m.group(3) or 0)
+        try:
+            out += [CL.parse_tx(x) for x in ((raw[:cut], raw[cut:]) if m.group(3) else (raw,))]
+        except CL.Malformed as e:
+            raise Unnamed("%s: %s" % (e, line[:120]))
+    return out
+
+
+def burns(t):
+    """The (txid, vout) an anchor-only child spends, or None when t is anything else: it has that one input, so no other
+    coin can pay its fee, and one empty output, so it pays nobody."""
+    return (t["inputs"][0]["prev_txid"], t["inputs"][0]["prev_vout"]) if len(t["inputs"]) == 1 and t["version"] == 3 and \
+        t["outputs"] == CHILD_OUT else None
+
+
+def sent_problems(sent, must, may=()):
+    """What is wrong with the transactions a program sent: every txid of `must` is there, and nothing else is but those
+    of `may` and anchor-only children of either."""
+    txids = {t["txid"] for t in sent}
+    anchors = {(t["txid"], i) for t in sent for i, o in enumerate(t["outputs"])
+               if t["txid"] in set(must) | set(may) and (o["value"], o["script"]) == (ANCHOR_SAT, P2A)}
+    return ["it never sent %s" % x for x in must if x not in txids] + \
+           ["it sent %s, which the run does not name" % t["txid"] for t in sent
+            if t["txid"] not in must and t["txid"] not in may and burns(t) not in anchors]
+
+
 class View:
     """What the programs say after a step. Each is {member: ...}; a value a stopped program cannot give is None,
     and is accepted only for a party named in `gone`.
@@ -42,11 +88,12 @@ class View:
     live, journal   (the member's end, the host's end) of the member's balance
     txids           ((host's own, member's other), (member's own, host's other)): the two commitments, by txid
     raw             the host's latest own commitment, as it logged it (hex)
+    own             (the member's own commitment, the host's), each rebuilt from that party's journal (own_commit.Own)
     paid            {party: {payment hash prefix: state}}: the payments each party's journal says it made
     gone            the parties whose program the test stopped for good"""
 
-    def __init__(self, live, journal, txids, raw, paid, gone=()):
-        self.live, self.journal, self.txids, self.raw, self.paid, self.gone = live, journal, txids, raw, paid, set(gone)
+    def __init__(self, live, journal, txids, raw, own, paid, gone=()):
+        self.live, self.journal, self.txids, self.raw, self.own, self.paid, self.gone = live, journal, txids, raw, own, paid, set(gone)
 
 
 class Book:
@@ -58,6 +105,7 @@ class Book:
         self.entries = []                 # (hash prefix, payer, payee, sat, fee, "done" or "failed")
         self.scripts = {}                 # {member: its payout script}, when the test knows it
         self.funding = {}                 # {member: (txid, vout) of its channel output}, when the test knows it
+        self.keys = {}                    # {member: its channel's public keys}, from the first comparison on
 
     # ---- the payments ----------------------------------------------------
 
@@ -105,6 +153,38 @@ class Book:
         fee = (self.rate * COMMIT_VB[2 if b else 1] + 999) // 1000
         return out, self.capacity - ANCHOR_SAT - fee - out, fee
 
+    def own_commitment(self, n):
+        """(member's output, host's output, fee) of the member's own commitment: its anchor is DUST."""
+        b = self.bal[n]
+        out = max(b, DUST) if b else 0
+        fee = (self.rate * OWN_VB[2 if b else 1] + 999) // 1000
+        return out, self.capacity - DUST - fee - out, fee
+
+    def _own_problems(self, n, own, raw, named):
+        """The member's own commitment, which it has if it must leave alone: named is its txid in the running programs."""
+        mine, host = own or (None, None)
+        if mine is None or host is None:
+            return ["%s's channel: no commitment in the journal of %s" % (n, n if mine is None else "the host")]
+        out = ["%s's channel: a payment is pending on %s own commitment" % (n, who)
+               for who, o in (("the member's", mine), ("the host's", host)) if o.pending]
+        if out:
+            return out
+        if named is not None and named not in (mine.txid, flip(mine.txid)):
+            out.append("%s's channel: the member's own commitment in its journal is not the one it names" % n)
+        if raw and CL.parse_tx(bytes.fromhex(raw))["txid"] != host.txid:
+            out.append("%s's channel: the host's commitment built from its journal is not the one it logged" % n)
+        if mine.keys != host.keys or mine.keys != self.keys.get(n, mine.keys):
+            out.append("%s's channel: its keys changed, or the two ends hold different ones" % n)
+        t = CL.parse_tx(bytes.fromhex(mine.hex))
+        spends = [[(i["prev_txid"], i["prev_vout"]) for i in x["inputs"]] for x in (t, CL.parse_tx(bytes.fromhex(raw)) if raw else t)]
+        if spends[0] != spends[1]:
+            out.append("%s's channel: the two commitments do not spend the same output" % n)
+        member, rest, _ = self.own_commitment(n)
+        if [o["value"] for o in t["outputs"]] != [v for v in (member, rest, DUST) if v]:
+            out.append("%s's channel: the member's own commitment pays %s, ledger %d to the member and %d to the host"
+                       % (n, [o["value"] for o in t["outputs"]], member, rest))
+        return out
+
     def _commit_problems(self, n, raw, host_own):
         try:
             t = CL.parse_tx(bytes.fromhex(raw))
@@ -115,6 +195,9 @@ class Book:
             out.append("%s's channel: the host's latest commitment on file is not the one it logged" % n)
         if n in self.funding and [(i["prev_txid"], i["prev_vout"]) for i in t["inputs"]] != [self.funding[n]]:
             out.append("%s's channel: the host's commitment does not spend its channel output alone" % n)
+        if (t["version"], t["locktime"], [i["sequence"] for i in t["inputs"]]) != (3, 0, [1]):
+            out.append("%s's channel: the host's commitment has version %d, lock time %d, sequences %s, not 3, 0 and 1"
+                       % (n, t["version"], t["locktime"], [i["sequence"] for i in t["inputs"]]))
         member, host, _ = self.commitment(n)
         anchors = [o for o in t["outputs"] if o["script"] == P2A]
         rest = [o for o in t["outputs"] if o["script"] != P2A]
@@ -159,6 +242,7 @@ class Book:
                 out.append("%s's channel: the host logged no commitment" % n)
             else:
                 out += self._commit_problems(n, v.raw[n], pairs[0][0] if pairs else None)
+            out += self._own_problems(n, v.own.get(n), v.raw.get(n), (pairs[1][0] or pairs[1][1]) if pairs else None)
             if not 0 <= b <= self.cap:
                 out.append("%s holds %d, outside 0 to the cap %d" % (n, b, self.cap))
         if sum(self.bal.values()) != self.given - self.earned:
@@ -174,9 +258,10 @@ class Book:
 
     # ---- the end ---------------------------------------------------------
 
-    def chain_forced(self, raws, tree_txs, tree_fee):
+    def chain_forced(self, raws, tree_txs, tree_fee, burned=0):
         """(groups, expected totals) for chain-ledger when the host's latest commitments end every channel: each
-        member's balance to its payout script, each host output by itself, the anchors, the fees."""
+        member's balance to its payout script, each host output by itself, the anchors, the fees. burned: how many of
+        the anchors a child of their own transaction turned into fees."""
         groups, expect, fees = [], [], tree_txs * tree_fee
         for n in sorted(self.bal):
             member, host, fee = self.commitment(n)
@@ -186,4 +271,37 @@ class Book:
                 groups.append((n, self.scripts[n]))
                 expect.append((n, member))
             fees += fee
-        return groups, expect + [("anchor", (tree_txs + len(self.bal)) * ANCHOR_SAT), ("fees", fees)]
+        return groups, expect + [("anchor", (tree_txs + len(self.bal) - burned) * ANCHOR_SAT), ("fees", fees + burned * ANCHOR_SAT)]
+
+    def chain_end(self, ledger, funding, raws, tree_txs, tree_fee):
+        """The whole end of run 1 on the chain: (it is right, what is wrong). ledger(groups, expect) runs chain-ledger and
+        returns (ok, its words, its report). A step that was a block late goes with a child that burns its anchor
+        (core/exit/exit_hostrec.c), which no date of the run decides: so the burned anchors are counted first, each
+        known by its one input and its empty output, and the totals must then be right to the satoshi."""
+        _, words, report = ledger(*self.chain_forced(raws, tree_txs, tree_fee))
+        if report is None:
+            return False, words
+        fees = {funding: None, **{self.funding[n][0]: tree_fee for n in self.bal}}
+        fees.update({CL.parse_tx(bytes.fromhex(raws[n]))["txid"]: self.commitment(n)[2] for n in self.bal})
+        anchors = {"%s:%d" % (t["txid"], o["n"]) for t in report["transactions"] if fees.get(t["txid"])
+                   for o in t["outputs"] if o["kind"] == "p2a" and o["value"] == ANCHOR_SAT}
+        bad, burned = ["%s, by a transaction with a coin of somebody's in it" % x for x in report["anchors_taken"]], 0
+        for t in report["transactions"]:
+            if t["txid"] not in fees:
+                child = [x["prev"] for x in t["inputs"]], [(o["value"], o["kind"]) for o in t["outputs"]]
+                if len(child[0]) == 1 and child[0][0] in anchors and child[1] == [(0, "op_return")]:
+                    burned += 1
+                else:
+                    bad.append("transaction %s, with a fee of %d, is none the run names, and no anchor's own child" % (t["txid"], t["fee"]))
+            elif fees[t["txid"]] not in (None, t["fee"]):
+                bad.append("the fee of %s is %d, not %d" % (t["txid"], t["fee"], fees[t["txid"]]))
+        ok, words, _ = ledger(*self.chain_forced(raws, tree_txs, tree_fee, burned))
+        return ok and not bad, "; ".join(bad + ([words] if words else []))
+
+
+def report(text):
+    """The report chain-ledger.py --json printed, or None when it printed none."""
+    try:
+        return json.JSONDecoder().raw_decode(text)[0]
+    except ValueError:
+        return None
