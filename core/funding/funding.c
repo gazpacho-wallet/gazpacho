@@ -96,9 +96,13 @@ static gz_fund_factory_t *alloc(gz_fund_t *f)
     return NULL;
 }
 
+/* A lobby one of whose ends went out never looks unsent again: a later end of it says so too, so that the list, which
+ * lets its oldest go, cannot lose the word while it still holds an end of that lobby. */
 static void remember_end(gz_fund_t *f, const uint8_t scope[32], int state, int sent, uint32_t height)
 {
     gz_fund_ended_t *e = &f->ended[f->ended_next];
+    for (size_t i = 0; i < f->n_ended; i++)
+        if (f->ended[i].sent && memcmp(f->ended[i].scope, scope, 32) == 0) sent = 1;   /* RULE:END_SENT_STAYS */
     memcpy(e->scope, scope, 32);
     e->state = (uint8_t)state;
     e->sent = (uint8_t)sent;
@@ -270,6 +274,7 @@ static void drop_watches(gz_fund_t *f, gz_fund_factory_t *x)
 /* A factory ends: remembered for the slot end conditions, then freed. */
 static void finish(gz_fund_t *f, gz_fund_factory_t *x, int state)
 {
+    int sent;
     /* the factory has ended: the wallet frees its plan and coins (M-1, review
      * B of PR 101); a plan it does not hold (released before) is ignored */
     if (f->cfg.host && x->tx_len && f->cfg.wallet.forget) {
@@ -287,8 +292,11 @@ static void finish(gz_fund_t *f, gz_fund_factory_t *x, int state)
         f->cfg.wallet.forget(f->cfg.wallet.ctx, x->tx, x->tx_len, spent, n);
     }
     drop_watches(f, x);
-    /* A host's Failed one may be signed in memory (gz_fund_host_h1); those bytes were neither saved nor sent. */
-    remember_end(f, x->scope, state, !f->cfg.host || (state != GZ_FUND_ST_FAILED && x->signed_len != 0), f->tip);   /* RULE:END_SENT */
+    /* A host's Failed one may be signed in memory (gz_fund_host_h1); those bytes were neither saved nor sent. One that
+     * was buried went out, also when no signature of it is held here: its keys signed it elsewhere. */
+    sent = !f->cfg.host || state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE ||   /* RULE:END_SENT_LIVE */
+           (state != GZ_FUND_ST_FAILED && x->signed_len != 0);                            /* RULE:END_SENT */
+    remember_end(f, x->scope, state, sent, f->tip);
     memset(x, 0, sizeof *x);
 }
 

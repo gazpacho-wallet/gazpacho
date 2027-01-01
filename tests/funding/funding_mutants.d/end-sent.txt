@@ -3,3 +3,6 @@
 end-sent-never ## funding.c ## (state != GZ_FUND_ST_FAILED && x->signed_len != 0) ## 0
 end-sent-dead ## funding.c ## (state != GZ_FUND_ST_FAILED && x->signed_len != 0) ## state != GZ_FUND_ST_FAILED
 end-sent-memory ## funding.c ## (state != GZ_FUND_ST_FAILED && x->signed_len != 0) ## x->signed_len != 0
+end-sent-live-late ## funding.c ## state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE ||   /* RULE:END_SENT_LIVE */ ##   /* RULE:END_SENT_LIVE */
+end-sent-forgotten ## funding.c ## if (f->ended[i].sent && memcmp(f->ended[i].scope, scope, 32) == 0) sent = 1; ## ;
+end-sent-any-lobby ## funding.c ## if (f->ended[i].sent && memcmp(f->ended[i].scope, scope, 32) == 0) sent = 1; ## if (f->ended[i].sent) sent = 1;

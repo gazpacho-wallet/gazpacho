@@ -461,6 +461,62 @@ static void test_end_sent(void)
         CHECK(end_sent(t, GZ_FUND_ST_FAILED) == 0);           /* kills end-sent-memory */
         free(t);
     }
+    {                                     /* never confirmed here, yet buried: its keys signed it elsewhere, it went out */
+        ft_t *t = ft_new(1, GZ_HOST_FUNDING_CONFIRM);
+        gz_event_t e = ev_tip(300);
+        uint8_t id[32];
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        host_fund(t, SCOPE_A, 0);
+        memcpy(id, t->f.fac[0].funding.txid, 32);
+        e = ev_tip(300 + 37);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_tick();
+        CHECK(ft_ev(t, &e) == GZ_OK && ft_saved_state(t) == GZ_FUND_ST_ABANDONED && t->f.fac[0].signed_len == 0);
+        e = ev_conf(id, 3, 301 + 37);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_tip(300 + 40);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_tick();
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        CHECK(end_sent(t, GZ_FUND_ST_LIVE_LATE) == 1);        /* kills end-sent-live-late */
+        free(t);
+    }
+    {                                     /* an end that went out, then a later one of the same lobby that did not */
+        ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO), *u;
+        gz_event_t e = ev_tip(300);
+        uint8_t in0[36], sb[32];
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        host_fund(t, SCOPE_A, 0);
+        e = ev_tip(300 + 39);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_tick();
+        CHECK(ft_ev(t, &e) == GZ_OK && t->f.fac[0].sb_len != 0);
+        memcpy(in0, t->f.fac[0].in0, 36);
+        memcpy(sb, t->f.fac[0].sb_txid, 32);
+        e = ev_spent(in0, sb, 3);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_tick();
+        CHECK(ft_ev(t, &e) == GZ_OK && t->f.n_ended == 1 && t->f.ended[0].sent == 1);
+        for (int k = 0; k < 2; k++) {
+            gz_fund_plan_in_t in = plan_in(k ? SCOPE_A : SCOPE_B, 0);
+            gz_fund_plan_out_t res;
+            ft_reset(t);
+            CHECK(gz_fund_host_plan(&t->f, &in, &t->out, &res) == GZ_OK && res.ok);
+            ft_after(t);
+            ft_reset(t);
+            CHECK(gz_fund_host_drop(&t->f, k ? SCOPE_A : SCOPE_B, &t->out) == GZ_OK);
+            ft_after(t);
+        }
+        u = ft_restart(t);
+        for (int k = 0; k < 2; k++) {
+            const gz_fund_t *f = k ? &u->f : &t->f;
+            CHECK(f->n_ended == 3 && f->ended[1].state == GZ_FUND_ST_FAILED && f->ended[2].state == GZ_FUND_ST_FAILED);
+            CHECK(f->ended[1].sent == 0);                     /* another lobby's word is its own: kills end-sent-any-lobby */
+            CHECK(f->ended[2].sent == 1);                     /* kills end-sent-forgotten */
+        }
+        free(u);
+        free(t);
+    }
 }
 
 static void test_abandon_replace(void)
