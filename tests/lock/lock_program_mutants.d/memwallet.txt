@@ -14,7 +14,7 @@ mw-member-alone	program/api.c	return a->wport ? a->wport : a->payout_wport; }	re
 mw-unread-known	program/api.c	    return published;\n}	    return 1;\n}
 mw-held-free	program/api.c	        if (coins_held[i] == GZP_HELD_PLAN) r->aside += coins_at[i].amount;	        if (0) r->aside += coins_at[i].amount;
 mw-not-open-unsaid	program/api.c	    const char *state = "not_open";	    const char *state = "complete";
-mw-state-fixed	program/api.c	        state = STATE[c.state];	        state = "complete";
+mw-state-fixed	program/api.c	        state = STATE[c.state];	        state = STATE[GZP_COINS_COMPLETE];
 mw-status-zero	program/api.c	    f->on_chain_free_sat = f->set_aside_sat = -1;	    f->on_chain_free_sat = f->set_aside_sat = 0;
 mw-status-aside-free	program/api.c	            f->set_aside_sat = (int64_t)r.aside;	            f->set_aside_sat = 0;
 mw-status-free-unset	program/api.c	            f->on_chain_free_sat = (int64_t)r.free_sat;	            (void)0;
