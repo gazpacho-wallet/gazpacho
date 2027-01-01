@@ -2462,9 +2462,9 @@ static void host_distribute(gz_sign_t *e, gz_sign_round_t *r, uint8_t j, emit_t 
 }
 
 /* Every partial signature of the tier is in and verified: add the host's,
- * combine, check each result from its bytes, save, send. With the host's
- * keys under the scope held (host_combine). */
-static void host_combine_held(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
+ * combine, check each result from its bytes, save. 0: the attempt failed. With the host's
+ * keys under the scope held. */
+static int host_result_held(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
 {
     /* The partial signatures and the signed transaction live in the engine's
      * work area, not on the stack: this function is inlined into
@@ -2473,28 +2473,39 @@ static void host_combine_held(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
     uint8_t t = r->tier, *tx = e->work_tx, mine[32];
     secp256k1_musig_partial_sig *ps = e->work_psig;
     const secp256k1_musig_partial_sig *ptrs[GZ_SIGN_MAX_SIGNERS];
-    msg_t c;
     size_t len;
-    gz_rmsg_wr_t wc;
-    gz_record_t rec;
     for (int i = 0; i < r->def.n_items; i++) {
         const gz_sign_item_t *it = &r->def.items[i];
         if (it->tier != t) continue;
-        if (!sign_item(e, r, i, mine) || !slots_full(r, i, GZ_SIGN_SLOT_PSIG)) { host_fail(e, r, none(), GZ_SIGN_WHY_BAD_PARTIAL, em); return; }
+        if (!sign_item(e, r, i, mine) || !slots_full(r, i, GZ_SIGN_SLOT_PSIG)) { host_fail(e, r, none(), GZ_SIGN_WHY_BAD_PARTIAL, em); return 0; }
         for (int s = 0; s < it->n_signers; s++) {
-            if (!secp256k1_musig_partial_sig_parse(e->cfg.ctx, &ps[s], r->psig[SLOT(r, i, s)])) { host_fail(e, r, none(), GZ_SIGN_WHY_BAD_PARTIAL, em); return; }
+            if (!secp256k1_musig_partial_sig_parse(e->cfg.ctx, &ps[s], r->psig[SLOT(r, i, s)])) { host_fail(e, r, none(), GZ_SIGN_WHY_BAD_PARTIAL, em); return 0; }
             ptrs[s] = &ps[s];
         }
         if (!secp256k1_musig_partial_sig_agg(e->cfg.ctx, r->final_sig[i], &r->session[i], ptrs, it->n_signers)) {
-            host_fail(e, r, none(), GZ_SIGN_WHY_BAD_PARTIAL, em); return;
+            host_fail(e, r, none(), GZ_SIGN_WHY_BAD_PARTIAL, em); return 0;
         }
         len = gz_sign_tx_attach(gz_sign_item_tx(&r->def, (uint16_t)i), it->tx_len, r->final_sig[i], tx, sizeof e->work_tx);
         if (!len || !gz_sign_tx_verify(e->cfg.ctx, tx, len, it->spent_amount, it->spent_script)) {   /* RULE:HOST_VERIFY_FINAL */
-            host_fail(e, r, none(), GZ_SIGN_WHY_BAD_RESULT, em); return;
+            host_fail(e, r, none(), GZ_SIGN_WHY_BAD_RESULT, em); return 0;
         }
         e->counters[GZ_SIGN_COUNT_FINALS_VERIFIED]++;
         r->have_final[i] = 1;
     }
+    save_signed(e, r, t, em);                       /* the tier's finals, before any result leaves */
+    r->result_saved = 1;
+    return 1;
+}
+
+/* The tier's saved result released: round_completed saved with the last tier, then what each member is sent. */
+static void host_release_held(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
+{
+    uint8_t t = r->tier;
+    msg_t c;
+    size_t len;
+    gz_rmsg_wr_t wc;
+    gz_record_t rec;
+    r->result_saved = 0;
     r->tier_state[t] = GZ_SIGN_TIER_DONE;
     if (t + 1 == r->def.n_tiers) {
         msg_begin(&c, r->complete_msg, sizeof r->complete_msg, GZ_SIGN_MSG_COMPLETE, r->def.outer_digest);
@@ -2503,8 +2514,7 @@ static void host_combine_held(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
         r->complete_len = (uint32_t)msg_end_signed(e, &c, 0);
         if (!r->complete_len) { em->st = GZ_ERR_NO_SPACE; return; }   /* the host's own key, held: a bug */
     }
-    /* The tier's finals, and with the last tier round_completed, before any result leaves. */
-    save_signed(e, r, t, em);
+    /* With the last tier round_completed, before any result leaves. */
     if (t + 1 == r->def.n_tiers) {
         completed_record(r, 0, &wc, e->work_rec2, sizeof e->work_rec2);
         if (rec_of(em, &rec, GZ_SIGN_REC_ROUND_COMPLETED, &wc)) emit_batch(em, &rec, 1);
@@ -2538,17 +2548,19 @@ static int host_may_release(gz_sign_t *e, const gz_sign_round_t *r)
     return !r->def.design2 || commit0_ok(e, r, NULL);                                   /* RULE:D2_HOST_RELEASE_ORDER */
 }
 
-/* Every partial signature of the tier under way is in, and the host has not combined it. */
+/* Every partial signature of the tier under way is in, or its result is saved, and the host has not released it. */
 static int host_waiting_release(const gz_sign_round_t *r)
 {
-    return r->state == GZ_SIGN_ROUND_ACTIVE && r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED && none_missing(r, 1);
+    return r->state == GZ_SIGN_ROUND_ACTIVE && r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED &&
+           (r->result_saved || none_missing(r, 1));                                          /* RULE:D2_SAVED_WAITS */
 }
 
-static void host_combine(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
+/* The tier's result, made and saved if it is not yet, and with `release` released. */
+static void host_combine(gz_sign_t *e, gz_sign_round_t *r, int release, emit_t *em)
 {
     int took;
     if (!hold_keys(e, r, 1, &took)) { host_fail(e, r, none(), GZ_SIGN_WHY_NOT_MY_KEY, em); return; }
-    host_combine_held(e, r, em);
+    if ((r->result_saved || host_result_held(e, r, em)) && release) host_release_held(e, r, em);
     put_keys(e, took);
 }
 
@@ -2624,6 +2636,9 @@ static void host_partials(gz_sign_t *e, gz_sign_round_t *r, uint8_t j, const gz_
     uint8_t sd[32];
     secp256k1_musig_partial_sig ps;
     secp256k1_musig_pubnonce pn;
+    /* its result is saved: a member that sends its partial signatures again (a start of either side) changes nothing,
+     * and after the host's own start there is no session to judge them with */
+    if (r->result_saved) { e->counters[GZ_SIGN_COUNT_DUPLICATES]++; return; }                /* RULE:D2_SAVED_TAKES_NONE */
     if (!signed_by(e, m, r->def.participants[j].contribution_key)) { host_fail(e, r, gz_pset_one(j), GZ_SIGN_WHY_BAD_MESSAGE, em); return; }
     if (m->tier != r->tier || r->tier_state[r->tier] != GZ_SIGN_TIER_SIGNED) { e->counters[GZ_SIGN_COUNT_DUPLICATES]++; return; }
     if (!exact_items(r, j, m)) { host_fail(e, r, gz_pset_one(j), GZ_SIGN_WHY_BAD_MESSAGE, em); return; }
@@ -2647,7 +2662,12 @@ static void host_partials(gz_sign_t *e, gz_sign_round_t *r, uint8_t j, const gz_
         memcpy(r->psig[SLOT(r, i, s)], p + 4, 32);
         slot_add(r, (int)i, s, GZ_SIGN_SLOT_PSIG);
     }
-    if (none_missing(r, 1) && host_may_release(e, r)) host_combine(e, r, em);
+    if (!none_missing(r, 1)) return;
+    if (r->def.design2) {   /* d2-open.md 3.2 R4: the result is saved before the first opening message (R5) */
+        host_combine(e, r, 0, em);                                                           /* RULE:D2_RESULT_SAVED */
+        if (!r->result_saved) return;
+    }
+    if (host_may_release(e, r)) host_combine(e, r, 1, em);
 }
 
 /* Whom a member's signed abort blames, while the host's attempt runs (after
@@ -3025,9 +3045,10 @@ static int host_tick_due(gz_sign_t *e, gz_sign_round_t *r, uint64_t now_ms, int 
     /* The nonce step ends at the proposal's nonces_due_ms, for the host and (with a margin) its members alike. */
     if (r->ticks < (psigs ? e->cfg.deadline_ticks : r->nonce_ticks)) return 0;   /* RULE:NONCE_DUE_FROM_PROPOSAL */
     if (act) {
-        gz_pset_t blamed = members_missing(r, psigs);
+        gz_pset_t blamed = r->result_saved ? none() : members_missing(r, psigs);            /* RULE:D2_SAVED_BLAME */
         /* every partial signature in, held back for commitment 0 (G2): the members whose is not stored */
-        if (gz_pset_empty(&blamed) && psigs && r->def.design2) (void)commit0_ok(e, r, &blamed);
+        if (gz_pset_empty(&blamed) && psigs && r->def.design2 && !r->resumed)              /* RULE:D2_RESUMED_BLAMES_NONE */
+            (void)commit0_ok(e, r, &blamed);
         host_fail(e, r, blamed, GZ_SIGN_WHY_DEADLINE, em);
     }
     return 1;
@@ -3051,7 +3072,7 @@ static void host_tick_resend(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
             if (!gz_pset_has(&r->acked, j)) host_send_results(e, r, j, em);
         return;
     }
-    if (r->state != GZ_SIGN_ROUND_ACTIVE) return;
+    if (r->state != GZ_SIGN_ROUND_ACTIVE || r->result_saved) return;                         /* RULE:D2_SAVED_ASKS_NONE */
     psigs = r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED;
     miss = members_missing(r, psigs);
     /* The step timer (contract v2 section 3): the only repair of the nonce phase. */
@@ -3412,8 +3433,17 @@ gz_status_t gz_sign_load(gz_sign_t *e, const gz_record_t *rec, gz_batch_id_t at)
     return GZ_OK;
 }
 
+/* OF-6 (d2-open.md 6.1): the one place a host's running attempt is taken up again after a start, K-H3: the journal
+ * holds the whole result, nothing of its last tier was released, and every member's commitment 0 is saved. */
+static int host_resumes(gz_sign_t *e, const gz_sign_round_t *r)
+{
+    if (!r->def.design2 || r->def.purpose == GZ_SIGN_PURPOSE_CLOSE || r->complete_len || r->tier + 1 != r->def.n_tiers) return 0;
+    for (int i = 0; i < r->def.n_items; i++) if (!r->have_final[i]) return 0;               /* RULE:D2_RESUME_WHOLE */
+    return e->cfg.commit0_saved && e->cfg.commit0_saved(e->cfg.hook_ctx, r) == 1;            /* RULE:D2_RESUME_COMMIT0 */
+}
+
 /* What is left open after the load, one round a call: no secret nonce survived, so a member answers per
- * item (S2); a host fails each unfinished attempt (H13). Then the timer. */
+ * item (S2); a host fails each unfinished attempt (H13), but for one at K-H3 (host_resumes). Then the timer. */
 gz_status_t gz_sign_resume(gz_sign_t *e, gz_action_list_t *out, int *more)
 {
     size_t count, used;
@@ -3440,7 +3470,12 @@ gz_status_t gz_sign_resume(gz_sign_t *e, gz_action_list_t *out, int *more)
         size_t before = out->count;
         if (r->state == GZ_SIGN_ROUND_FREE || r->seq > e->resume_seq) continue;            /* RULE:RESUME_LOADED_ONLY */
         if (e->cfg.host) {
-            if (r->state == GZ_SIGN_ROUND_ACTIVE) host_fail(e, r, none(), GZ_SIGN_WHY_HOST_RESTART, &em);   /* H13 */
+            if (r->state == GZ_SIGN_ROUND_ACTIVE && host_resumes(e, r)) {                    /* RULE:D2_RESUME_AT_KH3 */
+                r->tier_state[r->tier] = GZ_SIGN_TIER_SIGNED;
+                r->result_saved = 1;
+                r->resumed = 1;   /* every commitment 0 is on record: one missing now is this host's own doing */
+                r->ticks = 0;
+            } else if (r->state == GZ_SIGN_ROUND_ACTIVE) host_fail(e, r, none(), GZ_SIGN_WHY_HOST_RESTART, &em);   /* H13 */
             else if (r->state == GZ_SIGN_ROUND_COMPLETE && all_acked(r)) r->state = GZ_SIGN_ROUND_DONE;
             /* The host pushes nothing else at start: members ask (contract v2 section 3). */
         } else if (r->state == GZ_SIGN_ROUND_ACTIVE && r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES) {
@@ -3567,7 +3602,7 @@ static void tick(gz_sign_t *e, emit_t *em)
         resend_due = e->cfg.resend_ticks && r->ticks % e->cfg.resend_ticks == 0;
         if (e->cfg.host) {
             if (!acted && host_waiting_release(r) && host_may_release(e, r)) {
-                host_combine(e, r, em);
+                host_combine(e, r, 1, em);
                 acted = 1; e->rr = start + (uint32_t)k + 1; continue;
             }
             if (!acted && host_tick_due(e, r, now, 1, em)) { acted = 1; e->rr = start + (uint32_t)k + 1; continue; }
@@ -3755,7 +3790,7 @@ gz_status_t gz_sign_commit0_stored(gz_sign_t *e, const uint8_t scope[32], gz_act
     count = out->count; used = out->used;
     em.out = out; em.st = GZ_OK; em.e = e;
     e->no_key = 0;
-    host_combine(e, r, &em);
+    host_combine(e, r, 1, &em);
     drop_keys(e);
     if (em.st != GZ_OK) { out->count = count; out->used = used; return fail_engine(e, em.st); }
     return GZ_OK;

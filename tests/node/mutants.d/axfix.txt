@@ -20,7 +20,7 @@ close-held-inactive-skipped	core/node/chanpart.c	        if (!k->used || k->role
 close-held-unused-counted	core/node/chanpart.c	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;\n        if (!k->active && !k->have_snap) {	        if (k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;\n        if (!k->active && !k->have_snap) {
 close-held-host-side-counted	core/node/chanpart.c	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;\n        if (!k->active && !k->have_snap) {	        if (!k->used || memcmp(k->scope, scope, 32) != 0) continue;\n        if (!k->active && !k->have_snap) {
 close-held-other-factory-counted	core/node/chanpart.c	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;\n        if (!k->active && !k->have_snap) {	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER) continue;\n        if (!k->active && !k->have_snap) {
-close-held-unreadable-passes	core/node/chanpart.c	        if (!k->active && !k->have_snap) {	        if (0) {
+close-held-unreadable-passes	core/node/chanpart.c	        if (!k->active && !k->have_snap) {                                           /* RULE-NODE:CLOSE_HELD_UNREADABLE */	        if (0) {
 close-held-unreadable-zero	core/node/chanpart.c	            sum = UINT64_MAX;\n            continue;	            continue;
 close-held-unreadable-unnamed	core/node/chanpart.c	            why = GZ_CHP_CLOSE_UNREADABLE;	            why = GZ_CHP_CLOSE_IN_FLIGHT;
 close-held-inactive-reads-engine	core/node/chanpart.c	        s = k->active ? &k->e.p : &k->snap;	        s = &k->e.p;

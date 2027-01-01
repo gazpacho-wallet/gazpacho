@@ -457,6 +457,8 @@ static void test_write_read(void)
     CHECK(gz_journal_type_known(0x0007001a));
     /* solo-4 (journal.md 9.1): payout_hold; without it a restart after a held solo payout fails unknown_record */
     CHECK(gz_journal_type_known(0x0007002e) && !gz_journal_type_known(0x0007002f) && !gz_journal_type_known(0x00070030));
+    /* channel_live (journal.md 9.2): without it a wallet whose factory went Live does not start again (unknown_record) */
+    CHECK(gz_journal_type_known(0x00050026) && !gz_journal_type_known(0x00050028));
     CHECK(gz_journal_type_known(0x00020006) && gz_journal_type_known(0x00020010) && !gz_journal_type_known(0x00020012) &&
           gz_journal_type_known(0x7e57ffff) && !gz_journal_type_known(0x00040008));
     /* channel_terms, and channel_reserve (journal.md 9.2; terms.md 4.2a): known, so a journal that holds the

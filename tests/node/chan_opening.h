@@ -913,7 +913,8 @@ static void op_next(const ct_world_t *w, uint8_t tag)
     uint8_t id[32];
     memset(id, tag, 32);
     memset(w->pr->funding_txid, tag, 32);
-    CHECK(gz_tree_d2_propose(w->di, w->pr) == GZ_D2H_OK);
+    if (ZD_SOLO) zd_solo_propose(w->pr, w->prm, w->di->crypto, w->pr->participants, w->scripts, w->di->outer);
+    else CHECK(gz_tree_d2_propose(w->di, w->pr) == GZ_D2H_OK);
     w->in->distribution = w->pr->distribution;
     w->in->distribution_len = w->pr->distribution_len;
     w->in->round_id = id;
@@ -1015,11 +1016,14 @@ static void op_pay_one_live(void)
     CHECK(r != NULL);
     if (!r) return;
     r->state = GZ_SIGN_ROUND_LIVE;
+    live->live.have = 1;                                           /* as its own funding's report saves it (gz_op_live) */
+    live->live.alias = 0x51;
     live_c = live->c;
     file = live->file + (k - live);                                /* the slots' files, side by side (take_slot) */
     *y = *x;
     *k = *live;
     k->file = file;
+    memset(&k->live, 0, sizeof k->live);
     y->scope[0] ^= 1;
     k->scope[0] ^= 1;
     k->leaf[k->leaf_len - 4] ^= 1;                                 /* another leaf, by its lock time */

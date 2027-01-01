@@ -709,6 +709,8 @@ static void ct_offer(const ct_world_t *w, const gz_ct_t *e)
 
 /* Node 6 as node n on the first `upto` batches of its journal; *chan its channel, or NULL when none was saved. */
 static void *CT_XMEM;   /* the restarted node's exit memory; NULL: none, as chan_opening.h's other cases */
+static int CT_RESTORED;   /* 1: the storage says it was just restored from a backup (the program's word at the start) */
+static const void *CT_XSOLO;    /* what it gives a solo tree's walk (gz_node_exit_solo_t); NULL: nothing */
 static gz_status_t ct_replay(int n, size_t upto, chp_chan_t **chan)
 {
     gz_status_t st;
@@ -738,8 +740,10 @@ static gz_status_t ct_replay(int n, size_t upto, chp_chan_t **chan)
         memset(CT_XMEM, 0, gz_node_exit_size());
         N[SCRATCH].cfg.exit_mem = CT_XMEM;
         N[SCRATCH].cfg.exit_mem_size = gz_node_exit_size();
+        N[SCRATCH].cfg.exit_solo = CT_XSOLO;
     }
     N[SCRATCH].incarnation = N[n].incarnation + 1;
+    N[SCRATCH].restored = CT_RESTORED;
     h_new_node(&N[SCRATCH]);
     N[SCRATCH].n->cfg.tree_crypto = N[n].n->cfg.tree_crypto;
     if (CT_XMEM) N[SCRATCH].n->xs_att_cap = GZ_NODE_MAX_CHANNELS;   /* full with four, as the running node's in op_saves */

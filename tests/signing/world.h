@@ -381,6 +381,7 @@ typedef struct w_builder {
     /* Design 2 (G2): the parties' commit0 and held hooks, called with the party; NULL: no (the engine's
      * NULL-hook behaviour: a design-2 round is neither released nor acked). */
     int (*commit0_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, gz_pset_t *missing);
+    int (*saved_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r);   /* commit0_saved; NULL: 0 */
     size_t (*held_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, gz_record_t *recs, size_t cap);
     /* Design 2 (R3): the parties' reserve hook; NULL: reserved, nothing journaled. reserve_calls[g]: its calls. */
     int (*reserve_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, gz_action_list_t *out);
@@ -504,6 +505,11 @@ static gz_status_t w_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_li
 }
 
 /* Design 2 (G2): the builder's commit0 and held hooks, when a test set them. */
+static int w_commit0_saved(void *ctx, const gz_sign_round_t *r)
+{
+    w_hctx_t *h = ctx;
+    return h->b->saved_hook ? h->b->saved_hook(h->b, h->g, r) : 0;
+}
 static int w_commit0(void *ctx, const gz_sign_round_t *r, gz_pset_t *missing)
 {
     w_hctx_t *h = ctx;
@@ -623,7 +629,7 @@ static inline void w_port_fresh(void) { memset(W_SST_GEN, 0, sizeof W_SST_GEN); 
 static void w_hooks(w_hctx_t *h, gz_sign_config_t *c)
 {
     c->may_ack = w_may_ack; c->guard = w_guard; c->outcome = w_outcome; c->keys = w_key_hook; c->hook_ctx = h;
-    c->commit0 = w_commit0; c->held = w_held; c->reserve = w_reserve;
+    c->commit0 = w_commit0; c->commit0_saved = w_commit0_saved; c->held = w_held; c->reserve = w_reserve;
     w_use_port(h, c);
 }
 

@@ -411,7 +411,7 @@ static void test_sv_combine_drops_keys(void)
         h_deliver(&h, (size_t)k, 0);
         CHECK(host_waiting_release(hr) && sv_work_clear(e0));
         sv_em(&em, &list, e0);
-        host_combine(e0, hr, &em);
+        host_combine(e0, hr, 1, &em);
         CHECK(em.st == GZ_OK && hr->tier_state[hr->tier] == GZ_SIGN_TIER_DONE);
         CHECK(sv_work_clear(e0));                                      /* Kills core/signing/signing.c:2512 delete */
     }

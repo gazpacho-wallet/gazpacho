@@ -254,6 +254,16 @@
 #define GZ_ATT_EXIT_NOT_STARTED    14  /* a member's factory past its end date whose exit has not started: the wallet
                                           cannot tell yet which completed attempt was funded, or holds no plan for
                                           it. 13 is taken on the branch host-recovery-program */
+/* A channel over a Live factory that carries no payment (local-api.md 11.4), the node's own items, each with 16 hex
+ * digits of the channel's name and the factory's view id (GZ_VAT_FACTORY_ID) when one is kept. */
+#define GZ_ATT_RESTORED_CHANNEL_AT_RISK 15 /* "att_rc_": a member's channel that came back from a backup (exit.md 6.7):
+                                          stopped, its close asked of the host */
+#define GZ_ATT_CHANNEL_NOT_USABLE  16  /* "att_cu_": no payment runs over it; GZ_VAT_WHY says why: */
+#define GZ_UNUSABLE_RESTORED       1   /*   this host came back from a backup: stopped (channel.md 12.3) */
+#define GZ_UNUSABLE_OTHER_SIDE     2   /*   the other side stopped it (close_request) */
+#define GZ_UNUSABLE_UNGUARDED      3   /*   the wallet had no room to follow its funding */
+#define GZ_UNUSABLE_NO_ADDRESS     4   /*   the host found it no payment address */
+#define GZ_UNUSABLE_NOT_BOUND      5   /*   the signer did not take it; tried again at every new block */
 #define GZ_VAT_AMOUNT_LOST         36  /* u64: funding_double_spent, amount_lost_sat */
 /* host_recovery_unswept (local-api.md 11.4; docs/design-2026-12/HOST-RECOVERY.md part 2): the host's node's own item
  * ("att_hr_" and 16 hex digits of the funding txid): what its recovery brought to outputs that only the host can spend

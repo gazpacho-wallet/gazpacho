@@ -489,6 +489,11 @@ static int tip_as(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_s
     if (obs->n_servers > GZ_XSO_MAX_SERVERS) return GZ_XSO_ARGUMENT;
     memset(d, 0, sizeof *d);
     if (st->done) return GZ_XSO_OK;
+    /* A height above this tip came from a tip that is gone (a reorganisation, or a source that lied): what is counted
+     * from it is counted from here, else a raise or a hold waits until the chain has grown that high (rev444a). */
+    if (st->sign_tip > obs->tip) st->sign_tip = obs->tip;                               /* RULE:SOLO_SIGN_TIP_GONE */
+    if (st->cand_since > obs->tip) st->cand_since = obs->tip;                           /* RULE:SOLO_CAND_TIP_GONE */
+    if (st->clear_since > obs->tip) st->clear_since = obs->tip;                         /* RULE:SOLO_CLEAR_TIP_GONE */
     has_r = obs_estimate(obs, &r);
     d->estimate = has_r ? r : 0;
     o_r = has_r ? gz_xso_ordinary_fee(p, &st->po, r) : 0;

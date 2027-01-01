@@ -362,6 +362,14 @@ typedef struct {
         uint64_t id, amount;
         uint8_t secret[32], vnonce[66];
     } reest_msg;
+    /* Opened in its round: ours went out on this connection, and the other side's channel_ready, come while this one
+     * waited for its funding again */
+    int reest_sent;
+    struct {
+        int have;
+        uint64_t alias;
+        uint8_t point[33], vnonce[66];
+    } ready_msg;
     uint8_t role;                   /* gz_ch_side_t */
     uint8_t channel_id[32];         /* the leaf transaction's txid (CN-1) */
     uint8_t scope[32];
@@ -491,6 +499,24 @@ typedef struct {
      * 4.2a), and whether it is still to be saved */
     uint64_t said_reserve;
     uint8_t said_have, said_unsaved;
+    /* d2-open.md 3.2 R9: its own funding was Live here (channel_live, saved), with its payment address, alias(ch) of
+     * payment.md 1: the host's random word, which the member has from the first channel_ready it takes (0: not yet).
+     * due, this run's: it is to be re-established, which says channel_ready, once its funding stands (op_live_go) */
+    struct {
+        uint8_t have, due;
+        uint8_t refused;            /* this run: the funding was reported Live and the channel is not: GZ_UNUSABLE_* */
+        uint8_t unbound;            /* this run: Live, and its signer did not bind it; tried again at each new tip */
+        uint64_t alias;
+    } live;
+    uint8_t live_now;               /* within op_live_go only: re-established in this step */
+    uint32_t snap_restores;         /* the restored records loaded before its first snapshot (np.restores_loaded) */
+    int from_backup;                /* at this start: it existed before a restore, so its state may be an old one */
+    /* channel.md 12.2, 12.3; exit.md CH-21: why the channel is stopped, saved with the stop (field 29), 0 none said
+     * here: CHP_STOP_RESTORED or CHP_STOP_OTHER. stop_due: stopped in memory and not yet on record, so nothing of it is
+     * said; stop_told: the host's word went out on the present connection (a member's is its close request);
+     * stop_early: the other side's came while the channel was not bound (not on record: it is said again once a connection) */
+    uint8_t stop_why, stop_due, stop_told, stop_early;
+    uint8_t att_code, att_why;      /* the attention item shown for this channel, 0 none (chan_notice) */
 } chp_chan_t;
 
 /* ---- the payment part (chanpart.c; SL2-E2b): the payment engine over the
@@ -526,6 +552,8 @@ typedef struct {
  * request accepted on a live connection saves both its entries in one record;
  * another channel's waits for the next event, frozen meanwhile), and per
  * channel the close_request, three lines and the view again. */
+#define CHP_STOP_RESTORED 1u   /* chp_chan_t.stop_why: this side came back from a backup */
+#define CHP_STOP_OTHER    2u   /* the other side's close_request */
 #define CHP_LV_SAVES 1u
 #define CHP_LV_STEP_ACTIONS (8u * GZ_NODE_MAX_CHANNELS)
 #define CHP_LV_STEP_BYTES (CHP_LV_SAVES * CHP_REC_MAX + GZ_NODE_MAX_CHANNELS * 2048u)
@@ -535,10 +563,16 @@ typedef struct {
 #define CHP_REEST_STEP_ACTIONS (GZ_NODE_MAX_CHANNELS * (GZ_CHE_MAX_ACT + 8u))
 #define CHP_REEST_STEP_BYTES (GZ_NODE_MAX_CHANNELS * (CHP_REC_MAX + CHP_PAY_REC_MAX + \
                                                       GZ_CHE_MAX_ACT * 1024u + GZ_CHE_MAX_EACH_WAY * GZ_PAY_ONION_LEN + 4096u))
-#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS + \
+/* op_live_go: beside each channel's re-establishment, its hold and bind and its address, as lines and one save */
+#define CHP_LIVE_STEP_ACTIONS (8u * GZ_NODE_MAX_CHANNELS)
+/* stop_after and chan_notice, twice in a step with op_live_go: a line and a close_request a channel (the save is the
+ * budget's above), an attention item withdrawn and one raised */
+#define CHP_STOP_STEP_ACTIONS (8u * GZ_NODE_MAX_CHANNELS)
+#define CHP_STOP_STEP_BYTES (GZ_NODE_MAX_CHANNELS * 4096u)
+#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + CHP_LIVE_STEP_ACTIONS + CHP_STOP_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS + \
                                CHP_LV_STEP_ACTIONS + CHP_REEST_STEP_ACTIONS)
 #define CHP_PART_STEP_BYTES (CHP_MAX_STEP_BYTES + CHP_PAY_STEP_BYTES + GZ_NODE_MAX_CHANNELS * 3072u + \
-                             CHP_LV_STEP_BYTES + CHP_REEST_STEP_BYTES)
+                             CHP_LV_STEP_BYTES + CHP_REEST_STEP_BYTES + CHP_STOP_STEP_BYTES)
 
 /* B9-4 (docs/notes/d2-open.md 4.1; journal.md 9.2): a channel_index
  * reservation, loaded from the journal or put into a batch this run. The
@@ -691,6 +725,9 @@ typedef struct {
     const uint8_t *round_id;        /* NULL: not known */
 } op_gone_t;
 gz_status_t gz_op_gone(gz_node_t *c, void *arg, gz_action_list_t *out);
+/* This funding is Live, at either side (op_gone_t; its round is not needed): each channel opened over it is saved Live
+ * (channel_live, journal.md 9.2), and says channel_ready next. */
+gz_status_t gz_op_live(gz_node_t *c, void *arg, gz_action_list_t *out);
 int gz_chp_kind(uint16_t kind);
 
 /* B9-2 (docs/notes/d2-open.md 3.2; DESIGN-2-BUILD.md 4.1 G1): a design-2 round's payouts and the held set's
@@ -1506,8 +1543,9 @@ gz_status_t gz_c_bug(gz_node_t *c, int eng);
  * On integration the funding engine's LIVE report calls it; tests call it. */
 gz_status_t gz_c_exit_live(gz_node_t *c, const void *tree_in, uint32_t member, const uint8_t own_key[33],
                            gz_action_list_t *out);
-/* The member's channel and balance in a factory, as the channel engine holds
- * them. Slice 1.5 has no channel engine: none, 0. */
+/* The member's channels and balance in a factory, as the channel part holds
+ * them (gz_chp_owed); in a test build a stand-in a test has set
+ * (gz_c_test_channel) comes first. */
 void gz_c_channel_state(const gz_node_t *c, const uint8_t scope[32], int *has_channel, uint64_t *balance_sat);
 /* The Live hand-off of factory `scope` from the signing engine's records: the
  * member's completed round (Complete or Live, every final signature held),
@@ -1532,6 +1570,11 @@ int gz_chp_closing(const gz_node_t *c, const uint8_t scope[32]);
  * naming the factory by its view id (its lobby's local id) when one is kept; never the fingerprint. */
 gz_status_t gz_view_attention_gate_failed(gz_node_t *c, const uint8_t scope[32], const uint8_t channel_id[32],
                                          gz_action_list_t *out);
+/* A channel over a Live factory that carries no payment (local-api.md 11.4), by its name (chanpart.c chp_name):
+ * restored_channel_at_risk ("att_rc_") or channel_not_usable ("att_cu_", with `why`, GZ_UNUSABLE_*), and 16 hex digits
+ * of the name, with the factory's view id when one is kept. `gone`: withdrawn. */
+gz_status_t gz_view_attention_channel(gz_node_t *c, const uint8_t scope[32], const uint8_t name[32], uint8_t code, uint8_t why,
+                                      int gone, gz_action_list_t *out);
 /* A member's exit that is due and has not started (docs/notes/d2-open.md 6.5): the item exit_not_started (at_risk,
  * local-api.md 11.4), "att_xn_" and 16 hex digits of `id` (a funding txid of the lobby's; never the fingerprint),
  * naming the factory by its view id when one is kept. `gone`: withdrawn. */
@@ -1740,6 +1783,12 @@ int gz_fd_payments_stopped(const gz_node_t *c, const uint8_t scope[32]);
 gz_status_t gz_fd_guard_view(gz_node_t *c, gz_action_list_t *out);
 /* What the member holds in factory `scope`'s channels, sat (chanpart.c): the guard's amount lost. */
 uint64_t gz_chp_member_held(gz_node_t *c, const uint8_t scope[32]);
+/* b, for the member's exit (exit.md 6.4a; chanpart.c): the member's channels of factory `scope` in any saved state, or,
+ * with `op`, the one that spends that output; their number. *sat: the most any commitment that can still reach the chain
+ * pays the member (either side's latest, and the host's one before it until it is revoked), with every payment in
+ * flight counted as its own, so a bid against the host's commitment never leaves the member less than that commitment
+ * does; UINT64_MAX when a record cannot be read. */
+int gz_chp_owed(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op, uint64_t *sat);
 /* What stands against a cooperative close of factory `scope` in this member's channels (chanpart.c): in *sat the
  * amount (0: nothing stands against it), and returned, which of the close's lines says it, the gravest last.
  * Read by the close's gate before balances (closeslot.c). */
@@ -1763,6 +1812,9 @@ int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t
  * participant position of its reservation), both commitments 0 complete; each member j whose is not is added
  * to *missing (missing may be NULL). 1 yes, 0 no; no channel part: no. */
 int gz_chp_commit0(gz_node_t *c, const gz_sign_round_t *r, gz_pset_t *missing);
+/* The host's start, before any channel is set up (d2-open.md OF-6, K-H3): 1 if this journal, and no backup, holds
+ * commitment 0 of every member's channel of round r, signed on both sides. */
+int gz_chp_commit0_saved(const gz_node_t *c, const gz_sign_round_t *r);
 /* The watch_dropped notice (re-reviews of #137, round 6, ruling 50): `count` lobbies dropped; the newest `n`, each its
  * local id (NULL or empty: none) and host key (NULL: none), the first named as the item's lobby; since `since`. */
 gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,
@@ -1848,6 +1900,9 @@ void gz_chp_il_freeze(gz_node_t *c, int on);
 uint32_t gz_chp_il_unreleased(const gz_node_t *c);
 int gz_ls_key_sign(const gz_node_t *c, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64]);
 const gz_engine_ops_t *gz_sg_ops(void);
+/* A saved proposal's solo tree and its payouts, for the member's exit (chanterms.c): 1, into *t and c->sg_d2->ps; 0, it
+ * is one this build does not load (GZ_CT_SOLO) or not what its records say; -1, not a solo tree. */
+int gz_ct_solo_held(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t);
 /* The tree a proposal names, from the lobby's terms (signslot.c): 1, or 0. */
 int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t);
 /* B9-2 (docs/notes/d2-open.md 3.2, zbgate.c reads a design-2 round; safety-rule.md 12): a member's held
@@ -1882,6 +1937,10 @@ gz_status_t gz_fd_host_drop(gz_node_t *c, const uint8_t scope[32], gz_action_lis
 int gz_fd_proposal(gz_node_t *c, const gz_sign_round_t *r, const gz_tree_proposal_t **p);
 gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out);
 void gz_fd_acked_arm(gz_node_t *c);
+/* The guard's word on one funding output: none held, buried now, buried when last heard of and not asked again since
+ * the start, or stopped (reorganised, void, unguarded). */
+enum { GZ_FD_W_NONE = 0, GZ_FD_W_LIVE = 1, GZ_FD_W_UNSURE = 2, GZ_FD_W_STOPPED = 3 };
+int gz_fd_funding_word(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op);
 int gz_fd_payments_unsure(const gz_node_t *c, const uint8_t scope[32]);   /* a Live guard not yet answered this start */
 int gz_fd_funding_void(const gz_node_t *c, const uint8_t scope[32]);      /* the factory's funding is VOID */
 int gz_xs_void_pending(const gz_node_t *c, const uint8_t scope[32]);      /* an exit engine of the scope not ended */
