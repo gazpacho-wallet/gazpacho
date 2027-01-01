@@ -4728,21 +4728,10 @@ int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t
 }
 #endif
 
-/* The member's channel payments go over: the first bound one. */
-static chp_chan_t *pay_channel(chp_t *p)
+/* Why the member's bound channel k takes no payment call now, before the engine's own checks, or NULL. */
+static const char *pay_why_not(gz_node_t *c, const chp_chan_t *k)
 {
-    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
-        if (p->ch[i].used && p->ch[i].active && p->ch[i].role == GZ_CH_SIDE_MEMBER) return &p->ch[i];
-    return NULL;
-}
-
-/* The refusals every payment call shares, before the engine's, or NULL. */
-static const char *pay_gate(gz_node_t *c, chp_chan_t **kp)
-{
-    chp_t *p = P(c);
-    chp_chan_t *k = pay_channel(p);
-    *kp = k;
-    if (!p->pay_on || !k) return "no_channel";
+    const chp_t *p = P(c);
     if (!paid_slot(p, k) || k->on_chain || k->e.p.failed || k->e.p.stopped) return "not_live";
     if (k->in_round && !k->live.alias) return "not_live";   /* no channel_ready taken yet, so no address: RULE-NODE:PAY_NEEDS_ALIAS */
     if (gz_che_frozen(&k->e)) return "not_live";   /* CN-18: payments stopped */   /* RULE-NODE:CN18_PAY_STOP */
@@ -4755,6 +4744,33 @@ static const char *pay_gate(gz_node_t *c, chp_chan_t **kp)
 #endif
     if (!linked(k)) return "host_offline";   /* RULE-NODE:REEST_WAIT_PAYS_NONE */
     return NULL;
+}
+
+/* The refusals every payment call shares, before the engine's, or NULL, and in *kp the channel the call goes over: a live
+ * one, whatever its slot, and of the host an invoice to pay names (`host`) when there is one. A member may hold an older
+ * channel beside it that is stopped or ended, as after a restore (D-fix462b-6). With none live the answer is the one that
+ * comes nearest's: its host is away, before not live. */
+static const char *pay_gate(gz_node_t *c, const uint8_t host[33], chp_chan_t **kp)
+{
+    chp_t *p = P(c);
+    const char *best = "no_channel";
+    int least = 9;
+    *kp = NULL;
+    for (int i = 0; p->pay_on && i < GZ_NODE_MAX_CHANNELS; i++) {
+        chp_chan_t *k = &p->ch[i];
+        const char *why;
+        int far, ours;
+        if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER) continue;
+        why = pay_why_not(c, k);
+        ours = !host || memcmp(k->peer.key, host, 33) == 0;                                  /* RULE-NODE:PAY_PICK_HOST */
+        far = !why ? 0 : !strcmp(why, "host_offline") ? 1 : 4;                                /* RULE-NODE:PAY_PICK_LIVE */
+        if (!ours) far += far == 4 ? 1 : 2;
+        if (far >= least) continue;
+        least = far;
+        best = why;
+        *kp = k;
+    }
+    return best;
 }
 
 #ifdef GZ_TEST_KINDS
@@ -4845,7 +4861,7 @@ static gz_status_t cmd_pay_check(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t 
     int m = 0;
     if (!arg64(cmd, 14, &limit)) return result(out, cmd, 400, "bad_value");
     if ((bad = inv_read(c, cmd, 12, 20, &inv)) != NULL) return inv_bad(out, cmd, bad);
-    if ((gate = pay_gate(c, &k)) != NULL) return refused(out, cmd, gate);
+    if ((gate = pay_gate(c, inv.host_id, &k)) != NULL) return refused(out, cmd, gate);
     pay_env(c);
     if (gz_pay_check(&p->pay, (uint32_t)slot_of(p, k), &inv, limit, &why, &amt) != GZ_PAY_OK)
         return pay_refused(c, out, cmd, why, k);
@@ -4874,7 +4890,7 @@ static gz_status_t cmd_pay_send(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *
         !arg64(cmd, 18, &confirm_total))
         return result(out, cmd, 400, "bad_value");
     if ((bad = inv_read(c, cmd, 12, 20, &inv)) != NULL) return inv_bad(out, cmd, bad);
-    if ((gate = pay_gate(c, &k)) != NULL) return refused(out, cmd, gate);
+    if ((gate = pay_gate(c, inv.host_id, &k)) != NULL) return refused(out, cmd, gate);
     pay_env(c);
 #ifdef GZ_TEST_KINDS
     if (c->cfg.test_final_cltv_short) {
@@ -4962,7 +4978,7 @@ static gz_status_t cmd_pay_invoice(gz_node_t *c, gz_bytes_t cmd, gz_action_list_
     if (!arg64(cmd, 12, &amount) || !arg64(cmd, 14, &expires)) return result(out, cmd, 400, "bad_value");
     if (amount == 0 || amount > PAY_MAX_SAT) return result(out, cmd, 400, "bad_amount");   /* in sat (rev206b L-2) */
     if (expires != 3600u && expires != 86400u && expires != 604800u) return result(out, cmd, 400, "bad_value");
-    if ((gate = pay_gate(c, &k)) != NULL) return refused(out, cmd, gate);
+    if ((gate = pay_gate(c, NULL, &k)) != NULL) return refused(out, cmd, gate);
     if (!room(k)) {
         if ((st = log_line(out, "chan-watch-full", k, "what=invoice")) != GZ_OK) return st;
         return refused(out, cmd, "not_live");

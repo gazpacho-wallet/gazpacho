@@ -590,6 +590,7 @@ static void po_cut_links(int n)
     }
 }
 
+static int PO_MOVED;     /* the saved slots were changed by the test: a channel need not come back in the one it had */
 static int PO_NO_WORD;   /* the restarted node's chain view has not answered its watches yet */
 /* Node n killed with the first `upto` of its batches written, all it had on its way lost, and started again from
  * them. The round is put into its signing engine as it was (PO_ROUND), where the load would put it. */
@@ -630,9 +631,79 @@ static int po_restart(int n, size_t upto)
     CHECK(po_round(n)->state == PO_ROUND[n].state);
     if (!po_ch(n, n ? n : PO_A)) return 0;
     for (int i = 1; i < 3; i++)                                    /* the payment records name a channel by its slot */
-        CHECK((po_ch(n, PO_NODE[i]) ? (int)(po_ch(n, PO_NODE[i]) - h->n->chp->ch) : -1) == was[i]);   /* kills open-slot-unsaved, open-slot-unread */
+        CHECK(PO_MOVED || (po_ch(n, PO_NODE[i]) ? (int)(po_ch(n, PO_NODE[i]) - h->n->chp->ch) : -1) == was[i]);   /* kills open-slot-unsaved, open-slot-unread */
     if (!PO_NO_WORD) po_synced(n);
     return 1;
+}
+
+/* D-fix462b-6: a member with an older channel beside its live one, as after a restore: the older one is a copy of the live
+ * one's state in another slot, before or after it (PO_OLD_AT 0 or 1). It is stopped (PO_OLD 0), on chain (1), failed (2),
+ * or as good as the live one but another host's (3). Paying and being paid go over the live channel of the invoice's
+ * host, whatever its slot; with none live the answer names why, by the one that comes nearest. */
+static int PO_OLD_AT, PO_OLD;
+static void po_older(const ct_world_t *w)
+{
+    static chp_chan_t keep;                                        /* some megabytes: not on the stack */
+    const int live = !PO_OLD_AT;
+    h_t *h = &N[PO_A];
+    uint8_t a[GZ_PAY_CMD_INVOICE_LEN], b[GZ_PAY_CMD_INVOICE_LEN];
+    chp_chan_t *o, *k;
+    gz_bytes_t v;
+    size_t mark;
+    chp_t *p;
+    if (!po_ready(w)) return;
+    for (size_t i = 0; i < h->n_batches; i++)                      /* the live one's slot: the other of the two */
+        for (size_t j = 0; j < h->batches[i].n; j++)
+            if (h->batches[i].recs[j].type == 0x00050002u && gz_rec_find(h->batches[i].recs[j].bytes, 35, &v) == 1)
+                *(uint8_t *)(uintptr_t)v.data = (uint8_t)live;
+    PO_MOVED = 1;
+    CHECK(po_restart(PO_A, h->n_batches));
+    PO_MOVED = 0;
+    w_tip(PO_A, 1001);
+    po_turns();
+    p = h->n->chp;
+    k = po_ch(PO_A, PO_A);
+    CHECK(k == &p->ch[live] && !p->ch[PO_OLD_AT].used);
+    if (k != &p->ch[live] || p->ch[PO_OLD_AT].used) return;
+    o = &p->ch[PO_OLD_AT];
+    keep = *o;
+    *o = *k;
+    o->file = &((sg_mem_t *)h->n->cfg.sign_mem)->files[PO_OLD_AT];
+    o->channel_id[0] ^= 0x55;
+    p->pcfg.ch[PO_OLD_AT] = p->pcfg.ch[live];
+    p->pay.cfg.ch[PO_OLD_AT] = p->pay.cfg.ch[live];
+    p->pcfg.ch[PO_OLD_AT].e = p->pay.cfg.ch[PO_OLD_AT].e = &o->e;
+    p->pay.cfg.ch[PO_OLD_AT].alias ^= 0x55;
+    if (PO_OLD == 0) o->e.p.stopped = 1;
+    if (PO_OLD == 1) o->on_chain = 1;
+    if (PO_OLD == 2) o->e.p.failed = 1;
+    if (PO_OLD == 3) { o->peer.key[5] ^= 1; p->pay.cfg.ch[PO_OLD_AT].host_id[5] ^= 1; }
+    /* being paid (two live ones: either may be asked, so the live one is given its money first), then paying */
+    if (PO_OLD == 3) o->used = 0;
+    CHECK(po_give(PO_A, 500, "old-in"));                           /* kills pay-pick-first */
+    o->used = 1;
+    CHECK(po_invoice(PO_B, 40, b) == 201 && po_send(PO_A, b, 40, "old-out") == 202);   /* kills pay-pick-first, pay-pick-any-host */
+    po_turns();
+    CHECK(po_bal(PO_A) == 460 && po_ch(PO_B, PO_B)->e.p.own_state.member_balance == 40);
+    if (PO_OLD < 3) {
+        /* the live one's host is away: that is what is said, not that the older one is not live */
+        const uint8_t was = k->have_link;
+        k->have_link = 0;
+        mark = h_mark(h);
+        CHECK(po_invoice(PO_A, 1, a) == 409 && po_refused(PO_A, mark, "host_offline"));   /* kills pay-pick-reason */
+        k->have_link = was;
+        /* and with none live: nothing is asked for, nothing paid */
+        k->e.p.stopped = 1;
+        mark = h_mark(h);
+        CHECK(po_invoice(PO_A, 1, a) == 409 && po_refused(PO_A, mark, "not_live"));
+        CHECK(po_invoice(PO_B, 41, b) == 201);
+        mark = h_mark(h);
+        CHECK(po_send(PO_A, b, 41, "old-none") == 409 && po_refused(PO_A, mark, "not_live"));
+        k->e.p.stopped = 0;
+    }
+    *o = keep;
+    p->pcfg.ch[PO_OLD_AT].e = p->pay.cfg.ch[PO_OLD_AT].e = NULL;
+    CHECK(po_bal(PO_A) == 460);
 }
 
 /* D-fix462b-5: the slot in a saved channel_open. 0: taken out of every one, as an older program left them; 1: one no node
@@ -1797,6 +1868,8 @@ static void test_pay_on(void)
     po_run(po_cheats);                                             /* kills payon-spent-unconfirmed */
     PO_CONF = 1;
     po_run(po_pending_over);
+    for (PO_OLD_AT = 0; PO_OLD_AT < 2; PO_OLD_AT++)
+        for (PO_OLD = 0; PO_OLD < 4; PO_OLD++) po_run(po_older);
     for (PO_SLOT_BAD = 0; PO_SLOT_BAD < 3; PO_SLOT_BAD++) po_run(po_slot_saved);
     for (PO_SPENT = 0; PO_SPENT < 2; PO_SPENT++) po_run(po_cheats_host_down);
     for (PO_SPENT = 0; PO_SPENT < 2; PO_SPENT++) po_run(po_watch_lost);
