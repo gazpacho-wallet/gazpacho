@@ -11,11 +11,11 @@
     grid.appendChild(h("div", {}, h("div", { class: "k" }, "On chain and free"),
       m.on_chain_free_sat === null ? h("div", { class: "v", id: "money-free" }, h("small", {}, "not known yet"))
         : h("div", { class: "v", id: "money-free" }, u.number(m.on_chain_free_sat), " ", h("small", {}, "sats")),
-      h("div", { class: "x" }, "In this wallet, outside any factory. ", h("a", { href: "#/settings" }, "Receive coins"))));
+      h("div", { class: "x" }, "In this wallet, outside any factory. Coins not confirmed yet are not counted here: ", h("a", { href: "#/settings" }, "see Settings"), ". ", h("a", { href: "#/settings" }, "Receive coins"))));
     if (m.set_aside_sat > 0) {
       grid.appendChild(h("div", {}, h("div", { class: "k" }, "Set aside for hosting"),
         h("div", { class: "v" }, u.number(m.set_aside_sat), " ", h("small", {}, "sats")),
-        h("div", { class: "x" }, "Held for a lobby you host, at its target, and free again if it is cancelled; or change from a funding, free once it is a few blocks deep.")));
+        h("div", { class: "x" }, "Held for a lobby you host, at its target, and free again if it is cancelled; or change, or coins back, from a funding: free once it is a few blocks deep and no other funding is under way.")));
     }
     grid.appendChild(h("div", {}, h("div", { class: "k" }, "Inside factories"),
       h("div", { class: "v" }, u.number(m.inside_factories_sat), " ", h("small", {}, "sats")),
@@ -25,7 +25,7 @@
         h("div", { class: "v" }, u.number(m.hosted_factories_sat), " ", h("small", {}, "sats")),
         h("div", { class: "x" }, "Your own coins, funding factories you host, until they come back.")));
     }
-    return h("div", {}, grid, m.chain_view === "in_doubt"
+    return h("div", {}, grid, ui.walletPartly({ state: (s.coins || {}).state, free_sat: m.on_chain_free_sat }), m.chain_view === "in_doubt"
       ? ui.notice("warn", "These figures may be old.", "They are the last ones Gazpacho could trust, as of block " + u.number(m.as_of_height) + ". With the chain view in doubt it cannot tell whether anything changed since.")
       : null);
   }

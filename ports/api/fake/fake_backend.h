@@ -75,7 +75,8 @@ typedef struct gz_fake {
     int host_cancelled;
     int host_seat_removed;
     int64_t set_aside_sat;
-    int wallet_shows;                 /* the wallet's figures: 0 known, 1 not_open, 2 scanning, 3 incomplete, 4 change waits for its burial */
+    int wallet_shows;                 /* the wallet's figures: 0 known, 1 not_open, 2 scanning, 3 incomplete, 4 change waits for its burial,
+                                       * 5 the same, a read still to come, and a sum not confirmed */
     int64_t address_no;
     int64_t query_no;
     int64_t query_last_at;
@@ -152,7 +153,7 @@ void gz_fake_release(gz_fake *f);
  * CODE, recover-step, recover-auto, recover-none, leave-next CODE, leave-step,
  * leave-late, leave-outbid, leave-at-risk, leave-end ENDED_HOW, leave-fee N, leave-expire, neighbour-left, host-funding, member-funding,
  * funding-wait normal|amber|red|spend-back|spent-back, speed-up-handle
- * change|none, wallet-shows not-open|scanning|incomplete|waiting|known, attention CODE, member-joined, schedule-empty, schedule-off.
+ * change|none, wallet-shows not-open|scanning|incomplete|waiting|behind|known, attention CODE, member-joined, schedule-empty, schedule-off.
  * Any thread. 0, or -1 for a line it does not know. */
 int gz_fake_cmd(gz_fake *f, const char *line);
 extern const gz_api_backend gz_fake_backend;

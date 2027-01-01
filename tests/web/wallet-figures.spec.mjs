@@ -54,15 +54,32 @@ test('known: the figures alone; change not yet deep enough is set aside with its
     const c = await card(page, route, id);
     await expect(c).toContainText('42,000,000 sats');
     await expect(c).not.toContainText('At least this much.');
-    await expect(c).not.toContainText('change from a funding');
+    await expect(c).not.toContainText('Not up to date.');
+    await expect(c).not.toContainText('not listed');
+    await expect(c).not.toContainText('from a funding');
   }
   await fake.cmd('wallet-shows waiting');
   await page.goto(fake.url + '#/');
   await expect(page.locator('#money-free')).toHaveText('41,910,000 sats');
-  await expect(page.locator('body')).toContainText('or change from a funding, free once it is a few blocks deep.');
+  await expect(page.locator('body')).toContainText('or change, or coins back, from a funding: free once it is a few blocks deep and no other funding is under way.');
   for (const [route, id] of PAGES) {
     const c = await card(page, route, id);
     await expect(c).toContainText('41,910,000 sats');
-    await expect(c).toContainText('90,000 sats of it is change from a funding, free once it is a few blocks deep.');
+    await expect(c).toContainText('90,000 sats of it is change, or coins back, from a funding: free once it is a few blocks deep and no other funding is under way.');
   }
+});
+
+test('behind: the figures, what is not confirmed, and that a read is still to come', async ({ page }, info) => {
+  await start(page, info, 'behind');
+  await expect(page.locator('#money-free')).toHaveText('41,910,000 sats');
+  await expect(page.locator('.money')).toContainText('Coins not confirmed yet are not counted here: see Settings.');
+  await expect(page.locator('body')).toContainText('Not up to date.');
+  for (const [route, id] of PAGES) {
+    const c = await card(page, route, id);
+    await expect(c).toContainText('Not up to date.');
+    await expect(c).toContainText('41,910,000 sats');
+    await expect(c.locator('dl.facts')).toContainText('Not confirmed yet');
+    await expect(c.locator('dl.facts')).toContainText('7,000 sats');
+  }
+  await expect(page.locator('#onchain')).toContainText('1 coin, and more not listed');
 });

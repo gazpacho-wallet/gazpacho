@@ -196,14 +196,21 @@
       ? "This wallet's coins are not being read, so Gazpacho cannot say what it owns. This does not mean it owns nothing."
       : "Gazpacho is still reading this wallet's coins."));
   }
-  /* state "incomplete": some coins could not be read, so the figures are the least it owns. */
+  /* state "incomplete": some coins could not be read, so the figures are the least it owns. "scanning" with figures: they
+     are those of the last read, and another is still to come. */
   function walletPartly(w) {
-    return w.state === "incomplete" && w.free_sat !== null
-      ? notice("warn", "At least this much.", "Some of this wallet's coins could not be read, so it may own more than is shown.") : null;
+    if (w.free_sat === null) return null;
+    if (w.state === "scanning") return notice("warn", "Not up to date.", "Gazpacho still has to read this wallet's coins again, so coins that came since may be missing. It reads them once no funding is under way.");
+    return w.state === "incomplete" ? notice("warn", "At least this much.", "Some of this wallet's coins could not be read, so it may own more than is shown.") : null;
+  }
+  /* The number of coins listed; the list is cut short, the sums are not. */
+  function coinCount(w) {
+    var coins = w.coins || [], sum = coins.reduce(function (n, c) { return n + c.amount_sat; }, 0);
+    return u.count(coins.length, "coin", "coins") + (sum < w.free_sat + w.set_aside_sat ? ", and more not listed" : "");
   }
   /* What is set aside, and why: for a lobby, or change that is not deep enough to use yet. */
   function setAsideWhy(w) {
-    var wait = w.waiting_sat > 0 ? u.sats(w.waiting_sat) + " of it is change from a funding, free once it is a few blocks deep." : "";
+    var wait = w.waiting_sat > 0 ? u.sats(w.waiting_sat) + " of it is change, or coins back, from a funding: free once it is a few blocks deep and no other funding is under way." : "";
     if (wait && w.waiting_sat === w.set_aside_sat) return wait;
     return (wait ? wait + " The rest is for" : "For") + " lobbies you host, and free again if the lobby is cancelled.";
   }
@@ -304,6 +311,6 @@
     notice: notice, factoriesIncomplete: factoriesIncomplete, error: error, toast: toast, actions: actions, button: button, run: run, holdOff: holdOff,
     field: field, passField: passField, askPassphrase: askPassphrase, dropDialogs: dropDialogs, confirm: confirm, facts: facts, value: value,
     fitTable: fitTable, terms: terms, dates: dates, pill: pill,
-    walletUnknown: walletUnknown, walletPartly: walletPartly, setAsideWhy: setAsideWhy
+    walletUnknown: walletUnknown, walletPartly: walletPartly, coinCount: coinCount, setAsideWhy: setAsideWhy
   };
 })();
