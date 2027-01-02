@@ -93,6 +93,10 @@ struct sp_node {
     long crash_at, acts;
     int crashed, restarts;
     int silent;              /* gone for good: not a crash the test restarts */
+    /* the channels (bits) this run's signer did not bind: an engine with no commitment stands in their place
+     * (sp_restart_without) */
+    uint32_t unbound;
+    gz_che_t *dead;
     /* GZ_PAY_ACT_FORCE: how often each channel was signalled, the first tip */
     uint32_t forced[GZ_PAY_MAX_CH], force_tip[GZ_PAY_MAX_CH];
     uint64_t rnd;
@@ -675,6 +679,10 @@ static inline int sp_deliver(sp_t *S, sp_node_t *nd, uint32_t k)
     gz_pay_err_t r;
     sp_q_t *q = &nd->in[k];
     if (nd->crashed || q->head == q->tail) return -1;
+    if (nd->unbound & (1u << k)) {   /* no channel takes it: lost, as the node drops it */
+        q->head = q->tail;
+        return -1;
+    }
     /* the test holds the payee's next revoke_and_ack back: the payment it
      * makes irrevocable is then committed at a moment of the test's choice */
     if (nd == &S->payee && S->hold_payee_revoke && q->m[q->head % SP_QUEUE].m.type == GZ_CHE_MSG_REVOKE) return -1;
@@ -738,7 +746,7 @@ static inline int sp_sync(sp_t *S)
         for (n = 0; n < 3; n++)
             for (k = 0; k < nodes[n]->n_ch; k++) {
                 gz_che_t *e = nodes[n]->e[k];
-                if (nodes[n]->crashed || !gz_che_pending(e) || e->p.waiting_revoke || !e->p.have_vnonce || e->p.reest)
+                if (nodes[n]->crashed || (nodes[n]->unbound & (1u << k)) || !gz_che_pending(e) || e->p.waiting_revoke || !e->p.have_vnonce || e->p.reest)
                     continue;
                 if (gz_pay_commit(nodes[n]->pay, k, S->out) == GZ_PAY_OK) {
                     sp_run(S, nodes[n]);
@@ -836,6 +844,7 @@ static inline void sp_node_free(sp_node_t *nd)
     free(nd->pay);
     free(nd->jp);
     free(nd->log);
+    free(nd->dead);
     for (k = 0; k < 2; k++) {
         free(nd->e[k]);
         free(nd->jc[k]);
@@ -903,6 +912,7 @@ static inline int sp_restart(sp_t *S, sp_node_t *nd)
         if (gz_che_restore(nd->e[k], &nd->ccfg[k], nd->jc[k]) != GZ_CHE_OK) return 0;
         nd->cfg.ch[k].e = nd->e[k];
     }
+    nd->unbound = 0;
     if (gz_pay_restore(nd->pay, &nd->cfg, nd->jp) != GZ_PAY_OK) return 0;
     nd->crashed = 0;
     nd->restarts++;
@@ -916,6 +926,49 @@ static inline int sp_restart(sp_t *S, sp_node_t *nd)
     for (k = 0; k < nd->n_ch; k++) {
         nd->in[k].head = nd->in[k].tail;
         if (!sp_reconnect(S, nd, k)) return 0;
+    }
+    return 1;
+}
+
+/* A start whose signer does not bind the channels of `without` (bits) again, as chanpart.c pay_setup makes it: each has
+ * an engine with no commitment in its place, which is failed and knows no payment, and of its configuration only the
+ * dates are there. The records are this node's own journal's (gz_pay_reload). The journal keeps those channels' states as
+ * they were, and a later sp_restart binds them again. */
+static inline int sp_restart_without(sp_t *S, sp_node_t *nd, uint32_t without)
+{
+    gz_pay_config_t cfg;
+    uint32_t k;
+    if (!nd->saved) return 0;
+    if (!nd->dead && !(nd->dead = calloc(1, sizeof *nd->dead))) return 0;
+    nd->dead->cfg.role = nd->role;
+    nd->dead->p.failed = 1;
+    nd->dead->p.own_n = nd->dead->p.other_n = GZ_CHE_NONE;
+    for (k = 0; k < nd->n_ch; k++) {
+        if (!sp_signer_restart(nd->w[k], nd->party[k], nd->jc[k])) return 0;
+        if (gz_che_restore(nd->e[k], &nd->ccfg[k], nd->jc[k]) != GZ_CHE_OK) return 0;
+        nd->cfg.ch[k].e = nd->e[k];
+    }
+    cfg = nd->cfg;
+    for (k = 0; k < nd->n_ch; k++) {
+        const gz_pay_chan_t *was = &nd->cfg.ch[k];
+        gz_pay_chan_t *c = &cfg.ch[k];
+        if (!(without & (1u << k))) continue;
+        memset(c, 0, sizeof *c);
+        c->e = nd->dead;
+        c->n = was->n;
+        c->A = was->A;
+        c->B = was->B;
+        c->M = was->M;
+        c->M_host = was->M_host;
+    }
+    nd->unbound = without;
+    if (gz_pay_reload(nd->pay, &cfg, nd->jp) != GZ_PAY_OK) return 0;
+    nd->crashed = 0;
+    nd->restarts++;
+    sp_env(S, nd);
+    for (k = 0; k < nd->n_ch; k++) {
+        nd->in[k].head = nd->in[k].tail;
+        if (!(without & (1u << k)) && !sp_reconnect(S, nd, k)) return 0;
     }
     return 1;
 }

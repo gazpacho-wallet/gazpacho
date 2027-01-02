@@ -261,7 +261,7 @@ void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out)
         gz_che_t *e;
         uint16_t code;
         gz_che_err_t ce;
-        if (!r->used || r->ch >= p->cfg.n_ch) continue;
+        if (!r->used || !pay_ch_known(p, r->ch)) continue;   /* D-heldpay-1: kept, its invoice and secret with it */
         e = p->cfg.ch[r->ch].e;
         if (!gz_che_htlc(e, GZ_CH_SIDE_HOST, r->id, &info) || info.refused) {
             /* gone: forgotten before any commitment, or its removal is

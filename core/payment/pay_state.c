@@ -79,7 +79,10 @@ gz_pay_err_t gz_pay_view_received(const gz_pay_t *p, const uint8_t hash[32], gz_
         if (!x->used || x->ch != inv->ch || x->ch >= p->cfg.n_ch || memcmp(x->hash, hash, 32) != 0 ||
             x->state == GZ_PAY_IN_FAILING)
             continue;
-        if (!p->cfg.ch[x->ch].e || !gz_che_htlc(p->cfg.ch[x->ch].e, GZ_CH_SIDE_HOST, x->id, &info) || !info.own_signed)
+        if (!p->cfg.ch[x->ch].e) continue;
+        /* on a channel with no engine in this run: as the record has it, still on its way (D-heldpay-1) */
+        if (pay_ch_known(p, x->ch) &&
+            (!gz_che_htlc(p->cfg.ch[x->ch].e, GZ_CH_SIDE_HOST, x->id, &info) || !info.own_signed))
             continue;
         if (!r || (inv->state == GZ_PAY_INV_HELD && x->id == inv->held_id)) r = x;
     }

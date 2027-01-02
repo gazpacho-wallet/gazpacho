@@ -106,8 +106,11 @@ uint8_t pay_once_why(const gz_pay_t *p, uint64_t expires_at)
 static uint32_t kept_through(const gz_pay_t *p, const gz_pay_outp_t *o)
 {
     if (expiry_of(o) == 0) return 0;   /* not known: an older build's record */
-    if (o->state == GZ_PAY_OUT_PENDING && p->cfg.role == GZ_CH_SIDE_HOST && o->ch < p->cfg.n_ch && p->cfg.ch[o->ch].over)
+    if (o->state == GZ_PAY_OUT_PENDING && o->ch < p->cfg.n_ch && p->cfg.ch[o->ch].over) {
+        /* D-heldpay-6: a member's, only on a channel with no engine in this run, and not before its own claim could be sent */
+        if (p->cfg.role == GZ_CH_SIDE_MEMBER) return pay_ch_known(p, o->ch) ? 0 : o->h_in;
         return o->h_out;               /* D-fix462b-2 */
+    }
     return o->state == GZ_PAY_OUT_DONE ? o->h_out : 0;
 }
 
