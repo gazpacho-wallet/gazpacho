@@ -302,6 +302,16 @@ def restart_all(r):
     return True
 
 
+def no_idle_lock(r):
+    """Each member's idle lock set to never, a test network's setting (local-api.md 4.10 IL-2), as its person would: signed in
+    afresh, the new value said twice. A run can be longer than the 900 s after which a wallet nobody touches locks itself: a
+    locked member is paid nothing, and with no key store it follows no block. It is saved: a member started again has it."""
+    for n in r.ms:
+        said = PW.Api(r.w.ports[n]).call("PATCH", "/settings/application", {"wallet_lock_after_idle_s": None,
+                                         "confirm_wallet_lock_after_idle_s": None}, user=True)
+        r.ok(said == (200, {"wallet_lock_after_idle_s": None}), "%s's wallet is set not to lock itself (%s)" % (n, said))
+
+
 def at_node(r):
     """The funding transaction once the node has it: queued at the host, it is sent a moment later. None: it never came."""
     tx, end = chain_tx(r.rt, r.funding), time.time() + 60
@@ -505,6 +515,7 @@ def case(exe, work, rt, name, folder, host_stays, libs=None, release=None):
             return
         if not restart_all(r):
             return
+        no_idle_lock(r)
         if not host_stays:
             r.h.p.kill()
             r.h.exit_code(timeout=10)

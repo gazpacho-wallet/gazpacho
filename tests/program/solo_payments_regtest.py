@@ -131,16 +131,6 @@ class Factory(P.Steps):
                 self.check(all(said), "%s's channel has its terms and its channel_ready at %s (%s)" % (n, who, said))
 
 
-def no_idle_lock(r, f):
-    """Each member's idle lock set to never, a test network's setting (local-api.md 4.10 IL-2), as its person would: signed in
-    afresh, the new value said twice. This run is longer than the 900 s after which a wallet nobody touches locks itself, and
-    a locked member makes no invoice and is paid nothing. It is saved, so a member started again has it too."""
-    for n in f.members:
-        said = PW.Api(r.w.ports[n]).call("PATCH", "/settings/application", {"wallet_lock_after_idle_s": None,
-                                         "confirm_wallet_lock_after_idle_s": None}, user=True)
-        check(said == (200, {"wallet_lock_after_idle_s": None}), "%s's wallet is set not to lock itself (%s)" % (n, said))
-
-
 def end_date(r, f):
     """In both runs, before anything is paid: E is the host's word, so every other party is asked for its own. Each saved
     it in its proposal, and each running program counts a channel to it by that channel's terms: a member that is
@@ -360,7 +350,7 @@ def case(exe, work, rt, name, folder, host_stays):
         if not S.restart_all(r):
             return
         f = Factory(r)
-        no_idle_lock(r, f)
+        S.no_idle_lock(r)
         end_date(r, f)
         ok, said = PW.shows(r.w.ports["host"], {(r.funding, 1): r.change[1]})
         r.ok(ok, "the host's own wallet holds the change, %d, and no other coin (%s)" % (r.change[1], said))
