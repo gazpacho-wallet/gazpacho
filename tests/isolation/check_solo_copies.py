@@ -48,7 +48,7 @@ MAY = re.compile(r"^(?:%s|gazpacho-test-solo|test_node_solo)$" % "|".join(list(C
 # test_tree_checks_solocopy). The ending _solocopy is theirs alone: the name is a twin's only when it is a test's and that
 # test is a target of the build too.
 TWIN = re.compile(r"^(test_\w+)_solocopy$")
-LIB = re.compile(r"(?:^|[\s/])lib([\w-]+)\.a(?=\s|$)")
+LIB = re.compile(r"(?:^|[\s/,=:])lib([\w-]+)\.a(?=[\s,\"']|$)")     # also as a word of -Wl,...
 
 
 def is_copy(name, names):
@@ -71,7 +71,8 @@ def targets(build):
             if "link.txt" in names:
                 with open(os.path.join(d, "link.txt"), encoding="utf-8", errors="replace") as f:
                     text = f.read()
-                libs = set(LIB.findall(text.split(" -o ", 1)[1] if " -o " in text else ""))
+                # the whole line but what it makes: an option before the objects can name an archive too
+                libs = set(LIB.findall(re.sub(r" -o \S+", " ", text) if " -o " in text else ""))
             if "flags.make" in names or "link.txt" in names:
                 out[name] = (defines, libs)
                 found = True
@@ -91,7 +92,7 @@ def targets(build):
             if m.group(2) == "C_COMPILER":
                 defines += " " + " ".join(re.findall(r"^\s*(?:DEFINES|FLAGS) = (.*)$", block, re.M))
             elif m.group(2) == "C_EXECUTABLE_LINKER":
-                libs = libs | set(LIB.findall(m.group(4) + " " + " ".join(re.findall(r"^\s*LINK_LIBRARIES = (.*)$", block, re.M))))
+                libs = libs | set(LIB.findall(m.group(4) + " " + " ".join(re.findall(r"^\s*(?:LINK_LIBRARIES|LINK_FLAGS|FLAGS) = (.*)$", block, re.M))))
             out[name] = (defines, libs)
     path = os.path.join(build, "compile_commands.json")
     if found and os.path.exists(path):
@@ -220,6 +221,10 @@ def self_test():
          with_("gazpacho", link=release[1].replace("libgazpacho_funding.a", "libgazpacho_funding_solo.a")), 1),
         ("the release program links the solo node",
          with_("gazpacho", link=release[1].replace("\n", " ../core/node/libgazpacho_node_test_solo.a\n")), 1),
+        ("a copy among the link's options, before the objects", with_("gazpacho", link=release[1].replace(
+            "cc ", "cc -Wl,--whole-archive core/tree/libgazpacho_tree_solo.a -Wl,--no-whole-archive ", 1)), 1),
+        ("the same as a word of one option", with_("gazpacho", link=release[1].replace(
+            "cc ", "cc -Wl,--whole-archive,core/tree/libgazpacho_tree_solo.a,--no-whole-archive ", 1)), 1),
         ("the release program links both", with_("gazpacho", link=release[1].replace("\n", " libgazpacho_tree_solo.a\n")), 1),
         ("another program links a copy", with_("gazpacho-tower", link="cc t.o -o gazpacho-tower /x/libgazpacho_signer_solo.a\n"), 1),
         ("the solo program links the library people install",

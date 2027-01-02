@@ -1201,9 +1201,11 @@ if(Python3_Interpreter_FOUND)
   # by gazpacho-test-solo, the one program that forms one (D-switch1-3 (b)).
   # It needs the real chain transport: a build without libcurl has no such test.
   if(TARGET gazpacho_chain_curl)
-    # One line, which tests/exit/check_solo_unreachable.py knows whole.
-    add_test(NAME program_solo_factory_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py $<TARGET_FILE:gazpacho-test-solo> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory --release-libs $<TARGET_FILE:gazpacho-test> --release $<TARGET_FILE:gazpacho>)
-    set_tests_properties(program_solo_factory_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
+    # Each of its two endings is a test of its own. One line each, which tests/exit/check_solo_unreachable.py knows whole.
+    add_test(NAME program_solo_factory_stays_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py $<TARGET_FILE:gazpacho-test-solo> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory_stays --ending=stays --release-libs $<TARGET_FILE:gazpacho-test> --release $<TARGET_FILE:gazpacho>)
+    set_tests_properties(program_solo_factory_stays_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
+    add_test(NAME program_solo_factory_gone_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py $<TARGET_FILE:gazpacho-test-solo> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory_gone --ending=gone --release-libs $<TARGET_FILE:gazpacho-test> --release $<TARGET_FILE:gazpacho>)
+    set_tests_properties(program_solo_factory_gone_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
   endif()
   # The opt-in host reserve through the interface's own calls (terms.md 4.2a; tests 35 to 38 up to the opening), a host
   # and three members, setting on and off, in a design-2 lobby on regtest. Skipped without bitcoind.

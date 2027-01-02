@@ -10,12 +10,12 @@ and gives the macro as a flag must get no program:
   1. THE CONFIGURE. A fresh configure of SOURCE_DIR stops, with the refusal's own words, for the macro in CMAKE_C_FLAGS, in
      the flags of each configuration, in the environment's CFLAGS or CC, in a compiler's argument, in the top-level
      folder's compile options or definitions, and in an option added while the folders are read; and for the mark and the
-     two older switches in a flag.
+     two older switches in a flag; and for a copy's archive among the options of a link line.
   2. THE COMPILER. Every source of BUILD_DIR's release targets (every target that is not of the test builds' copies, its
      source outside a tests folder; each source once) is preprocessed with its own command and the macro
      added. Either the compiler stops at the compile error, or the text it reads is the text it reads without the macro,
      token for token. A source it stops reads the same text with the mark alone as with nothing. So no one flag changes a
-     line of what people install, whatever put it there.
+     line of what people install, whatever put it there. The node's sources are read with its older switch GZ_CT_SOLO alone too.
 
 Its own faults, in the same run: a tree library's header without the compile error is found by 2, a project that never asks
 the refusal by 1, and a project that does and is given nothing configures.
@@ -53,7 +53,7 @@ def cache(build):
 
 def configure(source, build, args, env):
     """(exit code, what it said) of one fresh configure."""
-    e = {k: v for k, v in os.environ.items() if k not in ("CFLAGS", "CPPFLAGS", "CC")}
+    e = {k: v for k, v in os.environ.items() if k not in ("CFLAGS", "CPPFLAGS", "CC", "LDFLAGS")}
     e.update(env)
     have = cache(build)
     with tempfile.TemporaryDirectory() as d:
@@ -62,9 +62,11 @@ def configure(source, build, args, env):
         if "CC" not in env:
             cmd.append("-DCMAKE_C_COMPILER=" + have["CMAKE_C_COMPILER"])
         deps = os.path.join(build, "_deps")
+        given = {k: v for k, v in have.items() if k.startswith("FETCHCONTENT_SOURCE_DIR_") and v}   # the build's own sources
         for n in sorted(os.listdir(deps) if os.path.isdir(deps) else []):
             if n.endswith("-src"):
-                cmd.append("-DFETCHCONTENT_SOURCE_DIR_%s=%s" % (n[:-4].upper(), os.path.join(deps, n)))
+                given.setdefault("FETCHCONTENT_SOURCE_DIR_" + n[:-4].upper(), os.path.join(deps, n))
+        cmd += ["-D%s=%s" % kv for kv in sorted(given.items())]
         if have.get("GZ_DEPS_DIR"):
             cmd.append("-DGZ_DEPS_DIR=" + have["GZ_DEPS_DIR"])
         r = subprocess.run(cmd + [a.replace("@D@", d) for a in args], capture_output=True, text=True, env=e, check=False,
@@ -83,6 +85,8 @@ def ways(build, d):
             f.write(text)
         return path
 
+    # an archive with nothing in it, so that the compiler's own trial at the start of a configure links
+    archive = "-Wl,--whole-archive,%s,--no-whole-archive" % included("libgazpacho_tree_solo.a", "!<arch>\n")
     out = [("CMAKE_C_FLAGS", ["-DCMAKE_C_FLAGS=" + flag], {}),
            ("CMAKE_C_FLAGS, a blank after -D, with a value, among others", ["-DCMAKE_C_FLAGS=-O2 -D %s=1 -g" % MACRO], {}),
            ("the environment's CFLAGS", [], {"CFLAGS": flag}),
@@ -95,6 +99,8 @@ def ways(build, d):
                "l.cmake", "set_property(DIRECTORY \"${CMAKE_SOURCE_DIR}\" APPEND PROPERTY COMPILE_OPTIONS %s)\n" % flag)], {}),
            ("the copies' mark with the macro", ["-DCMAKE_C_FLAGS=%s -D%s" % (flag, MARK)], {}),
            ("the copies' mark alone", ["-DCMAKE_C_FLAGS=-D" + MARK], {}),
+           ("a copy's archive in CMAKE_EXE_LINKER_FLAGS", ["-DCMAKE_EXE_LINKER_FLAGS=" + archive], {}),
+           ("a copy's archive in the environment's LDFLAGS", [], {"LDFLAGS": archive}),
            ("the node's older switch", ["-DCMAKE_C_FLAGS=-DGZ_CT_SOLO=1"], {}),
            ("the signer's older switch", ["-DCMAKE_C_FLAGS=-DGZ_SG_SOLO_HOLD=1"], {})]
     out += [("CMAKE_C_FLAGS_" + c, ["-DCMAKE_C_FLAGS_%s=%s" % (c, flag)], {})
@@ -149,6 +155,10 @@ def one(entry, *front):
     """(1 if the macro stopped this source, the finding or None); `front`: options put before the command's own."""
     target, name, folder, command = entry
     command = command[:1] + list(front) + command[1:]
+    if target == "gazpacho_node":       # the node's older switch by itself: a compile error, or nothing of the source changes
+        older, said = read(folder, command, "-DGZ_CT_SOLO=1")
+        if (older is None and not STOPPED.search(said)) or (older is not None and older != read(folder, command)[0]):
+            return 0, "%s (%s): the node's older switch alone is not stopped by the compile error: %s" % (name, target, said.strip()[:200])
     with_, said = read(folder, command, "-D" + MACRO)
     if with_ is None and not STOPPED.search(said):
         if MADE.search(said):       # a build of some targets alone: nothing of this source is there to read
@@ -199,7 +209,11 @@ def main():
                 ("one that asks, given nothing", refusal + "gz_solo_refuse_targets()\n", [], 1),
                 ("one that asks, given the flag", refusal, cases[0][1], 0),
                 ("one whose own target has the macro", refusal + "add_library(l STATIC l.c)\ntarget_compile_definitions("
-                 "l PRIVATE %s)\ngz_solo_refuse_targets()\n" % MACRO, [], 0)):
+                 "l PRIVATE %s)\ngz_solo_refuse_targets()\n" % MACRO, [], 0),
+                ("one whose own program has a copy among its link options", refusal + "add_executable(l l.c)\ntarget_link_options("
+                 "l PRIVATE libgazpacho_signer_solo.a)\ngz_solo_refuse_targets()\n", [], 0),
+                ("one whose own program is marked for the copies", refusal + "add_executable(l l.c)\nset_target_properties("
+                 "l PROPERTIES GZ_SOLO_COPIES ON)\ngz_solo_refuse_targets()\n", [], 0)):
             p = os.path.join(d, "p")
             os.makedirs(p, exist_ok=True)
             with open(os.path.join(p, "l.c"), "w", encoding="utf-8") as f:

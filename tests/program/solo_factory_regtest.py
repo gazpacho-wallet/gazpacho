@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""program_solo_factory_regtest: the first real design-2 factory with a solo tree,
+"""program_solo_factory_stays_regtest and program_solo_factory_gone_regtest: the first real design-2 factory with a solo tree,
 at zero balance, whole life (docs/design-2026-12/SOLO-TREE.md section 6, solo-6;
 docs/design-2026-12/SOLO-SWITCHES.md). Built on tentative owner decisions
 (2026-12-07).
 
     python3 -I solo_factory_regtest.py PATH_TO_GAZPACHO_TEST_SOLO WORK_DIR [BITCOIN_BIN_DIR]
+                                       --ending=stays | --ending=gone
                                        [--release-libs PATH_TO_GAZPACHO_TEST] [--release PATH_TO_GAZPACHO]
+
+Each of its two endings (cases 1 and 2 below) is a ctest of its own, so that each is well under its time limit.
 
 A host and three members, each a separate process of the solo test program (the
 test build of the solo tree, the one program that forms one: SOLO-SWITCHES.md 7,
@@ -65,7 +68,7 @@ import d2_ready_regtest as D  # noqa: E402
 from d2_open_regtest import P2A, lines, parse_tx  # noqa: E402
 from lobby import conditions, parse_tlv, started, state, tlv  # noqa: E402
 from mine_blocks import mine_blocks  # noqa: E402
-from regtest_kit import RunClock, wait_for  # noqa: E402
+from regtest_kit import RunClock  # noqa: E402
 from slice1 import ACTIVE, TOOLS, ChainWorld, Regtest, Terms, bury, chain_tx, funding_txid, has  # noqa: E402
 
 check = D.check
@@ -165,8 +168,8 @@ class Run:
         date a block past its tip and gives the first step that child."""
         tip = self.clock.net.tip()
         for p in self.alive():
-            mark = "chain-tip-synced height=%d" % tip
-            if not wait_for(lambda: any(mark in line for line in list(p.lines)[-400:]), 60):
+            # anywhere in what it said: any number of lines can have come since; and the whole height, 12 is not 128
+            if p.wait_for(r"chain-tip-synced height=%d\b" % tip, timeout=60) is None:
                 raise RuntimeError("%s did not read block %d to its end" % (p.name, tip))
         # and has acted on it: what it sends for a block it queues just after that line, so each program answers one
         # more command first (the clock where it is): its answer comes after the work that was before it
@@ -472,6 +475,14 @@ def release_refuses(r, libs, release):
                  "its journal holds every record as it was and no new one: only the %d starts are counted" % (len(now) - len(was)))
 
 
+def no_idle_lock(r):
+    """No member's wallet can lock itself in this run, which can be longer than the 900 s after which one nobody touches does
+    (local-api.md 4.10): a locked member follows no block. The idle lock belongs to the local interface, and these programs
+    have none (--no-interface): held here, so that a run which gives them one has to set the lock to never."""
+    for who, p in r.all():
+        r.ok(not has(p, r"idle-lock start"), "%s's wallet does not lock itself" % who)
+
+
 def at_node(r):
     """The funding transaction as the node has it, its id then in r.funding; None, said as a failed check, when it does not
     come. The host queues it when the round ends and sends it a moment later."""
@@ -506,6 +517,7 @@ def case(exe, work, rt, name, folder, host_stays, libs=None, release=None):
             return
         if not restart_all(r):
             return
+        no_idle_lock(r)
         if not host_stays:
             r.h.p.kill()
             r.h.exit_code(timeout=10)
@@ -520,6 +532,7 @@ def case(exe, work, rt, name, folder, host_stays, libs=None, release=None):
         else:
             wallets_without_host(r, end_without_host(r))
         r.ok(len(r.alive()) == (4 if host_stays else 3), "every process still runs")
+        no_idle_lock(r)
         r.w.clean(name)
         release_refuses(r, libs, release)
     finally:
@@ -534,13 +547,17 @@ def main():
             i = a.index(opt)
             libs, release = (a[i + 1], release) if opt == "--release-libs" else (libs, a[i + 1])
             del a[i:i + 2]
+    cases = [c for c in (("1 the host stays", "stays", True), ("2 the host stops", "gone", False)) if "--ending=" + c[1] in a]
+    a = [x for x in a if x not in ("--ending=stays", "--ending=gone")]
+    if len(cases) != 1 or not 2 <= len(a) <= 3 or any(x.startswith("--") for x in a):
+        print("usage: GAZPACHO_TEST_SOLO WORK_DIR [BITCOIN_BIN_DIR], and one of --ending=stays, --ending=gone")
+        return 2
     exe, work, bindir = a[0], a[1], a[2] if len(a) > 2 else os.environ.get("GZ_BITCOIN_BIN", "")
     if not bindir or not os.path.exists(os.path.join(bindir, "bitcoind")):
         print("SKIP: no bitcoind (give BITCOIN_BIN_DIR or GZ_BITCOIN_BIN)")
         return 77
     os.makedirs(work, exist_ok=True)
-    # a chain of its own for each case: the first one's clock runs ahead of its blocks' real time
-    for name, folder, host_stays in (("1 the host stays", "stays", True), ("2 the host stops", "stops", False)):
+    for name, folder, host_stays in cases:
         sub = os.path.join(work, folder)
         os.makedirs(sub, exist_ok=True)
         rt = Regtest(bindir, sub)
@@ -548,7 +565,7 @@ def main():
             case(exe, sub, rt, name, folder, host_stays, libs, release)
         finally:
             rt.stop()
-    return check.result("program_solo_factory_regtest", work)
+    return check.result("program_solo_factory_%s_regtest" % cases[0][1], work)
 
 
 if __name__ == "__main__":

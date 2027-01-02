@@ -37,8 +37,8 @@ core/node/chanterms.c asks the switch at run time, once for a round's payouts an
 D-solo4b-26 (channel.md CN-1d): the channel part and the locked watcher take a channel's output from its terms, never
 output 0 of the transaction its id names; a line that does so again fails here (OUTPUT_ZERO), and so does one that
 asks whether a channel is over by its transaction alone (OVER, core/node/exitslot.c).
-The outcome test program_solo_factory_regtest needs bitcoind and is skipped without one, so no required check runs it.
-Its command is known whole (UNTIL_COMMAND): the solo test program, and no option. The option --until-the-switch, under
+The outcome test (program_solo_factory_stays_regtest and _gone_regtest, one an ending) needs bitcoind and is skipped without
+one, so no required check runs it. Its two commands are known whole (UNTIL_COMMANDS): the solo test program, and no other option. The option --until-the-switch, under
 which it passed at the old refusal, is gone with the switch and may stand in no build file again (until_findings).
 In the release view the switch counts as opened when
 (a) the builder's version is not one plain `#define ... 2` of its header, outside every condition;
@@ -78,7 +78,8 @@ NODE_FILES = {"core/node/exitslot.c": 1, "core/node/signslot.c": 1}   # how ofte
 SWITCH_FILE = "core/node/chanterms.h"
 LOCKS_FILE = "core/node/chanterms.c"
 LOCK_LINES = ("if (!GZ_CT_SOLO) return 0;", "if (!GZ_CT_SOLO) return GZ_CT_WRONG;")
-SWITCH_DEF = re.compile(r"^#ifndef GZ_CT_SOLO\n#define GZ_CT_SOLO \(GZ_TREE_BUILDER_VERSION_MAX >= 3u\)\n#endif$", re.M)
+SWITCH_DEF = re.compile(r"^#ifndef GZ_CT_SOLO\n#define GZ_CT_SOLO \(GZ_TREE_BUILDER_VERSION_MAX >= 3u\)\n#elif !defined\(GZ_TEST_KINDS\)\n"
+                        r"#error \"the solo tree's switch outside the test builds' own copies\"\n#endif$", re.M)
 SWITCH_SET = re.compile(r"^[ \t]*#[ \t]*(?:define|undef)[ \t]+GZ_CT_SOLO\b", re.M)
 VERSION = re.compile(r"^#define GZ_TREE_BUILDER_VERSION_MAX 2u?$", re.M)
 FILLS = re.compile(r"(?:\.|->)solo\s*=(?!=)")
@@ -118,9 +119,10 @@ SWITCH_LINES = {
     'tools/solo-flag-refusal.cmake': (
         'set(GZ_SOLO_IN_FLAGS "GZ_SOLO_TEST_BUILD|GZ_SOLO_COPY_NOT_A_RELEASE|GZ_CT_SOLO|GZ_SG_SOLO_HOLD")',
         'set(GZ_SOLO_ON_TARGETS "GZ_SOLO_TEST_BUILD|GZ_SOLO_COPY_NOT_A_RELEASE")',
+        'set(GZ_SOLO_MAY "^(${GZ_SOLO_IN_LINKS}|gazpacho-test-solo|test_node_solo|test_[a-z0-9_]+_solocopy)$")',
         "function(gz_solo_refuse_flags)",
         "get_target_property(copy ${t} GZ_SOLO_COPIES)",
-        'if(copy OR t STREQUAL "gazpacho_tree_solo")',
+        'gz_solo_refused("GZ_SOLO_COPIES of ${t}")',
         "function(gz_solo_refuse_targets)",
         "gz_solo_refuse_flags()      # again: a folder read since may have changed them",
     ),
@@ -159,7 +161,8 @@ SWITCH_LINES = {
         "target_compile_options(gazpacho-test-solo PRIVATE ${GZ_NEW_CODE_WARNINGS})",
         "gz_solo_copies(gazpacho-test-solo)",
         "$<TARGET_FILE:gazpacho-test-solo>)",
-        "add_test(NAME program_solo_factory_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py $<TARGET_FILE:gazpacho-test-solo> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory --release-libs $<TARGET_FILE:gazpacho-test> --release $<TARGET_FILE:gazpacho>)",
+        "add_test(NAME program_solo_factory_stays_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py $<TARGET_FILE:gazpacho-test-solo> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory_stays --ending=stays --release-libs $<TARGET_FILE:gazpacho-test> --release $<TARGET_FILE:gazpacho>)",
+        "add_test(NAME program_solo_factory_gone_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py $<TARGET_FILE:gazpacho-test-solo> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory_gone --ending=gone --release-libs $<TARGET_FILE:gazpacho-test> --release $<TARGET_FILE:gazpacho>)",
     ),
     'signer/CMakeLists.txt': (
         "add_library(gazpacho_signer_solo STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_balance.c chan_pay.c",
@@ -206,7 +209,8 @@ LOCKS = (
     ("row 10", "signer/round.c",
      "return p->has_spare_rule && p->spare_rule == GZ_TREE_SPARE_RULE_1 ? SG_SHAPE_LEAF_PAIR : SG_SHAPE_NONE;"),
     ("row 11", "signer/hold.c", "#ifndef GZ_SG_SOLO_HOLD #define GZ_SG_SOLO_HOLD (GZ_TREE_BUILDER_VERSION_MAX >= 3u) #endif"),
-    ("row 12", "core/node/chanterms.h", "#ifndef GZ_CT_SOLO #define GZ_CT_SOLO (GZ_TREE_BUILDER_VERSION_MAX >= 3u) #endif"),
+    ("row 12", "core/node/chanterms.h", "#ifndef GZ_CT_SOLO #define GZ_CT_SOLO (GZ_TREE_BUILDER_VERSION_MAX >= 3u) "
+     "#elif !defined(GZ_TEST_KINDS) #error \"the solo tree's switch outside the test builds' own copies\" #endif"),
 )
 # the functions that carry a lock, each whole: its text without comments, blanks aside (body), as a digest
 BODIES = (
@@ -247,9 +251,9 @@ DIRECTIVES = {"core/node/chanterms.h": "ifndef GZ_CT_SOLO", "core/node/exitslot.
               "core/node/signslot.c": "if GZ_CT_SOLO", "signer/hold.c": "ifndef GZ_SG_SOLO_HOLD"}
 C_FILE = re.compile(r"\.(?:c|h|cc|cpp|inc)(?:\.in)?$")
 UNTIL, UNTIL_FILE, UNTIL_TEST = "--until-the-switch", "program/CMakeLists.txt", "solo_factory_regtest.py"
-UNTIL_COMMAND = ("add_test(NAME program_solo_factory_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py "
-                 "$<TARGET_FILE:gazpacho-test-solo> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory --release-libs "
-                 "$<TARGET_FILE:gazpacho-test> --release $<TARGET_FILE:gazpacho>%s)")
+UNTIL_COMMANDS = tuple("add_test(NAME program_solo_factory_%s_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py "
+                       "$<TARGET_FILE:gazpacho-test-solo> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory_%s --ending=%s --release-libs "
+                       "$<TARGET_FILE:gazpacho-test> --release $<TARGET_FILE:gazpacho>" % (e, e, e) for e in ("stays", "gone"))
 # what the test builds' own copies alone compile, each line once in its file between `#ifdef GZ_SOLO_TEST_BUILD` and its
 # `#else` or `#endif`, blanks aside, and nowhere in the release view (SOLO-SWITCHES.md, the rows of step 7)
 TEST_LINES = (
@@ -573,8 +577,8 @@ def until_findings(root):
     except OSError:
         cmake = ""
     command = [" ".join(c.split()) for c in re.findall(r"\badd_test\([^()]*%s[^()]*\)" % re.escape(UNTIL_TEST), cmake)]
-    if cmake.count(UNTIL_TEST) != 1 or command != [UNTIL_COMMAND % ""]:
-        return ["%s: %s is not run by exactly one test, with the command this check knows: the solo test program, no option"
+    if cmake.count(UNTIL_TEST) != len(UNTIL_COMMANDS) or command != [c + ")" for c in UNTIL_COMMANDS]:
+        return ["%s: %s is not run by exactly two tests, one an ending, with the commands this check knows: the solo test program, no other option"
                 % (UNTIL_FILE, UNTIL_TEST)]
     others = cmake.count(UNTIL)
     for d, sub, names in os.walk(root):
@@ -595,8 +599,8 @@ def until_findings(root):
 def self_test():
     """until_findings over copies of the real files: as they stand, nothing; the release view opened by each route of
     D-switch1-3, a test line taken away, the macro or a copy given to what people install, the old option back: a finding."""
-    on = UNTIL_COMMAND + "\n"
-    now, left, old = on % "", on % (" " + UNTIL), (on % "").replace("gazpacho-test-solo", "gazpacho-test")
+    now = "".join(c + ")\n" for c in UNTIL_COMMANDS)
+    left, old = now.replace(">)\n", "> %s)\n" % UNTIL), now.replace("gazpacho-test-solo", "gazpacho-test")
     noted = "# the option --until-the-switch went with the switch\n" + now
     repo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
     shut = {}
@@ -604,7 +608,7 @@ def self_test():
         with open(os.path.join(repo, *name.split("/")), encoding="utf-8") as f:
             shut[name] = f.read()
     for name, lines in SWITCH_LINES.items():
-        shut[name] = "\n".join(line for line in lines if line != UNTIL_COMMAND % "") + "\n"
+        shut[name] = "\n".join(line for line in lines if line not in now.split("\n")) + "\n"
     shut["signer/CMakeLists.txt"] += HOLD_LINES["signer/CMakeLists.txt"][0] + "\n"
     define = "#define GZ_TREE_BUILDER_VERSION_MAX %s\n"
 
@@ -666,6 +670,8 @@ def self_test():
         ("(b) a template's", {"core/tree/version.h.in": define % "@V@"}),
         ("(b) the node's switch in a program", add(UNTIL_FILE, "target_compile_definitions(p PRIVATE GZ_CT_SOLO=1)\n")),
         ("(b) the node's switch in a source", {"program/solo.c": "#define GZ_CT_SOLO 1\n"}),
+        ("(b) the node's switch from outside with no compile error",
+         swap("core/node/chanterms.h", "#elif !defined(GZ_TEST_KINDS)\n#error", "#elif 0\n#error")),
         ("(b) the test library in a program", add(UNTIL_FILE, "target_link_libraries(p PRIVATE gazpacho_node_test_solo)\n")),
         ("(b) the signer's switch in its library",
          add("signer/CMakeLists.txt", "target_compile_definitions(s PRIVATE GZ_SG_SOLO_HOLD=1)\n")),
@@ -770,7 +776,8 @@ def self_test():
     opens += [("%s: the copies' line in every build" % row, everywhere(row)) for row, _, _ in TEST_LINES if row != "row 12's constant"]
     moved = {"CMakeLists.txt": shut["CMakeLists.txt"] + "set(SOLO_ARGS --until-the-switch)\n"}
     cases = [("as it stands", {}, now, 0), ("the old option back", {}, left, 1), ("the test program of the leaf pair", {}, old, 1),
-             ("the test gone", {}, "", 1), ("the option in a variable", moved, on % " ${SOLO_ARGS}", 1),
+             ("the test gone", {}, "", 1), ("the option in a variable", moved, now.replace(">)\n", "> ${SOLO_ARGS})\n"), 1),
+             ("one of the two endings' tests gone", {}, now.split("\n")[0] + "\n", 1),
              ("the option in a variable of another file, unused", moved, now, 1),
              ("a comment names the option", {}, noted, 0),
              ("a comment names the version", add("core/tree/CMakeLists.txt", "# GZ_TREE_BUILDER_VERSION_MAX is 2\n"), now, 0),
