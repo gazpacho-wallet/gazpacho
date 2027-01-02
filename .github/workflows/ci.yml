@@ -11,11 +11,10 @@ on:
   # The merge queue: every required check runs on the queue's merge commit,
   # heavy tier included.
   merge_group:
-  # Nightly, heavy tier, on main. (nightly.yml, which started the same run on
-  # integration-slice1 and composite-p6a, was removed on 2026-12-18: both are
-  # fully merged into main and were 1,100 to 1,600 commits behind it.)
-  schedule:
-    - cron: "23 2 * * *"
+  # Called by ci-nightly.yml for main at night, heavy tier included (the event
+  # is still "schedule" here), unless the merge queue's run already ran every
+  # check on the same commit; until 2027-01-02 the schedule stood here. Its
+  # checks are named "checks / <job>".
   # Called by ci-label.yml when full-ci or signer-boundary-growth is added
   # to a pull request: the checks run again with the label in the event.
   # Its checks are named "label / <job>", so they never stand in for, or

@@ -24,7 +24,10 @@ lookup stops it (exit 1) rather than open a second issue.
 Red: a job that ended failure, cancelled, timed_out, startup_failure or
 action_required; or a run that did not succeed with no such job (a startup
 failure has no jobs). Skipped jobs are listed, not counted red: on the
-schedule some jobs skip by design. The text holds job names, results and
+schedule some jobs skip by design. A night whose checks the merge queue had
+already run on the same commit (tools/ci-night.py: "nightly turn" passed and
+"checks" was skipped) is not red, and the text says that they did not run
+again, never that they passed tonight. The text holds job names, results and
 links to the runs and jobs on GitHub, nothing else.
 Standard library only.
 """
@@ -93,7 +96,8 @@ def build_report(repo, run_id, workflow_id, conclusion, run_url, created, lookba
     rows = [{"job": n, "result": jobs[n][0], "url": jobs[n][1], "since": since[n],
              "since_at_least": n in exhausted} for n in red]
     is_red = bool(red) or conclusion != "success"
-    return {"red": is_red, "run": this, "conclusion": conclusion, "jobs": rows, "skipped": skipped,
+    stood_down = jobs.get("nightly turn", ("",))[0] == "success" and jobs.get("checks", ("",))[0] == "skipped"
+    return {"red": is_red, "run": this, "conclusion": conclusion, "jobs": rows, "skipped": skipped, "stood_down": stood_down,
             "lookback": lookback}
 
 
@@ -108,6 +112,9 @@ def render(rep):
     run = rep["run"]
     day = (run.get("created") or "")[:10]
     head = "The scheduled CI run on main, [run %d](%s)%s, " % (run["id"], run["url"], " of %s" % day if day else "")
+    if not rep["red"] and rep.get("stood_down"):
+        return head + ("did not run the checks again: the merge queue had run every one of them on the same commit, and "
+                       "each passed. The run's summary names that run.\n")
     if not rep["red"]:
         return head + "passed.\n"
     out = [head + "is red (run conclusion: %s).\n" % rep["conclusion"]]

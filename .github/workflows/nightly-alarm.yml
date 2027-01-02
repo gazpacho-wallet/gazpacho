@@ -1,5 +1,5 @@
 name: Nightly alarm
-# After each scheduled CI run on main completes: which jobs are red, and
+# After each scheduled CI run on main (ci-nightly.yml) completes: which jobs are red, and
 # since which run (tools/nightly-alarm.py; docs/notes/ci.md, "Nightly
 # alarm"). Its own workflow, so ci.yml keeps its read-only token: ci-label.yml
 # calls ci.yml with read-only rights, and a ci.yml job asking for more would
@@ -27,7 +27,7 @@ name: Nightly alarm
 # this repository.
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, CI (nightly)]
     types: [completed]
     branches: [main, 'gh-readonly-queue/main/**']
 

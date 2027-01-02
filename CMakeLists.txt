@@ -919,6 +919,9 @@ if(Python3_FOUND)
            ${CMAKE_CURRENT_SOURCE_DIR})
   add_test(NAME ci_first_configure_selftest
            COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-first-configure.py --self-test)
+  # The nightly run of CI (tools/ci-night.py, ci-nightly.yml): not run again on a commit whose merge run ran every check,
+  # else it waits for the merge queue up to its limit; what cannot be read counts for running; a stand-in gh, nothing built
+  add_test(NAME ci_night COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_night.py)
   # CI's shared third-party sources (.github/actions/ci-sources): a wrong commit, a missing object, a changed
   # file or tarball are refused, a missing copy is fetched, a download that fails twice works on the third try,
   # and every job that configures the project takes its sources that way; stand-in repositories, nothing built

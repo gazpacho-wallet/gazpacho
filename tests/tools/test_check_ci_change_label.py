@@ -75,6 +75,8 @@ GUARDED = [
     "tools/nightly-alarm.py",
     "tests/tools/test_ci_changes.py",
     "tests/tools/test_ci_cancel_alarm.py",
+    "tools/ci-night.py",
+    "tests/tools/test_ci_night.py",
     "tools/check-handbook.py",
     "tools/refresh-handbook.sh",
     "tests/tools/test_build_handbook.py",

@@ -1532,7 +1532,7 @@ def read_ci(jobs):
     and so did the job that checks that the shards ran each mutant once."""
     out = set()
     for tool, label in CI_SUITES.items():
-        end = {j.get("name"): j.get("conclusion") for j in jobs}
+        end = {re.sub(r"^checks / ", "", j.get("name") or ""): j.get("conclusion") for j in jobs}   # ci-nightly.yml calls ci.yml as "checks"
         shards = [re.match(re.escape(label) + r" \(shard (\d+) of (\d+)\)$", n or "") for n in end]
         shards = [m for m in shards if m and end[m.group(0)] == "success"]
         ofs = {int(m.group(2)) for m in shards}
@@ -1798,8 +1798,8 @@ def read_ci_runs(repo, sha):
     SHA that ran it whole and green. Main only moves to a merge group's own commit, so the merge queue's run of a
     commit is found by that commit's id."""
     out, problems, runs = {}, [], []
-    for event in ("merge_group", "schedule"):
-        got = gh_json(["api", "repos/%s/actions/workflows/ci.yml/runs?event=%s&per_page=30" % (repo, event), "--jq",
+    for file, event in (("ci.yml", "merge_group"), ("ci-nightly.yml", "schedule")):
+        got = gh_json(["api", "repos/%s/actions/workflows/%s/runs?event=%s&per_page=30" % (repo, file, event), "--jq",
                        ".workflow_runs[] | {id, created_at, head_sha, status}"])
         if got is None:
             problems.append("CI's %s runs could not be listed" % event)
