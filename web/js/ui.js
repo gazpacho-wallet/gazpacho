@@ -208,8 +208,8 @@
     if (w.state === "scanning" && coinsReason() === "coin_spent") return notice("warn", "Not up to date.",
       "A coin of this wallet moved, and Gazpacho has not read all that came of it, so a figure may be too high or too low until the next read. It reads again by itself.");
     if (w.state === "scanning") return notice("warn", "Not up to date.", "Gazpacho still has to read this wallet's coins again, so coins that came since may be missing. " + (serverFailed()
-      ? "The chain server did not answer as it should when it was last asked; Gazpacho keeps asking." : "It does this by itself, once no funding is under way."));
-    return w.state === "incomplete" ? notice("warn", "At least this much.", "Some of this wallet's coins could not be read, so it may own more than is shown.") : null;
+      ? "A figure may also be too high, if a coin moved during the last read. The chain server did not answer as it should when it was last asked; Gazpacho keeps asking." : "It does this by itself, once no funding is under way."));
+    return w.state === "incomplete" ? notice("warn", "Not all coins were read.", "Some of this wallet's coins could not be read, so it may own more than is shown. A figure may also be too high, if a coin moved during the read.") : null;
   }
   /* The number of coins listed; the list is cut short, the sums are not. */
   function coinCount(w) {

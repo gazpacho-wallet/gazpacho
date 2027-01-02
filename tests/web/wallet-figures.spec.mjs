@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The wallet's figures on Home, Hosting and Settings (spec/local-api.md 18,
 // `state`): what is not known is said in words, never as 0 or "?"; a partly
-// read wallet says "at least"; change from a funding that is not deep enough
+// read wallet says so, both ways; change from a funding that is not deep enough
 // to use is set aside with its reason. Against the fake. TEST ONLY.
 import { test, expect, startFake, allow, signIn, FAKE } from './helpers.mjs';
 
@@ -39,12 +39,13 @@ for (const [shows, words] of [['not-open', 'This does not mean it owns nothing.'
   });
 }
 
-test('incomplete: the figures are told as the least it owns', async ({ page }, info) => {
+test('incomplete: more may be owned than is shown, and a figure may be too high', async ({ page }, info) => {
   await start(page, info, 'incomplete');
   for (const [route, id] of PAGES) {
     const c = await card(page, route, id);
     await expect(c).toContainText('42,000,000 sats');
-    await expect(c).toContainText('At least this much.');
+    await expect(c).toContainText('Not all coins were read.');
+    await expect(c).toContainText('so it may own more than is shown. A figure may also be too high, if a coin moved during the read.');
   }
 });
 
@@ -53,7 +54,8 @@ test('known: the figures alone; change not yet deep enough is set aside with its
   for (const [route, id] of PAGES) {
     const c = await card(page, route, id);
     await expect(c).toContainText('42,000,000 sats');
-    await expect(c).not.toContainText('At least this much.');
+    await expect(c).not.toContainText('Not all coins were read.');
+    await expect(c).not.toContainText('too high');
     await expect(c).not.toContainText('Not up to date.');
     await expect(c).not.toContainText('not listed');
     await expect(c).not.toContainText('from a funding');
@@ -94,6 +96,7 @@ test('no-server: the read failed, and no funding is named as the cause', async (
     const c = await card(page, route, id);
     await expect(c).toContainText('Not up to date.');
     await expect(c).toContainText('The chain server did not answer as it should');
+    await expect(c).toContainText('A figure may also be too high, if a coin moved during the last read.');
     await expect(c).not.toContainText('It does this by itself');
     await expect(c).toContainText('41,910,000 sats');
   }
@@ -107,7 +110,7 @@ test('coin-spent: a figure may be too high too, and no funding is named as the c
     await expect(c).toContainText('Not up to date.');
     await expect(c).toContainText('so a figure may be too high or too low until the next read.');
     await expect(c).not.toContainText('may be missing');
-    await expect(c).not.toContainText('once no funding is under way');
+    await expect(c).not.toContainText('It does this by itself');   // the notice's own sentence; Hosting always says when new coins show
     await expect(c).toContainText('41,910,000 sats');
   }
 });
