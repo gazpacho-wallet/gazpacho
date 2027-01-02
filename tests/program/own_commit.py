@@ -21,8 +21,8 @@ import channel_ref as R  # noqa: E402
 from lobby import parse_tlv  # noqa: E402
 
 # The run builds and checks the same channel's commitments again and again: each product, each key's point and each
-# signature's check is worked out once. The generator's own products come from a table of j * 16^i * G, filled by the
-# reference's own addition; pay_ledger_test.py holds them to its own multiplication, kept here as plain_pmul.
+# signature's check is worked out once. The generator's own products come from a table of j * 16^i * G, any other
+# key's from its doublings, both by the reference's own addition; pay_ledger_test.py holds them to its own multiplication, kept here as plain_pmul.
 plain_pmul = R.pmul
 
 
@@ -36,13 +36,26 @@ def _g_row(i):
 
 
 @functools.lru_cache(maxsize=None)
+def _doubled(p):
+    """p, 2p, 4p and on, in Jacobian coordinates: most keys are multiplied many times."""
+    out = [(p[0], p[1], 1)]
+    for _ in range(255):
+        out.append(R._jdbl(out[-1]))
+    return out
+
+
+@functools.lru_cache(maxsize=None)
 def _pmul(p, k):
     k %= R.N
-    if p != R.G or k == 0:
-        return plain_pmul(p, k)
+    if p is None or k == 0:
+        return None
     r, i = None, 0
-    while k >> 4 * i:
-        r, i = R._jadd(r, _g_row(i)[k >> 4 * i & 15]), i + 1
+    if p != R.G:
+        for i, d in enumerate(_doubled(p)):
+            r = R._jadd(r, d) if k >> i & 1 else r
+    else:
+        while k >> 4 * i:
+            r, i = R._jadd(r, _g_row(i)[k >> 4 * i & 15]), i + 1
     zi = pow(r[2], R.P - 2, R.P)
     return (r[0] * zi * zi % R.P, r[1] * zi * zi * zi % R.P)
 

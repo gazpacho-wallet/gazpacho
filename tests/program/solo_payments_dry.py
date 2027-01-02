@@ -2,7 +2,10 @@
 """program_solo_payments_dry: the two endings of the stage 1 run (solo_payments_regtest.py), their own code from the last
 payment to the last check, over a made-up factory that does everything right, and then over one thing wrong at a time.
 
-    python3 -I solo_payments_dry.py WORK_DIR
+    python3 -I solo_payments_dry.py WORK_DIR [--part=steps | --part=stays | --part=gone]
+
+With no part, all of it. As three tests: program_solo_payments_dry, the steps before the endings and every run that is
+right; program_solo_payments_dry_stays and program_solo_payments_dry_gone, what is planted in each ending.
 
 Nothing after the shut switch has run on a real factory. This says that it can pass at all, and that it fails when it
 should: no program and no node runs here, so it says nothing about the programs. The factory (World) keeps a tip, a chain
@@ -47,6 +50,22 @@ class Said(Proc):
         return self.find(pattern, start)[1]                     # its lines are all there, or never come
 
 
+class Served:
+    """What the run asks of its node; the chain is written for chain-ledger.py when its url is asked, not at every block."""
+
+    def __init__(self, world):
+        self.world, self.cli = world, world.cli
+
+    def esplora(self, p):
+        return self.world.paths[p]["body"]
+
+    @property
+    def url(self):
+        with open(self.world.file, "w") as f:
+            json.dump({"paths": self.world.paths}, f)
+        return "fixture:" + self.world.file
+
+
 class World:
     """The chain and the programs, and what run_1_end and run_2_end ask of a Run."""
 
@@ -77,7 +96,7 @@ class World:
         self.order = [bytes.fromhex(T.SCRIPT[n]) for n in ("m3", "m1", "m2")]
         self.w = SimpleNamespace(work=work, procs=[self.host] + [getattr(self, n) for n in S.MEMBERS], ports={n: n for n in S.MEMBERS})
         self.clock = SimpleNamespace(net=SimpleNamespace(tip=lambda: self.tip))
-        self.rt = SimpleNamespace(url="fixture:" + self.file, esplora=lambda p: self.paths[p]["body"], cli=self.cli)
+        self.rt = Served(self)
         self.queue = []
         self.hosted = True
         self.send(None, T.COIN)
@@ -127,8 +146,6 @@ class World:
             self.show(raw, {"confirmed": True, "block_height": height, "block_hash": "%064x" % height})
         self.queue = []
         self.put("/blocks/tip/height", str(height))
-        with open(self.file, "w") as f:
-            json.dump({"paths": self.paths}, f)
 
     def to(self, height):
         while self.tip < height:
@@ -456,20 +473,29 @@ def idle_lock():
         PW.Api, N.D.member, PW.no_idle_lock = real
 
 
+PARTS = {"steps": "program_solo_payments_dry", "stays": "program_solo_payments_dry_stays", "gone": "program_solo_payments_dry_gone"}
+
+
 def main():
+    part = sys.argv[2][7:] if len(sys.argv) == 3 and sys.argv[2].startswith("--part=") else None
+    if len(sys.argv) > 2 and part not in PARTS:
+        print("usage: solo_payments_dry.py WORK_DIR [--part=%s]" % " | --part=".join(PARTS))
+        return 2
+    steps, ends = part in (None, "steps"), {"steps": ()}.get(part, (part,) if part else ("stays", "gone"))
     work = os.path.abspath(sys.argv[1])
     os.makedirs(work, exist_ok=True)
     N.time = SimpleNamespace(time=lambda at=[0.0]: at.__setitem__(0, at[0] + 1) or at[0], sleep=lambda _: None)     # no wait is real here
     one, two = N.run_1_end, N.run_2_end
-    first_steps()
-    cut_payment()
-    idle_lock()
+    if steps:
+        first_steps()
+        cut_payment()
+        idle_lock()
     check(RD.steps(E, {"m1": 1, "m2": 2, "m3": 2}), "the run has a timetable")
     for label, end, wrong in (("1 right", one, {}), ("1 two steps a block late, with their anchors' children", one, {"late": 1}),
                               ("1 the host as late as it may be told to start", one, {"start": 28, "begins": 28}),
                               ("1 the host as early as a legal plan has it", one, {"start": 63, "begins": 63}),
                               ("1 a start at E - 37", one, {"start": 37, "begins": 37}),
-                              ("1 the last commitments in a block at E - 2", one, {"start": 28, "begins": 5}), ("2 right", two, {})):
+                              ("1 the last commitments in a block at E - 2", one, {"start": 28, "begins": 5}), ("2 right", two, {})) if steps else ():
         bad = go(work, label, end, **wrong)
         check(not bad, "the run passes: %s (%s)" % (label, bad))
     for label, end, wrong, words in (
@@ -508,13 +534,15 @@ def main():
             ("a coin that m2's words cannot spend", one, {"stuck": "m2"}, "m2's words alone"),
             ("the locked member sends nothing", two, {"idle": "m2"}, "the locked one too"),
             ("a member that sends a commitment as well", two, {"more": 1}, "m3 sent the distribution and nothing else")):
+        if ("gone" if end is two else "stays") not in ends:
+            continue
         bad = go(work, "planted " + label, end, **wrong)
         check(any(words in b for b in bad), "planted, %s: the run fails for it (%s)" % (label, [b[:110] for b in bad[:2]]))
         if end is two and ("counts" in wrong or "saved" in wrong):
             check(len(bad) == 1, "and for that alone: nothing later in run 2 would have noticed")
         if "api" in wrong:
             check(len(bad) == 3 and all("MEMBER-WALLET-API" in b for b in bad), "and for that alone, once a member")
-    return check.result("program_solo_payments_dry", work)
+    return check.result(PARTS[part or "steps"], work)
 
 
 if __name__ == "__main__":

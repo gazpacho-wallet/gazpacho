@@ -96,7 +96,7 @@ Line numbers are those of this branch.
 | One member makes 16 payments; the next is refused, `records_full` (read at dcc0e957), and nothing moves. It stays so until a paid invoice has expired **and** its expiry block has passed: move the clock and mine past both. Then the next is paid, and the first invoice given again is refused by name, and nothing moves | after `pay_steps.py:346` |
 | `forged()` invoices pass in the decoded form only. Give at least one payment as its string | `pay_steps.py:363` |
 | Invoices of 7 days sit just under its bound of 7 days and one hour: no change | `solo_payments_regtest.py:204` |
-| If it renumbers the channel records or grows the saved state, `own_commit.py` refuses to read it, by name | `own_commit.py:55` |
+| If it renumbers the channel records or grows the saved state, `own_commit.py` refuses to read it, by name | `own_commit.py:68` |
 
 **#464, the preparation: merged into this branch**
 
@@ -104,7 +104,7 @@ Line numbers are those of this branch.
 |---|---|
 | `exit_solo_unreachable` (`tests/exit/check_solo_unreachable.py`) knew one command and one script with `--until-the-switch`, and this run's turned it red | Done: it holds a table of the three commands, each word for word, and of the two scripts. Any other command, script, word or place still fails it, and so does a command that lost the option while a lock is shut. `--until-payments` passes in the two payment commands only, and only with the switch open; in any other build file, command or script it fails too. What the two scripts do themselves it does not read, nor whether a property switches a test off |
 | `test-broadcast-package` is read, parent and child | Done, `pay_ledger.py:50` |
-| Its figures for run 2: no anchor left, 261 of fees | Done, `solo_factory_regtest.py:316` |
+| Its figures for run 2: no anchor left, 261 of fees | Done, `solo_factory_regtest.py:317` |
 | Its section 10 for each member, after a restart | Done but for the address asked from the API before the round (501 today) and the API's amount (request 4), `solo_payments_regtest.py:234` |
 
 **Branch member-wallet-shown (#466; read at 46286680 and 1943998d, not merged)** answers request 4, and the run's expectation is set to it.
@@ -124,9 +124,9 @@ Line numbers are those of this branch.
 | Change | Line |
 |---|---|
 | No mining and no moved clock: `block()`, `to()`, `bury()` and `RunClock` need a form that waits for real blocks. 288 blocks are two days: the script must go on after its own restart | `solo_payments_regtest.py:123`, `solo_payments_regtest.py:376` |
-| Two servers, without `--one-server`; reorganisations | `solo_factory_regtest.py:280` |
-| Real fees: fees for each transaction, not fixed totals; strangers take anchors, which `chain_end()` refuses today | `pay_ledger.py:301`, `solo_factory_regtest.py:70` |
-| The coin is not 10,000,000 sat: amount and change from the wallet | `solo_factory_regtest.py:74` |
+| Two servers, without `--one-server`; reorganisations | `solo_factory_regtest.py:281` |
+| Real fees: fees for each transaction, not fixed totals; strangers take anchors, which `chain_end()` refuses today | `pay_ledger.py:301`, `solo_factory_regtest.py:71` |
+| The coin is not 10,000,000 sat: amount and change from the wallet | `solo_factory_regtest.py:75` |
 | Invoices expire in real time | `solo_payments_regtest.py:204` |
 | The words here are BIP 39's public test phrases: anybody can take a coin paid to them. New ones, kept private, as are the logs, which hold signed commitments | `pay_wallet.py:36` |
 | All four programs are run by the tester | - |
@@ -134,6 +134,8 @@ Line numbers are those of this branch.
 ## 5. Time
 
 One ending mines about 320 blocks at 2.3 s (measured with the four programs at a load of 6) and makes some 40 comparisons: about a quarter of an hour, under a limit of an hour. The two tests and `program_solo_factory_regtest` take a large part of the 110 minutes `deep-checks.yml` has for the node tests.
+
+`program_pay_ledger` and `program_solo_payments_dry` need no node, but their cases are many: on a machine with 1.8 processors, shared, they passed their limit of 120 s. Each is three tests now, with `_keys` and `_chain`, `_stays` and `_gone`; run with no `--part`, a script does all of it. No case and no limit changed.
 
 Waits lengthened for a loaded runner: 30 s for the decoded invoice (5), 10 s for a refusal's name (1), 90 s for the comparison (40). A wait that is too short fails a run; it never passes one.
 
@@ -176,3 +178,4 @@ Waits lengthened for a loaded runner: 30 s for the decoded invoice (5), 10 s for
 - `D-ledg2-1 [OPTIONS] How the run knows that the payment the host's restart cut was not yet offered (closes D-ledg1-1's gap) — options: (a) the numbers of the payee's channel in the host's journal, before the payment is sent and when it has come back, must be equal; (b) no line chan-signed-other for that channel in the host's log since its restart; (c) also that the payee was not connected — choice: (a): every offer is a commitment signed for the payee and saved before it goes, so an offer moves the number, and the journal also has what the host signed before it was killed. (c) is left out: the log says when a connection is made, not when the channel over it is taken up again, which is what PM-10 step 3 asks — revisit if the host logs why it gives a payment back.`
 - `D-ledg2-2 [OPTIONS] A member at the cap before the last payments — options: (a) it asks for its invoice after its own last payment; (b) it pays another member once before the dates; (c) a smaller filling, so that nobody is at the cap — choice: (b): (c) gives up the cap's own check, and (a) fails when m2 is alone on the root, where m1 is paid before it pays.`
 - `D-ledg2-3 [OPTIONS] The members' idle lock in a run nobody touches — options: (a) never, set through each member's own API; (b) a test option that divides or stops the lock; (c) the run uses each wallet every few minutes, as a person would; (d) it unlocks a member that locked itself — choice: (a): the specification allows it on test networks, it is the product's own way, and a later start keeps it. (c) and (d) hide from the reader that somebody has to be there — revisit if a locked member can be paid one day.`
+- `D-ledg2-4 [OPTIONS] Two tests without a node that pass their 120 s on a slow machine — options: (a) a longer limit; (b) three tests each, by --part, every case kept; (c) fewer cases — choice: (b), with less repeated work (each key's doublings kept, the made-up chain written only when it is read): (a) hides a test that grows, (c) loses checks — revisit if a part passes 60 % of its limit again.`

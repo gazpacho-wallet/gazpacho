@@ -1211,12 +1211,25 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_solo_payments_rehearsal
     COMMAND ${GZP_PY} ${GZP_T}/solo_payments_rehearsal.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_rehearsal)
   set_tests_properties(program_solo_payments_rehearsal PROPERTIES TIMEOUT 600)
+  # The two long ones in three tests each: their cases are many, and a slow machine took most of the limit for them.
   add_test(NAME program_pay_ledger
-    COMMAND ${GZP_PY} ${GZP_T}/pay_ledger_test.py ${CMAKE_CURRENT_BINARY_DIR}/pay_ledger)
+    COMMAND ${GZP_PY} ${GZP_T}/pay_ledger_test.py ${CMAKE_CURRENT_BINARY_DIR}/pay_ledger --part=payments)
   set_tests_properties(program_pay_ledger PROPERTIES TIMEOUT 120)
+  add_test(NAME program_pay_ledger_keys
+    COMMAND ${GZP_PY} ${GZP_T}/pay_ledger_test.py ${CMAKE_CURRENT_BINARY_DIR}/pay_ledger_keys --part=keys)
+  set_tests_properties(program_pay_ledger_keys PROPERTIES TIMEOUT 120)
+  add_test(NAME program_pay_ledger_chain
+    COMMAND ${GZP_PY} ${GZP_T}/pay_ledger_test.py ${CMAKE_CURRENT_BINARY_DIR}/pay_ledger_chain --part=chain)
+  set_tests_properties(program_pay_ledger_chain PROPERTIES TIMEOUT 120)
   add_test(NAME program_solo_payments_dry
-    COMMAND ${GZP_PY} ${GZP_T}/solo_payments_dry.py ${CMAKE_CURRENT_BINARY_DIR}/solo_dry)
+    COMMAND ${GZP_PY} ${GZP_T}/solo_payments_dry.py ${CMAKE_CURRENT_BINARY_DIR}/solo_dry --part=steps)
   set_tests_properties(program_solo_payments_dry PROPERTIES TIMEOUT 120)
+  add_test(NAME program_solo_payments_dry_stays
+    COMMAND ${GZP_PY} ${GZP_T}/solo_payments_dry.py ${CMAKE_CURRENT_BINARY_DIR}/solo_dry_stays --part=stays)
+  set_tests_properties(program_solo_payments_dry_stays PROPERTIES TIMEOUT 120)
+  add_test(NAME program_solo_payments_dry_gone
+    COMMAND ${GZP_PY} ${GZP_T}/solo_payments_dry.py ${CMAKE_CURRENT_BINARY_DIR}/solo_dry_gone --part=gone)
+  set_tests_properties(program_solo_payments_dry_gone PROPERTIES TIMEOUT 120)
   add_test(NAME program_run_dates COMMAND ${GZP_PY} ${GZP_T}/run_dates.py ${CMAKE_SOURCE_DIR})
   set_tests_properties(program_run_dates PROPERTIES TIMEOUT 60)
   # The opt-in host reserve through the interface's own calls (terms.md 4.2a; tests 35 to 38 up to the opening), a host
