@@ -730,10 +730,6 @@ static int port_open(gz_sign_t *e, gz_sign_round_t *r)
     return 1;
 }
 
-/* A slot for a new round: a free one, or the oldest settled one, or else the
- * oldest that is not running (review A, F3: a Complete or Unfinished round
- * goes last), whose identifier then moves to the refused set. NULL if every
- * slot runs a round (refuse). */
 /* A round leaving memory: the exposure entry it made keeps its state, so that
  * C10 and gz_sign_resolve still reach it (review A, F3). */
 static void keep_exposed_state(gz_sign_t *e, const gz_sign_round_t *r)
@@ -814,12 +810,21 @@ static void keep_round(gz_sign_t *e, const gz_sign_round_t *r)
     memcpy(k->complete_msg, r->complete_msg, r->complete_len);
 }
 
+/* A slot for a new round: a free one, or the oldest settled one, or else the
+ * oldest that is not running (review A, F3: a Complete or Unfinished round
+ * goes last), whose identifier then moves to the refused set. Never one the
+ * embedding keeps (cfg.keep). NULL if every slot runs a round or is kept
+ * (refuse). */
 static gz_sign_round_t *take_slot(gz_sign_t *e, int replaying)
 {
-    gz_sign_round_t *best = NULL, *running = NULL;
+    gz_sign_round_t *best = NULL, *running = NULL, *kept = NULL;
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         gz_sign_round_t *r = &e->rounds[i];
         if (r->state == GZ_SIGN_ROUND_FREE) return r;
+        if (e->cfg.keep && e->cfg.keep(e->cfg.hook_ctx, r)) {                               /* RULE:KEEP_ROUND */
+            if (!kept || r->seq < kept->seq) kept = r;
+            continue;
+        }
         /* A host's Complete round still collects acks: it runs. */
         if (r->state == GZ_SIGN_ROUND_ACTIVE || (e->cfg.host && r->state == GZ_SIGN_ROUND_COMPLETE)) {
             if (!running || r->seq < running->seq) running = r;
@@ -829,8 +834,8 @@ static gz_sign_round_t *take_slot(gz_sign_t *e, int replaying)
     }
     /* A start pushes out the rounds the running engine pushed out, in the same order (review B, B5). Only
      * when every slot holds a running round, which no journal of this engine does, the oldest of them
-     * goes, so that a start never fails for room. */
-    if (!best && replaying) best = running;
+     * goes, so that a start never fails for room; where the embedding keeps every one, the oldest of all. */
+    if (!best && replaying) best = running ? running : kept;                                /* RULE:KEEP_START_HAS_ROOM */
     if (!best) return NULL;
     add_known(e, best->id);
     if (best->ever_partial) keep_exposed_state(e, best);

@@ -55,6 +55,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from force_regtest import Node, run, kv, sats, accept, conf_height  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
 
 WALLET = "gz-answer"
 B = 3
@@ -75,7 +77,7 @@ def build(node, tool, bal, tag):
     info = node.rpc("getdescriptorinfo", f"rawtr({script[4:]})")
     fund_addr = node.rpc("deriveaddresses", info["descriptor"])[0]
     ftxid = node.rpc("sendtoaddress", fund_addr, f"{amount / 1e8:.8f}", wallet=WALLET)
-    node.rpc("generatetoaddress", B, addr)
+    mine_blocks(node.rpc, B, addr)
     ftx = node.rpc("getrawtransaction", ftxid, True)
     vout = next(o["n"] for o in ftx["vout"] if o["scriptPubKey"]["hex"] == script)
     tip0 = node.rpc("getblockcount")
@@ -343,7 +345,7 @@ def main():
         try:
             node.rpc("createwallet", WALLET)
             addr = node.rpc("getnewaddress", wallet=WALLET)
-            node.rpc("generatetoaddress", 101, addr)
+            mine_blocks(node.rpc, 101, addr)
             scenario(node, tool, work, mode)
         finally:
             node.stop()

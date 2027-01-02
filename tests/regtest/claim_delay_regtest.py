@@ -23,6 +23,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import claim_regtest as T  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
 
 R, P, WALLET, check = T.R, T.P, T.WALLET, T.check
 DELAYS = (144, 180, 288, 1008)
@@ -76,7 +78,7 @@ def one(node, V, d, addr):
 
     # one block early: the next block would be C + D - 1
     while node.rpc("getblockcount") < conf + d - 2:
-        node.rpc("generatetoaddress", min(200, conf + d - 2 - node.rpc("getblockcount")), addr)
+        mine_blocks(node.rpc, min(200, conf + d - 2 - node.rpc("getblockcount")), addr)
     pool, block = refusal(node, timeout, addr)
     check(pool == "non-BIP68-final" and block is not None and "bad-txns-nonfinal" in block,
           "D %d: refused in block %d, one early (%s; %s)" % (d, conf + d - 1, pool, block))
@@ -110,8 +112,8 @@ def main():
     try:
         node.rpc("createwallet", WALLET)
         addr = node.rpc("getnewaddress", wallet=WALLET)
-        node.rpc("generatetoaddress", 101, addr)
-        node.rpc("generatetoaddress", 420, addr)   # past the payment's expiry (501)
+        mine_blocks(node.rpc, 101, addr)
+        mine_blocks(node.rpc, 420, addr)   # past the payment's expiry (501)
         V = T.load_vectors_module()
         for d in DELAYS:
             one(node, V, d, addr)

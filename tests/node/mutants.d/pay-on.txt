@@ -1,0 +1,100 @@
+# Payments on (docs/notes/d2-open.md 10; D-payon-1 to D-payon-5): the zero-balance gate's answer opens a solo-tree
+# channel's payments in a test build (core/node/chanpart.c pay_opens), the host's own answer (zbgate.c, signslot.c) and
+# the frozen fee (chanterms.c gz_ct_fee). Format: tests/node/mutants.txt. Killed by test_node_solo pay-on (ctest
+# hostile_payments_on; tests/node/chan_pay_on.h), each named there beside the assertion that kills it.
+payon-by-gate	core/node/chanpart.c	if (chp_zb(c, k, 0, 1, &profile) != GZ_ZB_OK) return 0;	(void)chp_zb(c, k, 0, 1, &profile);
+payon-pair-too	core/node/chanpart.c	    return profile == GZ_PROFILE_SOLO; 	    return 1; 
+payon-never	core/node/chanpart.c	    k->pay_open = 1;\n	
+payon-host-live	core/node/chanpart.c	x ? x->pos : 0u, k->live.have, owed_held	x ? x->pos : 0u, 1, owed_held
+payon-fee-known	core/node/chanpart.c	if (!gz_ct_fee(c, gz_ct_round(c, x), &base, &ppm)) return 0;	(void)gz_ct_fee(c, gz_ct_round(c, x), &base, &ppm);
+payon-stop-date	core/node/chanpart.c	    cfg->host_stop_credit = gz_ct_stop(&k->ct, k->role == GZ_CH_SIDE_MEMBER);                /* RULE-NODE:PAY_STOP_DATE */	    cfg->host_stop_credit = UINT32_MAX;                /* RULE-NODE:PAY_STOP_DATE */
+payon-frozen-again	core/node/chanpart.c	!k->pay_open && !gz_che_frozen(&k->e) && pay_opens	!k->pay_open && pay_opens
+payon-frozen-kept	core/node/chanpart.c	if (k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO && gz_che_frozen(&k->e)) cc->design2 = 1;	if (0) cc->design2 = 1;
+payon-design2	core/node/chanpart.c	        cc->design2 = 1;                                                                     /* RULE-NODE:PAY_DESIGN2 */\n	
+payon-fee	core/node/chanpart.c	        cc->fee_base_msat = k->fee_base_msat; 	        cc->fee_base_msat = 0; 
+payon-fee-ppm	core/node/chanpart.c	        cc->fee_ppm = k->fee_ppm;\n	
+payon-call	core/node/chanpart.c	if (k->pay_open && !pay_still(c, k)) return "not_live";	if (0) return "not_live";
+payon-host-call	core/node/chanpart.c	if (k->pay_open && !pay_still(c, k)) return refused	if (0) return refused
+payon-at-live	core/node/chanpart.c	        opened = pay_opens_now(c, k); 	        opened = 0; 
+payon-at-tip	core/node/chanpart.c	if ((st = pay_ask_tip(c, out)) != GZ_OK) return st;	if (0) return pay_ask_tip(c, out);
+payon-invoice-live-only	core/node/chanpart.c	if ((st = log_test_invoice(c, j, out)) != GZ_OK) return st;	if (c->cfg.test_pay_live && (st = log_test_invoice(c, j, out)) != GZ_OK) return st;
+payon-ct-fee-latest	core/node/chanterms.c	    if (memcmp(d, r->def.terms_digest, 32) != 0) return 0;                                /* RULE-NODE:CT_FEE_FROZEN */\n	
+payon-ct-fee-swapped	core/node/chanterms.c	*(v.val[k].type == GZ_TT_FEE_BASE ? base_msat : ppm)	*(v.val[k].type == GZ_TT_FEE_BASE ? ppm : base_msat)
+payon-seat-any	core/node/signslot.c	    if (r->me != (s->host ? 0u : seat)) return 0; 	    if (0) return 0; 
+payon-host-pair	core/node/signslot.c	if (s->host && !solo) return sg_held_no(why, GZ_ZBW_RECORDS);	if (0) return sg_held_no(why, GZ_ZBW_RECORDS);
+payon-host-script	core/node/signslot.c	s->host ? p->payout_scripts[seat - 1u] : s->lobby.m.payout_script;	s->host ? p->payout_scripts[0] : s->lobby.m.payout_script;
+payon-host-seat-zero	core/node/signslot.c	!r->def.design2 || seat < 1 || seat >= r->def.n_participants	!r->def.design2 || seat < 1 || seat > r->def.n_participants
+payon-host-key	core/node/signslot.c	s->host ? s->lobby.h.me.factory_key : s->lobby.m.factory_key, 33)	s->host ? p->participants[0].factory_key : s->lobby.m.factory_key, 33)
+payon-host-any-state	core/node/zbgate.c	if (r->state != GZ_SIGN_ROUND_DONE && r->state != GZ_SIGN_ROUND_COMPLETE) continue;	if (r->state == GZ_SIGN_ROUND_FREE) continue;
+payon-host-done-only	core/node/zbgate.c	if (r->state != GZ_SIGN_ROUND_DONE && r->state != GZ_SIGN_ROUND_COMPLETE) continue;	if (r->state != GZ_SIGN_ROUND_DONE) continue;
+payon-host-interim	core/node/zbgate.c	    if (r && !r->def.design2) r = NULL; 	    if (0) r = NULL; 
+# D-fix462-1 (a channel's factory keeps its round), D-fix462-2 (--test-pay-live opens no factory's channel) and
+# D-fix462-3 (the host stops a channel whose output is spent); payon-release-host is killed by node_release.
+payon-gate-passed	core/node/chanpart.c	    cfg->gate_passed = 1;\n	
+payon-live-too	core/node/chanpart.c	    if (c->cfg.test_pay_live) return 0;  	    if (0) return 0;  
+payon-live-factory	core/node/chanpart.c	return c->cfg.test_pay_live && !k->ct.factory; 	return c->cfg.test_pay_live && k; 
+payon-spent-any-channel	core/node/chanpart.c	if (!host_watches(k) || !is_funding(k, ce->outpoint.txid, ce->outpoint.vout)) continue;\n        k->lv_sync = 1;	if (!host_watches(k)) continue;\n        k->lv_sync = 1;
+payon-spent-not-stopped	core/node/chanpart.c	if (!k->active || k->e.p.stopped || gz_che_host_stop(&k->e) != GZ_CHE_OK) continue;	if (k) continue;
+payon-spent-unsaved	core/node/chanpart.c	if ((st = save_batch(c, k, 0, &k->e.p, NULL, out)) != GZ_OK) break;                      /* RULE-NODE:HOST_SPENT_SAVED */\n	
+payon-reest-no-watch	core/node/chanpart.c	if (host_watches(k) && !k->lv_sync) {	if (0) {
+payon-watch-put-off	core/node/chanpart.c	k->lv_sync = ce->kind == GZ_CHAIN_WATCH_SYNCED;                                       /* RULE-NODE:HOST_WATCH_ANSWERED */	k->lv_sync = 1;
+payon-watch-at-live	core/node/chanpart.c	if (host_watches(k) && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) break;   /* RULE-NODE:HOST_WATCH_AT_LIVE */\n	
+payon-watch-at-start	core/node/chanpart.c	if (host_watches(k) && (st = watch_outpoint(k, out, k->chan_txid, k->chan_vout, CHP_BURY)) != GZ_OK) break;   /* RULE-NODE:HOST_WATCH_AT_START */\n	
+payon-unwatch	core/node/chanpart.c	    watched |= host_watches(k);  	    
+payon-watch-lost	core/node/chanpart.c	host_stop_credit = p->ch[i].lv_sync ? gz_ct_stop(&p->ch[i].ct, 0) : 0;	host_stop_credit = gz_ct_stop(&p->ch[i].ct, 0);
+payon-keep-none	core/node/chanpart.c	if (x && memcmp(x->round_id, r->id, 32) == 0 && memcmp(x->scope, r->def.outer_digest, 32) == 0) return 1;	if (0) return 1;
+payon-keep-all	core/node/chanpart.c	if (x && memcmp(x->round_id, r->id, 32) == 0 && memcmp(x->scope, r->def.outer_digest, 32) == 0) return 1;	if (x) return 1;
+payon-keep-dead	core/node/chanpart.c	|| r->state == GZ_SIGN_ROUND_FAILED || r->state == GZ_SIGN_ROUND_DEAD) return 0;	|| r->state == GZ_SIGN_ROUND_FAILED) return 0;
+payon-keep-no-channel	core/node/chanpart.c	const chp_idx_t *x = p->ch[i].used ? idx_by_id(p, p->ch[i].channel_id) : NULL;	const chp_idx_t *x = idx_by_id(p, p->ch[i].channel_id);
+payon-keep-unwired	core/node/signslot.c	    sc.keep = gz_chp_keeps_round; 	    
+payon-host-walk	core/node/zbgate.c	return zb_answer(c, r, seat, live, 0, scope, funding, owed_held	return zb_answer(c, r, seat, live, 1, scope, funding, owed_held
+payon-release-host	core/node/zbgate.c	if (c && scope && funding && !c->cfg.host && c->sign_on	if (c && scope && funding && c->sign_on
+# The fix round of its first test review: the gate at a forwarded payment, the cap's own number, a stop that is for good,
+# the second locks of --test-pay-live, and what the log says of a watch that is lost. ch-cap-* die in channel_limits.
+payon-forward-gate	core/node/chanpart.c	    return z == GZ_ZB_OK;\n	    return z == GZ_ZB_OK || k->role == GZ_CH_SIDE_HOST;\n
+payon-cap-number-high	core/channel/chan_engine.c	    return one < 10000 ? one : 10000;	    return one < 10001 ? one : 10001;
+payon-cap-number-low	core/channel/chan_engine.c	    return one < 10000 ? one : 10000;	    return one < 9999 ? one : 9999;
+ch-cap-number-high	core/channel/chan_engine.c	    return one < 10000 ? one : 10000;	    return one < 20000 ? one : 20000;
+ch-cap-number-low	core/channel/chan_engine.c	    return one < 10000 ? one : 10000;	    return one < 9999 ? one : 9999;
+payon-spent-undone	core/node/chanpart.c	        if (c->cfg.host && ev->u.chain.kind == GZ_CHAIN_OUTPOINT_SPENT) return host_spent(c, &ev->u.chain, out);	        if (c->cfg.host && ev->u.chain.kind == GZ_CHAIN_OUTPOINT_SPENT) return host_spent(c, &ev->u.chain, out);\n        for (int i = 0; i < GZ_NODE_MAX_CHANNELS && ev->u.chain.kind == GZ_CHAIN_OUTPOINT_UNSPENT; i++) if (host_watches(&P(c)->ch[i])) P(c)->ch[i].e.p.stopped = 0;
+payon-spent-unconfirmed	core/node/chanpart.c	        k->lv_sync = 1;   /* the view's answer; one not bound yet	        if (!ce->confirmations) continue;\n        k->lv_sync = 1;   /* the view's answer; one not bound yet
+payon-watch-failed	core/node/chanpart.c	k->lv_sync = ce->kind == GZ_CHAIN_WATCH_SYNCED; 	k->lv_sync = ce->kind != GZ_CHAIN_WATCH_PENDING; 
+payon-watch-unsaid	core/node/chanpart.c	        if (say == k->watch_said) continue;	        if (k) continue;
+payon-watch-said-again	core/node/chanpart.c	        if (say == k->watch_said) continue;	        if (!say && !k->watch_said) continue;
+payon-keep-aborted	core/node/chanpart.c	if (!p || r->state == GZ_SIGN_ROUND_ABORTED || r->state	if (!p || r->state
+payon-keep-failed	core/node/chanpart.c	|| r->state == GZ_SIGN_ROUND_FAILED || r->state == GZ_SIGN_ROUND_DEAD) return 0;	|| r->state == GZ_SIGN_ROUND_DEAD) return 0;
+payon-live-gate	core/node/chanpart.c	    if (stand_in_live(c, k)) return GZ_ZB_OK; 	    if (c->cfg.test_pay_live) return GZ_ZB_OK; 
+payon-live-answered	core/node/chanpart.c	    if (stand_in_live(c, k) && !c->cfg.test_watch_hand) return 1;	    if (c->cfg.test_pay_live && !c->cfg.test_watch_hand) return 1;
+# The member's own commitment in a test build's log, at its two places (SOLO-PAYMENT-RUN.md request 5).
+payon-own-raw-open	core/node/chanpart.c	            if (st == GZ_OK && (a->records & (GZ_CHE_REC_S2	            if (st == GZ_OK && k->role == GZ_CH_SIDE_HOST && (a->records & (GZ_CHE_REC_S2
+payon-own-raw-pay	core/node/chanpart.c	        if (st == GZ_OK && (b->flags & (GZ_CHE_REC_S2	        if (st == GZ_OK && k->role == GZ_CH_SIDE_HOST && (b->flags & (GZ_CHE_REC_S2
+# D-fix462b-2: a payment the host left pending on a channel whose spend is buried frees its record when a paid one would (test_payment_hostpay, po_pending_over)
+hostpay-over-tip	core/payment/pay_hostpay.c	        return o->h_out;               /* D-fix462b-2 */	        return o->h_out - 1u;
+hostpay-over-clock	core/payment/pay_hostpay.c	if (h && p->now >= expiry_of(o) && p->tip > h) return i;	if (h && (p->now >= expiry_of(o) || o->state == GZ_PAY_OUT_PENDING) && p->tip > h) return i;
+hostpay-over-any	core/payment/pay_hostpay.c	 && p->cfg.ch[o->ch].over)	)
+hostpay-over-never	core/payment/pay_hostpay.c	 && p->cfg.ch[o->ch].over)	 && 0)
+payon-over-early	core/node/chanpart.c	k->spent_deep = ce->confirmations >= CHP_BURY;	k->spent_deep = 1;
+payon-over-untold	core/node/chanpart.c	.over = p->ch[i].spent_deep;	.over = 0;
+payon-over-kept	core/node/chanpart.c	            p->ch[i].spent_deep = 0; 	            (void)0; 
+# D-fix462b-5: a channel keeps its slot across a start, since the payment records name it by that (po_restart, po_slot_saved, po_slot_standin)
+open-slot-unsaved	core/node/chanpart.c	    PUT(35, &slot, 1);	    (void)slot;
+open-slot-round-only	core/node/chanpart.c	    PUT(35, &slot, 1);	    if (k->in_round) PUT(35, &slot, 1);
+open-slot-unread	core/node/chanpart.c	        k = &P(c)->ch[v.data[0]];	        k = find_free(P(c));
+open-slot-past-end	core/node/chanpart.c	v.data[0] >= GZ_NODE_MAX_CHANNELS || P(c)->ch[v.data[0]].used	(v.data[0] < GZ_NODE_MAX_CHANNELS && P(c)->ch[v.data[0]].used)
+open-slot-twice	core/node/chanpart.c	v.data[0] >= GZ_NODE_MAX_CHANNELS || P(c)->ch[v.data[0]].used	v.data[0] >= GZ_NODE_MAX_CHANNELS
+# D-fix462b-6: a payment call goes over the live channel of that host, whatever its slot (po_older, po_restored)
+pay-pick-first	core/node/chanpart.c	        if (far >= least) continue;	        if (*kp) continue;
+pay-pick-any-host	core/node/chanpart.c	        ours = !host || memcmp(k->peer.key, host, 33) == 0;	        ours = 1;
+pay-pick-reason	core/node/chanpart.c	why == WHY_OFFLINE ? 1 : 2;	2;
+pay-pick-tie-away	core/node/chanpart.c	if (!ours) far += 3;	if (!ours) far += 1;
+pay-pick-tie-dead	core/node/chanpart.c	if (!ours) far += 3;	if (!ours) far += 2;
+pay-pick-backup	core/node/chanpart.c	    if (k->in_round && k->from_backup) return "not_live";	    (void)0;
+# D-fix462c-2: a channel opened since a restore is credited as any other; no other channel of a restored wallet is (po_restored)
+lv-since-wallet	core/node/chanpart.c	(k->from_backup || k->key_epoch != c->np.epoch));	1);
+lv-since-backup-only	core/node/chanpart.c	(k->from_backup || k->key_epoch != c->np.epoch));	k->from_backup);
+lv-since-epoch-only	core/node/chanpart.c	(k->from_backup || k->key_epoch != c->np.epoch));	(k->key_epoch != c->np.epoch));
+# D-fix462c-3: the payments of a channel not bound again keep their records as they were (test_payment_hostpay readd, unbound; po_restored)
+pay-unbound-payer	core/payment/pay_payer.c	o->state != GZ_PAY_OUT_PENDING || !pay_ch_known(p, o->ch)) continue;	o->state != GZ_PAY_OUT_PENDING || o->ch >= p->cfg.n_ch) continue;
+pay-unbound-payer-id	core/payment/pay_payer.c	pay_ch_known(p, o->ch) && !o->committed && !present(p, o, &info))	o->ch < p->cfg.n_ch && !o->committed && !present(p, o, &info))
+pay-unbound-host	core/payment/pay_hostpay.c	o->state != GZ_PAY_OUT_PENDING || !pay_ch_known(p, o->ch)) continue;	o->state != GZ_PAY_OUT_PENDING || o->ch >= p->cfg.n_ch) continue;
+pay-unbound-host-id	core/payment/pay_hostpay.c	pay_ch_known(p, o->ch) && !o->committed && !present(p, o, &info))	o->ch < p->cfg.n_ch && !o->committed && !present(p, o, &info))

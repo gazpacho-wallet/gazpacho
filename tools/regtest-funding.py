@@ -25,6 +25,9 @@ import sys
 import tempfile
 import time
 
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
+
 BIN, HARNESS = sys.argv[1], sys.argv[2]
 PORT = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 18990
 FACTORY = "5120" + "ab" * 32
@@ -185,7 +188,7 @@ def fund_coins(node, h, n=3):
     scripts = [l.split()[2] for l in h.say("scripts %d" % n)]
     for s in scripts:
         node.rpc("generatetodescriptor", 1, "raw(%s)" % s)
-    node.rpc("generatetodescriptor", 101, "raw(51)")
+    mine_blocks(node.rpc, 101, "raw(51)", method="generatetodescriptor")
     height = node.rpc("getblockcount")
     for i, s in enumerate(scripts):
         blk = node.rpc("getblock", node.rpc("getblockhash", height - 101 - (n - 1 - i)), 2)
