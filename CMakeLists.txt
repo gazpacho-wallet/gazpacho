@@ -637,6 +637,20 @@ target_compile_definitions(gazpacho_net_testkinds PUBLIC GZ_TEST_KINDS)
 target_link_libraries(gazpacho_net_testkinds PUBLIC secp256k1 OpenSSL::Crypto)
 target_compile_options(gazpacho_net_testkinds PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
 gz_add_test(net_test_kind tests/net/test_testkind.c gazpacho_net_testkinds)
+# Every message kind the code sends or takes, held against the transport's table, the spec's list and both directions
+# (tests/net/message_kinds.py), in both builds as a program links them: the node and the transport under one lock.
+gz_add_test(net_message_kinds_probe tests/net/test_message_kinds.c gazpacho_node_test)
+target_link_libraries(test_net_message_kinds_probe PRIVATE gazpacho_net_testkinds)   # its GZ_TEST_KINDS is public
+gz_add_test(net_message_kinds_probe_release tests/net/test_message_kinds.c gazpacho_node)
+target_link_libraries(test_net_message_kinds_probe_release PRIVATE gazpacho_net)
+foreach(t test_net_message_kinds_probe test_net_message_kinds_probe_release)
+  target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
+endforeach()
+if(GZ_PYTHON3)
+  add_test(NAME net_message_kinds
+    COMMAND ${GZ_PYTHON3} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/net/message_kinds.py ${CMAKE_CURRENT_SOURCE_DIR}
+            $<TARGET_FILE:test_net_message_kinds_probe> $<TARGET_FILE:test_net_message_kinds_probe_release>)
+endif()
 # ports/net and gz-net include no core header (contract v2, section 12).
 add_test(NAME net_no_core_headers COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-net-no-core.sh
          ${CMAKE_C_COMPILER} ${secp256k1-zkp_SOURCE_DIR}/include)
