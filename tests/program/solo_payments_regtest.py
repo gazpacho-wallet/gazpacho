@@ -3,8 +3,7 @@
 last satoshi on the chain (docs/design-2026-12/SOLO-PAYMENT-RUN.md, which says what no step here can see). Built on
 tentative owner decisions (2026-12-07).
 
-    python3 -I solo_payments_regtest.py GAZPACHO_TEST WORK_DIR BITCOIN_BIN_DIR [--ending=stays | --ending=gone]
-                                        [--until-the-switch | --until-payments]
+    python3 -I solo_payments_regtest.py GAZPACHO_TEST_SOLO WORK_DIR [BITCOIN_BIN_DIR] --ending=stays | --ending=gone
 
 It goes on from solo_factory_regtest.py: its lobby, its factory (a host and three members, four programs with their own
 signers, channels of 1,000,000 sat, every balance 0), buried, Live, killed and restarted. Nothing here opens a channel,
@@ -37,13 +36,12 @@ payment on record. Whose each key is, each script and each signature, is asked o
 (pay_wallet.Words), never of a program's first answer. tools/chain-ledger.py counts the end from the chain alone: every output in a named group with its
 total from the Book, every anchor, every fee. What each program says it sent is compared with what it should have sent.
 
-TODAY (--until-the-switch, as the two ctests run it): no build forms the factory. The test passes only when it stops at
-the host's refusal to fund it, by name, as solo_factory_regtest.py has it. EVERYTHING AFTER THAT HAS NEVER RUN on a real
-factory. The payment steps have run over the stand-in (solo_payments_rehearsal.py), the ledger against planted errors
-(pay_ledger_test.py), the dates as arithmetic (run_dates.py), the wallet's questions on a node (pay_wallet_regtest.py).
-The change that opens the switch puts --until-payments in place of the option: then the factory must live at zero, every
-channel have its terms and its channel_ready at both ends, and the first invoice be refused, not_live. The change that
-turns payments on takes that out.
+Both endings run by the solo test program, the one that forms such a factory, with no option: the switch and the payments
+are open in test builds. Before the first payment every channel must have its terms and its channel_ready at both ends, or the
+run ends there. A refusal on the way to the factory fails it, by name. Beside it, without a factory: the payment steps over the
+stand-in (solo_payments_rehearsal.py), the ledger against planted errors (pay_ledger_test.py), both endings over a made-up
+factory (solo_payments_dry.py), the dates as arithmetic (run_dates.py), the wallet's questions on a node
+(pay_wallet_regtest.py).
 """
 import os
 import sys
@@ -59,22 +57,17 @@ import run_dates as RD  # noqa: E402
 import solo_factory_regtest as S  # noqa: E402
 from gzp_harness import kill_all  # noqa: E402
 from lobby import parse_tlv, started  # noqa: E402
-from slice1 import Regtest, bury, chain_tx  # noqa: E402
+from slice1 import Regtest, bury  # noqa: E402
 
 check = S.check
 TERM_FEE_BASE, TERM_FEE_PPM = 66, 68              # terms.md 4.6, in the current values
 LAST_SAT = {"m1": 300, "m2": 100, "m3": 100, "host": 100}     # what each pays at its last height: m1, at the cap, pays first
 WIND_DOWN = 36                                    # lobby.T1's, as written there
-UNTIL_PAYMENTS = False
 
 
 class Run(S.Run):
-    """solo_factory_regtest's run, its members with a key store (a locked wallet needs one) and options at a restart, and
-    told at their first start never to lock themselves."""
-
-    def __init__(self, *a):
-        super().__init__(*a)
-        self.never = set()
+    """solo_factory_regtest's run, its members with a key store (a locked wallet needs one) and options at a restart; told
+    at their first start never to lock themselves, as there."""
 
     def start_host(self, *extra):
         self.h = self.clock.add(self.w.host("--test-host-recovery", *S.TICK, *self.clock.args(), *extra))
@@ -85,10 +78,7 @@ class Run(S.Run):
         os.makedirs(store, exist_ok=True)
         words = () if D.WORDS[n][0] else PW.entropy(n)      # D.member gives m1 and m2 theirs; here every member has some
         self.ms[n] = self.clock.add(D.member(self.w, n, S.TICK + tuple(self.clock.args()) + ("--test-key-store", store) + words + extra))
-        if n not in self.never:
-            self.never.add(n)
-            ok, said = PW.no_idle_lock(self.w.ports[n])
-            check(ok, "%s's wallet is told by its own API never to lock itself, and saves it (%s)" % (n, said))
+        self.stays_open(n)
         return self.ms[n]
 
 
@@ -145,19 +135,14 @@ class Factory(P.Steps):
         return out
 
     def ready(self):
-        """Each channel has its terms and its channel_ready at both ends: what refuses a payment is none of these."""
+        """Each channel has its terms and its channel_ready at both ends, asked before the first payment: what refuses one
+        later is none of these."""
+        good = True
         for n, m in self.members.items():
             for who in (n, "host"):
                 said = [any(p.count(line % m.chan) for p in self.runs(who)) for line in (r"chan-terms channel=%s ", r"chan-ready channel=%s\b")]
-                self.check(all(said), "%s's channel has its terms and its channel_ready at %s (%s)" % (n, who, said))
-
-
-def stay_open(r):
-    """Each member, killed and started again, still never locks itself. Nobody uses these wallets for the hours the blocks
-    take; one that locked itself could not be paid, would answer nothing, and the run would end there."""
-    for n in S.MEMBERS:
-        after = PW.lock_after(r.w.ports[n])
-        check(after is None, "%s's wallet, started again, still stays open until its program ends (%s)" % (n, after))
+                good &= self.check(all(said), "%s's channel has its terms and its channel_ready at %s (%s)" % (n, who, said))
+        return good
 
 
 def end_date(r, f):
@@ -348,16 +333,6 @@ def run_2_end(r, f):
     f.everyone("m2 unlocked again")
 
 
-def at_node(r):
-    """The funding as the node has it, waited for: the host queues it, and sends it a moment later. {} when something
-    refuses first, or after a minute."""
-    tx, end = chain_tx(r.rt, r.funding), time.time() + 60
-    while not tx and time.time() < end and r.refusal() is None:
-        time.sleep(0.2)
-        tx = chain_tx(r.rt, r.funding)
-    return tx
-
-
 def case(exe, work, rt, name, folder, host_stays):
     r = Run(exe, work, rt, name, folder)
     try:
@@ -366,34 +341,26 @@ def case(exe, work, rt, name, folder, host_stays):
         if r.funding is None:
             S.stopped(r)
             return
-        if not r.ok(not S.UNTIL, "the switch is open: put --until-payments for --until-the-switch in program/CMakeLists.txt"):
+        tx = S.at_node(r)
+        if not tx:
             return
-        tx = at_node(r)
-        if not r.ok(tx, "the node has the funding the host sent (refused: %s)" % (r.refusal(),)):
-            return
-        r.funding = tx.get("txid", r.funding)
         S.funded(r, tx)
         if not r.ok(bury(rt, [p for _, p in r.all()], r.t), "it is buried, and every party is Live by its own chain view"):
             return
         if not S.restart_all(r):
             return
-        stay_open(r)
+        S.no_idle_lock(r)
         f = Factory(r)
         end_date(r, f)
         ok, said = PW.shows(r.w.ports["host"], {(r.funding, 1): r.change[1]})
         r.ok(ok, "the host's own wallet holds the change, %d, and no other coin (%s)" % (r.change[1], said))
         f.places()
         f.check_money("%s: every balance 0" % name)
-        if UNTIL_PAYMENTS:
-            f.ready()
-            f.invoice("m1", 6000, refused="not_live")
-            f.check_money("payments are shut")
-        else:
-            live = f.first_balances() and f.payments()
-            if live:
-                f.refusals()
-            if r.ok(live, "every payment was made"):
-                (run_1_end if host_stays else run_2_end)(r, f)
+        live = f.ready() and f.first_balances() and f.payments()
+        if live:
+            f.refusals()
+        if r.ok(live, "every channel was ready and every payment was made"):
+            (run_1_end if host_stays else run_2_end)(r, f)
         r.w.clean(name)
     finally:
         r.ok(r.w.procs and not any("--test-pay-live" in p.p.args for p in r.w.procs), "no program was ever given --test-pay-live")
@@ -402,14 +369,11 @@ def case(exe, work, rt, name, folder, host_stays):
 
 
 def main():
-    global UNTIL_PAYMENTS
     a = [x for x in sys.argv[1:] if not x.startswith("--")]
     words = [x for x in sys.argv[1:] if x.startswith("--")]
-    S.UNTIL, UNTIL_PAYMENTS = "--until-the-switch" in words, "--until-payments" in words
     runs = [x for x in (("1 the host stays", "stays", True), ("2 the host is gone", "gone", False)) if "--ending=" + x[1] in words]
-    known = {"--until-the-switch", "--until-payments", "--ending=stays", "--ending=gone"}
-    if set(words) - known or len(words) != len(set(words)) or len(a) not in (2, 3) or len(runs) != 1 or S.UNTIL and UNTIL_PAYMENTS:
-        print("usage: GAZPACHO_TEST WORK_DIR [BITCOIN_BIN_DIR], one --ending=stays or --ending=gone, at most one of --until-the-switch, --until-payments")
+    if len(words) != 1 or len(a) not in (2, 3) or len(runs) != 1:
+        print("usage: GAZPACHO_TEST_SOLO WORK_DIR [BITCOIN_BIN_DIR], and one of --ending=stays, --ending=gone")
         print("the members' wallets stay open (no idle lock) for the whole run: see the head of this file")
         return 2
     exe, work, bindir = os.path.abspath(a[0]), os.path.abspath(a[1]), a[2] if len(a) > 2 else os.environ.get("GZ_BITCOIN_BIN", "")

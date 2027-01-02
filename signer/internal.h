@@ -399,6 +399,10 @@ gz_sg_err_t sg_read_inputs(gz_signer_t *sg, const uint8_t scope[32], const uint8
 /* 5.11 C1's funding bytes: the funding transaction is the txid's, its output the proposal's amount and script. */
 int sg_funding_ok(const gz_tree_proposal_t *p);
 int sg_rebuild(gz_signer_t *sg, const sg_inputs_t *r, uint8_t profile);
+#ifdef GZ_SOLO_TEST_BUILD
+/* hold.c's, in the test builds' own copy alone: the solo tree and its payouts into sg->work and sg->hold_pay */
+int sg_rebuild_solo(gz_signer_t *sg, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, uint32_t n);
+#endif
 /* The round's items from the signer's own build (sg->work, and sg->hold_pay under D2), in the order and
  * form of the node's builder (core/node/signslot.c sg_def): every tree transaction, then every payout,
  * one tier; into sg->round_def, with the proposal's fields as the engine fills them. 1, or 0. */

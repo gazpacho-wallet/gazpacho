@@ -24,7 +24,7 @@ add_custom_target(gzp_build_commit
   BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/gzp_build_commit.h
   COMMENT "" VERBATIM)
 
-set(GZP_VARIANTS release test off28)
+set(GZP_VARIANTS release test off28 solo)
 if(GZ_DIAG_COMPILED_OUT_VARIANT)
   list(APPEND GZP_VARIANTS diagout)
 endif()
@@ -38,6 +38,15 @@ foreach(variant ${GZP_VARIANTS})
     set(lib gazpacho_program_test_off28)
     set(net gazpacho_net_testkinds)
     set(node gazpacho_node_test_off28)
+  elseif(variant STREQUAL "solo")
+    # The test build of the solo tree (docs/design-2026-12/SOLO-SWITCHES.md 7, step 7; D-switch1-3 (b), the owner's
+    # answer of 2027-01-01): the same sources over the test builds' node of the solo tree and the test builds' own
+    # copies of the libraries that hold its locks (top-level CMakeLists.txt, "The solo tree's switch"). Its program,
+    # gazpacho-test-solo, is the one program that opens a solo factory; gazpacho and gazpacho-test link the
+    # libraries people install and refuse one at every lock (tests/exit/check_solo_unreachable.py).
+    set(lib gazpacho_program_test_solo)
+    set(net gazpacho_net_testkinds)
+    set(node gazpacho_node_test_solo)
   elseif(variant STREQUAL "diagout")
     # The test build with every trace hook compiled out (GZP_DIAG_OUT,
     # diag.h): DG-T6a's reference, the same sources and node as the test build.
@@ -62,13 +71,16 @@ foreach(variant ${GZP_VARIANTS})
     # production port: K, the payout script and the stand-in hold (MT-54),
     # until the opening runs inside the creation round (SL2-B9 B9-5).
     add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c chan_signer.c test_work.c runclock.c)
-    target_link_libraries(${lib} PUBLIC gazpacho_signer gazpacho_signer_test_hold)
+    target_link_libraries(${lib} PUBLIC gazpacho_signer_pick gazpacho_signer_test_hold)
   endif()
   target_include_directories(${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
   target_include_directories(${lib} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
   add_dependencies(${lib} gzp_build_commit)
   target_link_libraries(${lib} PUBLIC gazpacho_discovery)
-  target_link_libraries(${lib} PUBLIC ${node} ${net} gazpacho_wallet_keys gazpacho_chain gazpacho_journal ${sc} gazpacho_api gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding gazpacho_signer OpenSSL::Crypto)
+  target_link_libraries(${lib} PUBLIC ${node} ${net} gazpacho_wallet_keys gazpacho_chain gazpacho_journal ${sc} gazpacho_api gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding_pick gazpacho_signer_pick OpenSSL::Crypto)
+  if(variant STREQUAL "solo")
+    gz_solo_copies(${lib})
+  endif()
   target_compile_options(${lib} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   if(NOT variant STREQUAL "release")
     target_compile_definitions(${lib} PUBLIC GZP_TEST_BUILD=1)
@@ -78,7 +90,7 @@ foreach(variant ${GZP_VARIANTS})
   endif()
   # Discovery's signature hook (disc.h): the test program only, never the
   # release program, until the signer has a purpose for listings (D-disc1-1).
-  if(variant STREQUAL "test")
+  if(variant STREQUAL "test" OR variant STREQUAL "solo")
     target_compile_definitions(${lib} PRIVATE GZP_DISC_SIG_INPUT=1)
   endif()
   if(GZ_DIAG_DEFAULT_ON)
@@ -126,6 +138,11 @@ target_compile_options(gazpacho PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(gazpacho-test main.c)
 target_link_libraries(gazpacho-test PRIVATE gazpacho_program_test)
 target_compile_options(gazpacho-test PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
+add_executable(gazpacho-test-solo main.c)
+target_link_libraries(gazpacho-test-solo PRIVATE gazpacho_program_test_solo)
+target_compile_options(gazpacho-test-solo PRIVATE ${GZ_NEW_CODE_WARNINGS})
+gz_solo_copies(gazpacho-test-solo)
 
 add_executable(gazpacho-test-off28 main.c)
 target_link_libraries(gazpacho-test-off28 PRIVATE gazpacho_program_test_off28)
@@ -706,7 +723,8 @@ if(Python3_Interpreter_FOUND)
   # kind 32767 never delivered.
   add_test(NAME program_release_build
     COMMAND ${GZP_PY} ${GZP_T}/release_build.py $<TARGET_FILE:gazpacho> $<TARGET_FILE:gazpacho-test>
-            ${CMAKE_CURRENT_BINARY_DIR}/release_build $<TARGET_FILE:test_signer_vectors>)
+            ${CMAKE_CURRENT_BINARY_DIR}/release_build $<TARGET_FILE:test_signer_vectors>
+            $<TARGET_FILE:gazpacho-test-solo>)
   # Payments are opened in a test build alone (docs/notes/d2-open.md 10): the release program refuses in every layer.
   add_test(NAME program_release_payments
     COMMAND ${GZP_PY} ${GZP_T}/release_payments.py $<TARGET_FILE:gazpacho> $<TARGET_FILE:gazpacho-test>
@@ -1178,35 +1196,31 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_d2_attempts_regtest
     COMMAND ${GZP_PY} ${GZP_T}/d2_attempts_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_attempts)
   set_tests_properties(program_d2_attempts_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
-  # The first real factory of a solo tree, at zero balance, its whole life (docs/design-2026-12/SOLO-SWITCHES.md). No build
-  # forms one yet: with --until-the-switch it passes only when it stops at today's refusal, by name, with nothing lost.
-  # The change that opens the switch takes the option out here.
+  # The first real factory of a solo tree, at zero balance, its whole life (docs/design-2026-12/SOLO-SWITCHES.md 7, step 7,
+  # and 10): opened, Live, its end date with the host there and with the host gone, every output counted to the satoshi,
+  # by gazpacho-test-solo, the one program that forms one (D-switch1-3 (b)).
   # It needs the real chain transport: a build without libcurl has no such test.
   if(TARGET gazpacho_chain_curl)
-    add_test(NAME program_solo_factory_regtest
-      COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory
-              --until-the-switch)
-    set_tests_properties(program_solo_factory_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
+    # Each of its two endings is a test of its own. One line each, which tests/exit/check_solo_unreachable.py knows whole.
+    add_test(NAME program_solo_factory_stays_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py $<TARGET_FILE:gazpacho-test-solo> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory_stays --ending=stays --release-libs $<TARGET_FILE:gazpacho-test> --release $<TARGET_FILE:gazpacho>)
+    set_tests_properties(program_solo_factory_stays_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
+    add_test(NAME program_solo_factory_gone_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_factory_regtest.py $<TARGET_FILE:gazpacho-test-solo> ${CMAKE_CURRENT_BINARY_DIR}/solo_factory_gone --ending=gone --release-libs $<TARGET_FILE:gazpacho-test> --release $<TARGET_FILE:gazpacho>)
+    set_tests_properties(program_solo_factory_gone_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
   endif()
   # The stage 1 run: payments over that factory, two ledgers (docs/design-2026-12/SOLO-PAYMENT-RUN.md). Each of its two
-  # endings is a test of its own: some 290 blocks, a quarter of an hour once it is open. Both stop at the same refusal
-  # today. The change that opens the switch puts --until-payments for the option here; the change that turns payments on
-  # takes that out. tests/exit/check_solo_unreachable.py knows both commands whole.
+  # endings is a test of its own, some 290 blocks, by gazpacho-test-solo, the one program that forms such a factory, with
+  # payments on as every test build has them. One line each, which tests/exit/check_solo_unreachable.py knows whole.
   if(TARGET gazpacho_chain_curl)
-    add_test(NAME program_solo_payments_stays_regtest
-      COMMAND ${GZP_PY} ${GZP_T}/solo_payments_regtest.py $<TARGET_FILE:gazpacho-test>
-              ${CMAKE_CURRENT_BINARY_DIR}/solo_payments_stays --ending=stays --until-the-switch)
+    add_test(NAME program_solo_payments_stays_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_payments_regtest.py $<TARGET_FILE:gazpacho-test-solo> ${CMAKE_CURRENT_BINARY_DIR}/solo_payments_stays --ending=stays)
     set_tests_properties(program_solo_payments_stays_regtest PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77)
-    add_test(NAME program_solo_payments_gone_regtest
-      COMMAND ${GZP_PY} ${GZP_T}/solo_payments_regtest.py $<TARGET_FILE:gazpacho-test>
-              ${CMAKE_CURRENT_BINARY_DIR}/solo_payments_gone --ending=gone --until-the-switch)
+    add_test(NAME program_solo_payments_gone_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_payments_regtest.py $<TARGET_FILE:gazpacho-test-solo> ${CMAKE_CURRENT_BINARY_DIR}/solo_payments_gone --ending=gone)
     set_tests_properties(program_solo_payments_gone_regtest PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77)
-    # What the run asks of each party's own wallet, on a node and real programs, before such a factory exists.
+    # What the run asks of each party's own wallet, on a node and real programs, with no factory.
     add_test(NAME program_pay_wallet_regtest
       COMMAND ${GZP_PY} ${GZP_T}/pay_wallet_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_wallet)
     set_tests_properties(program_pay_wallet_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   endif()
-  # What of it can run today: its payment steps over the stand-in factory, its ledger against planted errors, its
+  # What of it needs no node: its payment steps over the stand-in factory, its ledger against planted errors, its
   # two endings over a made-up factory, its dates.
   add_test(NAME program_solo_payments_rehearsal
     COMMAND ${GZP_PY} ${GZP_T}/solo_payments_rehearsal.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_rehearsal)

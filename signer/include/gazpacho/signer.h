@@ -612,6 +612,13 @@ gz_sg_err_t gz_sg_host_sweep_preview(gz_signer_t *sg, const gz_sg_slot_t *slot, 
                                      size_t n, uint32_t locktime, uint32_t wallet_index, uint32_t reported_mark,
                                      uint64_t fee, uint8_t txid[32], uint64_t *vsize);
 
+#ifdef GZ_SOLO_TEST_BUILD
+/* The mark of the test builds' own copy of the signer (docs/design-2026-12/SOLO-SWITCHES.md 7, D-switch1-3 (b)):
+ * the builder version that copy signs under, 3. The library of the programs people install has no such function,
+ * so a test program that means the copy does not link against it. */
+uint32_t gz_sg_solo_copy(void);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

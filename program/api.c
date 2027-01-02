@@ -1233,6 +1233,14 @@ static const char *fac_lobby_id(void *ctx, const uint8_t scope[32])
 
 static int64_t fac_reserve(void *ctx, const uint8_t scope[32]) { return gzp_api_lobby_reserve(ctx, scope); }
 
+#ifdef GZ_SOLO_TEST_BUILD
+static uint8_t fac_form(void *ctx, const uint8_t scope[32], const uint8_t txid[32])
+{
+    gzp_api_t *a = ctx;
+    return a->node && *a->node && a->node_running ? gz_node_factory_form(*a->node, scope, txid) : 0;
+}
+#endif
+
 static void fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x)
 {
     memset(x, 0, sizeof *x);
@@ -1240,6 +1248,9 @@ static void fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x)
     x->lobby_id = fac_lobby_id;
     x->lobby_ctx = a;
     x->reserve = fac_reserve;
+#ifdef GZ_SOLO_TEST_BUILD
+    x->form = fac_form;
+#endif
     x->tip = a->chain && a->chain->have_tip ? a->chain->tip.height : 0;
     x->now_s = (int64_t)(gzp_wall_ms() / 1000);
     x->planning_feerate = gzp_api_planning_feerate(a);

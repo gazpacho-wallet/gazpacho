@@ -28,6 +28,17 @@ typedef struct {
 int gz_node_funding_read(const gz_node_t *node, const uint8_t scope[32], const uint8_t txid[32],
                          gz_node_funding_t *out);
 
+#ifdef GZ_SOLO_TEST_BUILD
+#ifndef GZ_SOLO_COPY_NOT_A_RELEASE
+#error "the solo tree's switch outside the test builds' own copies"
+#endif
+/* The test builds' node of the solo tree alone (docs/design-2026-12/SOLO-SWITCHES.md row 45): the form of the tree of
+ * the factory of `scope` funded by `txid`, by the records of the proposal this node signed and saved (gz_tree_saved_form:
+ * GZ_TREE_FORM_D2_RULE0, _D2_RULE1 or _SOLO), or 0 (GZ_TREE_FORM_NONE) when the node holds no such design-2 round or
+ * its engine is at work. It uses the node's work space for the proposal, so it is not const. */
+uint8_t gz_node_factory_form(gz_node_t *node, const uint8_t scope[32], const uint8_t txid[32]);
+#endif
+
 /* THE WATCH DUTIES THE NODE HOLDS NOW, BY FACTORY (local-api.md 11.2, 16.1 "When a factory stops being
  * watched"). The program's list of factories asks this and works out no rule of its own: a factory named here
  * is watched, whatever its exit_ended says. Each answer is the node's own, from the state it acts on:

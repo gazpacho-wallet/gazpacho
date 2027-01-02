@@ -7,8 +7,8 @@ payment to the last check, over a made-up factory that does everything right, an
 With no part, all of it. As three tests: program_solo_payments_dry, the steps before the endings and every run that is
 right; program_solo_payments_dry_stays and program_solo_payments_dry_gone, what is planted in each ending.
 
-Nothing after the shut switch has run on a real factory. This says that it can pass at all, and that it fails when it
-should: no program and no node runs here, so it says nothing about the programs. The factory (World) keeps a tip, a chain
+The real run takes long, and a right one shows only that it can pass. This says also that it fails when it should, in
+seconds: no program and no node runs here, so it says nothing about the programs. The factory (World) keeps a tip, a chain
 served to the real tools/chain-ledger.py, each program's lines, and refuses payments by the dates written out below as
 heights before E, not by run_dates.py. The balances, commitments and journals are pay_ledger_test.py's.
 """
@@ -307,17 +307,25 @@ def first_steps():
         HP.host_send(f, n, b"")
     check(given == ["bb" * 32, "cc" * 8], "the host's payment names a channel by its whole id, not its name in the lines; by that only where no id is known (%s)" % given)
     tx, N.check = {"txid": T.txid(T.FUND), "vout": []}, lambda cond, what: bool(cond)
-    for what, late, refused, want in (("there at once", 0, None, tx), ("there at the fourth look", 3, None, tx), ("never there", 10 ** 9, None, {}),
-                                      ("refused meanwhile", 10 ** 9, ("host", "sign-refused"), {})):
-        asked = []
+    for what, late, refused, want in (("there at once", 0, None, tx), ("there at the fourth look", 3, None, tx), ("never there", 10 ** 9, None, None),
+                                      ("refused meanwhile", 10 ** 9, ("host", "sign-refused"), None)):
+        asked, bad = [], []
 
         def cli(_, txid, __):
             asked.append(txid)
             if len(asked) <= 2 * late:                     # each look asks for the txid in both byte orders
                 raise RuntimeError("No such mempool or blockchain transaction")
             return tx
-        r = SimpleNamespace(rt=SimpleNamespace(cli=cli), funding=tx["txid"], refusal=lambda: refused)
-        check(N.at_node(r) == want and (not refused or len(asked) == 2), "the funding asked of the node, %s: %s" % (what, "taken" if want else "an end, and nothing taken"))
+        r = SimpleNamespace(rt=SimpleNamespace(cli=cli), funding="aa" * 32 if want else tx["txid"], refusal=lambda: refused, ok=lambda cond, what: bool(cond) or bad.append(what) or False)
+        check(S.at_node(r) == want and (not refused or len(asked) == 2) and len(bad) == (0 if want else 1) and r.funding == tx["txid"], "the funding asked of the node, %s: %s" % (what, "taken" if want else "an end, a failed check, and nothing taken"))
+    # every channel with its terms and its channel_ready at both ends, or no payment is tried
+    for what, gone, want in (("all there", None, True), ("no terms at m2", ("m2", "chan-terms"), False), ("m3's not ready at the host", ("host", "chan-ready channel=chm3"), False)):
+        bad, f = [], N.Factory.__new__(N.Factory)
+        f.members = {n: SimpleNamespace(chan="ch" + n) for n in S.MEMBERS}
+        said = {who: ["%s channel=ch%s x" % (w, n) for n in S.MEMBERS if who in ("host", n) for w in ("chan-terms", "chan-ready")] for who in ("host",) + S.MEMBERS}
+        f.runs = lambda who, said=said, gone=gone: [Said(who + "-1", [x for x in said[who] if not (gone and who == gone[0] and x.startswith(gone[1]))])]
+        f.check = lambda cond, what, bad=bad: bool(cond) or bad.append(what) or False
+        check(bool(f.ready()) is want and len(bad) == (not want), "the channels asked before the first payment, %s: %s" % (what, "taken" if want else "the run ends, by name (%s)" % bad))
     # the host says its first signed commitment a moment after the channel is open
     for what, late, want in (("said at once", 0, 3), ("said a moment later", 4, 3), ("never said", 10 ** 9, 0)):
         bad, looks, f = [], [], P.Steps.__new__(P.Steps)
@@ -473,7 +481,8 @@ def idle_lock():
             N.D.member = lambda w, n, args: Said(n)
             w = SimpleNamespace(work=os.path.abspath(sys.argv[1]), ports={n: "port-" + n for n in S.MEMBERS})
             r = N.Run.__new__(N.Run)
-            r.w, r.ms, r.never, r.clock = w, {}, set(), SimpleNamespace(add=lambda p: p, args=lambda: ())
+            r.w, r.ms, r.never, r.name, r.clock = w, {}, set(), "x", SimpleNamespace(add=lambda p: p, args=lambda: ())
+            r.ok = lambda cond, what: N.check(cond, what)
             for n in S.MEMBERS + S.MEMBERS:
                 r.start_member(n)
             check(given == ["port-" + n for n in S.MEMBERS] and len(bad) == (0 if good else 3),
@@ -481,8 +490,13 @@ def idle_lock():
         for what, get, want in (("never", (200, never), 0), ("15 minutes", (200, still), 3), ("nothing", (500, None), 3)):
             del bad[:]
             PW.Api = api(None, get)
-            N.stay_open(SimpleNamespace(w=w))
+            r = SimpleNamespace(w=w, ok=lambda cond, what: N.check(cond, what), all=lambda: [(n, Said(n, ["idle-lock start after_s=900 div=1"])) for n in ("host",) + S.MEMBERS])
+            S.no_idle_lock(r)
             check(len(bad) == want, "after the restart each member's own API says %s: %s" % (what, "taken" if not want else "the run fails for it, once a member"))
+            del bad[:]
+            r.all = lambda: [("host", Said("host", ["idle-lock dropped how=idle late_ms=1"]))]
+            S.no_idle_lock(r)
+            check(len(bad) == want + 1 and "host's wallet has not locked itself" in bad[-1], "planted, the host's wallet locked itself as well: the run fails for that too")
     finally:
         PW.Api, N.D.member, PW.no_idle_lock = real
 
@@ -498,7 +512,7 @@ def main():
     steps, ends = part in (None, "steps"), {"steps": ()}.get(part, (part,) if part else ("stays", "gone"))
     work = os.path.abspath(sys.argv[1])
     os.makedirs(work, exist_ok=True)
-    N.time = SimpleNamespace(time=lambda at=[0.0]: at.__setitem__(0, at[0] + 1) or at[0], sleep=lambda _: None)     # no wait is real here
+    N.time = S.time = SimpleNamespace(time=lambda at=[0.0]: at.__setitem__(0, at[0] + 1) or at[0], sleep=lambda _: None)     # no wait is real here
     one, two = N.run_1_end, N.run_2_end
     if steps:
         first_steps()

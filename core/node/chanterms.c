@@ -361,6 +361,30 @@ static int ct_rebuild(gz_node_t *c, const gz_sign_round_t *r, gz_tree_params_t *
     return GZ_CT_OK;
 }
 
+#ifdef GZ_SOLO_TEST_BUILD
+uint8_t gz_node_factory_form(gz_node_t *c, const uint8_t scope[32], const uint8_t txid[32])
+{
+    if (!c || !scope || !txid || !c->sign_on || !c->sg_d2 || c->busy[ENG_SIGN]) return GZ_TREE_FORM_NONE;
+    for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
+        const gz_sign_round_t *r = &c->sign->rounds[i];
+        const gz_tree_proposal_t *p;
+        uint8_t form = GZ_TREE_FORM_NONE;
+        uint32_t version = 0;
+        if (r->state == GZ_SIGN_ROUND_FREE || r->def.purpose != GZ_SIGN_PURPOSE_CREATION || r->proposal_len == 0 ||
+            memcmp(r->def.outer_digest, scope, 32) != 0 || memcmp(r->def.funding_txid, txid, 32) != 0)
+            continue;
+        if (!gz_sign_decode(r->proposal, r->proposal_len, &c->sg_d2->msg) || c->sg_d2->msg.kind != GZ_KIND_ROUND_PROPOSE ||
+            memcmp(c->sg_d2->msg.scope, scope, 32) != 0 ||
+            gz_rmsg_propose_decode(c->sg_d2->msg.records, c->sg_d2->msg.records_len, &c->sg_d2->prop) != GZ_RMSG_OK)
+            return GZ_TREE_FORM_NONE;
+        p = &c->sg_d2->prop.p;
+        if (!p->has_distribution || !gz_tree_saved_form(p, GZ_TREE_PROFILE_D2, &form, &version)) return GZ_TREE_FORM_NONE;
+        return form;
+    }
+    return GZ_TREE_FORM_NONE;
+}
+#endif
+
 int gz_ct_leaf_id(gz_node_t *c, const gz_sign_round_t *r, uint32_t m, uint8_t id[32])
 {
     const slot_t *s;
