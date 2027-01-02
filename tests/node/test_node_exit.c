@@ -1882,9 +1882,22 @@ static void test_close_after_own_exit(void)
     h_free(&h);
 }
 
+/* The notice of a factory kept to its exit, as a view tap counts it: put up, and withdrawn. */
+static int XO_UP, XO_GONE;
+static void xo_tap(void *hv, uint32_t kind, gz_bytes_t b, size_t at)
+{
+    gz_bytes_t v;
+    (void)hv; (void)at;
+    if (kind != GZ_VIEW_ATTENTION || gz_rec_find(b, GZ_VIEW_REC_ID, &v) != 1 || v.len < 7 || memcmp(v.data, "att_xo_", 7) != 0) return;
+    if (gz_rec_find(b, GZ_VIEW_REC_GONE, &v) == 1) XO_GONE++;
+    else XO_UP++;
+}
+static void vc_save(h_t *h, uint64_t seq, int form, uint8_t profile, uint32_t version);
+
 /* CLOSE_SPEND_NOT_EXIT: the member holds a signed close (close_status sent, from its journal). Its spend of
  * the funding output is the close's alone: the exit engine is not told an unexplained spend, starts no
  * exit, publishes nothing; at depth B the close is buried and the factory's exit ends all_signed_close. */
+static int CL_LOCKED;              /* 1: and the factory is locked down to its exit, whose notice is withdrawn when it ends */
 static void test_close_spend_not_exit(void)
 {
     h_t h;
@@ -1913,6 +1926,12 @@ static void test_close_spend_not_exit(void)
     CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_TX, tx, sizeof tx) == GZ_OK);
     cl_member(&h, (uint32_t)m0, GZ_CLOSE_REC_STATUS, st, at);
     go_live(&h, (uint32_t)m0);
+    h.on_view = xo_tap;
+    XO_UP = XO_GONE = 0;
+    if (CL_LOCKED) {
+        vc_save(&h, h.batches[h.n_batches - 1].id.sequence + 1, 1, 1, 2);
+        CHECK(h_restart(&h) == GZ_OK);
+    }
     chain_ev(&h, GZ_CHAIN_NEW_TIP, 290001);
     for (size_t i = 0; i < h.n_log; i++) {                 /* every watch answered: the engine decides */
         if (h.log[i].a.kind != GZ_ACTION_WATCH_OUTPOINT) continue;
@@ -1934,6 +1953,7 @@ static void test_close_spend_not_exit(void)
     /* buried: the close ends the factory. The funding's spend at depth B is seen before the close's own
      * confirmation (the chain's events come in any order): nothing for the member's exit to judge (the host's
      * case, whose recovery watches the funding, is test_node_exit_host's test_close_spend_host) */
+    CHECK(XO_UP == CL_LOCKED && XO_GONE == 0);
     m = h_mark(&h);
     spent(&h, ftxid, 0, ctx_id, k.B, 290001);
     chain_ev(&h, GZ_CHAIN_TIP_SYNCED, 290001);
@@ -1960,6 +1980,18 @@ static void test_close_spend_not_exit(void)
         for (size_t k = 0; b != SIZE_MAX && k < h.log[b].n_records && k < 8; k++)
             with_status |= h.log[b].types[k] == GZ_CLOSE_REC_STATUS;
         CHECK(with_status);                                  /* in the batch of close_status buried */
+    }
+    /* the notice of a factory kept to its exit was there until now, and goes with the exit, once; no later start puts it up
+     * again. kills vs-notice-stays, vs-ended-untold, vs-over-compared */
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290002);
+    chain_ev(&h, GZ_CHAIN_TIP_SYNCED, 290002);
+    CHECK(XO_UP == CL_LOCKED && XO_GONE == CL_LOCKED);
+    if (CL_LOCKED) {
+        CHECK(h_restart(&h) == GZ_OK);
+        chain_ev(&h, GZ_CHAIN_NEW_TIP, 290003);
+        chain_ev(&h, GZ_CHAIN_TIP_SYNCED, 290003);
+        CHECK(XO_UP == 1 && XO_GONE == 1);
+        CHECK_NO_NODE_ERROR(&h);
     }
     h_free(&h);
 }
@@ -2230,17 +2262,25 @@ static void test_gate_failed_host(void)
 /* ---- an INTERIM factory whose tree_profile and proposal do not agree (journal.md 9.4; SOLO-SWITCHES.md 9 rows a to c
  * and o): kept to its exit at a start. It signs no close with its host, which is answered not ready for reason 8; no exit
  * begins by itself; the person's leave-alone publishes the same transactions, byte for byte, as the sound factory's. ---- */
+static uint8_t VC_PIN;                                         /* what the next record's pin is off by */
 static void vc_save(h_t *h, uint64_t seq, int form, uint8_t profile, uint32_t version)
 {
     static uint8_t b1[sizeof PROP + 64];
-    static const uint8_t pin[20] = {0x50, 0xf7, 0xfa, 0x13, 0x8b, 0x43, 0x7a, 0xf9, 0xb7, 0xa1,
+    static const uint8_t own[20] = {0x50, 0xf7, 0xfa, 0x13, 0x8b, 0x43, 0x7a, 0xf9, 0xb7, 0xa1,
                                     0x0a, 0xca, 0xe8, 0xcd, 0x65, 0x98, 0x63, 0x56, 0x81, 0x0f};
-    uint8_t b2[256], id[32], op[36] = {0}, one = 1, none = 0, att[2] = {0, 1}, item[4] = {0}, key[33], v[4];
+    uint8_t b2[256], id[32], op[36] = {0}, one = 1, none = 0, att[2] = {0, 1}, item[4] = {0}, key[33], v[4], pin[20];
     gz_rmsg_wr_t w;
     if (form) {                                                /* the proposal and its round_started, in one batch */
         gz_record_t *r;
         h_batch_t *b;
         size_t n = make_proposal();
+        if (form == 2) {                                       /* newer software's: a record of no kind here, before the signature */
+            static const uint8_t more[5] = {238, 3, 1, 2, 3};
+            CHECK(n > 66 && PROP[n - 66] == GZ_RMSG_SIG_TYPE);
+            memmove(PROP + n - 66 + sizeof more, PROP + n - 66, 66);
+            memcpy(PROP + n - 66, more, sizeof more);
+            n += sizeof more;
+        }
         memset(id, 0x11, 32);
         memset(key, 0x3c, 33);
         key[0] = 2;
@@ -2262,6 +2302,8 @@ static void vc_save(h_t *h, uint64_t seq, int form, uint8_t profile, uint32_t ve
         h->n_batches--;
     }
     if (!profile) return;
+    memcpy(pin, own, 20);
+    pin[0] ^= VC_PIN;
     memcpy(op, fund_op().txid, 32);
     gz_rmsg_wr_init(&w, b2, sizeof b2);
     gz_rmsg_put(&w, 2, SCOPE, 32); gz_rmsg_put(&w, 4, op, 36); gz_rmsg_put(&w, 6, &profile, 1); gz_rmsg_put(&w, 8, pin, 20);
@@ -2284,10 +2326,13 @@ static void vc_on_action(void *hv, const gz_action_t *a)
 
 static void test_version_locked(void)
 {
-    static const struct { int form; uint8_t profile; uint32_t version; int locked; } row[] = {
-        {1, 1, 1, 0}, {1, 0, 0, 0},                            /* b and a: loads */
-        {1, 1, 2, 1}, {1, 2, 1, 1}, {1, 2, 2, 1},              /* c */
-        {0, 1, 1, 1}};                                         /* o: no proposal, and a plan */
+    static const struct { int form; uint8_t profile; uint32_t version; int locked; uint8_t pin; } row[] = {
+        {1, 1, 1, 0, 0}, {1, 0, 0, 0, 0},                            /* b and a: loads */
+        {1, 1, 2, 1, 0}, {1, 2, 1, 1, 0}, {1, 2, 2, 1, 0},            /* c */
+        {0, 1, 1, 1, 0},                                       /* o: no proposal, and a plan */
+        {1, 1, 3, 1, 0}, {1, 1, 0xffffffffu, 1, 0},            /* a version above this software's, beside a proposal it reads */
+        {1, 1, 0, 1, 0}, {1, 3, 1, 1, 0}, {1, 1, 1, 1, 1},     /* version 0, a profile of no kind, another import's pin */
+        {2, 1, 1, 1, 0}, {2, 0, 0, 1, 0}};                     /* h: newer software's proposal */
     uint64_t sent[sizeof row / sizeof row[0]];
     build(4);
     int m0 = member_at_depth2();
@@ -2301,7 +2346,9 @@ static void test_version_locked(void)
         cl_member(&h, (uint32_t)m0, 0, NULL, 0);
         go_live(&h, (uint32_t)m0);
         last = h.batches[h.n_batches - 1];
+        VC_PIN = row[i].pin;
         vc_save(&h, last.id.sequence + 1, row[i].form, row[i].profile, row[i].version);
+        VC_PIN = 0;
         m = h_mark(&h);
         CHECK(h_restart(&h) == GZ_OK);
         CHECK(h_said(&h, m, "kept=exit_only") == row[i].locked);
@@ -2371,6 +2418,9 @@ int main(void)
     test_gate_failed_full();
     test_gate_failed_host();
     test_version_locked();
+    CL_LOCKED = 1;
+    test_close_spend_not_exit();
+    CL_LOCKED = 0;
     free(EXIT_MEM);
     free(CL_MEM);
     free(CL_SIGN_MEM);

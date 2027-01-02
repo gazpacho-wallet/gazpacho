@@ -315,8 +315,8 @@ add_test(NAME node_solo_gate_walk COMMAND test_node_solo solo-gate)
 add_test(NAME hostile_solo_node COMMAND test_node_solo solo-walk)
 set_tests_properties(hostile_solo_node PROPERTIES LABELS hostile)
 add_test(NAME node_solo_walk_locked COMMAND test_node_lobby solo-walk)
-# The builder version at a start (HH-49; spec/journal.md 9.4; tests/node/verstart.h): a factory whose tree_profile does not
-# fit its proposal is kept to its exit, and a tree of newer software refuses the whole start. Over the library every program
+# The builder version at a start (HH-50; spec/journal.md 9.4; tests/node/verstart.h): a factory whose tree_profile does not
+# fit its proposal, or that newer software made, is kept to its exit, that one alone. Over the library every program
 # links (versions to 2), and over the one that loads a solo tree (to 3).
 add_test(NAME hostile_version_start COMMAND test_node_lobby verstart)
 add_test(NAME hostile_version_start_solo COMMAND test_node_solo verstart)

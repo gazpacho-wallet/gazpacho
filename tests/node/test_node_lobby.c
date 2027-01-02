@@ -10498,7 +10498,7 @@ static void test_chan_commit0_hook(void)
 #include "chan_solo.h"    /* CN-1a: a solo tree's channel on its own output of the last tree transaction */
 #include "solo_walk.h"    /* exit.md 6.4a: that member's end date in the whole node */
 #include "hostrec_solo.h" /* rows 15 and 16: the host's recovery over its own channels, its plan saved by the node */
-#include "verstart.h"     /* journal.md 9.4: the builder version at a start (HH-49) */
+#include "verstart.h"     /* journal.md 9.4: the builder version at a start (HH-50) */
 #include "solo_gate.h"    /* P4: the zero-balance gate on a held solo round (HH-42) */
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
@@ -14526,7 +14526,7 @@ int main(int argc, char **argv)
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
-    if (argc > 1 && !strcmp(argv[1], "verstart")) {   /* the ctests hostile_version_start (HH-49) and hostile_version_start_solo */
+    if (argc > 1 && !strcmp(argv[1], "verstart")) {   /* the ctests hostile_version_start (HH-50) and hostile_version_start_solo */
         RUN_COUNTED(test_version_start);
         CHECK(LG_ERRORS == 0);
         return check_done();

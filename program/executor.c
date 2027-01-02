@@ -401,15 +401,7 @@ static void version_stop(gzp_exec_t *ex)
 {
     uint32_t type = 0;
     uint64_t fd = 0, ft = 0, fs = 0, wt = 0, ws = 0;
-    const char *factory;
-    uint8_t fscope[32];
-    uint32_t fversion = 0;
     (void)gz_node_version_mismatch(ex->node, &type, &fd, &ft, &fs, &wt, &ws);
-    /* journal.md 9.4: no record of another layout, but a factory whose tree this version cannot read, so cannot exit */
-    factory = gz_node_version_factory(ex->node, fscope, &fversion);
-    if (factory)
-        gzp_log("start-version-factory cause=%s scope=%02x%02x%02x%02x version=%u", factory, (unsigned)fscope[0],
-                (unsigned)fscope[1], (unsigned)fscope[2], (unsigned)fscope[3], (unsigned)fversion);
     gzp_log("start-version-mismatch record=0x%08x field=%llu found-layout=%016llx found-size=%llu "
             "this-layout=%016llx this-size=%llu", (unsigned)type, (unsigned long long)fd, (unsigned long long)ft,
             (unsigned long long)fs, (unsigned long long)wt, (unsigned long long)ws);
@@ -439,14 +431,7 @@ static void version_stop(gzp_exec_t *ex)
                      missed ? " (the journal's could not be read)" : "");
         /* journal.md 9.2a rule 5 (audit M-409-1): the cause and the remedy that costs no funds, said by name.
          * This build never opens such a journal, also once the payment has settled (nothing is compacted yet) */
-        if (factory) {
-            fprintf(stderr, "gazpacho: this wallet holds a factory that needs newer software: a newer version of Gazpacho "
-                    "made it, and this version cannot read it, so it cannot pay you out of it. It is not damaged, and "
-                    "this version changed nothing. While it is stopped it runs no channel, payment or exit for this "
-                    "wallet, in any of your factories, not only in that one. %s Install the newest version of Gazpacho "
-                    "and open this wallet with it, now, before any unlock_by deadline. Do NOT restore this wallet from a "
-                    "backup: it would not help.\n", what);
-        } else if (gz_node_version_older(ex->node)) {
+        if (gz_node_version_older(ex->node)) {
             gzp_log("start-version-older-build cause=release-without-ladder record=0x%08x", (unsigned)type);
             fprintf(stderr, "gazpacho: this wallet's journal was written by an older build of Gazpacho: it holds a "
                     "received payment released with no claim ladder journaled beside it (record 0x%08x), which "

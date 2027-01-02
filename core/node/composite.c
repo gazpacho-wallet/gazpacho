@@ -181,10 +181,7 @@ static gz_status_t load(gz_node_t *c, const gz_storage_reader_t *storage)
         c->fenced = 1;
     }
     /* Which tree each factory is, by its two saved records, before one of them is acted on (journal.md 9.4) */
-    if (!c->vs.done) {
-        gz_status_t st = gz_vs_scan(c, storage);                                        /* RULE-NODE:VS_BEFORE_LOAD */
-        if (st != GZ_OK) return st;
-    }
+    gz_vs_scan(c, storage);                                                             /* RULE-NODE:VS_BEFORE_LOAD */
     storage->rewind(storage->ctx);
     /* Known before the walk: a restored journal's keys are of an epoch the restore batch replaces, so no
      * member key is given while it loads; otherwise only the journal's final epoch's (signslot.c,
@@ -368,16 +365,15 @@ gz_status_t gz_node_version_scan(gz_node_t *c, const gz_storage_reader_t *storag
     gz_stored_batch_t batch;
     gz_status_t st = GZ_OK;
     if (!c || !storage || !storage->next || !storage->rewind) return GZ_ERR_ARGUMENT;
+    if (!c->chp_on) return GZ_OK;
     storage->rewind(storage->ctx);
-    if (c->chp_on) {
-        gz_chp_version_scan_begin(c);
-        while (st == GZ_OK && storage->next(storage->ctx, &batch))
-            for (size_t i = 0; i < batch.n_records && st == GZ_OK; i++)
-                st = gz_chp_version_scan(c, &batch.records[i]);
-        gz_chp_version_scan_end(c);
-        storage->rewind(storage->ctx);
-    }
-    return st == GZ_OK ? gz_vs_scan(c, storage) : st;                                   /* RULE-NODE:VS_IN_PASS */
+    gz_chp_version_scan_begin(c);
+    while (st == GZ_OK && storage->next(storage->ctx, &batch))
+        for (size_t i = 0; i < batch.n_records && st == GZ_OK; i++)
+            st = gz_chp_version_scan(c, &batch.records[i]);
+    gz_chp_version_scan_end(c);
+    storage->rewind(storage->ctx);
+    return st;
 }
 
 gz_status_t gz_node_start(gz_node_t *c, const gz_storage_reader_t *storage, gz_action_list_t *out, int *more)

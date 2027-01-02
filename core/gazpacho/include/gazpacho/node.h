@@ -627,9 +627,6 @@ uint16_t gz_node_error_area(const gz_node_t *node);
  * layout or length, or an even field this build does not know). GZ_OK when
  * there is none (anything else wrong is the start's to find), GZ_ERR_VERSION
  * when there is one (gz_node_version_mismatch says which), GZ_ERR_ARGUMENT.
- * Then the builder version of every factory is compared with its signed
- * proposal (spec/journal.md 9.4): GZ_ERR_VERSION when one was made by software
- * newer than this (gz_node_version_factory says which).
  * The program calls it before it writes anything the journal feeds (the
  * penalty file, the watch bundle). Storage is rewound after. */
 gz_status_t gz_node_version_scan(gz_node_t *node, const gz_storage_reader_t *storage);
@@ -651,13 +648,6 @@ int gz_node_version_mismatch(const gz_node_t *node, uint32_t *type, uint64_t *fi
  * (J-1). The field reported is 4, the record's flags. Not corruption, and no
  * restore mends it: the build that wrote the journal still opens it. */
 int gz_node_version_older(const gz_node_t *node);
-
-/* After GZ_ERR_VERSION: the name of the finding when it was a factory's builder
- * version that refused the start ("builder-version-newer"), with the factory's
- * scope and the version met (0: its records name no tree this build knows);
- * NULL when it was not, or nothing was refused. gz_node_version_mismatch is 0
- * then: no record is of another layout. Nothing was loaded, saved or sent. */
-const char *gz_node_version_factory(const gz_node_t *node, uint8_t scope[32], uint32_t *version);
 
 /* Whether a channel record (0x0005xxxx) is this build's to read field by
  * field, reading only: 1 when its stream is well formed and every even field

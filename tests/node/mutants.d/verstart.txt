@@ -1,61 +1,83 @@
 # The builder version at a start (spec/journal.md 9.4; docs/design-2026-12/SOLO-SWITCHES.md 9; core/node/verstart.c).
 # Format: mutants.txt. Killed by test_node_lobby verstart and test_node_solo verstart (ctests hostile_version_start and
-# hostile_version_start_solo, HH-49; tests/node/verstart.h), vs-closed-together by test_node_exit (test_version_locked).
-vs-choice-never	core/node/verstart.c	    return finding == VS_NEWER;                                                         /* RULE-NODE:VS_CHOICE */	    return 0;
-vs-choice-mismatch	core/node/verstart.c	    return finding == VS_NEWER;                                                         /* RULE-NODE:VS_CHOICE */	    return finding == VS_NEWER || finding == VS_MISMATCH;
-vs-choice-no-records	core/node/verstart.c	    return finding == VS_NEWER;                                                         /* RULE-NODE:VS_CHOICE */	    return finding == VS_NEWER || finding == VS_NO_RECORDS;
-vs-locks-mismatch	core/node/verstart.c	    return finding == VS_MISMATCH || finding == VS_NO_RECORDS;                          /* RULE-NODE:VS_LOCKS */	    return finding == VS_NO_RECORDS;
-vs-locks-no-records	core/node/verstart.c	    return finding == VS_MISMATCH || finding == VS_NO_RECORDS;                          /* RULE-NODE:VS_LOCKS */	    return finding == VS_MISMATCH;
-vs-locks-old-writer	core/node/verstart.c	    return finding == VS_MISMATCH || finding == VS_NO_RECORDS;                          /* RULE-NODE:VS_LOCKS */	    return finding == VS_OLD_WRITER || finding == VS_MISMATCH || finding == VS_NO_RECORDS;
+# hostile_version_start_solo, HH-50; tests/node/verstart.h); by test_node_exit (test_version_locked and
+# test_close_spend_not_exit): vs-closed-together, vs-notice-stays, vs-ended-untold; by test_node_close
+# (test_host_locked_down): vs-host-closes, vs-host-next-close.
+# equivalent vs-solo-number-taken: the solo library's bound decides nothing now: every form this software knows has a version to 3, and a saved one above 3 is a difference (VS_COMPARED) whether the check says newer or mismatch; it is kept for a form with a version above 3
+vs-locks-mismatch	core/node/verstart.c	finding == VS_MISMATCH || finding == VS_NO_RECORDS || finding == VS_NEWER;	finding == VS_NO_RECORDS || finding == VS_NEWER;
+vs-locks-no-records	core/node/verstart.c	finding == VS_MISMATCH || finding == VS_NO_RECORDS || finding == VS_NEWER;	finding == VS_MISMATCH || finding == VS_NEWER;
+vs-locks-newer	core/node/verstart.c	finding == VS_MISMATCH || finding == VS_NO_RECORDS || finding == VS_NEWER;	finding == VS_MISMATCH || finding == VS_NO_RECORDS;
+vs-locks-old-writer	core/node/verstart.c	finding == VS_MISMATCH || finding == VS_NO_RECORDS || finding == VS_NEWER;	finding == VS_OLD_WRITER || finding == VS_MISMATCH || finding == VS_NO_RECORDS || finding == VS_NEWER;
 vs-solo-number-taken	core/node/verstart.c	saved <= 3u && records <= 3u	saved && records
-vs-by-lobby-only	core/node/verstart.c	        if (e->used && memcmp(e->scope, scope, 32) == 0 && memcmp(e->txid, txid, 32) == 0) return e;   /* RULE-NODE:VS_BY_FUNDING */	        if (e->used && memcmp(e->scope, scope, 32) == 0) return e;
-vs-by-funding-only	core/node/verstart.c	        if (e->used && memcmp(e->scope, scope, 32) == 0 && memcmp(e->txid, txid, 32) == 0) return e;   /* RULE-NODE:VS_BY_FUNDING */	        if (e->used && memcmp(e->txid, txid, 32) == 0) return e;
-vs-live-let-go	core/node/verstart.c	        else if (!x->live && (!old || x->seq < old->seq)) old = x;                      /* RULE-NODE:VS_KEEPS_LIVE */	        else if ((!old || x->seq < old->seq)) old = x;
-vs-none-let-go	core/node/verstart.c	        else if (!x->live && (!old || x->seq < old->seq)) old = x;                      /* RULE-NODE:VS_KEEPS_LIVE */	        else if (0 && !x->live && (!old || x->seq < old->seq)) old = x;
-vs-lost-uncounted	core/node/verstart.c	        c->vs.lost++;\n	
-vs-newer-full-dropped	core/node/verstart.c	    c->vs.newer_more = version ? version : 1u;   /* more than are told apart: none of them can be shown to be over */   /* RULE-NODE:VS_NEWER_FULL */	    (void)version;   /* more than are told apart: none of them can be shown to be over */
-vs-newer-drop-any-lobby	core/node/verstart.c	(!scope || memcmp(c->vs.newer[i].scope, scope, 32) == 0) && 	
-vs-newer-drop-any-funding	core/node/verstart.c	 && (!txid || memcmp(c->vs.newer[i].txid, txid, 32) == 0))	)
-vs-newer-drop-any-round	core/node/verstart.c	(!round || memcmp(c->vs.newer[i].round, round, 32) == 0) &&	(void *)c != (void *)round &&
-vs-newer-dead-stays	core/node/verstart.c	            vs_newer_drop(c, NULL, sc.data, op.data);                                   /* RULE-NODE:VS_NEWER_DEAD */	            (void)0;
-vs-dead-compared	core/node/verstart.c	            if (first && (e = vs_find(c, sc.data, op.data)) != NULL) e->used = 0;       /* RULE-NODE:VS_DEAD_NOT_COMPARED */	            if (0 && (e = vs_find(c, sc.data, op.data)) != NULL) e->used = 0;
-vs-newer-exited-stays	core/node/verstart.c	        vs_newer_drop(c, NULL, sc.data, NULL);                                          /* RULE-NODE:VS_NEWER_EXITED */	        (void)0;
-vs-ended-compared	core/node/verstart.c	            if (c->vs.ent[i].used && memcmp(c->vs.ent[i].scope, sc.data, 32) == 0) c->vs.ent[i].used = 0;   /* RULE-NODE:VS_ENDED_NOT_COMPARED */	            if (c->vs.ent[i].used && memcmp(c->vs.ent[i].scope, sc.data, 32) == 0) (void)0;
-vs-ended-any-lobby	core/node/verstart.c	            if (c->vs.ent[i].used && memcmp(c->vs.ent[i].scope, sc.data, 32) == 0) c->vs.ent[i].used = 0;   /* RULE-NODE:VS_ENDED_NOT_COMPARED */	            if (c->vs.ent[i].used && 1) c->vs.ent[i].used = 0;
-vs-close-taken	core/node/verstart.c	    if (p->purpose == GZ_SIGN_PURPOSE_CLOSE) return;              /* it shares its factory's funding, and builds no tree */   /* RULE-NODE:VS_NOT_A_CLOSE */	    (void)0;              /* it shares its factory's funding, and builds no tree */
-vs-newer-records-read	core/node/verstart.c	        vs_check(version, version) == GZ_TREE_V_NEWER) {                                /* RULE-NODE:VS_NEWER_RECORDS */	        0) {
-vs-unknown-records-passed	core/node/verstart.c	    if (!gz_tree_saved_form(p, p->has_distribution ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM, &form, &version) ||\n	    if (!gz_tree_saved_form(p, p->has_distribution ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM, &form, &version)) return;\n    if (\n
-vs-acked-round-replaced	core/node/verstart.c	    if (c->cfg.host || (e = vs_find(c, scope, p->funding_txid)) == NULL || e->acked) return;   /* RULE-NODE:VS_ACKED_ROUND */	    if (c->cfg.host || (e = vs_find(c, scope, p->funding_txid)) == NULL) return;
+vs-by-lobby-only	core/node/verstart.c	memcmp(e->scope, scope, 32) == 0 && memcmp(e->txid, txid, 32) == 0) return e;	memcmp(e->scope, scope, 32) == 0) return e;
+vs-by-funding-only	core/node/verstart.c	memcmp(e->scope, scope, 32) == 0 && memcmp(e->txid, txid, 32) == 0) return e;	memcmp(e->txid, txid, 32) == 0) return e;
+vs-over-keeps-place	core/node/verstart.c	if (!x->used || x->over) e = x;	if (!x->used) e = x;
+vs-live-let-go	core/node/verstart.c	else if (!x->live && (!old	else if ((!old
+vs-none-let-go	core/node/verstart.c	else if (!x->live && (!old	else if (0 && (!old
+vs-lost-uncounted	core/node/verstart.c	        if (!c->vs.lost++) {	        if (!c->vs.lost) {
+vs-pin-unread	core/node/verstart.c	return vs_field(b, TP_PIN, 20, &v) && memcmp(v.data, gz_fund_builder_pin(), 20) == 0;	return vs_field(b, TP_PIN, 20, &v);
+vs-ended-every-attempt	core/node/verstart.c	(!last || e == last)) e->over = 1;	1) e->over = 1;
+vs-ended-first-plan	core/node/verstart.c	(!last || e->plan_seq > last->plan_seq)) last = e;	(!last || e->plan_seq < last->plan_seq)) last = e;
+vs-ended-compared	core/node/verstart.c	(!last || e == last)) e->over = 1;	(!last || e == last)) (void)0;
+vs-ended-any-lobby	core/node/verstart.c	if (e->used && memcmp(e->scope, scope, 32) == 0 && (!last || e == last)) e->over = 1;	if (e->used && (!last || e == last)) e->over = 1;
+vs-dead-compared	core/node/verstart.c	if ((e = vs_find(c, sc.data, op.data)) != NULL) e->over = 1;	(void)0;
+vs-last-record-wins	core/node/verstart.c	(e->profile != p.data[0] || e->version != version || e->pin != pin)) e->doubled = 1;	(e->profile != p.data[0] || e->version != version || e->pin != pin)) (void)0;
+vs-doubled-profile	core/node/verstart.c	(e->profile != p.data[0] || e->version	(e->version
+vs-doubled-version	core/node/verstart.c	|| e->version != version || e->pin	|| e->pin
+vs-doubled-pin	core/node/verstart.c	 || e->pin != pin)) e->doubled	)) e->doubled
+vs-exit-read	core/node/verstart.c	if (!gz_xe_form_known(rec, GZ_CT_SOLO)) e->unread = 1;	if (0) e->unread = 1;
+vs-close-taken	core/node/verstart.c	if (!vs_field(r, PR_PURPOSE, 1, &v) || v.data[0] == GZ_SIGN_PURPOSE_CLOSE) return;	if (!vs_field(r, PR_PURPOSE, 1, &v)) return;
+vs-acked-round-replaced	core/node/verstart.c	 == NULL || e->acked) return;	 == NULL) return;
+vs-newer-never-acked	core/node/verstart.c	if (err != GZ_RMSG_OK) newer = 1;  	if (e->newer) return;\n    if (err != GZ_RMSG_OK) newer = 1;  
+vs-unknown-record-passed	core/node/verstart.c	if (err != GZ_RMSG_OK) newer = 1;  	if (err != GZ_RMSG_OK) return;  
+vs-newer-no-form	core/node/verstart.c	&form, &version)) newer = 1;	&form, &version)) return;
+vs-newer-records-read	core/node/verstart.c	else if (vs_check(version, version) == GZ_TREE_V_NEWER) newer = 1;	else if (0) newer = 1;
 vs-acked-any-tree	core/node/verstart.c	 && memcmp(e->tree, t.data, 32) == 0)	)
 vs-acked-any-round	core/node/verstart.c	memcmp(e->round, id.data, 32) == 0 && 	
-vs-newer-given-up-over	core/node/verstart.c	        if (v.data[0] != GZ_SIGN_END_ABANDONED && v.data[0] != GZ_SIGN_END_LIVE)    /* RULE-NODE:VS_NEWER_ROUND_OVER */	        if (v.data[0] != GZ_SIGN_END_LIVE)
-vs-newer-live-over	core/node/verstart.c	        if (v.data[0] != GZ_SIGN_END_ABANDONED && v.data[0] != GZ_SIGN_END_LIVE)    /* RULE-NODE:VS_NEWER_ROUND_OVER */	        if (v.data[0] != GZ_SIGN_END_ABANDONED)
-vs-newer-aborted-stays	core/node/verstart.c	        if (v.data[0] != GZ_SIGN_END_ABANDONED && v.data[0] != GZ_SIGN_END_LIVE)    /* RULE-NODE:VS_NEWER_ROUND_OVER */	        if (0 && v.data[0] != GZ_SIGN_END_ABANDONED && v.data[0] != GZ_SIGN_END_LIVE)
-vs-newer-saved-read	core/node/verstart.c	    if (e->has_profile && vs_check(e->version, e->version) == GZ_TREE_V_NEWER) return VS_NEWER;   /* RULE-NODE:VS_NEWER_SAVED */	    if (0 && e->has_profile && vs_check(e->version, e->version) == GZ_TREE_V_NEWER) return VS_NEWER;
-vs-judged-before-due	core/node/verstart.c	    if (!e->live) return VS_OK;                                   /* its tree_profile is not due yet */   /* RULE-NODE:VS_NOT_DUE */	    (void)0;                                   /* its tree_profile is not due yet */
-vs-no-plan-locked	core/node/verstart.c	    if (!e->form) return e->plan ? VS_NO_RECORDS : VS_NO_PLAN;                          /* RULE-NODE:VS_NO_RECORDS */	    if (!e->form) return VS_NO_RECORDS;
-vs-no-records-passed	core/node/verstart.c	    if (!e->form) return e->plan ? VS_NO_RECORDS : VS_NO_PLAN;                          /* RULE-NODE:VS_NO_RECORDS */	    if (!e->form) return VS_NO_PLAN;
-vs-solo-without-loads	core/node/verstart.c	    if (!e->has_profile) return e->form == GZ_TREE_FORM_SOLO ? VS_MISMATCH : VS_OK;     /* RULE-NODE:VS_SOLO_HAS_ONE */	    if (!e->has_profile) return VS_OK;
-vs-without-locked	core/node/verstart.c	    if (!e->has_profile) return e->form == GZ_TREE_FORM_SOLO ? VS_MISMATCH : VS_OK;     /* RULE-NODE:VS_SOLO_HAS_ONE */	    if (!e->has_profile) return VS_MISMATCH;
-vs-profile-unread	core/node/verstart.c	    if (e->profile != want) return VS_MISMATCH;                                         /* RULE-NODE:VS_PROFILE */	    if (0) return VS_MISMATCH;
-vs-old-writer-locked	core/node/verstart.c	    if (e->form == GZ_TREE_FORM_D2_RULE1 && e->version == GZ_FUND_BUILDER_VERSION) return VS_OLD_WRITER;   /* RULE-NODE:VS_OLD_WRITER */	    if (0 && e->form == GZ_TREE_FORM_D2_RULE1 && e->version == GZ_FUND_BUILDER_VERSION) return VS_OLD_WRITER;
-vs-old-writer-any-form	core/node/verstart.c	    if (e->form == GZ_TREE_FORM_D2_RULE1 && e->version == GZ_FUND_BUILDER_VERSION) return VS_OLD_WRITER;   /* RULE-NODE:VS_OLD_WRITER */	    if (e->version == GZ_FUND_BUILDER_VERSION) return VS_OLD_WRITER;
-vs-not-compared	core/node/verstart.c	    return vs_check(e->version, e->records) == GZ_TREE_V_OK ? VS_OK : VS_MISMATCH;      /* RULE-NODE:VS_COMPARED */	    return VS_OK;
+vs-over-compared	core/node/verstart.c	    if (e->over) return VS_OK; 	    if (0) return VS_OK; 
+vs-newer-passed	core/node/verstart.c	if (e->newer || e->unread) return VS_NEWER;	if (e->unread) return VS_NEWER;
+vs-unread-passed	core/node/verstart.c	if (e->newer || e->unread) return VS_NEWER;	if (e->newer) return VS_NEWER;
+vs-host-compared	core/node/verstart.c	    if (host) return VS_OK; 	    if (0 && host) return VS_OK; 
+vs-judged-before-due	core/node/verstart.c	    if (!e->live) return VS_OK; 	    (void)0; 
+vs-no-plan-locked	core/node/verstart.c	return e->plan ? VS_NO_RECORDS : VS_NO_PLAN;	return VS_NO_RECORDS;
+vs-no-records-passed	core/node/verstart.c	return e->plan ? VS_NO_RECORDS : VS_NO_PLAN;	return VS_NO_PLAN;
+vs-solo-without-loads	core/node/verstart.c	return e->form == GZ_TREE_FORM_SOLO ? VS_MISMATCH : VS_OK;	return VS_OK;
+vs-without-locked	core/node/verstart.c	return e->form == GZ_TREE_FORM_SOLO ? VS_MISMATCH : VS_OK;	return VS_MISMATCH;
+vs-doubled-passed	core/node/verstart.c	if (e->doubled || !e->pin) return VS_MISMATCH;	if (!e->pin) return VS_MISMATCH;
+vs-pin-passed	core/node/verstart.c	if (e->doubled || !e->pin) return VS_MISMATCH;	if (e->doubled) return VS_MISMATCH;
+vs-profile-unread	core/node/verstart.c	if (e->profile != want) return	if (0 && want) return
+vs-old-writer-locked	core/node/verstart.c	if (e->form == GZ_TREE_FORM_D2_RULE1 && e->version == GZ_FUND_BUILDER_VERSION) return	if (0) return
+vs-old-writer-any-form	core/node/verstart.c	if (e->form == GZ_TREE_FORM_D2_RULE1 && e->version == GZ_FUND_BUILDER_VERSION) return	if (e->version == GZ_FUND_BUILDER_VERSION) return
+vs-not-compared	core/node/verstart.c	return vs_check(e->version, e->records) == GZ_TREE_V_OK ? VS_OK : VS_MISMATCH;	return VS_OK;
 vs-one-walk	core/node/verstart.c	for (int first = 1; first >= 0; first--) {	for (int first = 1; first >= 1; first--) {
 vs-reader-left	core/node/verstart.c	            }\n    }\n    storage->rewind(storage->ctx);\n	            }\n    }\n
-vs-locks-the-lobby	core/node/verstart.c	        if (e->used && vs_locks(e->finding) && memcmp(e->scope, scope, 32) == 0 && memcmp(e->txid, funding->txid, 32) == 0)   /* RULE-NODE:VS_LOCK_ONE */	        if (e->used && vs_locks(e->finding) && memcmp(e->scope, scope, 32) == 0)
-vs-locks-the-funding	core/node/verstart.c	        if (e->used && vs_locks(e->finding) && memcmp(e->scope, scope, 32) == 0 && memcmp(e->txid, funding->txid, 32) == 0)   /* RULE-NODE:VS_LOCK_ONE */	        if (e->used && vs_locks(e->finding) && memcmp(e->txid, funding->txid, 32) == 0)
-vs-ack-not-noted	core/node/verstart.c	        e->form = form;                                                                 /* RULE-NODE:VS_ACK_NOTED */	        (void)0;
+vs-locks-the-lobby	core/node/verstart.c	memcmp(e->scope, scope, 32) == 0 && memcmp(e->txid, funding->txid, 32) == 0)	memcmp(e->scope, scope, 32) == 0)
+vs-locks-the-funding	core/node/verstart.c	memcmp(e->scope, scope, 32) == 0 && memcmp(e->txid, funding->txid, 32) == 0)	memcmp(e->txid, funding->txid, 32) == 0)
+vs-lost-loads	core/node/verstart.c	    return c->vs.lost != 0; 	    return 0; 
+vs-pass-nothing	core/node/verstart.c	        return 1;                                                                       /* RULE-NODE:VS_PASS_UNREAD */	        return 0;
+vs-pass-not-its-steps	core/node/verstart.c	        if (plan) e->passed = 1;\n	
+vs-pass-after-a-plan	core/node/verstart.c	c->vs.ent[i].passed = 0;  /*	(void)0;  /*
+vs-ack-not-noted	core/node/verstart.c	e->form = form;  	(void)0;  
 vs-ack-version-lost	core/node/verstart.c	        e->records = version;\n    }\n    return form;	    }\n    return form;
-vs-interim-unsaved	core/node/verstart.c	    if (profile == GZ_PROFILE_INTERIM) return GZ_FUND_BUILDER_VERSION;                  /* RULE-NODE:VS_INTERIM_BYTES */	    if (profile == GZ_PROFILE_INTERIM) return 0;
-vs-version-made-up	core/node/verstart.c	    if (!e || e->form == GZ_TREE_FORM_NONE || e->form == GZ_TREE_FORM_INTERIM) return 0;   /* never a number made up */   /* RULE-NODE:VS_NOT_MADE_UP */	    if (!e || e->form == GZ_TREE_FORM_NONE || e->form == GZ_TREE_FORM_INTERIM) return 2;   /* never a number made up */
-vs-not-told	core/node/verstart.c	        if (vs_locks(e->finding) && (st = gz_view_attention_exit_only(c, e->scope, e->txid, out)) != GZ_OK) return st;   /* RULE-NODE:VS_TOLD */	        if (0 && vs_locks(e->finding) && (st = gz_view_attention_exit_only(c, e->scope, e->txid, out)) != GZ_OK) return st;
-vs-load-not-judged	core/node/composite.c	        gz_status_t st = gz_vs_scan(c, storage);                                        /* RULE-NODE:VS_BEFORE_LOAD */	        gz_status_t st = GZ_OK;
-vs-pass-not-judged	core/node/composite.c	    return st == GZ_OK ? gz_vs_scan(c, storage) : st;                                   /* RULE-NODE:VS_IN_PASS */	    return st;
+vs-interim-unsaved	core/node/verstart.c	if (profile == GZ_PROFILE_INTERIM) return GZ_FUND_BUILDER_VERSION;	if (profile == GZ_PROFILE_INTERIM) return 0;
+vs-version-made-up	core/node/verstart.c	e->form == GZ_TREE_FORM_INTERIM) return 0;	e->form == GZ_TREE_FORM_INTERIM) return 2;
+vs-exit-unsaid	core/node/verstart.c	" kept=exit_only exit=needs_newer_software"	" kept=exit_only"
+vs-exit-said-unread	core/node/verstart.c	e->finding == VS_NEWER && !e->plan && !host	e->finding == VS_NEWER && !host
+vs-host-said-unread	core/node/verstart.c	e->finding == VS_NEWER && !e->plan && !host	e->finding == VS_NEWER && !e->plan
+vs-not-told	core/node/verstart.c	if (vs_locks(e->finding) && (st = gz_view_attention_exit_only	if (0 && (st = gz_view_attention_exit_only
+vs-lost-untold	core/node/verstart.c	if (c->vs.lost && !c->vs.lost_said) {	if (0) {
+vs-notice-stays	core/node/verstart.c	    return gz_view_attention_exit_only(c, scope, funding->txid, 1, out);	    return GZ_OK;
+vs-ended-untold	core/node/exitslot.c	if (c->xs_used[i] && x->have_plan && x->ended && (st = gz_vs_over	if (0 && (st = gz_vs_over
+exit-unread-passed	core/node/exitslot.c	if (rec->type != GZ_XS_REC_LIVE && gz_vs_pass_exit(c, rec)) return GZ_OK;	(void)0;
+vs-restored-uncompared	core/node/verstart.c	if (c->vs.ent[i].used) c->vs.ent[i].finding	if (c->vs.ent[i].used && !storage->restored) c->vs.ent[i].finding
+vs-load-not-judged	core/node/composite.c	gz_vs_scan(c, storage);	memset(&c->vs, 0, sizeof c->vs);
 vs-findings-unsaid	core/node/composite.c	if ((st = gz_vs_resume(c, out, &done)) != GZ_OK) return st;	done = 1;
-vs-not-frozen	core/node/chanpart.c	        if (gz_vs_locked(c, k->scope, &op)) {                                            /* RULE-NODE:VS_FREEZES */	        if (0) {
-vs-left-by-itself	core/node/chanpart.c	        if (k->vs_only) continue;   /* locked down to its exit, told by its own notice */   /* RULE-NODE:VS_NOT_LEFT */	        (void)0;   /* locked down to its exit, told by its own notice */
+vs-not-frozen	core/node/chanpart.c	if (gz_vs_locked(c, k->scope, &op)) {	if (0) {
+vs-host-set-up	core/node/chanpart.c	if (k->role == GZ_CH_SIDE_HOST && gz_vs_locked(c, k->scope, &k->fund_op)) return "newer";	(void)0;
+vs-left-by-itself	core/node/chanpart.c	if (k->vs_only) continue;	(void)0;
 vs-gate-failed-hidden	core/node/chanpart.c	k->vs_only = !cfg->gate_failed;	k->vs_only = 1;
-vs-closed-together	core/node/closeslot.c	    if (!b->host && gz_vs_locked(c, b->scope, &b->funding)) m->gate_failed_with_balance = 1;   /* RULE-NODE:VS_NO_CLOSE */	    if (!b->host && gz_vs_locked(c, b->scope, &b->funding)) (void)0;
-vs-solo-no-profile	core/node/fundslot.c	        if (p == GZ_PROFILE_SOLO) in->profile = GZ_PROFILE_DESIGN2;   /* saved as 2; the version says solo (journal.md 9.4) */   /* RULE-NODE:VS_SOLO_IS_2 */	        if (p == GZ_PROFILE_SOLO) (void)0;   /* saved as 2; the version says solo (journal.md 9.4) */
-vs-solo-unsaved-live	core/node/fundslot.c	        return "fund-acked-no-profile";                                                 /* RULE-NODE:VS_SOLO_NEEDS_PROFILE */	        (void)0;
+vs-closed-together	core/node/closeslot.c	if (!b->host && gz_vs_locked(c, b->scope, &b->funding)) m->gate_failed_with_balance = 1;	(void)0;
+vs-host-closes	core/node/closeslot.c	if (gz_vs_locked(c, b->scope, &b->funding)) return np_command_result(out, cmd, 503, "close_unavailable");	(void)0;
+vs-host-next-close	core/node/closeslot.c	if (gz_vs_locked(c, b->scope, &b->funding)) return host_cancel(c, e, GZ_CLOSE_C_NOT_READY, out);	(void)0;
+vs-solo-no-profile	core/node/fundslot.c	if (p == GZ_PROFILE_SOLO) in->profile = GZ_PROFILE_DESIGN2;	if (p == GZ_PROFILE_SOLO) (void)0;
+vs-solo-unsaved-live	core/node/fundslot.c	        return "fund-acked-no-profile"; 	        (void)0; 

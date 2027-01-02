@@ -918,6 +918,7 @@ static uint64_t host_record(const gz_node_t *c, const cl_basis_t *b, uint32_t j)
 static gz_status_t host_next(gz_node_t *c, cl_t *e, gz_action_list_t *out)
 {
     cl_basis_t *b = basis_of(c, e);
+    if (gz_vs_locked(c, b->scope, &b->funding)) return host_cancel(c, e, GZ_CLOSE_C_NOT_READY, out);   /* RULE-NODE:VS_NO_NEXT_CLOSE */
     if (too_late(c, b) || gz_xs_recovering(c, b->scope) || e->spend_seen)             /* RULE-NODE:CLOSE_NEXT_GUARDS */
         return host_cancel(c, e, GZ_CLOSE_C_DEADLINE, out);
     e->attempt++;
@@ -1026,6 +1027,7 @@ static gz_status_t host_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *
         if (e->hstate == CLH_CHECKING || e->hstate == CLH_SIGNING || e->cm.n)
             return np_command_result(out, cmd, 409, "close_in_progress");
     }
+    if (gz_vs_locked(c, b->scope, &b->funding)) return np_command_result(out, cmd, 503, "close_unavailable");   /* RULE-NODE:VS_NO_HOST_CLOSE */
     if (!c->tip) return np_command_result(out, cmd, 503, "chain_in_doubt");
     int force = 0;
 #ifdef GZ_TEST_KINDS

@@ -1802,6 +1802,8 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
     if (gz_cl_owns(rec->type)) return gz_cl_load(c, rec);   /* the cooperative close's (closeslot.c) */
     if (gz_rec_owns(rec->type)) return gz_rec_load(c, rec);   /* the host's design-2 recovery's (recslot.c) */
     if (!gz_xs_on(c)) return GZ_ERR_CORRUPT;      /* records no engine of this node reads */
+    /* an exit of newer software's: its factory is locked down and the person told; the journal keeps it (verstart.c) */
+    if (rec->type != GZ_XS_REC_LIVE && gz_vs_pass_exit(c, rec)) return GZ_OK;           /* RULE-NODE:EXIT_UNREAD_PASSED */
     /* B0-10: an automatic spend as the fee cap judged it. Its engine reads a refusal back, so it is not saved
      * again after a restart (revfcb L-1); an ended exit's, retired from the table, has nothing to hold. */
     if (rec->type == GZ_XE_REC_SPEND) {
@@ -2415,6 +2417,8 @@ gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out)
         gz_xe_t *x = xs_at(c, i);
         const char *id;
         size_t n;
+        if (c->xs_used[i] && x->have_plan && x->ended && (st = gz_vs_over(c, x->scope, &x->plan.funding, out)) != GZ_OK)
+            return st;                                                                  /* RULE-NODE:VS_ENDED_TOLD */
         if (!xs_plan_current(c, (int)i)) continue;   /* another attempt's plan: shown missing above (H1) */
         if (!(id = gz_api_local_id(c, x->scope))) id = run_id(c, i);
         if (c->xs_last_id[i][0] && !xs_same_id(c->xs_last_id[i], id)) {

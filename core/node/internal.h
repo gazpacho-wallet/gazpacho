@@ -1254,36 +1254,31 @@ typedef struct {
 /* Factories compared at a start: a member's acked and live ones that are not over. The funding engine follows 16 and the
  * exit table plans 16; the rest is room for old entries no record ever ended. */
 #define GZ_VS_MAX 64
-/* Rounds told apart whose tree this software cannot read; one is enough to refuse the start. */
-#define GZ_VS_NEWER 8
-
 typedef struct {
-    uint8_t used, live;             /* live: a live funding_status, or a tree_profile */
+    uint8_t used, over, live;       /* over: its funding is dead or its exit ended; live: a live funding_status, or a tree_profile */
     uint8_t has_profile, profile;   /* the tree_profile saved at Live */
-    uint8_t plan;                   /* an exit plan is saved */
+    uint8_t pin, doubled;           /* its builder pin is this software's; a second one says something else */
+    uint8_t plan;                   /* an exit plan is saved, of a form this software reads */
+    uint8_t unread, passed;         /* an exit record of it is of a newer form; the load passed its latest plan over */
     uint8_t has_tree, acked;        /* the tree digest acked; the round of it was found */
-    uint8_t form;                   /* GZ_TREE_FORM_*: what the saved proposal is; NONE: no proposal */
-    uint8_t finding;                /* verstart.c VS_* */
+    uint8_t seen, newer, form;      /* a proposal of it was read: of newer software, or GZ_TREE_FORM_* (NONE: no proposal) */
+    uint8_t finding, told;          /* verstart.c VS_*; its notice stands */
     uint32_t version, records;      /* the version saved, and the one the proposal's records give */
-    uint32_t seq;
+    uint32_t seq, plan_seq;
     uint8_t scope[32], txid[32], tree[32], round[32];
 } vs_ent_t;
 
 typedef struct {
-    int done;                       /* the walks were made for this node */
     vs_ent_t ent[GZ_VS_MAX];
-    struct { uint8_t used; uint32_t version; uint8_t round[32], scope[32], txid[32]; } newer[GZ_VS_NEWER];
-    uint32_t newer_more, seq;
-    uint64_t lost;                  /* records no place was left for */
+    uint32_t seq;
+    uint64_t lost;                  /* records no place was left for; the first one's factory */
+    int lost_said;
+    uint8_t lost_scope[32], lost_txid[32];
     size_t said;                    /* entries gz_vs_resume has taken */
-    int refused;                    /* the finding that refused the start, its version and factory */
-    uint32_t refused_version;
-    uint8_t refused_scope[32];
 } vs_t;
 
-/* Compares every factory's saved tree_profile with its saved proposal, reading storage alone (rewound after). GZ_OK, or
- * GZ_ERR_VERSION when the start is refused (gz_node_version_factory says for which factory). */
-gz_status_t gz_vs_scan(gz_node_t *c, const gz_storage_reader_t *storage);
+/* Compares every factory's saved tree_profile with its saved proposal, reading storage alone (rewound after). */
+void gz_vs_scan(gz_node_t *c, const gz_storage_reader_t *storage);
 /* 1 when that start locked this factory down to its exit. */
 int gz_vs_locked(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding);
 /* A member acked the factory of this proposal: its tree is noted for its tree_profile. Its form (GZ_TREE_FORM_*). */
@@ -1292,6 +1287,10 @@ int gz_vs_acked(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *fund
 uint32_t gz_vs_version(void *ctx, const uint8_t scope[32], const gz_outpoint_t *funding, uint8_t profile);
 /* At a start, after the engines: each finding's line and the person's notice. One factory a call; *done after the last. */
 gz_status_t gz_vs_resume(gz_node_t *c, gz_action_list_t *out, int *done);
+/* While the exit engines load: 1 when this exit record is of an exit this software cannot read (passed over). */
+int gz_vs_pass_exit(gz_node_t *c, const gz_record_t *rec);
+/* The exit of this factory ended: its notice, if one stands, is withdrawn. */
+gz_status_t gz_vs_over(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, gz_action_list_t *out);
 
 /* ---- the composite ------------------------------------------------------ */
 
@@ -1623,8 +1622,10 @@ int gz_chp_closing(const gz_node_t *c, const uint8_t scope[32]);
 gz_status_t gz_view_attention_gate_failed(gz_node_t *c, const uint8_t scope[32], const uint8_t channel_id[32],
                                          gz_action_list_t *out);
 /* A factory a start locked down to its exit (verstart.c): the item factory_exit_only (important, local-api.md 11.4),
- * "att_xo_" and 16 hex digits of its funding txid, with that txid and the factory's view id when one is kept. */
-gz_status_t gz_view_attention_exit_only(gz_node_t *c, const uint8_t scope[32], const uint8_t txid[32], gz_action_list_t *out);
+ * "att_xo_" and 16 hex digits of its funding txid, with that txid and the factory's view id when one is kept. `gone`:
+ * withdrawn. */
+gz_status_t gz_view_attention_exit_only(gz_node_t *c, const uint8_t scope[32], const uint8_t txid[32], int gone,
+                                        gz_action_list_t *out);
 /* A channel over a Live factory that carries no payment (local-api.md 11.4), by its name (chanpart.c chp_name):
  * restored_channel_at_risk ("att_rc_") or channel_not_usable ("att_cu_", with `why`, GZ_UNUSABLE_*), and 16 hex digits
  * of the name, with the factory's view id when one is kept. `gone`: withdrawn. */

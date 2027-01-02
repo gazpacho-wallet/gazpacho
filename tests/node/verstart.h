@@ -1,13 +1,16 @@
 /* The builder version at a start (spec/journal.md 9.4; docs/design-2026-12/SOLO-SWITCHES.md 9, row 22; THREAT-MODEL-2
- * HH-49; core/node/verstart.c). Included by test_node_lobby.c after solo_walk.h; run over both libraries, the one every
+ * HH-50; core/node/verstart.c). Included by test_node_lobby.c after solo_walk.h; run over both libraries, the one every
  * program links (versions to 2) and the solo test library (to 3):
  *
  *   vt_table    every row of section 9's table, from records as their writers make them: each proposal form, with each
  *               tree_profile, in each state of the funding, for a member and a host, written again here by hand;
  *   vt_hostile  damage between factories: a proposal of another factory, a later round on one funding, a close, a full
  *               table, rounds that are over;
+ *   vt_damaged  a tree_profile no writer made (version 0, a profile that is none, another pin), and two that differ;
+ *   vt_newer    newer software's: a proposal with a record or a form this software does not know, an exit it cannot read;
  *   vt_live     a folder the node itself wrote, from its ack to Live, started again in every form, and after a stop at
  *               each of its saves; and the same folder as the software before this one wrote it (verstart_old.h);
+ *   vt_solo_kept  the folder of a live solo-tree factory (verstart_solo.h), started by both libraries;
  *   vt_pair     a member locked down beside its live host: nothing new is signed, an old state is punished;
  *   vt_exits    the whole end-date suites again (chan_exit_choice.h; solo_walk.h) with the member's factory locked down:
  *               every check in them holds, and the node sends the same transactions, byte for byte, as without. */
@@ -119,15 +122,6 @@ static void vj_exposure(uint8_t round, const uint8_t tree[32])
     gz_rmsg_put(&VW_R, 10, tree, 32);
     vj_shut();
 }
-static void vj_round_ended(uint8_t round, uint8_t outcome)
-{
-    uint8_t id[32];
-    memset(id, round, 32);
-    vj_open(GZ_SIGN_REC_ROUND_ENDED);
-    gz_rmsg_put(&VW_R, 2, id, 32);
-    vj_u8(4, outcome);
-    vj_shut();
-}
 static void vj_status(const uint8_t scope[32], const uint8_t txid[32], uint8_t state, int tree)
 {
     vj_open(GZ_FUND_REC_STATUS);
@@ -137,15 +131,19 @@ static void vj_status(const uint8_t scope[32], const uint8_t txid[32], uint8_t s
     if (tree) gz_rmsg_put(&VW_R, 40, VT_TREE, 32);
     vj_shut();
 }
+static uint8_t VJ_PIN;                     /* what the next tree_profile's pin is off by */
 static void vj_profile(const uint8_t scope[32], const uint8_t txid[32], uint8_t profile, uint32_t version)
 {
     static const uint8_t pin[20] = {0x50, 0xf7, 0xfa, 0x13, 0x8b, 0x43, 0x7a, 0xf9, 0xb7, 0xa1,
                                     0x0a, 0xca, 0xe8, 0xcd, 0x65, 0x98, 0x63, 0x56, 0x81, 0x0f};
+    uint8_t p[20];
+    memcpy(p, pin, 20);
+    p[19] ^= VJ_PIN;
     vj_open(GZ_FUND_REC_PROFILE);
     gz_rmsg_put(&VW_R, 2, scope, 32);
     vj_op(4, txid);
     vj_u8(6, profile);
-    gz_rmsg_put(&VW_R, 8, pin, 20);
+    gz_rmsg_put(&VW_R, 8, p, 20);
     vj_u32(10, version);
     vj_u32(12, 1005);
     vj_shut();
@@ -177,25 +175,17 @@ static void vj_started(uint8_t round)
     vj_shut();
 }
 
-/* What node n makes of that journal before it loads a record of it: its status, and the finding's name and version when
- * the start is refused. gz_vs_locked then says which factories it locks. */
-static gz_status_t vj_scan(int n, const char **name, uint32_t *version)
+/* What node n makes of that journal before it loads a record of it: nothing of it refuses a start, and gz_vs_locked then
+ * says which factories it locks. */
+static void vj_scan(int n)
 {
     gz_storage_reader_t rd;
-    gz_status_t st;
     const size_t log = N[n].n_log, batches = N[n].n_batches;
-    uint8_t scope[32];
     memset(&rd, 0, sizeof rd);
     rd.next = vj_next;
     rd.rewind = vj_rewind;
-    memset(scope, 0xee, 32);
-    *version = 0;
-    st = gz_node_version_scan(N[n].n, &rd);
-    *name = gz_node_version_factory(N[n].n, scope, version);
-    CHECK((*name != NULL) == (st == GZ_ERR_VERSION));
-    CHECK(!*name || !memcmp(scope, VT_SCOPE, 32));
+    gz_vs_scan(N[n].n, &rd);
     CHECK(N[n].n_log == log && N[n].n_batches == batches && VJ.at == 0);   /* kills vs-reader-left; nothing said, saved or sent; to be read again whole */
-    return st;
 }
 static int vt_locked(int n, const uint8_t scope[32], const uint8_t txid[32])
 {
@@ -208,16 +198,16 @@ static int vt_locked(int n, const uint8_t scope[32], const uint8_t txid[32])
 /* ---- the table ------------------------------------------------------------------------------------------------------- */
 
 enum { VTS_ACKED = 0, VTS_ABANDONED, VTS_LIVE, VTS_LIVE_LATE, VTS_DEAD, VTS_FAILED, VTS_DROPPED, VTS_NOT_LIVE, VTS_EXITED, VTS_N };
-enum { VTO_LOADS = 0, VTO_LOCKED, VTO_NEWER };
+enum { VTO_LOADS = 0, VTO_LOCKED };
 static const uint8_t VTS_STATE[VTS_N] = {GZ_FUND_ST_ACKED, GZ_FUND_ST_ABANDONED, GZ_FUND_ST_LIVE, GZ_FUND_ST_LIVE_LATE, GZ_FUND_ST_DEAD,
                                          GZ_FUND_ST_FAILED, GZ_FUND_ST_DROPPED, GZ_FUND_ST_NOT_LIVE, GZ_FUND_ST_LIVE};
 
-/* Section 9's table, read again from the document: rows a to o. */
+/* Section 9's table, read again from the document: rows a to o. No row refuses the start (the owner, 2027-01-01). */
 static int vt_row(int host, int form, int state, int profile, uint32_t version, int plan)
 {
     const int newer = form == VTF_UNKNOWN || (form == VTF_SOLO && VT_MAX < 3);
     if (state >= VTS_DEAD) return VTO_LOADS;                            /* n: over, never compared */
-    if (newer || (profile && version > VT_MAX)) return VTO_NEWER;       /* h, m */
+    if (newer) return VTO_LOCKED;                                       /* h: member and host */
     if (host) return VTO_LOADS;                                         /* its records' version is all it has */
     if (!profile && state != VTS_LIVE && state != VTS_LIVE_LATE) return VTO_LOADS;   /* l: not due yet */
     if (form == VTF_NONE) return plan ? VTO_LOCKED : VTO_LOADS;         /* o */
@@ -232,19 +222,16 @@ static int vt_row(int host, int form, int state, int profile, uint32_t version, 
 
 static void vt_table(void)
 {
-    static const uint32_t vers[5] = {1, 2, 3, 4, UINT32_MAX};
-    uint32_t cells = 0, got[3] = {0, 0, 0};
+    static const uint32_t vers[6] = {0, 1, 2, 3, 4, UINT32_MAX};
+    uint32_t cells = 0, got[2] = {0, 0};
     for (int host = 0; host <= 1; host++)
         for (int form = 0; form < VTF_N; form++)
             for (int state = 0; state < VTS_N; state++)
                 for (int profile = 0; profile <= (host ? 0 : 2); profile++)
-                    for (int v = 0; v < (profile ? 5 : 1); v++)
+                    for (int v = 0; v < (profile ? 6 : 1); v++)
                         for (int plan = 0; plan <= 1 - host; plan++)
                             for (int late = 0; late <= 1; late++) {     /* the proposal after the rest: no order is relied on */
                                 const int want = vt_row(host, form, state, profile, vers[v], plan);
-                                const char *name;
-                                uint32_t version;
-                                gz_status_t st;
                                 int is;
                                 vj_new();
                                 if (!late) vj_form(0x11, form);
@@ -257,33 +244,57 @@ static void vt_table(void)
                                 if (late) vj_form(0x11, form);
                                 vj_status(VT_SCOPE, VT_TX, VTS_STATE[state], 0);
                                 if (state == VTS_EXITED) vj_exit(GZ_XE_REC_ENDED, VT_SCOPE, VT_TX);
-                                st = vj_scan(1 - host, &name, &version);
-                                is = st == GZ_ERR_VERSION ? VTO_NEWER : st != GZ_OK ? -1 :
-                                     vt_locked(1 - host, VT_SCOPE, VT_TX) ? VTO_LOCKED : VTO_LOADS;
-                                /* kills vs-choice-never, vs-choice-mismatch, vs-choice-no-records, vs-locks-mismatch,
-                                 * vs-locks-no-records, vs-locks-old-writer, vs-newer-dead-stays, vs-dead-compared,
-                                 * vs-newer-exited-stays, vs-ended-compared, vs-newer-records-read, vs-unknown-records-passed,
-                                 * vs-newer-saved-read, vs-judged-before-due, vs-no-plan-locked, vs-no-records-passed,
-                                 * vs-without-locked, vs-profile-unread, vs-old-writer-locked, vs-not-compared, vs-one-walk,
-                                 * vs-pass-not-judged; to version 3 vs-solo-number-taken and vs-solo-without-loads */
+                                vj_scan(1 - host);
+                                is = vt_locked(1 - host, VT_SCOPE, VT_TX) ? VTO_LOCKED : VTO_LOADS;
+                                /* kills vs-locks-mismatch, vs-locks-no-records, vs-locks-newer, vs-locks-old-writer,
+                                 * vs-dead-compared, vs-ended-compared, vs-over-compared, vs-newer-records-read,
+                                 * vs-newer-no-form, vs-newer-passed, vs-host-compared, vs-judged-before-due,
+                                 * vs-no-plan-locked, vs-no-records-passed, vs-without-locked, vs-profile-unread,
+                                 * vs-old-writer-locked, vs-not-compared, vs-one-walk; to version 3
+                                 * vs-solo-number-taken and vs-solo-without-loads */
                                 CHECK(is == want);
                                 if (is != want) printf("  table: host %d form %d state %d profile %d version %u plan %d late %d: %d, not %d\n",
                                                        host, form, state, profile, (unsigned)vers[v], plan, late, is, want);
-                                if (is == VTO_NEWER) CHECK(!strcmp(name, "builder-version-newer") && (version > VT_MAX || (form == VTF_UNKNOWN && version == 0)));   /* 0: no number known */
                                 cells++;
-                                if (want >= 0) got[want]++;
+                                got[want]++;
                             }
-    printf("  the table to version %u: %u cells, %u load, %u kept to their exit, %u refused\n", (unsigned)VT_MAX,
-           (unsigned)cells, (unsigned)got[0], (unsigned)got[1], (unsigned)got[2]);
-    CHECK(got[0] && got[1] && got[2]);
+    printf("  the table to version %u: %u cells, %u load, %u kept to their exit, none refused\n", (unsigned)VT_MAX,
+           (unsigned)cells, (unsigned)got[0], (unsigned)got[1]);
+    CHECK(got[0] && got[1]);
 }
+
+/* What a start says of the scan before it, one factory a step (gz_vs_resume), carried out by node n; the steps. */
+static int vt_resume(int n)
+{
+    int done = 0, steps = 0;
+    while (!done && steps < 2 * GZ_VS_MAX) {
+        gz_action_list_t al;
+        gz_action_list_init(&al, N[n].slots, GZ_NODE_LIST_ACTIONS, N[n].bytes, GZ_NODE_LIST_BYTES);
+        CHECK(gz_vs_resume(N[n].n, &al, &done) == GZ_OK);
+        {
+            const size_t mark = h_mark(&N[n]);
+            h_execute(&N[n], &al);
+            post(n, mark);
+        }
+        steps += !done;
+    }
+    CHECK(done);
+    return steps;
+}
+static const char *vt_att_of(const uint8_t txid[32])
+{
+    static char id[24];
+    memcpy(id, "att_xo_", 7);
+    for (int i = 0; i < 8; i++) snprintf(id + 7 + 2 * i, 3, "%02x", txid[i]);
+    return id;
+}
+
+static const char *vt_att_id(void) { return vt_att_of(VT_TX); }
 
 /* ---- damage between factories ---------------------------------------------------------------------------------------- */
 
 static void vt_hostile(void)
 {
-    const char *name;
-    uint32_t v;
     uint8_t other[32], tx2[32], tree2[32];
     memset(other, 0x6d, 32);
     memset(tx2, 0x6e, 32);
@@ -300,7 +311,7 @@ static void vt_hostile(void)
         vj_profile(VT_SCOPE, VT_TX, 2, i & 2 ? 2 : 1);
         if (!(i & 2)) vj_profile(s2, t2, 2, 2);
         vj_exit(GZ_XE_REC_PLAN, s2, t2);
-        CHECK(vj_scan(1, &name, &v) == GZ_OK);
+        vj_scan(1);
         /* its proposal is missing, and a plan is there: row o. kills vs-by-lobby-only, vs-by-funding-only, vs-locks-the-lobby */
         CHECK(!vt_locked(1, VT_SCOPE, VT_TX) && vt_locked(1, s2, t2));
         CHECK(!vt_locked(1, other, tx2));                               /* kills vs-locks-the-funding */
@@ -310,9 +321,11 @@ static void vt_hostile(void)
     vj_form(0x11, VTF_RULE1);
     vj_profile(VT_SCOPE, VT_TX, 1, 1);
     vj_exit(GZ_XE_REC_ENDED, other, VT_TX);
-    CHECK(vj_scan(1, &name, &v) == GZ_OK && vt_locked(1, VT_SCOPE, VT_TX));   /* kills vs-ended-any-lobby */
+    vj_scan(1);
+    CHECK(vt_locked(1, VT_SCOPE, VT_TX));   /* kills vs-ended-any-lobby */
     vj_exit(GZ_XE_REC_ENDED, VT_SCOPE, VT_TX);
-    CHECK(vj_scan(1, &name, &v) == GZ_OK && !vt_locked(1, VT_SCOPE, VT_TX));
+    vj_scan(1);
+    CHECK(!vt_locked(1, VT_SCOPE, VT_TX));
 
     /* Several proposals on one funding: the round whose tree was acked is the factory's, before and after the others. */
     for (int acked = 0; acked < 3; acked++) {
@@ -324,10 +337,12 @@ static void vt_hostile(void)
         }
         vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
         vj_profile(VT_SCOPE, VT_TX, acked ? 2 : 1, acked == 1 ? 2 : 1);
-        CHECK(vj_scan(1, &name, &v) == GZ_OK && !vt_locked(1, VT_SCOPE, VT_TX));
+        vj_scan(1);
+        CHECK(!vt_locked(1, VT_SCOPE, VT_TX));
         /* kills vs-acked-round-replaced, vs-acked-any-tree */
         vj_form(0x21, form[(acked + 1) % 3]);                           /* never acked, and too late to be this factory's */
-        CHECK(vj_scan(1, &name, &v) == GZ_OK && !vt_locked(1, VT_SCOPE, VT_TX));
+        vj_scan(1);
+        CHECK(!vt_locked(1, VT_SCOPE, VT_TX));
     }
     /* an exposure of a round this journal holds no proposal of says nothing of the one that stands here: kills vs-acked-any-round */
     vj_new();
@@ -337,14 +352,16 @@ static void vt_hostile(void)
     vj_exposure(0x31, VT_TREE);
     vj_form(0x12, VTF_RULE1);
     vj_exposure(0x12, VT_TREE);
-    CHECK(vj_scan(1, &name, &v) == GZ_OK && !vt_locked(1, VT_SCOPE, VT_TX));
+    vj_scan(1);
+    CHECK(!vt_locked(1, VT_SCOPE, VT_TX));
     /* no exposure: the newest proposal on the funding, and never one of another funding or lobby */
     vj_new();
     vj_form(0x11, VTF_INTERIM);
     vj_form(0x12, VTF_RULE1);
     vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
     vj_profile(VT_SCOPE, VT_TX, 2, 2);
-    CHECK(vj_scan(1, &name, &v) == GZ_OK && !vt_locked(1, VT_SCOPE, VT_TX));
+    vj_scan(1);
+    CHECK(!vt_locked(1, VT_SCOPE, VT_TX));
     {   /* a proposal from another factory: this one has none of its own, so it is kept to its exit, whatever the other says */
         static uint8_t msg[VT_MSG];
         uint8_t *at = NULL;
@@ -359,9 +376,11 @@ static void vt_hostile(void)
             vj_proposal(0x11, msg, VT_PL[VTF_RULE1]);
             vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
             vj_profile(VT_SCOPE, VT_TX, 2, 2);
-            CHECK(vj_scan(1, &name, &v) == GZ_OK && !vt_locked(1, VT_SCOPE, VT_TX));
+            vj_scan(1);
+            CHECK(!vt_locked(1, VT_SCOPE, VT_TX));
             vj_exit(GZ_XE_REC_PLAN, VT_SCOPE, VT_TX);
-            CHECK(vj_scan(1, &name, &v) == GZ_OK && vt_locked(1, VT_SCOPE, VT_TX));
+            vj_scan(1);
+            CHECK(vt_locked(1, VT_SCOPE, VT_TX));
         }
     }
     /* a close shares the funding and builds no tree: not taken for one, before or after the factory's own */
@@ -370,44 +389,11 @@ static void vt_hostile(void)
     vj_proposal(0x12, VT_CLOSE, VT_CLOSE_L);
     vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
     vj_profile(VT_SCOPE, VT_TX, 2, 2);
-    CHECK(vj_scan(1, &name, &v) == GZ_OK && !vt_locked(1, VT_SCOPE, VT_TX));   /* kills vs-close-taken */
+    vj_scan(1);
+    CHECK(!vt_locked(1, VT_SCOPE, VT_TX));   /* kills vs-close-taken */
 
-    /* a round newer than this software refuses the start while anything can come of it: not once it ended for good or its
-     * funding did; given up (it may still complete) or Live, it does. Member and host. */
-    for (int n = 0; n <= 1; n++) {
-        static const struct { uint8_t end; int stays; } e[] = {
-            {GZ_SIGN_END_ABANDONED, 1}, {GZ_SIGN_END_LIVE, 1}, {GZ_SIGN_END_ABORTED, 0}, {GZ_SIGN_END_FAILED, 0}, {GZ_SIGN_END_DEAD, 0}};
-        for (size_t i = 0; i < sizeof e / sizeof e[0]; i++) {
-            vj_new();
-            vj_form(0x11, VTF_UNKNOWN);
-            vj_round_ended(0x12, e[i].end);                             /* another round's end is not its own: kills vs-newer-drop-any-round */
-            CHECK(vj_scan(n, &name, &v) == GZ_ERR_VERSION);
-            vj_round_ended(0x11, e[i].end);
-            /* kills vs-newer-given-up-over, vs-newer-live-over, vs-newer-aborted-stays */
-            CHECK(vj_scan(n, &name, &v) == (e[i].stays ? GZ_ERR_VERSION : GZ_OK));
-        }
-        vj_new();
-        vj_form(0x11, VTF_UNKNOWN);
-        vj_status(VT_SCOPE, tx2, GZ_FUND_ST_DEAD, 0);                   /* nor another funding's: kills vs-newer-drop-any-funding, vs-newer-drop-any-lobby */
-        vj_status(other, VT_TX, GZ_FUND_ST_DEAD, 0);
-        vj_exit(GZ_XE_REC_ENDED, other, VT_TX);
-        CHECK(vj_scan(n, &name, &v) == GZ_ERR_VERSION);
-        for (int k = 0; k < GZ_VS_NEWER + 2; k++) {                     /* more than are told apart: refused, though all but one ended */
-            vj_form((uint8_t)(0x30 + k), VTF_UNKNOWN);
-        }
-        for (int k = 0; k < GZ_VS_NEWER + 2; k++) vj_round_ended((uint8_t)(0x30 + k), GZ_SIGN_END_ABORTED);
-        vj_round_ended(0x11, GZ_SIGN_END_ABORTED);
-        {
-            gz_storage_reader_t rd;
-            memset(&rd, 0, sizeof rd);
-            rd.next = vj_next;
-            rd.rewind = vj_rewind;
-            CHECK(gz_node_version_scan(N[n].n, &rd) == GZ_ERR_VERSION);   /* kills vs-newer-full-dropped */
-        }
-    }
-
-    /* More entries than the table holds: one that never went Live is let go for a later one, a live one never; what was
-     * not compared is counted, and said at the start. */
+    /* More entries than the table holds: one that is over or never went Live is let go for a later one, a live one never;
+     * what was not compared is not known to agree: locked down, and said (vt_told). */
     for (int live = 0; live <= 1; live++) {
         vj_new();
         vj_form(0x11, VTF_RULE1);
@@ -417,9 +403,52 @@ static void vt_hostile(void)
             memset(tree2, 0x80 + k, 32);
             vj_status(other, tree2, live ? GZ_FUND_ST_LIVE : GZ_FUND_ST_ACKED, 0);
         }
-        CHECK(vj_scan(1, &name, &v) == GZ_OK && vt_locked(1, VT_SCOPE, VT_TX));   /* kills vs-live-let-go */
+        vj_scan(1);
+        CHECK(vt_locked(1, VT_SCOPE, VT_TX));   /* kills vs-live-let-go */
         CHECK(N[1].n->vs.lost == (live ? 7u : 0u));                     /* kills vs-none-let-go, vs-lost-uncounted */
+        CHECK(vt_locked(1, other, tree2) == live);                      /* the last of them; kills vs-lost-loads */
+        memset(tree2, 0x80, 32);
+        CHECK(!vt_locked(1, other, tree2));                             /* the first: compared, and nothing wrong */
+        if (!live) continue;
+        memset(tree2, 0x80 + GZ_VS_MAX - 1, 32);                        /* the first without a place, kept by name */
+        CHECK(!memcmp(N[1].n->vs.lost_scope, other, 32) && !memcmp(N[1].n->vs.lost_txid, tree2, 32));
+        {   /* each has its line, and the person is told of the damaged one and of that one, once. kills vs-lost-untold */
+            const size_t mark = h_mark(&N[1]);
+            CHECK(vt_resume(1) == GZ_VS_MAX + 1 && vt_resume(1) == 0);
+            CHECK(h_said(&N[1], mark, "builder-version-not-compared") && h_said(&N[1], mark, "why=no_room kept=exit_only"));
+            CHECK(view_of(1, GZ_VIEW_ATTENTION, vt_att_of(tree2)) && !view_of(1, GZ_VIEW_ATTENTION, vt_att_of(tree2))->gone);
+            CHECK(view_of(1, GZ_VIEW_ATTENTION, vt_att_id()) && !view_of(1, GZ_VIEW_ATTENTION, vt_att_id())->gone);
+        }
     }
+
+    /* as many again that are over: each place is given on, none is lost */
+    vj_new();
+    vj_form(0x11, VTF_RULE1);
+    vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
+    vj_profile(VT_SCOPE, VT_TX, 1, 1);
+    for (int k = 0; k < GZ_VS_MAX + 6; k++) {
+        memset(tree2, 0x80 + k, 32);
+        vj_status(other, tree2, GZ_FUND_ST_LIVE, 0);
+        vj_status(other, tree2, GZ_FUND_ST_DEAD, 0);
+    }
+    vj_scan(1);
+    CHECK(vt_locked(1, VT_SCOPE, VT_TX) && N[1].n->vs.lost == 0);       /* kills vs-over-keeps-place */
+
+    /* Two attempts of one lobby, both live, the first damaged; the other's exit ends (the plan saved last): the damaged
+     * one is not over by it. Then its own ends. */
+    vj_new();
+    vj_form(0x11, VTF_RULE1);
+    vj_profile(VT_SCOPE, VT_TX, 1, 1);
+    vj_exit(GZ_XE_REC_PLAN, VT_SCOPE, VT_TX);
+    vj_status(VT_SCOPE, tx2, GZ_FUND_ST_LIVE, 0);
+    vj_exit(GZ_XE_REC_PLAN, VT_SCOPE, tx2);
+    vj_exit(GZ_XE_REC_ENDED, VT_SCOPE, tx2);
+    vj_scan(1);
+    CHECK(vt_locked(1, VT_SCOPE, VT_TX) && !vt_locked(1, VT_SCOPE, tx2));   /* kills vs-ended-every-attempt, vs-ended-first-plan */
+    vj_exit(GZ_XE_REC_PLAN, VT_SCOPE, VT_TX);
+    vj_exit(GZ_XE_REC_ENDED, VT_SCOPE, VT_TX);
+    vj_scan(1);
+    CHECK(!vt_locked(1, VT_SCOPE, VT_TX));
 
     /* an INTERIM factory's record keeps the bytes it always had, whatever is known of its tree: kills vs-interim-unsaved */
     {
@@ -428,6 +457,170 @@ static void vt_hostile(void)
         memcpy(o.txid, tx2, 32);
         CHECK(gz_vs_version(N[1].n, other, &o, GZ_PROFILE_INTERIM) == GZ_FUND_BUILDER_VERSION);
         CHECK(gz_vs_version(N[1].n, other, &o, GZ_PROFILE_DESIGN2) == 0);
+    }
+}
+
+/* ---- a tree_profile no writer of this software made ------------------------------------------------------------------- */
+
+/* One line of locks for the factory of VJ, and for a second one of another lobby that is as it should be: never locked. */
+static int vt_alone(int n)
+{
+    uint8_t other[32];
+    memset(other, 0x6d, 32);
+    vj_status(other, VT_TX, GZ_FUND_ST_LIVE, 0);
+    vj_scan(n);
+    CHECK(!vt_locked(n, other, VT_TX));
+    return vt_locked(n, VT_SCOPE, VT_TX);
+}
+
+static void vt_damaged(void)
+{
+    static const struct { int form; uint8_t profile; uint32_t version; uint8_t pin; } bad[] = {
+        {VTF_INTERIM, 1, 0, 0}, {VTF_RULE1, 2, 0, 0},                               /* version 0 */
+        {VTF_INTERIM, 0, 1, 0}, {VTF_INTERIM, 3, 1, 0}, {VTF_RULE1, 0, 2, 0}, {VTF_RULE1, 3, 2, 0}, {VTF_RULE1, 255, 2, 0},
+        {VTF_INTERIM, 1, 1, 1}, {VTF_RULE0, 2, 1, 1}, {VTF_RULE1, 2, 2, 1}, {VTF_RULE1, 2, 1, 1}};   /* another import's pin */
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        vj_new();
+        vj_form(0x11, bad[i].form);
+        vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
+        VJ_PIN = bad[i].pin;
+        vj_profile(VT_SCOPE, VT_TX, bad[i].profile, bad[i].version);
+        VJ_PIN = 0;
+        CHECK(vt_alone(1));                                             /* kills vs-pin-unread, vs-pin-passed */
+    }
+    /* one record a factory: two that differ lock it, in either order and whatever comes between; two that are equal say
+     * what one says */
+    for (int i = 0; i < 8; i++) {
+        static const struct { uint8_t profile[3]; uint32_t version[3]; uint8_t pin[3]; int locked; } two[8] = {
+            {{2, 2, 2}, {2, 2, 2}, {0, 0, 0}, 0}, {{2, 2, 2}, {1, 1, 1}, {0, 0, 0}, 0},   /* right, and the older writer's */
+            {{2, 1, 2}, {2, 2, 2}, {0, 0, 0}, 1}, {{1, 2, 2}, {2, 2, 2}, {0, 0, 0}, 1},   /* the profile, last right; first wrong */
+            {{2, 2, 2}, {3, 2, 2}, {0, 0, 0}, 1}, {{2, 2, 2}, {2, 1, 2}, {0, 0, 0}, 1},   /* the version, and an older writer's between */
+            {{2, 2, 2}, {2, 2, 2}, {1, 0, 0}, 1}, {{2, 2, 2}, {2, 2, 2}, {0, 1, 0}, 1}};  /* the pin */
+        vj_new();
+        vj_form(0x11, VTF_RULE1);
+        vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
+        for (int k = 0; k < 3; k++) {
+            VJ_PIN = two[i].pin[k];
+            vj_profile(VT_SCOPE, VT_TX, two[i].profile[k], two[i].version[k]);
+        }
+        VJ_PIN = 0;
+        /* kills vs-last-record-wins, vs-doubled-passed, vs-doubled-profile, vs-doubled-version, vs-doubled-pin */
+        CHECK(vt_alone(1) == two[i].locked);
+    }
+}
+
+/* ---- newer software's --------------------------------------------------------------------------------------------------- */
+
+/* That proposal with one record more (type 238, of no kind here), before the signature. */
+static size_t vt_unknown_record(const uint8_t *msg, size_t len, uint8_t *o)
+{
+    static const uint8_t more[5] = {238, 3, 1, 2, 3};
+    CHECK(len > 66 && msg[len - 66] == GZ_RMSG_SIG_TYPE && msg[len - 65] == 64);
+    memcpy(o, msg, len - 66);
+    memcpy(o + len - 66, more, sizeof more);
+    memcpy(o + len - 66 + sizeof more, msg + len - 66, 66);
+    return len + sizeof more;
+}
+
+static void vt_newer(void)
+{
+    static uint8_t msg[VT_MSG + 8];
+    uint8_t tx2[32], tree2[32], none[1] = {0};
+    size_t n;
+    memset(tx2, 0x6e, 32);
+    memset(tree2, 0x6f, 32);
+    for (int h = 0; h <= 1; h++) {                                      /* the host, the member */
+        for (int f = VTF_INTERIM; f <= VTF_RULE1; f++) {                /* a record no kind here has; kills vs-unknown-record-passed */
+            n = vt_unknown_record(VT_P[f], VT_PL[f], msg);
+            vj_new();
+            vj_proposal(0x11, msg, n);
+            vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
+            CHECK(vt_alone(h));
+        }
+        n = vt_unknown_record(VT_CLOSE, VT_CLOSE_L, msg);               /* a close is not the factory's tree, newer or not */
+        vj_new();
+        vj_form(0x11, VTF_RULE1);
+        vj_proposal(0x12, msg, n);
+        vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
+        CHECK(!vt_alone(h));
+        vj_new();                                                       /* of a round nothing came of: nobody's */
+        vj_form(0x11, VTF_UNKNOWN);
+        CHECK(!vt_alone(h));
+        vj_status(VT_SCOPE, tx2, GZ_FUND_ST_LIVE, 0);                   /* nor the next attempt's of its lobby */
+        CHECK(!vt_alone(h) && !vt_locked(h, VT_SCOPE, tx2));
+        vj_new();                                                       /* as many as one likes: each alone, and a good one not */
+        vj_form(0x11, VTF_RULE1);
+        vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
+        for (int k = 0; k < 20; k++) {
+            uint8_t *at = NULL;
+            memcpy(msg, VT_P[VTF_UNKNOWN], VT_PL[VTF_UNKNOWN]);
+            for (size_t i = 0; i + 36 < VT_PL[VTF_UNKNOWN] && !at; i++)
+                if (msg[i] == 12 && msg[i + 1] == 36 && !memcmp(msg + i + 2, VT_TX, 32)) at = msg + i + 2;
+            CHECK(at != NULL);
+            memset(tx2, 0xa0 + k, 32);
+            if (at) memcpy(at, tx2, 32);
+            vj_proposal((uint8_t)(0x30 + k), msg, VT_PL[VTF_UNKNOWN]);
+            vj_status(VT_SCOPE, tx2, GZ_FUND_ST_LIVE, 0);
+        }
+        CHECK(!vt_alone(h));
+        for (int k = 0; k < 20; k++) {
+            memset(tx2, 0xa0 + k, 32);
+            CHECK(vt_locked(h, VT_SCOPE, tx2));
+        }
+        memset(tx2, 0x6e, 32);
+    }
+    /* the round the member acked decides, newer or not, whatever else was proposed on its funding */
+    vj_new();                                                           /* the newer one first, and never acked */
+    vj_form(0x11, VTF_UNKNOWN);
+    vj_exposure(0x11, tree2);
+    vj_form(0x12, VTF_RULE1);
+    vj_exposure(0x12, VT_TREE);
+    vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
+    vj_profile(VT_SCOPE, VT_TX, 2, 2);
+    CHECK(!vt_alone(1));                                                /* kills vs-newer-never-acked */
+    for (int acked = 0; acked <= 1; acked++) {
+        vj_new();
+        vj_form(0x11, VTF_RULE1);
+        vj_exposure(0x11, acked ? tree2 : VT_TREE);
+        vj_form(0x12, VTF_UNKNOWN);
+        vj_exposure(0x12, acked ? VT_TREE : tree2);
+        vj_form(0x13, acked ? VTF_RULE1 : VTF_UNKNOWN);
+        vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
+        vj_profile(VT_SCOPE, VT_TX, 2, 2);
+        CHECK(vt_alone(1) == acked);
+    }
+    /* an exit this library cannot read: a plan or payouts with an even field of no form, or a solo tree's */
+    for (int k = 0; k < 6; k++) {
+        static const struct { uint32_t type; uint64_t funding, extra; int newer, solo; } x[6] = {
+            {GZ_XE_REC_PLAN, 4, 0, 0, 0}, {GZ_XE_REC_PLAN, 4, 22, 0, 1}, {GZ_XE_REC_PLAN, 4, 126, 1, 0},
+            {GZ_XE_REC_PAYOUTS_HELD, 2, 10, 0, 0}, {GZ_XE_REC_PAYOUTS_HELD, 2, 0, 0, 1}, {GZ_XE_REC_PAYOUTS_HELD, 2, 126, 1, 0}};
+        const int want = x[k].newer || (x[k].solo && VT_MAX < 3);
+        vj_new();
+        vj_form(0x11, VTF_RULE1);
+        vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
+        vj_profile(VT_SCOPE, VT_TX, 2, 2);
+        vj_open(x[k].type);
+        gz_rmsg_put(&VW_R, 0, VT_SCOPE, 32);
+        vj_op(x[k].funding, VT_TX);
+        if (x[k].extra) gz_rmsg_put(&VW_R, x[k].extra, none, 1);
+        vj_shut();
+        /* kills vs-exit-read, vs-unread-passed, and in the exit engine xe-form-plan-fields, xe-form-plan-solo, xe-form-held-fields,
+         * xe-form-held-solo */
+        CHECK(vt_alone(1) == want);
+        {
+            const size_t mark = h_mark(&N[1]);
+            CHECK(vt_resume(1) == 1 + want);                            /* the other one has no proposal and no plan: a line */
+            CHECK(h_said(&N[1], mark, "kept=exit_only exit=needs_newer_software") == want);   /* kills vs-exit-unsaid */
+        }
+        CHECK(gz_vs_pass_exit(N[1].n, &VJ.r[3]) == want);               /* kills vs-pass-nothing */
+        /* what follows such a plan is passed over with it, until the next plan of the lobby; another lobby's never */
+        vj_exit(GZ_XE_REC_ENDED, VT_SCOPE, VT_TX);
+        CHECK(gz_vs_pass_exit(N[1].n, &VJ.r[VJ.n - 1]) == (want && x[k].type == GZ_XE_REC_PLAN));   /* kills vs-pass-not-its-steps */
+        vj_exit(GZ_XE_REC_ENDED, tx2, VT_TX);
+        CHECK(!gz_vs_pass_exit(N[1].n, &VJ.r[VJ.n - 1]));
+        vj_exit(GZ_XE_REC_PLAN, VT_SCOPE, tx2);
+        CHECK(!gz_vs_pass_exit(N[1].n, &VJ.r[VJ.n - 1]));
+        CHECK(!gz_vs_pass_exit(N[1].n, &VJ.r[VJ.n - 3]));               /* kills vs-pass-after-a-plan */
     }
 }
 
@@ -475,7 +668,7 @@ static void vt_trace(const void *hv, const gz_action_t *a)
     if (a->kind == GZ_ACTION_NOTIFY && a->u.notify.code == GZ_NOTIFY_LOG) {
         char t[160];
         h_text(a->u.notify.bytes, 0, t, sizeof t);
-        VT_SAID += strstr(t, "builder-version-mismatch") != NULL;
+        VT_SAID += strstr(t, "kept=exit_only") != NULL;
     }
     for (size_t i = 0; i < b.len; i++) VT_SENT_H = (VT_SENT_H ^ b.data[i]) * 1099511628211u;
     VT_SENT_N += b.len > 0;
@@ -525,13 +718,6 @@ static void vt_exits(void (*suite)(const ct_world_t *w), uint32_t seat, int form
 /* ---- a folder the node wrote, from the ack to Live --------------------------------------------------------------------- */
 
 static int VT_LOCK_FORM;
-static const char *vt_att_id(void)
-{
-    static char id[24];
-    memcpy(id, "att_xo_", 7);
-    for (int i = 0; i < 8; i++) snprintf(id + 7 + 2 * i, 3, "%02x", VT_TX[i]);
-    return id;
-}
 
 /* The journal edited as VE says: the factory's proposal as form `form`, its tree_profile (profile 0: none). */
 static struct { int form; uint8_t profile; uint32_t version; } VE;
@@ -609,46 +795,51 @@ static void vt_bury(int n)                              /* the funding, three de
 
 /* The kept folder of the software before this one (verstart_old.h), into h in place of what it holds: row e. */
 #include "verstart_old.h"
-static uint8_t VT_OLD[sizeof VT_OLD_HEX / 2];
-static void vt_old(h_t *h)
+#include "verstart_solo.h"
+static uint8_t VT_BYTES[(sizeof VT_OLD_HEX > sizeof VT_SOLO_HEX ? sizeof VT_OLD_HEX : sizeof VT_SOLO_HEX) / 2];
+static void vt_unpack(h_t *h, const char *hex, int keep)   /* keep 1: behind what it holds, numbered on */
 {
     size_t at = 0, n = 0;
-    for (size_t i = 0; VT_OLD_HEX[i]; i += 2) {
+    for (size_t i = 0; hex[i]; i += 2) {
         unsigned b;
-        CHECK(sscanf(VT_OLD_HEX + i, "%2x", &b) == 1);
-        VT_OLD[n++] = (uint8_t)b;
+        CHECK(sscanf(hex + i, "%2x", &b) == 1);
+        VT_BYTES[n++] = (uint8_t)b;
     }
-    for (size_t b = 0; b < h->n_batches; b++) {
+    size_t had;
+    for (size_t b = 0; !keep && b < h->n_batches; b++) {
         for (size_t i = 0; i < h->batches[b].n; i++) free((void *)(uintptr_t)h->batches[b].recs[i].bytes.data);
         free(h->batches[b].recs);
     }
-    h->n_batches = 0;
+    if (!keep) h->n_batches = 0;
+    had = h->n_batches;
     while (at + 12 <= n) {
-        const uint32_t inc = gz_get_u32(VT_OLD + at), seq = gz_get_u32(VT_OLD + at + 4), recs = gz_get_u32(VT_OLD + at + 8);
+        const uint32_t inc = gz_get_u32(VT_BYTES + at), seq = gz_get_u32(VT_BYTES + at + 4), recs = gz_get_u32(VT_BYTES + at + 8);
         h_batch_t *d = &h->batches[h->n_batches++];
         at += 12;
         memset(d, 0, sizeof *d);
-        d->id.incarnation = inc;
-        d->id.sequence = seq;
+        d->id.incarnation = had ? h->batches[had - 1].id.incarnation : inc;
+        d->id.sequence = had ? h->batches[had - 1].id.sequence + seq : seq;
         d->injected = 1;
         d->recs = calloc(recs ? recs : 1, sizeof *d->recs);
         for (; d->n < recs && at + 8 <= n; d->n++) {
-            const size_t len = gz_get_u32(VT_OLD + at + 4);
+            const size_t len = gz_get_u32(VT_BYTES + at + 4);
             if (len > n - at - 8) break;
-            d->recs[d->n].type = gz_get_u32(VT_OLD + at);
+            d->recs[d->n].type = gz_get_u32(VT_BYTES + at);
             d->recs[d->n].bytes.data = malloc(len + 1);
             d->recs[d->n].bytes.len = len;
-            memcpy((void *)(uintptr_t)d->recs[d->n].bytes.data, VT_OLD + at + 8, len);
+            memcpy((void *)(uintptr_t)d->recs[d->n].bytes.data, VT_BYTES + at + 8, len);
             at += 8 + len;
         }
         CHECK(d->n == recs);
     }
-    CHECK(at == n && h->n_batches > 10);
+    CHECK(at == n && h->n_batches > had + 10);
 }
+static void vt_old(h_t *h) { vt_unpack(h, VT_OLD_HEX, 0); }
+static void vt_solo(h_t *h) { vt_unpack(h, VT_SOLO_HEX, 0); }
 /* Every record this version writes on the way to Live is what that one wrote, byte for byte, but for the number in
- * tree_profile: 2 now, 1 then. */
+ * tree_profile: 2 now, 1 then (`want` 1; 0: no byte differs). */
 static h_t VT_THEN;
-static void vt_old_bytes(const h_t *now, const h_t *then)
+static void vt_same_bytes(const h_t *now, const h_t *then, size_t want)
 {
     size_t differ = 0;
     CHECK(now->n_batches == then->n_batches);
@@ -665,7 +856,200 @@ static void vt_old_bytes(const h_t *now, const h_t *then)
                 }
         }
     }
-    CHECK(differ == 1);
+    CHECK(differ == want);
+}
+
+/* What the started node sends at the end date of its factory, as one number; 0: nothing. Its exit begins there by itself,
+ * from the transactions its plan and its payouts hold. */
+static uint64_t vt_at_end(const ct_world_t *w)
+{
+    const gz_xe_t *x = gz_xs_find(N[SCRATCH].n, w->scope);
+    uint32_t e;
+    if (!x || !x->have_plan) return 0;
+    e = x->plan.end_height;
+    VT_SENT_H = 14695981039346656037u;
+    VT_SENT_N = 0;
+    h_trace = vt_trace;
+    for (uint32_t h = e - 1; h < e + 2; h++) {
+        const size_t mark = h_mark(&N[SCRATCH]);
+        ea_tip(h);
+        ea_answered(h);
+        for (size_t i = mark; i < N[SCRATCH].n_log; i++) {   /* the chain view's first answer to each watch of the exit: unspent */
+            gz_chain_event_t c;
+            if (N[SCRATCH].log[i].a.kind != GZ_ACTION_WATCH_OUTPOINT) continue;
+            memset(&c, 0, sizeof c);
+            c.kind = GZ_CHAIN_WATCH_SYNCED;
+            c.outpoint = N[SCRATCH].log[i].a.u.watch_outpoint.outpoint;
+            ea_event(&c);
+        }
+    }
+    h_trace = NULL;
+    return VT_SENT_N ? VT_SENT_H : 0;
+}
+
+/* Newer software's folder (a live solo-tree factory) in the hands of this library, alone and behind a live factory of its
+ * own (VT_BESIDE: that one keeps its lobby, the solo one gets another). The library that knows a solo tree loads
+ * it as it is. A release starts all the same: that factory locked down and the person told that it needs the newer
+ * software, its exit's records left in the journal, nothing sent for it; the other factory goes on, and its end date
+ * comes as ever. */
+static int VT_BESIDE;
+static uint8_t VT_SCOPE2[32], VT_SCOPE3[32], VT_TX3[32];
+static void vt_rename(uint8_t *b, size_t len, const uint8_t from[32], const uint8_t to[32])
+{
+    for (size_t i = 0; i + 32 <= len; i++) if (!memcmp(b + i, from, 32)) memcpy(b + i, to, 32);
+}
+static void vt_solo_in(h_t *h)
+{
+    static uint8_t round[32], round2[32];
+    const size_t own = h->n_batches;
+    vt_unpack(h, VT_SOLO_HEX, VT_BESIDE);
+    {                                                   /* its lobby and its funding, as its tree_profile names them */
+        gz_bytes_t v;
+        const gz_record_t *r = vt_last(h, GZ_FUND_REC_PROFILE, NULL);
+        CHECK(gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 32);
+        memcpy(VT_SCOPE3, v.data, 32);
+        CHECK(gz_rec_find(r->bytes, 4, &v) == 1 && v.len == 36);
+        memcpy(VT_TX3, v.data, 32);
+    }
+    if (!VT_BESIDE) return;
+    memset(round, 0x11, 32);
+    memset(round2, 0x12, 32);
+    for (size_t b = own; b < h->n_batches; b++) {
+        size_t to = 0;
+        for (size_t i = 0; i < h->batches[b].n; i++) {
+            gz_record_t *r = &h->batches[b].recs[i];
+            uint8_t *p = (uint8_t *)(uintptr_t)r->bytes.data;
+            const uint32_t t = r->type;
+            /* its tree alone: the round, the exit and the funding (its lobby and its channel are another day's) */
+            if (t == GZ_SIGN_REC_ROUND_PROPOSAL || t == GZ_SIGN_REC_EXPOSURE || t == GZ_XE_REC_PLAN || t == GZ_XE_REC_PAYOUTS_HELD ||
+                t == GZ_FUND_REC_STATUS || t == GZ_FUND_REC_PROFILE || t == GZ_SIGN_REC_ROUND_STARTED) {
+                vt_rename(p, r->bytes.len, VT_SCOPE3, VT_SCOPE2);
+                vt_rename(p, r->bytes.len, round, round2);
+                h->batches[b].recs[to++] = *r;
+            } else {
+                free(p);
+            }
+        }
+        h->batches[b].n = to;
+    }
+}
+static void vt_solo_kept(const ct_world_t *w)
+{
+    memset(VT_SCOPE2, 0x4a, 32);
+    for (VT_BESIDE = 0; VT_BESIDE <= !ZD_SOLO; VT_BESIDE++) {
+        const uint8_t *sc = VT_BESIDE ? VT_SCOPE2 : VT_SCOPE3, *tx = VT_TX3;
+        const int kept = VT_MAX < 3;
+        const gz_xe_t *x;
+        chp_chan_t *k;
+        size_t plans, held;
+        const int fails = check_failures;
+        if (!kept && !ZD_SOLO) continue;                /* the solo library: its own folder, in its own world */
+        CT_JOURNAL = vt_solo_in;
+        sw_ledger();
+        CHECK(op_replay(1, N[1].n_batches, &k) == GZ_OK);
+        CT_JOURNAL = NULL;
+        x = gz_xs_find(N[SCRATCH].n, sc);
+        CHECK(vt_locked(SCRATCH, sc, tx) == kept);
+        CHECK(h_said(&N[SCRATCH], 0, "kept=exit_only exit=needs_newer_software") == kept);
+        CHECK((view_of(SCRATCH, GZ_VIEW_ATTENTION, vt_att_of(tx)) != NULL) == kept);
+        CHECK((x && x->have_plan) == !kept);            /* kills exit-unread-passed */
+        CHECK(vt_last(&N[SCRATCH], GZ_XE_REC_PLAN, &plans) && vt_last(&N[SCRATCH], GZ_XE_REC_PAYOUTS_HELD, &held) &&
+              plans == 1u + (size_t)VT_BESIDE && held == 1u + (size_t)VT_BESIDE);
+        if (VT_BESIDE) {
+            CHECK(!vt_locked(SCRATCH, VT_SCOPE, VT_TX) && k && k->active && !gz_che_frozen(&k->e));
+            CHECK(!view_of(SCRATCH, GZ_VIEW_ATTENTION, vt_att_id()) && vt_at_end(w) != 0);
+        } else if (kept) {
+            for (uint32_t t = 1399; t < 1403; t++) { ea_tip(t); ea_answered(t); }
+            CHECK(!h_count(&N[SCRATCH], 0, GZ_ACTION_BROADCAST) && !h_count(&N[SCRATCH], 0, GZ_ACTION_BROADCAST_PACKAGE));
+        }
+        CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+        if (check_failures > fails) {
+            printf("  vt_solo_kept: beside %d\n", VT_BESIDE);
+            for (size_t i = 0; i < N[SCRATCH].n_log; i++) if (N[SCRATCH].log[i].text[0]) printf("  | %s\n", N[SCRATCH].log[i].text);
+        }
+        op_replay_end();
+    }
+    VT_BESIDE = 0;
+}
+
+/* A host whose factory's proposal is newer software's: it starts, says so, and sets the channel over that tree not up. As
+ * it was, the channel is there. Its funding is the member's, planned and awaited. */
+static int vw_plan(void *c, uint64_t a, const uint8_t sc[34], uint64_t fr, const gz_outpoint_t *ms, uint8_t *tx, size_t cap,
+                   size_t *tl, gz_fund_prevout_t *pv, size_t mp, size_t *np)
+{ (void)c; (void)a; (void)sc; (void)fr; (void)ms; (void)tx; (void)cap; (void)tl; (void)pv; (void)mp; (void)np; return 0; }
+static int vw_sign(void *c, const uint8_t t[32], uint8_t *o, size_t cap, size_t *ol) { (void)c; (void)t; (void)o; (void)cap; (void)ol; return 0; }
+static int vw_adopt(void *c, const uint8_t *t, size_t l, const uint8_t s[34], uint64_t a) { (void)c; (void)t; (void)l; (void)s; (void)a; return 1; }
+static void vw_release(void *c, const uint8_t *t, size_t l) { (void)c; (void)t; (void)l; }
+static int vw_back(void *c, const uint8_t t[32], uint32_t i, uint64_t f, uint8_t *o, size_t cap, size_t *ol)
+{ (void)c; (void)t; (void)i; (void)f; (void)o; (void)cap; (void)ol; return 0; }
+static gz_wallet_port_t VT_WALLET;                      /* whole, so that this host has its funding engine; never asked to plan */
+static void vt_add_host(h_t *h)
+{
+    static const uint8_t check[32] = {1};
+    uint8_t prev[43] = {0};
+    gz_bytes_t tx;
+    /* the engine's rounds are the test's own, so its journal cannot know one that has ended (rd_kill) */
+    for (size_t b = 0; b < h->n_batches; b++)
+        if (h->batches[b].n == 1 && h->batches[b].recs[0].type == GZ_SIGN_REC_ROUND_ENDED) {
+            free((void *)(uintptr_t)h->batches[b].recs[0].bytes.data);
+            h->batches[b].n = 0;
+        }
+    for (size_t b = 0; b < N[1].n_batches; b++)         /* the member's first funding_status has it */
+        for (size_t i = 0; i < N[1].batches[b].n; i++)
+            if (N[1].batches[b].recs[i].type == GZ_FUND_REC_STATUS && gz_rec_find(N[1].batches[b].recs[i].bytes, 12, &tx) == 1) goto found;
+    CHECK(0);
+    return;
+found:
+    VT_WALLET = WWALLET[SCRATCH];
+    VT_WALLET.plan = vw_plan; VT_WALLET.sign_plan = vw_sign; VT_WALLET.adopt = vw_adopt; VT_WALLET.release = vw_release;
+    VT_WALLET.spend_back = vw_back;
+    h->cfg.wallet = &VT_WALLET;
+    gz_put_u64(prev, 1000000);
+    prev[8] = 34;
+    prev[9] = 0x51;
+    prev[10] = 0x20;
+    vj_new();
+    vj_open(GZ_FUND_REC_PLAN);
+    gz_rmsg_put(&VW_R, 2, VT_SCOPE, 32);
+    gz_rmsg_put(&VW_R, 4, check, 32);
+    gz_rmsg_put(&VW_R, 6, "\0\1", 2);
+    vj_u8(8, 0);
+    gz_rmsg_put(&VW_R, 10, "\0\0\0\0\0\0\0\144", 8);
+    gz_rmsg_put(&VW_R, 12, tx.data, tx.len);
+    gz_rmsg_put(&VW_R, 14, prev, sizeof prev);
+    vj_u32(16, 0);
+    vj_shut();
+    vj_open(GZ_FUND_REC_STATUS);
+    gz_rmsg_put(&VW_R, 2, VT_SCOPE, 32);
+    gz_rmsg_put(&VW_R, 4, VT_TX, 32);
+    vj_u8(6, GZ_FUND_ST_AWAITING);
+    vj_u32(8, 1000);
+    vj_u32(10, 2000);
+    vj_shut();
+    vj_form(0x11, VT.form);
+    vj_started(0x11);
+    vt_add(h);
+}
+static void vt_host(void)
+{
+    chp_chan_t *k;
+    void *const mem = CT_XMEM;
+    CT_XMEM = NULL;
+    for (int newer = 0; newer <= 1; newer++) {
+        VT.form = newer ? VTF_UNKNOWN : VTF_RULE1;
+        CT_JOURNAL = vt_add_host;
+        sw_ledger();
+        CHECK(op_replay(0, N[0].n_batches, &k) == GZ_OK);
+        CT_JOURNAL = NULL;
+        CHECK(vt_locked(SCRATCH, VT_SCOPE, VT_TX) == newer && k && k->active == !newer);   /* kills vs-host-set-up */
+        CHECK(h_said(&N[SCRATCH], 0, "chan-terms-refused") == newer);
+        CHECK(h_said(&N[SCRATCH], 0, "builder-version-newer") == newer);
+        CHECK((view_of(SCRATCH, GZ_VIEW_ATTENTION, vt_att_id()) != NULL) == newer);
+        CHECK(!h_said(&N[SCRATCH], 0, "needs_newer"));   /* its way out is its own recovery's records; kills vs-host-said-unread */
+        CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+        op_replay_end();
+    }
+    CT_XMEM = mem;
 }
 
 static void vt_live(const ct_world_t *w)
@@ -675,6 +1059,7 @@ static void vt_live(const ct_world_t *w)
     gz_sign_round_t *r;
     chp_chan_t *k;
     size_t mark, from, n;
+    uint64_t ends;
     int fails = check_failures;
     vt_forms(w);
     memset(w->r->id, 0x11, 32);                         /* the round its records name */
@@ -785,18 +1170,33 @@ static void vt_live(const ct_world_t *w)
         memset(&VT_THEN, 0, sizeof VT_THEN);
         VT_THEN.batches = calloc(H_MAX_BATCHES, sizeof *VT_THEN.batches);
         vt_old(&VT_THEN);
-        vt_old_bytes(&N[1], &VT_THEN);
+        vt_same_bytes(&N[1], &VT_THEN, 1);
         CT_JOURNAL = NULL;
     }
 
-    /* the folder in every form of section 9's table, each started for good */
+    if (ZD_SOLO) {                                      /* the folder kept for the programs that cannot read it */
+        memset(&VT_THEN, 0, sizeof VT_THEN);
+        VT_THEN.batches = calloc(H_MAX_BATCHES, sizeof *VT_THEN.batches);
+        vt_solo(&VT_THEN);
+        vt_same_bytes(&N[1], &VT_THEN, 0);
+    }
+    vt_solo_kept(w);
+    /* the folder in every form of section 9's table, each started for good: as it is first, then whatever its records say
+     * the exit at the end date is the same, byte for byte */
     n = N[1].n_batches;
+    CT_JOURNAL = NULL;
+    sw_ledger();
+    CHECK(op_replay(1, n, &k) == GZ_OK);
+    ends = vt_at_end(w);
+    CHECK(ends != 0);
+    op_replay_end();
     for (int f = 0; f < VTF_N; f++)
-        for (uint8_t p = 0; p <= 2; p++)
-            for (uint32_t v = 1; v <= (p ? 4u : 1u); v++) {
+        for (uint8_t p = 0; p <= 3; p++)
+            for (uint32_t v = 0; v <= (p ? 4u : 0u); v++) {
                 const int want = vt_row(0, f, VTS_LIVE, p, v, 1);
                 const wview_t *a;
                 const h_t *h = &N[SCRATCH];
+                const int newer = f == VTF_UNKNOWN || (f == VTF_SOLO && VT_MAX < 3);
                 gz_bytes_t b;
                 gz_status_t st;
                 VE.form = f;
@@ -807,42 +1207,56 @@ static void vt_live(const ct_world_t *w)
                 sw_ledger();
                 st = op_replay(1, n, &k);
                 CT_JOURNAL = NULL;
-                if (want == VTO_NEWER) {
-                    /* refused, and nothing came of the start: no record, no message, no transaction, no word to the person */
-                    CHECK(st == GZ_ERR_VERSION && h->n_batches == n && h->n_log == 0);
-                    CHECK(!strcmp(gz_node_version_factory(h->n, NULL, NULL), "builder-version-newer"));
-                    op_replay_end();
-                } else {
-                    CHECK(st == GZ_OK && gz_node_version_factory(h->n, NULL, NULL) == NULL);
-                    CHECK(vt_locked(SCRATCH, VT_SCOPE, VT_TX) == (want == VTO_LOCKED));
-                    CHECK(vt_last(h, GZ_FUND_REC_PROFILE, NULL) == NULL || vt_profile_is(h, p, v));   /* the record as it was: none added */
-                    /* kills vs-not-frozen */
-                    CHECK((k && k->active && gz_che_frozen(&k->e)) == (k && want == VTO_LOCKED));
-                    /* the lines, by name and with what becomes of the factory */
-                    CHECK(h_said(h, 0, "builder-version-mismatch") == (want == VTO_LOCKED && f != VTF_NONE));
-                    CHECK(h_said(h, 0, "builder-version-no-records") == (want == VTO_LOCKED && f == VTF_NONE));
-                    CHECK(h_said(h, 0, "kept=exit_only") == (want == VTO_LOCKED));
-                    /* kills vs-old-writer-any-form */
-                    CHECK(h_said(h, 0, "builder-version-old-writer") == (f == VTF_RULE1 && p == 2 && v == 1));
-                    /* the person's notice, and no exit begun, nothing sent for it */
-                    a = view_of(SCRATCH, GZ_VIEW_ATTENTION, vt_att_id());
-                    CHECK((a != NULL) == (want == VTO_LOCKED));         /* kills vs-not-told */
-                    if (a) CHECK(!a->gone && vf8(a, GZ_VAT_CODE) == GZ_ATT_FACTORY_EXIT_ONLY && vf(a, GZ_VAT_FUNDING_TXID, &b) &&
-                                 b.len == 32 && !memcmp(b.data, VT_TX, 32) && vf(a, GZ_VAT_FACTORY_ID, &b) && b.len > 0);
-                    for (uint32_t t = 1010; t < 1013; t++) w_tip(SCRATCH, t);
-                    /* kills vs-left-by-itself */
-                    CHECK(!vt_last(h, GZ_XE_REC_STARTED, NULL) && h_count(h, 0, GZ_ACTION_BROADCAST) == 0 &&
-                          h_count(h, 0, GZ_ACTION_BROADCAST_PACKAGE) == 0);
-                    CHECK(!h_said(h, 0, "gate_failed") && !h_said(h, 0, "gate failed"));
-                    CHECK(gz_node_error_status(h->n) == GZ_OK);
-                    /* found again at the next start from the same records */
-                    sw_ledger();
-                    ea_restart();
-                    CHECK(vt_locked(SCRATCH, VT_SCOPE, VT_TX) == (want == VTO_LOCKED));
-                    op_replay_end();
-                }
+                CHECK(st == GZ_OK);                          /* the owner's rule: started, whatever they say */
+                CHECK(vt_locked(SCRATCH, VT_SCOPE, VT_TX) == (want == VTO_LOCKED));
+                CHECK(vt_last(h, GZ_FUND_REC_PROFILE, NULL) == NULL || vt_profile_is(h, p, v));   /* the record as it was: none added */
+                /* kills vs-not-frozen */
+                CHECK((k && k->active && gz_che_frozen(&k->e)) == (k && want == VTO_LOCKED));
+                /* the lines, by name and with what becomes of the factory */
+                CHECK(h_said(h, 0, "builder-version-mismatch") == (want == VTO_LOCKED && f != VTF_NONE && !newer));
+                CHECK(h_said(h, 0, "builder-version-newer") == newer);
+                CHECK(h_said(h, 0, "builder-version-no-records") == (want == VTO_LOCKED && f == VTF_NONE));
+                CHECK(h_said(h, 0, "kept=exit_only") == (want == VTO_LOCKED) && !h_said(h, 0, "needs_newer"));   /* kills vs-exit-said-unread */
+                /* kills vs-old-writer-any-form */
+                CHECK(h_said(h, 0, "builder-version-old-writer") == (f == VTF_RULE1 && p == 2 && v == 1));
+                /* the person's notice, and no exit begun, nothing sent for it */
+                a = view_of(SCRATCH, GZ_VIEW_ATTENTION, vt_att_id());
+                CHECK((a != NULL) == (want == VTO_LOCKED));         /* kills vs-not-told */
+                if (a) CHECK(!a->gone && vf8(a, GZ_VAT_CODE) == GZ_ATT_FACTORY_EXIT_ONLY && vf(a, GZ_VAT_FUNDING_TXID, &b) &&
+                             b.len == 32 && !memcmp(b.data, VT_TX, 32) && vf(a, GZ_VAT_FACTORY_ID, &b) && b.len > 0);
+                for (uint32_t t = 1010; t < 1013; t++) w_tip(SCRATCH, t);
+                /* kills vs-left-by-itself */
+                CHECK(!vt_last(h, GZ_XE_REC_STARTED, NULL) && h_count(h, 0, GZ_ACTION_BROADCAST) == 0 &&
+                      h_count(h, 0, GZ_ACTION_BROADCAST_PACKAGE) == 0);
+                CHECK(!h_said(h, 0, "gate_failed") && !h_said(h, 0, "gate failed"));
+                CHECK(gz_node_error_status(h->n) == GZ_OK);
+                /* found again at the next start from the same records */
+                sw_ledger();
+                ea_restart();
+                CHECK(vt_locked(SCRATCH, VT_SCOPE, VT_TX) == (want == VTO_LOCKED));
+                /* and at its end date its saved transactions go out, as the undamaged folder's do */
+                CHECK(vt_at_end(w) == ends);
+                op_replay_end();
                 if (check_failures > fails) printf("  vt_live: proposal form %d, profile %u, version %u\n", f, (unsigned)p, (unsigned)v);
             }
+    /* a folder restored from a backup is compared as any other: one factory locked down and said, or none (its records are
+     * the whole judgement). kills vs-restored-uncompared */
+    for (int bad = 0; bad <= 1; bad++) {
+        VE.form = form;
+        VE.profile = 2;
+        VE.version = bad ? 1 + (own == 2) * 3 : own;
+        CT_JOURNAL = vt_edit;
+        CT_RESTORED = 1;
+        sw_ledger();
+        CHECK(op_replay(1, n, &k) == GZ_OK);
+        CT_RESTORED = 0;
+        CT_JOURNAL = NULL;
+        CHECK(vt_locked(SCRATCH, VT_SCOPE, VT_TX) == bad && h_said(&N[SCRATCH], 0, "builder-version-mismatch") == bad);
+        CHECK((view_of(SCRATCH, GZ_VIEW_ATTENTION, vt_att_id()) != NULL) == bad);
+        CHECK(!bad || (k && gz_che_frozen(&k->e)));
+        op_replay_end();
+    }
+    if (!ZD_SOLO) vt_host();
     CT_XSOLO = NULL;
     free(CT_XMEM);
     CT_XMEM = NULL;
@@ -947,6 +1361,8 @@ static void vt_tables(const ct_world_t *w)
     vt_forms(w);
     vt_table();
     vt_hostile();
+    vt_damaged();
+    vt_newer();
     for (int n = 0; n <= 1; n++) N[n].n->vs = was[n];
 }
 static void vt_run(void (*body)(const ct_world_t *w), uint32_t seat, int solo)

@@ -581,6 +581,9 @@ static const char *ct_at_start(gz_node_t *c, chp_chan_t *k)
 #endif
     }
     if (!k->ct.factory) return "older";                                                     /* RULE-NODE:CT_OLDER_REFUSED */
+    /* a host's factory locked down to its exit (verstart.c): no new state is signed over a tree it cannot read. The
+     * member's channel is frozen instead (config): its own penalties and claims stay its engine's */
+    if (k->role == GZ_CH_SIDE_HOST && gz_vs_locked(c, k->scope, &k->fund_op)) return "newer";   /* RULE-NODE:VS_HOST_CHANNEL */
     for (uint32_t i = 0; i < CHP_IDX_MAX && !x; i++)
         if (P(c)->idx[i].used && memcmp(P(c)->idx[i].channel_id, k->channel_id, 32) == 0) x = &P(c)->idx[i];
     if (!x) return "reservation";
