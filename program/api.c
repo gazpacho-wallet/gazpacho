@@ -1231,12 +1231,15 @@ static const char *fac_lobby_id(void *ctx, const uint8_t scope[32])
     return a->node && *a->node && a->node_running ? gz_node_lobby_id(*a->node, scope) : NULL;
 }
 
+static int64_t fac_reserve(void *ctx, const uint8_t scope[32]) { return gzp_api_lobby_reserve(ctx, scope); }
+
 static void fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x)
 {
     memset(x, 0, sizeof *x);
     x->node = a->node && a->node_running ? *a->node : NULL;
     x->lobby_id = fac_lobby_id;
     x->lobby_ctx = a;
+    x->reserve = fac_reserve;
     x->tip = a->chain && a->chain->have_tip ? a->chain->tip.height : 0;
     x->now_s = (int64_t)(gzp_wall_ms() / 1000);
     x->planning_feerate = gzp_api_planning_feerate(a);

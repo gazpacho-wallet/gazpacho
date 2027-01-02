@@ -1,0 +1,67 @@
+# --- The opt-in host reserve (terms.md 4.2a, tests 33 to 39; HH-41): from the seat to the channel, its limits and the
+# invoice's room. Killed by test_node_lobby (tests/node/chan_terms.h ct_reserve_body), test_channel_limits and
+# test_payment_payee. The spec's required faults: L2a removed is hostres-l2a; recomputed at the open hostres-now-rate;
+# the host's check moved to record 34 is hostres-host-aborts, with hostres-host-cap of tools/lobby-mutate.py, which
+# has the other three (sized by C_factory, the host's range cut to 0, the exemption of a C_leaf of 0).
+hostres-open-cap	core/node/chanterms.c	if (out->host_reserve > o->channel_sat / 2) return GZ_CT_WRONG;	
+hostres-open-seat	core/node/chanterms.c	if (!q) return GZ_CT_WRONG;                                                   /* RULE-NODE:CT_RESERVE_SEAT */\n            out->host_reserve = q->host_reserve;	out->host_reserve = q ? q->host_reserve : 0;
+hostres-open-member-seat	core/node/chanterms.c	if (memcmp(s->lobby.m.ckey, p->participants[m].contribution_key, 33) != 0) return GZ_CT_WRONG;\n            out->host_reserve	out->host_reserve
+hostres-now-rate	core/node/chanterms.c	out->host_reserve = s->lobby.m.host_reserve;	{ uint64_t top; (void)gz_lobby_host_reserve(o, c->api.cond.limits.planning_feerate, &out->host_reserve, &top); }
+hostres-accept-record	core/node/chanpart.c	gz_put_u64(u64, tm.reserve);	gz_put_u64(u64, 0);
+hostres-host-aborts	core/node/chanpart.c	if (kind == 1024 && gz_get_u64(v.data) != 0) {	if (gz_get_u64(v.data) != (kind == 1024 ? 0u : k->e.cfg.host_reserve)) {
+hostres-larger-live	core/node/chanpart.c	if (k->said_reserve > k->e.cfg.host_reserve) k->e.cfg.host_reserve = k->said_reserve;	
+hostres-evidence-saved	core/node/chanpart.c	k->said_have = k->said_unsaved = 1;	k->said_have = 1;
+hostres-larger-restart	core/node/chanpart.c	cfg->host_reserve = k->said_reserve > k->ct.host_reserve ? k->said_reserve : k->ct.host_reserve;	cfg->host_reserve = k->ct.host_reserve;
+hostres-restart	core/node/chanpart.c	k->ct.host_reserve = gz_get_u64(v.data);	(void)0;
+hostres-load-cap	core/node/chanpart.c	gz_get_u64(v.data) > sat / 2)	gz_get_u64(v.data) > sat)
+hostres-terms-field	core/node/chanpart.c	if (st == GZ_OK && k->ct.host_reserve) {	if (st == GZ_OK) {
+hostres-at-join-copy	core/node/lobbyslot.c	            *rate = now;                                                /* RULE-NODE:RESERVE_AT_JOIN */\n        return 1;\n	            (void)0;\n
+hostres-at-join-same	core/node/lobbyslot.c	c->api.cond_version > s->cond_seen && c->api.cond.require_host_reserve	c->api.cond.require_host_reserve
+hostres-at-join-off	core/node/lobbyslot.c	    return s->cond.require_host_reserve;\n}	    return s->cond.require_host_reserve && c->api.cond.require_host_reserve;\n}
+hostres-cond-two-forms	core/node/lobbyslot.c	if (p[n - 1] != 1) return 0;	
+hostres-off-silent	core/node/api.c	if (from->require_host_reserve && !to->require_host_reserve) l[n++] = GZ_TT_FIT_HOST_RESERVE;	
+hostres-rate-silent	core/node/api.c	 ||\n        (from->require_host_reserve && to->require_host_reserve && rate_of(b) < rate_of(a)))	)
+hostres-l2a	core/channel/chan_engine.c	if (e->cfg.host_reserve && total > reserve_room(e)) return GZ_CHE_WHY_RESERVE;	
+hostres-l2a-own-pending	core/channel/chan_engine.c	if (e->cfg.host_reserve && total > reserve_room(e))	if (e->cfg.host_reserve && bal + pin > reserve_room(e))
+hostres-host-offer	core/channel/chan_engine.c	if (cap > reserve_room(e)) cap = reserve_room(e);	
+hostres-room-wrap	core/channel/chan_engine.c	return e->cfg.host_reserve < sat ? sat - e->cfg.host_reserve : 0;	return sat - e->cfg.host_reserve;
+hostres-payee-room	core/payment/pay_payee.c	l5_room(c->e, l2a_room(c->e, room, pout), pout)	l5_room(c->e, room, pout)	1
+hostres-payee-invoice	core/payment/pay_payee.c	l5_room(c->e, l2a_room(c->e, room, pout), pout)	l5_room(c->e, room, pout)	2
+hostres-payee-failed-back	core/payment/pay_payee.c	if (u->from == GZ_CH_SIDE_HOST && rem != GZ_CHE_FULFILL) *pin += u->amount;	if (u->from == GZ_CH_SIDE_HOST && !rem) *pin += u->amount;
+# Fix round 1 (rev450a L1, N1; rev450b's missing mutants): a lowered rate and the lobby's copy; the record of a
+# differing record 34 at a start and only for an accept_channel the engine took; the view's field 46. The journal's
+# known type 0x00050024 (ports/storage/journal.c) has no named list: tests/journal/mutate.py makes its faults itself,
+# and test_journal's table of known types is what meets them. The view's line for a lobby the node holds and has not
+# joined is hostres-view-unjoined below. program_host_reserve_regtest does not reach it: its figures before the join are
+# those of a lobby only queried, which program/api_lobby.c works out itself (rev450g L1).
+hostres-at-join-lower	core/node/lobbyslot.c	if (!s->cond.require_host_reserve || ls_plan_rate(now) > ls_plan_rate(*rate))	if (1)
+hostres-at-join-higher	core/node/lobbyslot.c	if (!s->cond.require_host_reserve || ls_plan_rate(now) > ls_plan_rate(*rate))	if (!s->cond.require_host_reserve)
+hostres-at-join-default	core/node/lobbyslot.c	if (!s->cond.require_host_reserve || ls_plan_rate(now) > ls_plan_rate(*rate))	if (!s->cond.require_host_reserve || now > *rate)
+hostres-said-twice	core/node/chanpart.c	k->role != GZ_CH_SIDE_HOST || k->said_have ||	k->role != GZ_CH_SIDE_HOST ||
+hostres-said-equal	core/node/chanpart.c	!fix(rec->bytes, 4, 8, &v) || gz_get_u64(v.data) == k->ct.host_reserve)	!fix(rec->bytes, 4, 8, &v))
+hostres-said-member	core/node/chanpart.c	!(k = find_id(P(c), v.data)) || k->role != GZ_CH_SIDE_HOST || k->said_have ||	!(k = find_id(P(c), v.data)) || k->said_have ||
+hostres-view-seat	core/node/view.c	if (m->has_host_reserve) put64(&w, GZ_VLB_HOST_RESERVE, m->host_reserve);	
+hostres-view-joined	core/node/view.c	    if (m->joined) {\n        if (m->has_host_reserve)	    if (0) {\n        if (m->has_host_reserve)
+hostres-evidence-held	core/node/chanpart.c	        if (said_tried) (void)said_settle(k, said_was, NULL);\n	
+hostres-evidence-settle	core/node/chanpart.c	if (k->e.p.failed || !(k->e.p.open_flags & 2)) {                                    /* RULE-NODE:RESERVE_EVIDENCE_TAKEN */	if (0) {
+hostres-evidence-failed-saved	core/node/chanpart.c	if (k->said_unsaved && !k->e.p.failed && (k->e.p.open_flags & 2) && (st = save_said(c, k, out)) != GZ_OK) return st;	if (k->said_unsaved && (st = save_said(c, k, out)) != GZ_OK) return st;
+# After the merge with the round's own opening, the solo tree's channel and rule 39 (D-fix450m-1 to 5): the evidence kept by
+# a round's opening too (chan_opening.h op_reserve_said), the saved reserve compared at a start (chan_terms.h
+# ct_reserve_at_start), a solo tree's channel carrying it (chan_solo.h, test_node_solo), and a raised fee that would be
+# paid from it (test_channel_limits.c reserve_and_fees, host_reserve).
+hostres-op-evidence	core/node/chanpart.c	        said_tried = said_take(k, kind, rec, &said_was);                                     /* RULE-NODE:OP_RESERVE_EVIDENCE */\n	
+hostres-op-settle	core/node/chanpart.c	    if (said_tried && (st = said_settle(k, said_was, out)) != GZ_OK) return st;\n    return op_after(c, k, out);	    (void)said_tried;\n    return op_after(c, k, out);
+hostres-start-same	core/node/chanterms.c	if (!opening && out->host_reserve != saved) return GZ_CT_WRONG;	(void)saved;
+hostres-start-no-seat	core/node/chanterms.c	if (!opening && !s->lobby.m.joined) out->host_reserve = saved;	
+hostres-solo-dropped	core/node/chanterms.c	out->host_reserve = q->host_reserve;	out->host_reserve = out->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? 0 : q->host_reserve;
+hostres-fee-ahead	core/channel/chan_engine.c	        st->payout_reserve = keep;   /* RULE-CH:AHEAD_RESERVE */	        (void)0;
+hostres-fee-offer	core/channel/chan_engine.c	st->commit_feerate > e->cfg.tree_rate && keep > st->payout_reserve	e->p.upd[e->p.n_upd - 1].kind == GZ_CHE_FEE && keep > st->payout_reserve
+hostres-fee-at-r	core/channel/chan_engine.c	st->commit_feerate > e->cfg.tree_rate && keep > st->payout_reserve	keep > st->payout_reserve
+# Of a record 34 above half the channel only the half counts for the fee (D-rev450d-1; test_channel_limits.c
+# reserve_and_fees).
+hostres-fee-cap	core/channel/chan_engine.c	    if (keep > channel_sat(e) / 2) keep = channel_sat(e) / 2;   /* RULE-CH:AHEAD_RESERVE_CAP */\n	
+hostres-fee-cap-none	core/channel/chan_engine.c	if (keep > channel_sat(e) / 2) keep = channel_sat(e) / 2;	if (keep > channel_sat(e) / 2) keep = 0;
+hostres-fee-cap-funding	core/channel/chan_engine.c	if (keep > channel_sat(e) / 2) keep = channel_sat(e) / 2;	if (keep > e->cfg.base.funding_amount / 2) keep = e->cfg.base.funding_amount / 2;
+# The landing round: field 46 of a lobby not joined yet (chan_terms.h ct_reserve_body).
+hostres-view-unjoined	core/node/view.c	            put64(&w, GZ_VLB_HOST_RESERVE, sat);\n	            (void)sat;\n
+hostres-view-unjoined-rate	core/node/view.c	gz_lobby_member_reserve_on(m, &rate) && gz_lobby_host_reserve(&m->terms, rate, &sat, &cap)	gz_lobby_member_reserve_on(m, &rate) && gz_lobby_host_reserve(&m->terms, 0, &sat, &cap)
