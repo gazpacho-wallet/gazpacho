@@ -32,6 +32,7 @@
             var v = inputs[f].value.trim();
             out[f] = v === "" ? null : /^\d+$/.test(v) ? Number(v) : -1;
           });
+          out.require_host_reserve = reserve.checked;
           return out;
         }
 
@@ -98,6 +99,17 @@
           rows.appendChild(h("div", { class: "cond" }, h("label", { for: id }, W.conditionNames[f]),
             h("div", { class: "ctl" }, input, h("span", { class: "unit" }, W.conditionUnits[f]))));
         });
+
+        /* terms.md 4.2a (OD-16 (b)): off by default. What it costs and what it tells the host are said beside it. */
+        var reserve = h("input", { type: "checkbox", id: "cond-require_host_reserve", "aria-describedby": "cond-reserve-note" });
+        reserve.checked = c.conditions.require_host_reserve === true;
+        reserve.addEventListener("change", changed);
+        rows.appendChild(h("div", { class: "cond" }, h("label", { for: "cond-require_host_reserve" }, W.conditionNames.require_host_reserve),
+          h("div", { class: "ctl" }, reserve)));
+        rows.appendChild(h("p", { class: "small mute", id: "cond-reserve-note" },
+          "The host then always keeps an amount in your channel: what collecting your money at the end date would cost in fees at the rate you plan for " +
+          "(nothing at about 1 sat/vB, where it costs nothing extra). You can receive that much less. The amount is fixed when you join a lobby; a change here applies to lobbies you join later. " +
+          "The host is told that you require it, and could decline such members in other lobbies."));
 
         var form = h("form", { novalidate: true, class: "mine" }, h("h2", {}, "My limits"),
           h("p", { class: "small mute" }, "Start from a preset, then change any number."), presetRow, rows, warn, msg, ui.actions(save));

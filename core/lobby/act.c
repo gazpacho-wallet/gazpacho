@@ -49,8 +49,9 @@ _Static_assert(GZ_LOBBY_MAX_ENV <= GZ_SEND_MAX_RECORDS, "an envelope's records f
 static const struct { uint32_t type, fields; } REC_FIELDS[] = {
     {GZ_REC_LOBBY_OPENED, FLD(4) | FLD(6) | FLD(8) | FLD(10) | FLD(12)},   /* 12 invitation-only (u8 1) */
     {GZ_REC_TERMS_VERSION, FLD(4) | FLD(6)},
-    {GZ_REC_SEAT, FLD(4) | FLD(6) | FLD(10) | FLD(12) | FLD(14) | FLD(16) | FLD(18) | FLD(20) | FLD(22) | FLD(24)},
-                                     /* 8 gone (K1); 22 the payout script (B9-1); 24 the seat's invitation (16) */
+    {GZ_REC_SEAT, FLD(4) | FLD(6) | FLD(10) | FLD(12) | FLD(14) | FLD(16) | FLD(18) | FLD(20) | FLD(22) | FLD(24) |
+                      FLD(26)},      /* 8 gone (K1); 22 the payout script (B9-1); 24 the seat's invitation (16);
+                                      * 26 the declared host reserve (u64; terms.md 4.2a) */
     {GZ_REC_FREEZE, FLD(4) | FLD(6) | FLD(8) | FLD(10)},
     {GZ_REC_LOBBY_ENDED, FLD(4) | FLD(6) | FLD(8) | FLD(10)},
     {GZ_REC_TERMS_RECEIVED, FLD(4) | FLD(6) | FLD(8) | FLD(10)},

@@ -393,7 +393,7 @@ int gz_ct_from_round(gz_node_t *c, const chp_idx_t *x, gz_ct_t *out, gz_ct_leaf_
     gz_tree_params_t prm;
     uint8_t id[32], txid[32];
     uint32_t m;
-    int leaf, kick, st;
+    int leaf, kick, st, opening = !out->factory;   /* at a start the saved terms are the channel's (ct_at_start) */
     if ((st = ct_rebuild(c, r, &prm, &s, why)) != GZ_CT_OK) return st;
     p = &c->sg_d2->prop.p;
     /* CE-1's D from the signed terms, before anything that is worked out from it */
@@ -412,6 +412,29 @@ int gz_ct_from_round(gz_node_t *c, const chp_idx_t *x, gz_ct_t *out, gz_ct_leaf_
     if (!gz_ct_channel_id(txid, out->vout, id) || memcmp(id, x->channel_id, 32) != 0) return GZ_CT_WRONG;   /* RULE-NODE:CT_OWN_LEAF */
     *why = "depth";
     if (!s->host && x->d != out->d) return GZ_CT_WRONG;                                   /* RULE-NODE:CT_SAVED_DEPTH */
+    {
+        /* terms.md 4.2a: the value declared in the join of the seat this round signed with, never the setting or the
+         * planning rate now. A seat that is not this round's has none to give: refused, never taken for 0. At a start
+         * the saved value is the channel's, and the seat must still say the same */
+        const uint64_t saved = out->host_reserve;
+        *why = "seat";
+        if (s->host) {
+            const gz_lobby_host_t *h = &s->lobby.h;
+            const gz_lobby_seat_t *q = NULL;
+            for (uint16_t j = 0; j < h->n_seats && !q; j++)
+                if (memcmp(h->seats[j].ckey, p->participants[m].contribution_key, 33) == 0) q = &h->seats[j];
+            if (!q) return GZ_CT_WRONG;                                                   /* RULE-NODE:CT_RESERVE_SEAT */
+            out->host_reserve = q->host_reserve;
+        } else {
+            if (memcmp(s->lobby.m.ckey, p->participants[m].contribution_key, 33) != 0) return GZ_CT_WRONG;
+            out->host_reserve = s->lobby.m.host_reserve;
+            /* a seat given up with its key epoch (BD2) has no join left to compare: the saved value stands */
+            if (!opening && !s->lobby.m.joined) out->host_reserve = saved;                /* RULE-NODE:CT_RESERVE_NO_SEAT */
+        }
+        *why = "reserve";
+        if (out->host_reserve > o->channel_sat / 2) return GZ_CT_WRONG;                   /* RULE-NODE:CT_RESERVE_CAP */
+        if (!opening && out->host_reserve != saved) return GZ_CT_WRONG;                   /* RULE-NODE:CT_RESERVE_SAME */
+    }
     lf->leaf = c->sg_tree->node[leaf].tx;
     lf->leaf_len = c->sg_tree->node[leaf].tx_len;
     lf->kick = kick >= 0 ? c->sg_tree->node[kick].tx : NULL;   /* a solo tree's channel has no kickoff (CN-1a) */
