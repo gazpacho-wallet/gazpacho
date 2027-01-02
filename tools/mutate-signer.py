@@ -164,7 +164,9 @@ def release_view(src, text):
         spec.loader.exec_module(mod)
     finally:
         sys.dont_write_bytecode = was
-    return mod.release(text)[0]
+    # its lines that hold something: the reader keeps a blank line for each line it leaves out, so a mutant that takes
+    # a whole line from the copies' code would shift that count and look like a change of the release
+    return [line for line in mod.release(text)[0].split("\n") if line.strip()]
 
 
 def both_weights(mutants, weights, default):
