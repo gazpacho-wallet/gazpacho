@@ -1024,6 +1024,7 @@ The host's recovery of 15.6 does not hold it: nothing is lost by waiting (4.7). 
     - the payment is removed by an irrevocable update, so it is credited;
     - the output that carries the payment is spent by a transaction buried B deep, either M's claim (settled) or the host's timeout spend (provably lost);
     - under design 2, the channel output that carries it is paid out at E, and that payout is buried B deep. A channel output unspent at E pays the member everything, payments in flight included (`exit.md` 4.4).
+    - on a channel that the running program does not have (`payment.md` 9, D-heldpay-7), the channel output is spent, that is buried, and A + B blocks have passed since the later of that spend and h. Nothing there follows the payment's own output, and the program could not make the claim; the secret stays on record.
   - Passing h does **not** end it.
 - **(b) Answering a forced or started exit.** This is an exit in progress (`exit_started`, whatever started it, including the host forcing the member's path) whose next step needs the key and has a payment date:
   - the commitment (`exit.md` 6.3 step 5), where a payment claim needs it;

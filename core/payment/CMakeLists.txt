@@ -65,6 +65,13 @@ foreach(node 0 1 2)
     add_test(NAME test_payment_back_matrix_${node}_${outcome} COMMAND test_payment_back matrix ${node} ${outcome})
   endforeach()
 endforeach()
+# D-heldpay-1: a node stopped at each of its actions and started without one of its channels, or both; paid, paid with two
+# such starts in a row, failed
+foreach(who 0 1 2 3)
+  foreach(what 0 1 2)
+    add_test(NAME test_payment_back_held_${who}_${what} COMMAND test_payment_back held ${who} ${what})
+  endforeach()
+endforeach()
 # SL2-C4b: payments through the BOLT 4 onion (core/onion), end to end
 gz_pay_test(test_payment_onion test_payment_onion.c)
 gz_pay_test(test_payment_reuse test_payment_reuse.c 12)

@@ -288,8 +288,8 @@ static void concurrent(void)
 /* ---- D-heldpay-1: a start whose signer does not bind one channel again. What stands in its place knows no payment, and
  * nothing is concluded from that: a forward whose payee's channel is not there is not failed back, one whose secret the
  * host holds is not taken as settled upstream, and a payee does not take a release as credited. Node `nd`'s program stops
- * at each of its actions, starts without its channel `ch`, runs and hears of two blocks, and starts again with it. Then
- * the payment was made once, or not at all ---- */
+ * at each of its actions, starts without the channels of `without`, once or twice in a row, runs and hears of two blocks
+ * each time, and starts again with them. Then the payment was made once, or not at all ---- */
 static uint32_t held_paid, held_back, held_kept;
 
 /* While the channel is not there: each record that needs its answer is as it was. */
@@ -322,13 +322,14 @@ static void held_records(const sp_node_t *nd, uint32_t ch, const gz_pay_persist_
         if (was->inv[i].used && was->inv[i].ch == ch) CHECK(memcmp(&q->inv[i], &was->inv[i], sizeof was->inv[i]) == 0);
 }
 
-static void held_start(int host, uint32_t ch, int failing)
+static void held_start(int host, uint32_t without, int failing, int starts)
 {
     static gz_pay_persist_t was;
     gz_pay_invoice_t inv, use;
     uint8_t why = 0;
     long k;
-    int ended = 0, before;
+    int ended = 0, before, j;
+    uint32_t ch;
     held_paid = held_back = held_kept = 0;
     for (k = 0; !ended && k < 200; k++) {
         const gz_pay_outp_t *o;
@@ -343,12 +344,15 @@ static void held_start(int host, uint32_t ch, int failing)
         ended = !nd->crashed;
         if (!ended) {
             was = *nd->jp;
-            CHECK(sp_restart_without(&S, nd, 1u << ch) && sp_sync(&S) == 0);
-            sp_set_tip(&S, S.tip + 1u);
-            CHECK(sp_sync(&S) == 0);
-            sp_set_tip(&S, S.tip + 1u);
-            CHECK(sp_sync(&S) == 0);
-            held_records(nd, ch, &was);
+            for (j = 0; j < starts; j++) {
+                CHECK(sp_restart_without(&S, nd, without) && sp_sync(&S) == 0);
+                sp_set_tip(&S, S.tip + 1u);
+                CHECK(sp_sync(&S) == 0);
+                sp_set_tip(&S, S.tip + 1u);
+                CHECK(sp_sync(&S) == 0);
+                for (ch = 0; ch < nd->n_ch; ch++)
+                    if (without & (1u << ch)) held_records(nd, ch, &was);
+            }
             CHECK(sp_restart(&S, nd) && sp_sync(&S) == 0);
         }
         o = sp_payment(&S, 1);
@@ -363,7 +367,7 @@ static void held_start(int host, uint32_t ch, int failing)
         }
         CHECK(S.v_p4 == 0 && S.v_p5 == 0 && S.v_up == 0 && S.v_failup == 0 && S.v_early == 0);
         CHECK(S.host.e[SP_A]->p.n_upd == 0 && S.host.e[SP_B]->p.n_upd == 0);
-        if (check_failures != before) printf("  (%s without its channel %u from action %ld, %s)\n", nd->name, ch, k, failing ? "failing" : "paid");
+        if (check_failures != before) printf("  (%s without its channels %x from action %ld, %s)\n", nd->name, without, k, failing ? "failing" : "paid");
         sp_free(&S);
     }
     CHECK(ended && k > 8 && held_kept > 0 && (failing ? held_back > 0 : held_paid > 0));
@@ -395,6 +399,7 @@ static int stop_when(sp_node_t *nd, int (*is)(const gz_pay_persist_t *))
 static int is_out(const gz_pay_persist_t *p) { return p->fwd[0].used && p->fwd[0].out_committed && !p->fwd[0].has_preimage; }
 static int is_added(const gz_pay_persist_t *p) { return p->fwd[0].used && p->fwd[0].state == GZ_PAY_FWD_OUT && !p->fwd[0].out_committed; }
 static int is_secret(const gz_pay_persist_t *p) { return p->fwd[0].used && p->fwd[0].state == GZ_PAY_FWD_OUT && p->fwd[0].has_preimage; }
+static int is_new(const gz_pay_persist_t *p) { return p->in[0].used && p->in[0].state == GZ_PAY_IN_NEW; }
 static int is_released(const gz_pay_persist_t *p) { return p->in[0].used && p->in[0].state == GZ_PAY_IN_RELEASED; }
 
 /* D-heldpay-2: a channel that is not bound does not stop the host's dates. The channel is called for at its own date, not a
@@ -479,9 +484,55 @@ static void held_view(void)
     sp_free(&S);
 }
 
-/* With no argument: everything but the kill matrix. "matrix NODE OUTCOME"
- * (NODE 0 payer, 1 host, 2 payee; OUTCOME 0 paid, 1 failed): one part of
- * it, so that each test entry stays short under the sanitizers. */
+/* D-heldpay-7: what a payee released on a channel that no run has again, whose output is spent, holds the lock until the host
+ * has had its time on chain, and not for ever: A + B blocks (the channel's own) from the later of that spend and the
+ * payment's expiry. Never on a channel this run has, or while the spend is not buried or its block not known. The record,
+ * the invoice and the secret stay. */
+static void held_ended(int released)
+{
+    gz_pay_invoice_t inv;
+    gz_pay_view_t v;
+    gz_pay_in_t was;
+    gz_pay_inv_t iwas;
+    gz_pay_chan_t *c;
+    uint8_t why = 0;
+    int late;
+    start_with_invoice(&inv);
+    CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_OK && stop_when(&S.payee, released ? is_released : is_new));
+    CHECK(sp_restart_without(&S, &S.payee, 1u) && sp_sync(&S) == 0);
+    c = &S.payee.pay->cfg.ch[0];
+    was = S.payee.pay->p.in[0];
+    iwas = S.payee.pay->p.inv[0];
+    for (late = 0; late < 2; late++) {                             /* the spend before the payment's expiry, or after it */
+        const uint32_t at = late ? was.cltv + 40u : was.cltv - 20u, end = (late ? at : was.cltv) + c->A + c->B;
+        int i;
+        for (i = 0; i < 6; i++) {
+            /* 0: not buried, 1: its block not known, 2: the last block, 3: the first past it, 4: that spend gone, 5: again */
+            const int over = i != 0 && i != 4, ended = i == 3 || i == 5;
+            c->over = (uint8_t)over;
+            c->over_at = i == 1 ? 0 : at;
+            sp_set_tip(&S, i == 2 ? end - 1u : i == 3 ? end : end + 500u);
+            CHECK(sp_tick(&S, &S.payee) == 0);
+            CHECK(gz_pay_holds(S.payee.pay, NULL, 0) == (released && !ended ? 1u : 0u));   /* kills pay-ended-never, pay-ended-expiry, pay-ended-spend, pay-ended-margin-a, pay-ended-margin-b, pay-ended-unburied, pay-ended-unknown, pay-ended-hold */
+            CHECK(gz_pay_unreleased_in(S.payee.pay) == (!released && !ended ? 1u : 0u));   /* kills pay-ended-unreleased */
+            CHECK(gz_pay_view_received(S.payee.pay, inv.hash, &v) == GZ_PAY_OK && v.state != GZ_PAY_ST_DONE && v.state != GZ_PAY_ST_FAILED);
+            CHECK((v.state == GZ_PAY_ST_STUCK && v.may_need_chain && v.back_by == 0) == ended);   /* kills pay-ended-view */
+            CHECK(memcmp(&S.payee.pay->p.in[0], &was, sizeof was) == 0 && memcmp(&S.payee.pay->p.inv[0], &iwas, sizeof iwas) == 0);
+        }
+    }
+    CHECK(sp_restart(&S, &S.payee));                               /* the channel is back: the record waits for it again */
+    c = &S.payee.pay->cfg.ch[0];
+    c->over = 1;
+    c->over_at = was.cltv;
+    sp_env(&S, &S.payee);
+    CHECK(gz_pay_holds(S.payee.pay, NULL, 0) + gz_pay_unreleased_in(S.payee.pay) == 1u);   /* kills pay-ended-known */
+    sp_free(&S);
+}
+
+/* With no argument: everything but the kill matrix and the starts with a channel left out at every action. "matrix NODE
+ * OUTCOME" (NODE 0 payer, 1 host, 2 payee; OUTCOME 0 paid, 1 failed) and "held WHO WHAT" (WHO 0 the host without the
+ * payee's channel, 1 without the payer's, 2 without both, 3 the payee without its own; WHAT 0 paid, 1 paid with two such
+ * starts in a row, 2 failed): one part of each, so that each test entry stays short under the sanitizers. */
 int main(int argc, char **argv)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
@@ -491,21 +542,23 @@ int main(int argc, char **argv)
         secp256k1_context_destroy(ctx);
         return check_done();
     }
+    if (argc == 4 && strcmp(argv[1], "held") == 0) {
+        static const uint32_t WITHOUT[4] = {1u << SP_B, 1u << SP_A, 1u << SP_A | 1u << SP_B, 1u};
+        const int who = atoi(argv[2]), what = atoi(argv[3]);
+        CHECK(who >= 0 && who < 4 && what >= 0 && what < 3);
+        if (!check_failures) held_start(who != 3, WITHOUT[who], what == 2, what == 1 ? 2 : 1);
+        secp256k1_context_destroy(ctx);
+        return check_done();
+    }
     p4_kills();
     fail_back();
     concurrent();
     readd_once();
-    {
-        int failing;
-        for (failing = 0; failing < 2; failing++) {
-            held_start(1, SP_B, failing);
-            held_start(1, SP_A, failing);
-            held_start(0, 0, failing);
-        }
-    }
     held_dates();
     held_not_offered();
     held_view();
+    held_ended(1);
+    held_ended(0);
 #else
     (void)argc;
     (void)argv;
@@ -518,6 +571,7 @@ int main(int argc, char **argv)
     (void)held_dates;
     (void)held_not_offered;
     (void)held_view;
+    (void)held_ended;
 #endif
     secp256k1_context_destroy(ctx);
     return check_done();

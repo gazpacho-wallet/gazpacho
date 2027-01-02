@@ -82,12 +82,12 @@ static int po_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, CT_PAID c
  * lobby whose channels member A's signer binds no more, or NULL (po_restored, with PO_UNBOUND). */
 static const uint8_t *PO_UNHELD;
 static int PO_UNBOUND;
-/* The host's signer binds every channel but the one of this index `c` (po_held_at). */
+/* The host's signer binds every channel but the one of this index `c` (1), or none (2) (po_held_at). */
 static int PO_LEFT_OUT;
 static uint32_t PO_LEFT_C;
 static int po_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint8_t funding_txid[32], uint64_t *amount)
 {
-    if (PO_LEFT_OUT && *(int *)ctx == PO_H && b->c == PO_LEFT_C) return 1;
+    if (PO_LEFT_OUT && *(int *)ctx == PO_H && (PO_LEFT_OUT == 2 || b->c == PO_LEFT_C)) return 1;
     if (PO_UNHELD && *(int *)ctx == PO_A && !memcmp(b->scope, PO_UNHELD, 32)) return 1;
     if (ct_bind(&CT_SIDE[*(int *)ctx ? 1 : 0], b, sg, funding_txid, amount) != 0) return 1;
     sg->sign_other = po_sign_other;
@@ -1708,13 +1708,29 @@ static void po_cheats(const ct_world_t *w)
  * host's 16 records until the spend is buried, in each run, and no longer: what the host's person is told of a full list
  * counts it, or gives the time and the block at which it makes room. */
 static int po_waits(void) { return po_waits_at(PO_H); }   /* the host's */
-static int PO_OVER_LEFT;       /* 1: the host's later runs do not bind that channel (D-heldpay-6) */
+static int PO_OVER_LEFT;       /* 1: the host's later runs do not bind that channel (D-heldpay-6); 2: they refuse its terms */
 static int po_held(void)
 {
     const gz_pay_t *y = &N[PO_H].n->chp->pay;
     for (uint32_t i = 0; i < GZ_PAY_MAX_OUTP; i++)
         if (y->p.outp[i].used && y->p.outp[i].state == GZ_PAY_OUT_PENDING && y->p.outp[i].committed) return 1;
     return 0;
+}
+/* Byte `at` of what node n's journal holds of the terms of member m's channel (gz_ct_encode), `by` more than it was. */
+static int po_saved_term(int n, int m, size_t at, int by)
+{
+    const chp_chan_t *k = po_ch(n, m);
+    int found = 0;
+    for (size_t b = 0; b < N[n].n_batches; b++)
+        for (size_t i = 0; i < N[n].batches[b].n; i++) {
+            const gz_record_t *r = &N[n].batches[b].recs[i];
+            gz_bytes_t v;
+            if (r->type != 0x00050022u || gz_rec_find(r->bytes, 2, &v) != 1 || memcmp(v.data, k->channel_id, 32) != 0) continue;
+            if (gz_rec_find(r->bytes, 4, &v) != 1 || v.len <= at) continue;
+            ((uint8_t *)(uintptr_t)v.data)[at] = (uint8_t)(v.data[at] + by);
+            found++;
+        }
+    return found == 1;
 }
 static void po_pending_over(const ct_world_t *w)
 {
@@ -1729,9 +1745,13 @@ static void po_pending_over(const ct_world_t *w)
     po_turns();
     CHECK(po_waits() == 1);
     if (PO_OVER_LEFT) {
+        const int refused = PO_OVER_LEFT == 2;                     /* its terms are, before the signer is asked */
         PO_LEFT_C = po_ch(PO_H, PO_A)->c;
-        PO_LEFT_OUT = 1;
+        PO_LEFT_OUT = !refused;
+        CHECK(po_saved_term(PO_H, PO_A, refused ? 2 : 29, refused ? 1 : -1));        /* D, which the round has too; or M_host, the channel's own */
         CHECK(po_restart(PO_H, N[PO_H].n_batches) && !po_ch(PO_H, PO_A)->active && po_waits() == 1);
+        CHECK(said(PO_H, 0, "chan-terms-refused") == refused && (po_ch(PO_H, PO_A)->ct.n == 0) == refused);
+        if (!refused) CHECK(N[PO_H].n->chp->pcfg.ch[po_ch(PO_H, PO_A) - N[PO_H].n->chp->ch].M_host == 7);   /* kills pay-held-dates-host */
     }
     for (int run = 0; run < 2; run++) {
         PO_CONF = CHP_BURY - 1u;
@@ -1741,7 +1761,7 @@ static void po_pending_over(const ct_world_t *w)
         PO_CONF = CHP_BURY;
         po_word(PO_H, PO_A, GZ_CHAIN_OUTPOINT_SPENT);              /* of a channel stopped already; kills payon-over-untold */
         w_tip(PO_H, 1002 + 10 * (uint32_t)run);
-        CHECK(po_waits() == 0);                                    /* kills pay-over-bound */
+        CHECK(po_waits() == 0);                                    /* kills pay-over-bound, pay-over-refused */
         po_word(PO_H, PO_A, GZ_CHAIN_OUTPOINT_UNSPENT);
         w_tip(PO_H, 1003 + 10 * (uint32_t)run);
         CHECK(po_waits() == 1);                                    /* kills payon-over-kept */
@@ -2294,13 +2314,15 @@ static int po_held_at(int m, int at)
         return 0;
     }
     PO_LEFT_C = po_ch(PO_H, m)->c;
-    PO_LEFT_OUT = 1;
-    CHECK(po_restart(PO_H, N[PO_H].n_batches));
-    CHECK(!po_ch(PO_H, m)->active && po_ch(PO_H, m == PO_A ? PO_B : PO_A)->active);
-    for (int i = 0; i < 2; i++) {
-        w_tip(PO_H, 1001);
-        po_turns();
-        NOW += 60000;
+    for (int s = 0; s < 2; s++) {                                  /* two such starts in a row, the second at every other place without both */
+        PO_LEFT_OUT = s && at % 2 ? 2 : 1;
+        CHECK(po_restart(PO_H, N[PO_H].n_batches));
+        CHECK(!po_ch(PO_H, m)->active && po_ch(PO_H, m == PO_A ? PO_B : PO_A)->active == (PO_LEFT_OUT == 1));
+        for (int i = 0; i < 2; i++) {
+            w_tip(PO_H, 1001);
+            po_turns();
+            NOW += 60000;
+        }
     }
     PO_LEFT_OUT = 0;
     CHECK(po_restart(PO_H, N[PO_H].n_batches) && po_ch(PO_H, m)->active);
@@ -2323,11 +2345,11 @@ static int po_held_at(int m, int at)
     }
 }
 static int PO_HELD_WHO, PO_HELD_AT, PO_HELD_ENDED;
-static void po_held_host(const ct_world_t *w)                      /* 12 places: a member keeps 16 invoices, each for its hour */
+static void po_held_host(const ct_world_t *w)                      /* 8 places: the lobby's terms last no longer */
 {
     if (!po_ready(w)) { PO_HELD_ENDED = -1; return; }
     CHECK(po_give(PO_A, 500, "held-a") && po_give(PO_B, 100, "held-b"));
-    for (int i = 0; i < 12 && !PO_HELD_ENDED; i++) {
+    for (int i = 0; i < 8 && !PO_HELD_ENDED; i++) {
         if (!po_held_at(PO_HELD_WHO, PO_HELD_AT)) PO_HELD_ENDED = PO_HELD_LOST ? -1 : 1;
         else PO_HELD_AT++;
     }
@@ -2345,6 +2367,128 @@ static void po_held_all(void)
         /* without the payer's channel nothing comes back: the payer offers again what the host had not taken */
         CHECK(PO_HELD_ENDED == 1 && PO_HELD_AT > 12 && PO_HELD_PAID > 0 && (i == 1) == (PO_HELD_BACK == 0));
     }
+}
+
+/* The items of A's lock that wait for a released payment: as the lock reads them, by the same record with no payment engine
+ * (as when every channel is left out), and by that record read on its own (the watcher's list). All three say the same. */
+static int po_lock_read(void);
+static int po_lock_items(void)
+{
+    gz_il_holds_t h;
+    int n;
+    memset(&h, 0, sizeof h);
+    gz_chp_il_holds(N[PO_A].n, &h);
+    n = (int)h.n_items;
+    CHECK(po_lock_read() == n);
+    return n;
+}
+static int po_lock_read(void)                                      /* the last two */
+{
+    static uint8_t b[sizeof(gz_pay_persist_t) + 64];
+    gz_node_t *c = N[PO_A].n;
+    gz_il_holds_t h;
+    gz_record_t rec;
+    uint8_t flags[4];
+    size_t at = 0;
+    int n;
+    gz_put_u32(flags, 0);
+    memset(&rec, 0, sizeof rec);
+    rec.type = 0x00060010u;                                        /* payment_state: no flag */
+    CHECK(gz_rec_put(b, sizeof b, &at, 2, flags, 4) == GZ_OK && gz_rec_put(b, sizeof b, &at, 4, (const uint8_t *)&c->chp->pay.p, sizeof c->chp->pay.p) == GZ_OK);
+    rec.bytes.data = b;
+    rec.bytes.len = at;
+    CHECK(gz_chp_il_claims_rec(c, &rec, &h) == 1);
+    n = (int)h.n_items;                                            /* kills pay-ended-record */
+    c->chp->psnap = c->chp->pay.p;
+    c->chp->have_psnap = 1;
+    c->chp->pay_ready = 0;
+    memset(&h, 0, sizeof h);
+    gz_chp_il_holds(c, &h);
+    c->chp->pay_ready = 1;
+    CHECK((int)h.n_items == n);                                    /* kills pay-ended-no-engine */
+    return n;
+}
+
+static void po_old_word(gz_chain_kind_t kind, uint32_t conf)       /* of the output of A's old channel */
+{
+    gz_event_t ev;
+    const chp_chan_t *k = &N[PO_A].n->chp->ch[0];
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = kind;
+    memcpy(ev.u.chain.outpoint.txid, k->chan_txid, 32);
+    ev.u.chain.outpoint.vout = k->chan_vout;
+    memset(ev.u.chain.txid, 0xe7, 32);
+    ev.u.chain.confirmations = conf;
+    CHECK(w_event(PO_A, &ev) == GZ_OK);
+}
+
+/* D-heldpay-7: that channel never comes back. The lock waits for the payment until the channel's output is spent and that is
+ * buried, and the host has had its time on chain since; passing the payment's expiry alone ends nothing. What is over keeps
+ * its record and its secret until nothing else is left: then a new invoice, or a payment to the new channel, takes its place. */
+static void po_held_ends(const gz_pay_in_t *was)
+{
+    gz_pay_persist_t *q = &N[PO_A].n->chp->pay.p;
+    const gz_ct_t *t = &N[PO_A].n->chp->ch[0].ct;
+    const uint32_t tip = was->cltv + 100u, at = tip - CHP_BURY + 1u, end = at + t->A + t->B;
+    uint8_t inv[GZ_PAY_CMD_INVOICE_LEN], more[GZ_PAY_CMD_INVOICE_LEN];
+    const uint64_t bal = po_bal(PO_A);
+    gz_pay_inv_t *held = NULL;
+    gz_pay_persist_t keep;
+    int n = 0;
+    for (uint32_t i = 0; i < GZ_PAY_MAX_INV; i++)
+        if (q->inv[i].used && !memcmp(q->inv[i].hash, was->hash, 32)) held = &q->inv[i];
+    CHECK(held != NULL && po_lock_items() == 1);
+    if (!held) return;
+    w_tip(PO_A, tip);
+    CHECK(po_lock_items() == 1);
+    po_old_word(GZ_CHAIN_OUTPOINT_SPENT, CHP_BURY - 1u);
+    w_tip(PO_A, end + 50u);
+    CHECK(po_lock_items() == 1);
+    w_tip(PO_A, tip);
+    po_old_word(GZ_CHAIN_OUTPOINT_SPENT, CHP_BURY);
+    w_tip(PO_A, end - 1u);
+    CHECK(po_lock_items() == 1);                                   /* kills pay-ended-at */
+    /* every invoice's place: what the lock waits for is not for the taking */
+    while (n < (int)GZ_PAY_MAX_INV + 1 && po_invoice(PO_A, 1, inv) == 201) n++;
+    CHECK(n > 0 && n < (int)GZ_PAY_MAX_INV && held->state == GZ_PAY_INV_HELD && !memcmp(held->hash, was->hash, 32));   /* kills pay-ended-place-early */
+    w_tip(PO_A, end);
+    CHECK(po_lock_items() == 0);                                   /* kills pay-ended-untold, pay-ended-never */
+    N[PO_A].n->chp->ch[0].active = 1;                              /* on a channel this run has, no such record is over */
+    CHECK(po_lock_read() == 1);                                    /* kills pay-ended-active */
+    N[PO_A].n->chp->ch[0].active = 0;
+    CHECK(memcmp(&q->in[0], was, sizeof *was) == 0 && held->state == GZ_PAY_INV_HELD && !memcmp(held->hash, was->hash, 32));
+    po_old_word(GZ_CHAIN_OUTPOINT_UNSPENT, 0);
+    w_tip(PO_A, end + 1u);
+    CHECK(po_lock_items() == 1);                                   /* that spend is gone */
+    po_old_word(GZ_CHAIN_OUTPOINT_SPENT, end + 1u - at + 1u);
+    w_tip(PO_A, end + 2u);
+    CHECK(po_lock_items() == 0);
+    /* the places of the payments, all taken by such records: one that is not over is not for the taking, one that is, is */
+    keep = *q;
+    for (uint32_t i = 1; i < GZ_PAY_MAX_IN; i++) {
+        CHECK(!q->in[i].used);
+        q->in[i] = *was;
+        q->in[i].id = was->id + 100u + i;
+    }
+    for (int over = 0; over < 2; over++) {
+        if (!over) po_old_word(GZ_CHAIN_OUTPOINT_UNSPENT, 0);
+        else po_old_word(GZ_CHAIN_OUTPOINT_SPENT, CHP_BURY + 20u);
+        w_tip(PO_A, end + 3u + (uint32_t)over);
+        w_tip(PO_H, end + 3u + (uint32_t)over);
+        CHECK(po_hostpay(PO_A, inv, over ? "hp-5" : "hp-4") == 202);
+        po_turns();
+        CHECK(po_bal(PO_A) == bal + (uint64_t)over);               /* kills pay-ended-in-any, pay-ended-in-never */
+        CHECK((held->used && held->state == GZ_PAY_INV_HELD) == !over);   /* kills pay-ended-in-invoice */
+        for (uint32_t i = 1; !over && i < GZ_PAY_MAX_IN; i++) CHECK(q->in[i].used && q->in[i].ch == 0);
+    }
+    memcpy(q->inv, keep.inv, sizeof q->inv);                       /* and the invoice's place, as it was before */
+    memcpy(q->in, keep.in, sizeof q->in);
+    for (uint32_t i = 0; i < GZ_PAY_MAX_INV; i++)
+        if (!memcmp(q->inv[i].hash, inv, 32)) q->inv[i].state = GZ_PAY_INV_PAID;
+    CHECK(po_invoice(PO_A, 1, more) == 201 && held->state == GZ_PAY_INV_HELD && !memcmp(held->hash, was->hash, 32));   /* a paid one's first: kills pay-ended-place-first */
+    CHECK(po_invoice(PO_A, 1, more) == 201);
+    CHECK(held->used && memcmp(held->hash, was->hash, 32) != 0 && !q->in[0].used);   /* kills pay-ended-place-never, pay-ended-place-record */
 }
 
 /* The same at a member that is paid. A has given the secret of a payment and is lost before the host has answered; it
@@ -2387,6 +2531,7 @@ static void po_held_payee(const ct_world_t *w)
     }
     CHECK(po_give(PO_A, 20, "hp-3"));                              /* and the new channel is paid as any other */
     CHECK(memcmp(&q->in[0], &was, sizeof was) == 0);
+    po_held_ends(&was);
     no_errors(0);
 }
 static void po_planned(const ct_world_t *w);   /* hostrec_solo.h: the host has its recovery's plan saved as well */
@@ -2418,7 +2563,7 @@ static void test_pay_on(void)
     PO_HOST_SEES = -1;
     po_run(po_cheats);                                             /* kills payon-spent-unconfirmed */
     PO_CONF = 1;
-    for (PO_OVER_LEFT = 0; PO_OVER_LEFT < 2; PO_OVER_LEFT++) po_run(po_pending_over);
+    for (PO_OVER_LEFT = 0; PO_OVER_LEFT < 3; PO_OVER_LEFT++) po_run(po_pending_over);
     PO_OVER_LEFT = 0;
     for (PO_OLD_AT = 0; PO_OLD_AT < 2; PO_OLD_AT++)
         for (PO_OLD = 0; PO_OLD < 4; PO_OLD++) po_run(po_older);

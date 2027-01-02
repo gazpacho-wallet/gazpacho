@@ -520,6 +520,8 @@ typedef struct {
     uint8_t watch_said;             /* a host: the last word its log has of this output's watch, GZ_CHAIN_WATCH_PENDING or
                                      * _FAILED; 0 when it is answered or nothing was said (host_watch_word) */
     uint8_t spent_deep;             /* this run's view has the output's spend CHP_BURY deep (host_spent; a member: on_spent) */
+    uint32_t spent_at;              /* a member's, with spent_deep: the block of that spend (D-heldpay-7) */
+    uint8_t was_solo;               /* this start refused its terms, which were a solo tree's (host_watches) */
 #endif
     uint32_t snap_restores;         /* the restored records loaded before its first snapshot (np.restores_loaded) */
     int from_backup;                /* at this start: it existed before a restore, so its state may be an old one */

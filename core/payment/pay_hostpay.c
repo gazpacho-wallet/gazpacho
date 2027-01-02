@@ -48,7 +48,8 @@ static int present(const gz_pay_t *p, const gz_pay_outp_t *o, gz_che_htlc_t *inf
  * (D-fix462b-2): that channel takes no part in any payment again, and a
  * host pays many members, so each one that closed would take a place for
  * good. Whether the member took the money is then told by the chain alone;
- * the mark holds all the same. `over` is read by the record's slot: in a
+ * the mark holds all the same. A member's own goes so too where its channel
+ * has no engine in this run, past h_in (D-heldpay-6). `over` is read by the record's slot: in a
  * journal from before channel_open's field 35 (test builds) that slot may
  * hold another channel than the one that was paid over, and a payment still
  * pending on a live channel may then lose its record early. Its invoice is

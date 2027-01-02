@@ -189,6 +189,7 @@ typedef struct {
                                       * view says it again in each run). HP-7: a payment of the host still pending there
                                       * no longer needs its channel; a member's neither, where the channel has no engine
                                       * in this run (D-heldpay-6) */
+    uint32_t over_at;                /* with `over`: the block that spend is in; 0 not known (gz_pay_ended) */
     uint8_t node_id[33];             /* the member's node_key(ch) (the payee's invoice key) */
     uint8_t host_id[33];             /* the host's long-term key */
     uint8_t channel_id[32];          /* Part 2: the channel_id a quote or hold invoice names (PW-3, PW-12) */
@@ -612,7 +613,8 @@ typedef struct {
 gz_pay_err_t gz_pay_view_sent(const gz_pay_t *p, const uint8_t request_id[GZ_PAY_REQ_LEN], gz_pay_view_t *v);
 /* The payee's payment of the invoice with `hash`: pending once an incoming
  * payment is in the log (back_by gz_pay_claim_date once released), done
- * once the fulfil's removal is irrevocably committed (PM-17), failed when
+ * once the fulfil's removal is irrevocably committed (PM-17), stuck with
+ * may_need_chain and no back_by once gz_pay_ended says so, failed when
  * the last one on record was failed back (a refused add leaves no record);
  * stuck, with may_need_chain, from go_on_chain_by(h) − A to that date
  * inclusive, while its own route is open; once the tip has passed that date
@@ -634,6 +636,10 @@ uint32_t gz_pay_go_on_chain_by(uint32_t h, uint32_t n, uint32_t A, uint32_t B, u
  * host's direct timeout (CLAIM-SAFETY 1.4, 1.5): h − A, CE-3's release
  * deadline, and *own 0. `own` may be NULL. */
 uint32_t gz_pay_claim_date(uint32_t h, uint32_t tip, uint32_t n, uint32_t A, uint32_t B, uint32_t M, int *own);
+/* D-heldpay-7: 1 once an incoming payment of expiry h, on a channel this run does not have, is over at `tip`. The
+ * channel's output is spent and that is buried, in block over_at (0: not so, or not known), and since the later of that
+ * block and h the host has had A blocks for its timeout spend to confirm and B for its burial. */
+int gz_pay_ended(uint32_t h, uint32_t tip, uint32_t over_at, uint32_t A, uint32_t B);
 
 /* attention (local-api.md 11.4) */
 #define GZ_PAY_ATT_HOST_RESTORE_UNPROVEN 0x01u   /* the host's records are not proved current (H22) */
@@ -799,11 +805,14 @@ typedef struct {
 /* The member's released, unremoved incoming payments (H3 a), in record
  * order, at most `cap`; the count of all of them is returned. A payment
  * stays here until its record ends (the removal irrevocably committed):
- * passing h never ends it (IL-4). */
+ * passing h never ends it (IL-4). On a channel this run does not have it
+ * ends by gz_pay_ended (D-heldpay-7), and its record and secret stay until
+ * their places are needed. */
 uint32_t gz_pay_holds(const gz_pay_t *p, gz_pay_hold_t *out, uint32_t cap);
 /* The member's incoming payments that are committed or in the log but whose
  * secret is not released and whose fail-back has not been taken yet: what
- * IL-5 step 3 waits for, at most PREFREEZE_S (IL-D16). */
+ * IL-5 step 3 waits for, at most PREFREEZE_S (IL-D16); none that
+ * gz_pay_ended ends. */
 uint32_t gz_pay_unreleased_in(const gz_pay_t *p);
 
 #ifdef __cplusplus

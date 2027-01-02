@@ -601,7 +601,7 @@ static void xh_run(gz_pay_t *p, gz_pay_out_t *out)
         const gz_pay_chan_t *c;
         gz_hn_held_t st;
         gz_che_htlc_t io;
-        char buf[GZ_PAY_INV_STR];
+        char buf[GZ_PAY_INV_STR] = {0};  /* the whole of it goes into the record */
         uint8_t s;
         if (!h->used || h->ch >= p->cfg.n_ch || p->xh_fresh[i]) continue;
         c = &p->cfg.ch[h->ch];

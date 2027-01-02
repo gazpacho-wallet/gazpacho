@@ -9,6 +9,11 @@ uint32_t gz_pay_go_on_chain_by(uint32_t h, uint32_t n, uint32_t A, uint32_t B, u
     return (uint64_t)h > sub ? (uint32_t)(h - sub) : 0u;
 }
 
+int gz_pay_ended(uint32_t h, uint32_t tip, uint32_t over_at, uint32_t A, uint32_t B)
+{
+    return over_at && (uint64_t)tip >= (uint64_t)(over_at > h ? over_at : h) + A + B;
+}
+
 uint32_t gz_pay_claim_date(uint32_t h, uint32_t tip, uint32_t n, uint32_t A, uint32_t B, uint32_t M, int *own)
 {
     uint32_t by = gz_pay_go_on_chain_by(h, n, A, B, M);
@@ -88,6 +93,11 @@ gz_pay_err_t gz_pay_view_received(const gz_pay_t *p, const uint8_t hash[32], gz_
     }
     if (r) {
         const gz_pay_chan_t *c = r->ch < p->cfg.n_ch ? &p->cfg.ch[r->ch] : NULL;
+        if (pay_in_ended(p, r)) {              /* D-heldpay-7: not done and not failed: only the chain knows how it ended */
+            v->state = GZ_PAY_ST_STUCK;
+            v->may_need_chain = 1;
+            return GZ_PAY_OK;
+        }
         if (r->state == GZ_PAY_IN_RELEASED && c) {
             if (!GZ_PAY_RULE(GZ_PAY_RULE_CREDIT)) {   /* rule 14 off: shown done at release */
                 v->state = GZ_PAY_ST_DONE;
@@ -144,6 +154,7 @@ uint32_t gz_pay_holds(const gz_pay_t *p, gz_pay_hold_t *out, uint32_t cap)
         const gz_pay_chan_t *c;
         if (!r->used || r->state != GZ_PAY_IN_RELEASED || r->ch >= p->cfg.n_ch) continue;
         c = &p->cfg.ch[r->ch];
+        if (pay_in_ended(p, r)) continue;      /* D-heldpay-7 */
         if (out && n < cap) {
             gz_pay_hold_t *h = &out[n];
             memset(h, 0, sizeof *h);
@@ -165,7 +176,7 @@ uint32_t gz_pay_unreleased_in(const gz_pay_t *p)
     if (!p || p->cfg.role != GZ_CH_SIDE_MEMBER) return 0;
     for (i = 0; i < GZ_PAY_MAX_IN; i++) {
         const gz_pay_in_t *r = &p->p.in[i];
-        if (r->used && r->state != GZ_PAY_IN_RELEASED) n++;
+        if (r->used && r->state != GZ_PAY_IN_RELEASED && !pay_in_ended(p, r)) n++;
     }
     return n;
 }

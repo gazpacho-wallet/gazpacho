@@ -547,7 +547,8 @@ int gz_chp_keeps_round(void *ctx, const gz_sign_round_t *r)
  * (host_spent). It answers no revoked commitment: that is not built. */
 static int host_watches(const chp_chan_t *k)
 {
-    return k->used && k->role == GZ_CH_SIDE_HOST && k->in_round && k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO;
+    return k->used && k->role == GZ_CH_SIDE_HOST && k->in_round &&
+           (k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO || k->was_solo);                       /* RULE-NODE:HOST_WATCHES_REFUSED */
 }
 #endif
 
@@ -3547,13 +3548,15 @@ static void pay_env(gz_node_t *c)
             gz_che_set_env(&p->ch[i].e, &env);
         }
 #ifdef GZ_TEST_KINDS
-        /* a host whose view does not answer the watch now (not yet, put off or failed) forwards nothing from that
-         * member or to it: the stop date is taken as come, so what is offered is failed back */
         /* that its output is spent for good is said of a host's channel bound or not, of a member's only when it is not
          * bound (D-heldpay-6); in the engine's copy alone: an engine set up again keeps every record until the next pay_env */
         if (p->pay_ready && (host_watches(&p->ch[i]) ||
-                             (p->ch[i].used && p->ch[i].role == GZ_CH_SIDE_MEMBER && !paid_slot(p, &p->ch[i]))))
+                             (p->ch[i].used && p->ch[i].role == GZ_CH_SIDE_MEMBER && !paid_slot(p, &p->ch[i])))) {
             p->pay.cfg.ch[slot_of(p, &p->ch[i])].over = p->ch[i].spent_deep;                 /* RULE-NODE:HOST_SPENT_OVER */
+            p->pay.cfg.ch[slot_of(p, &p->ch[i])].over_at = p->ch[i].spent_deep ? p->ch[i].spent_at : 0;
+        }
+        /* a host whose view does not answer the watch now (not yet, put off or failed) forwards nothing from that
+         * member or to it: the stop date is taken as come, so what is offered is failed back */
         if (host_watches(&p->ch[i]) && paid_slot(p, &p->ch[i])) {
             p->pay.cfg.ch[slot_of(p, &p->ch[i])].host_stop_credit = p->ch[i].lv_sync ? gz_ct_stop(&p->ch[i].ct, 0) : 0;   /* RULE-NODE:HOST_WATCH_LOST */
         }
@@ -6927,6 +6930,7 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
             k->fund_conf = ce->confirmations;
 #ifdef GZ_TEST_KINDS
             k->spent_deep = k->fund_conf >= CHP_BURY;
+            k->spent_at = k->spent_deep && c->tip >= k->fund_conf ? c->tip - k->fund_conf + 1u : 0;
 #endif
         }
         if (funding) lv_funding_spent(c, k, w->what, ce);
@@ -8105,6 +8109,9 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
         {   /* B9c: its terms, before any signer is bound to it */
             const char *why = ct_at_start(c, k);
             if (why) {
+#ifdef GZ_TEST_KINDS
+                k->was_solo = k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO;
+#endif
                 memset(&k->ct, 0, sizeof k->ct);                                            /* RULE-NODE:CT_START_REFUSED */
                 st = ct_line(out, "chan-terms-refused", k, why);
                 continue;
@@ -8341,6 +8348,23 @@ gz_il_item_t *gz_il_add(gz_il_holds_t *h, uint8_t kind)
     return it;
 }
 
+/* A hold on a member's channel this run does not have ends by gz_pay_ended (D-heldpay-7): no record there ever ends. Asked
+ * here of a record read without the payment engine; the engine asks the same of its own. */
+static int claim_ended(const gz_node_t *c, uint32_t ch, uint32_t h)
+{
+#ifdef GZ_TEST_KINDS
+    const chp_chan_t *k = ch < GZ_NODE_MAX_CHANNELS ? &c->chp->ch[ch] : NULL;
+    gz_pay_chan_t t;
+    if (!k || !k->used || k->role != GZ_CH_SIDE_MEMBER || k->active || !k->spent_deep) return 0;
+    memset(&t, 0, sizeof t);
+    pay_times(k, &t);
+    return gz_pay_ended(h, c->tip, k->spent_at, t.A, t.B);
+#else
+    (void)c, (void)ch, (void)h;
+    return 0;
+#endif
+}
+
 /* The H3 items of the channels and payments, in IL-6's order:
  *   (a) the member's released, unremoved incoming payments, each with its
  *       amount and date (gz_pay_claim_date: go_on_chain_by(h) while its
@@ -8355,7 +8379,7 @@ gz_il_item_t *gz_il_add(gz_il_holds_t *h, uint8_t kind)
  * (b) comes from the exit slots (gz_xs_il_holds), and chain_in_doubt is
  * added by gz_node_il_holds. A hold ends when the
  * payment record ends, not at a burial B deep (D-lockbuild-6): later,
- * never sooner. */
+ * never sooner; on a channel this run does not have, by claim_ended. */
 void gz_chp_il_holds(const gz_node_t *c, gz_il_holds_t *h)
 {
     const chp_t *p = c->chp;
@@ -8378,7 +8402,7 @@ void gz_chp_il_holds(const gz_node_t *c, gz_il_holds_t *h)
                p->psnap.role == (uint8_t)GZ_CH_SIDE_MEMBER) {
         for (i = 0; i < GZ_PAY_MAX_IN; i++) {   /* RULE-IL:HELD_ENGINE_HOLDS */
             const gz_pay_in_t *r = &p->psnap.in[i];
-            if (!r->used || r->state != GZ_PAY_IN_RELEASED) continue;
+            if (!r->used || r->state != GZ_PAY_IN_RELEASED || claim_ended(c, r->ch, r->cltv)) continue;
             n++;
             if (!(it = gz_il_add(h, GZ_IL_K_PAYMENT_CLAIM))) continue;
             it->ch = r->ch;
@@ -8477,7 +8501,8 @@ int gz_chp_il_claims_rec(const gz_node_t *c, const gz_record_t *rec, gz_il_holds
         gz_pay_in_t r;
         gz_il_item_t *it;
         memcpy(&r, v.data + offsetof(gz_pay_persist_t, in) + i * sizeof r, sizeof r);
-        if (!r.used || r.state != GZ_PAY_IN_RELEASED || !(it = gz_il_add(h, GZ_IL_K_PAYMENT_CLAIM))) {
+        if (!r.used || r.state != GZ_PAY_IN_RELEASED || claim_ended(c, r.ch, r.cltv) ||
+            !(it = gz_il_add(h, GZ_IL_K_PAYMENT_CLAIM))) {
             wipe(&r, sizeof r);   /* it carries the preimage */
             continue;
         }
