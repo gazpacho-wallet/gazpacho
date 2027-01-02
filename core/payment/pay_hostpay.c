@@ -11,9 +11,10 @@
  * and offered again once, under the same record, when a reconnection forgot
  * it. An invoice paid, or that may be paid, is never paid again: its record
  * is kept until the invoice can no longer be paid by any clock (HP-7), and
- * with no record free the host pays nothing. The member checks the payment as it checks every other (PM-14), and
- * the channel engine keeps the gate, the cap, the host's floor and 7.4's
- * waits as for every offer of the host. Built on tentative owner decisions
+ * with no record free the host pays nothing; the member's own payer has the
+ * same rule and the same code (pay_once_*). The member checks the payment as
+ * it checks every other (PM-14), and the channel engine keeps the gate, the
+ * cap, the host's floor and 7.4's waits as for every offer of the host. Built on tentative owner decisions
  * (2026-12-07); to be compared with the owner's final answers. */
 #include "pay_internal.h"
 
@@ -34,22 +35,40 @@ static int present(const gz_pay_t *p, const gz_pay_outp_t *o, gz_che_htlc_t *inf
     return memcmp(info->hash, o->hash, 32) == 0;
 }
 
-/* HP-7: which records may be forgotten. A pending payment's never (it may
- * be paid), and a failed one's at any time (nothing was paid by it). A paid
- * one's only once its invoice has expired by the clock and its own expiry
- * block has passed on the chain; and what is forgotten leaves its invoice's
- * expiry behind, the mark, kept in the record that takes its place and in
- * every later one there. No invoice that expires at or before a mark is paid
- * (checks): a forgotten paid invoice expires at or before its mark, so it is
- * never paid again, whatever the clock says later. The mark is on record in
- * the same batch as the payment that takes the place. */
-static uint64_t mark_of(const gz_pay_outp_t *o) { return o->q.route_fee_limit_msat; }   /* payment.h, gz_pay_outp_t */
+/* ---- one invoice is paid once: the memory of either payer, the host (HP-7) or a member (PM-4a) ----
+ *
+ * Which records may be forgotten. A failed payment's at any time (nothing
+ * was paid by it). A paid one's only once its invoice has expired by the
+ * clock and its own expiry block has passed on the chain. A pending one's
+ * never (it may be paid, and the channel needs it), also when its channel
+ * has ended on chain: the payee's side can claim its output there until the
+ * payer's own claim is buried, and nothing here is told of that yet
+ * (D-fix463-2). What is forgotten leaves its invoice's expiry behind, the mark, kept in the
+ * record that takes its place and in every later one there. No invoice that
+ * expires at or before a mark is paid (pay_once_why): a forgotten paid
+ * invoice expires at or before its mark, so it is never paid again, whatever
+ * the clock says later. The mark is on record in the same batch as the
+ * payment that takes the place. */
+static uint64_t expiry_of(const gz_pay_outp_t *o) { return o->ext ? o->scid : o->q.quote_expiry; }   /* payment.h, gz_pay_outp_t */
 
-static uint64_t mark_after(const gz_pay_outp_t *o)
+static uint64_t mark_of(const gz_pay_outp_t *o)
 {
-    uint64_t m = o->used ? mark_of(o) : 0;
-    if (o->used && o->state != GZ_PAY_OUT_FAILED && o->q.quote_expiry > m) m = o->q.quote_expiry;
+    uint64_t m = o->q.route_fee_limit_msat;
+    if (o->ext) memcpy(&m, o->secret, sizeof m);
     return m;
+}
+
+void pay_once_note(gz_pay_outp_t *o, uint64_t expires_at, const gz_pay_outp_t *was)
+{
+    uint64_t m = was->used ? mark_of(was) : 0;
+    if (was->used && was->state != GZ_PAY_OUT_FAILED && expiry_of(was) > m) m = expiry_of(was);
+    if (o->ext) {
+        o->scid = expires_at;
+        memcpy(o->secret, &m, sizeof m);
+    } else {
+        o->q.quote_expiry = expires_at;
+        o->q.route_fee_limit_msat = m;
+    }
 }
 
 static int forgotten(const gz_pay_t *p, uint64_t expires_at)
@@ -60,21 +79,65 @@ static int forgotten(const gz_pay_t *p, uint64_t expires_at)
     return 0;
 }
 
-/* A place for a new record: an unused one, a failed payment's, then a paid
- * one's that may be forgotten; NULL when there is none. */
-static gz_pay_outp_t *place(gz_pay_t *p)
+uint8_t pay_once_why(const gz_pay_t *p, uint64_t expires_at)
 {
-    gz_pay_outp_t *o;
-    uint32_t i;
-    for (i = 0; i < GZ_PAY_MAX_OUTP; i++)
-        if (!p->p.outp[i].used) return &p->p.outp[i];
-    for (i = 0; i < GZ_PAY_MAX_OUTP; i++)
-        if (p->p.outp[i].state == GZ_PAY_OUT_FAILED) return &p->p.outp[i];
-    for (i = 0; i < GZ_PAY_MAX_OUTP; i++) {
-        o = &p->p.outp[i];
-        if (o->state == GZ_PAY_OUT_DONE && p->now >= o->q.quote_expiry && p->tip > o->h_out) return o;
+    if (p->now >= expires_at) return GZ_PAY_WHY_EXPIRED;
+    /* it may be the paid invoice that was forgotten here (the clock was set back since) */
+    if (forgotten(p, expires_at)) return GZ_PAY_WHY_MAYBE_PAID;
+    /* D-payonce-2: a record is kept until its invoice expires, so that is bounded */
+    if (expires_at - p->now > GZ_PAY_EXPIRY_MAX_S) return GZ_PAY_WHY_EXPIRES_TOO_LATE;
+    /* D-payonce-4, D-fix463-1: what was paid after the backup is on no record */
+    if (p->restored_at && (expires_at <= p->restored_at ||
+                           expires_at - p->restored_at <= GZ_PAY_EXPIRY_MAX_S + GZ_PAY_RESTORE_SLACK_S))
+        return GZ_PAY_WHY_MAYBE_PAID;
+    return GZ_PAY_WHY_NONE;
+}
+
+/* The tip above which record `o`, not failed, may be forgotten; 0: at no tip. */
+static uint32_t kept_through(const gz_pay_outp_t *o)
+{
+    if (expiry_of(o) == 0) return 0;   /* not known: an older build's record */
+    return o->state == GZ_PAY_OUT_DONE ? o->h_out : 0;
+}
+
+/* A place for a new record: an unused one, a failed payment's, then one
+ * that may be forgotten. */
+int pay_once_place(const gz_pay_t *p)
+{
+    int i;
+    for (i = 0; i < (int)GZ_PAY_MAX_OUTP; i++)
+        if (!p->p.outp[i].used) return i;
+    for (i = 0; i < (int)GZ_PAY_MAX_OUTP; i++)   /* every record is used from here on */
+        if (p->p.outp[i].state == GZ_PAY_OUT_FAILED) return i;
+    for (i = 0; i < (int)GZ_PAY_MAX_OUTP; i++) {
+        const gz_pay_outp_t *o = &p->p.outp[i];
+        uint32_t h = kept_through(o);
+        if (h && p->now >= expiry_of(o) && p->tip > h) return i;
     }
-    return NULL;
+    return -1;
+}
+
+void gz_pay_records_wait(const gz_pay_t *p, gz_pay_wait_t *w)
+{
+    uint64_t best = 0;
+    uint32_t i;
+    if (!w) return;
+    memset(w, 0, sizeof *w);
+    if (!p) return;
+    for (i = 0; i < GZ_PAY_MAX_OUTP; i++) {
+        const gz_pay_outp_t *o = &p->p.outp[i];
+        uint32_t h = o->used && o->state != GZ_PAY_OUT_FAILED ? kept_through(o) : 0;
+        uint64_t at;
+        if (o->used && o->state == GZ_PAY_OUT_PENDING && !h) w->pending++;
+        if (!h) continue;
+        /* the later of the two, a block taken as ten minutes: only to choose the record to name */
+        at = p->now + (h >= p->tip ? (uint64_t)(h - p->tip + 1u) * 600u : 0);
+        if (expiry_of(o) > at) at = expiry_of(o);
+        if (best && at >= best) continue;
+        best = at;
+        w->expires_at = expiry_of(o);
+        w->block = h + 1u;
+    }
 }
 
 /* The pending payment of the host whose add on `ch` has channel id `id`. */
@@ -259,6 +322,7 @@ static uint8_t checks(const gz_pay_t *p, uint32_t ch, const gz_pay_invoice_t *in
     const gz_pay_chan_t *c = &p->cfg.ch[ch];
     const gz_che_t *e = c->e;
     uint64_t amt;
+    uint8_t why;
     *amt_out = 0;
     *h_out = 0;
     /* HP-2: a design-2 factory past the gate (L1), the channel usable, the member there */
@@ -266,9 +330,7 @@ static uint8_t checks(const gz_pay_t *p, uint32_t ch, const gz_pay_invoice_t *in
     if (!c->connected || !pay_ch_live(p, ch)) return GZ_PAY_WHY_HOST_OFFLINE;
     /* an amount in whole satoshis (the channel's unit), a payment_secret; not expired */
     if (!inv->has_secret || inv->amount_msat == 0 || inv->amount_msat % 1000u != 0) return GZ_PAY_WHY_NOT_AN_INVOICE;
-    if (p->now >= inv->expires_at) return GZ_PAY_WHY_EXPIRED;
-    /* HP-7: expired by the clock once already, when a paid invoice was forgotten (the clock was set back) */
-    if (forgotten(p, inv->expires_at)) return GZ_PAY_WHY_EXPIRED;
+    if ((why = pay_once_why(p, inv->expires_at)) != GZ_PAY_WHY_NONE) return why;   /* HP-7 */
     /* HP-3: only the member of this channel, only its own invoice: the
      * route hint's one hop is this host over this channel's alias, and the
      * payee is this channel's node key where the host knows it (a host
@@ -305,6 +367,7 @@ gz_pay_err_t gz_pay_host_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id
     gz_pay_outp_t *o, was;
     uint64_t amt = 0;
     uint32_t h_out = 0, i;
+    int at;
     gz_che_err_t ce = GZ_CHE_E_STATE;
     uint8_t w;
     if (why) *why = GZ_PAY_WHY_NONE;
@@ -327,10 +390,11 @@ gz_pay_err_t gz_pay_host_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id
         if (why) *why = w;
         return GZ_PAY_E_REFUSED;
     }
-    if (!(o = place(p))) {
+    if ((at = pay_once_place(p)) < 0) {
         if (why) *why = GZ_PAY_WHY_RECORDS_FULL;   /* HP-7: refused rather than a paid invoice forgotten */
         return GZ_PAY_E_FULL;
     }
+    o = &p->p.outp[at];
     was = *o;   /* put back when the payment is not made: a refusal forgets nothing */
     memset(o, 0, sizeof *o);
     o->ch = ch;
@@ -344,8 +408,7 @@ gz_pay_err_t gz_pay_host_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id
     o->amt_out_msat = inv->amount_msat;
     o->h_out = h_out;
     o->h_in = h_out;                      /* no upstream: one expiry */
-    o->q.quote_expiry = inv->expires_at;  /* the invoice's expiry, asked again at a re-add (HP-8), and before it is forgotten (HP-7) */
-    o->q.route_fee_limit_msat = mark_after(&was);
+    pay_once_note(o, inv->expires_at, &was);   /* the invoice's expiry, asked again at a re-add (HP-8), and before it is forgotten (HP-7) */
     o->used = 1;
     o->state = GZ_PAY_OUT_PENDING;
     if (!build_onion(p, o, o->onion) || !add(p, o, out, &ce)) {

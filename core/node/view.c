@@ -134,8 +134,8 @@ static uint8_t member_doing(const gz_node_t *c, const slot_t *s)
 
 /* The failing term's two values: the member's limit and the offer (the
  * current value when the term does not fit now, else the range's top). */
-static void fit_of(const gz_terms_limits_t *l, const gz_terms_outer_t *o, const gz_terms_current_t *cv, uint8_t term,
-                   int cls, uint64_t *yours, uint64_t *offered)
+static void fit_of(const gz_terms_limits_t *l, uint32_t reserve_rate, const gz_terms_outer_t *o,
+                   const gz_terms_current_t *cv, uint8_t term, int cls, uint64_t *yours, uint64_t *offered)
 {
     *yours = *offered = 0;
     switch (term) {
@@ -164,6 +164,11 @@ static void fit_of(const gz_terms_limits_t *l, const gz_terms_outer_t *o, const 
         *offered = gz_exit_cost(o, l->planning_feerate, &ec) ? gz_exit_cost_worst(&ec) : 0;
         return;
     }
+    case GZ_TT_FIT_HOST_RESERVE:
+        /* terms.md 4.2a: the reserve the person requires, and the most this lobby's channels can hold (both 0: its
+         * factories carry none) */
+        (void)gz_lobby_host_reserve(o, reserve_rate, yours, offered);
+        return;
     default: break;
     }
     for (uint8_t j = 0; j < l->n_max && j < GZ_TERMS_MAX_ADJ; j++)
@@ -179,7 +184,9 @@ static void fit_of(const gz_terms_limits_t *l, const gz_terms_outer_t *o, const 
 
 static void fit_values(const gz_lobby_member_t *m, uint8_t term, int cls, uint64_t *yours, uint64_t *offered)
 {
-    fit_of(&m->cond.limits, &m->terms, &m->values, term, cls, yours, offered);
+    uint32_t rate;
+    (void)gz_lobby_member_reserve_on(m, &rate);
+    fit_of(&m->cond.limits, rate, &m->terms, &m->values, term, cls, yours, offered);
 }
 
 /* A member lobby's fit as GZ_VLB_FIT and the ledger's GZ_ACTX_FIT give it: u8 class, u8 term, u64 yours,
@@ -189,9 +196,9 @@ int gz_view_fit18(const gz_lobby_member_t *m, const gz_lobby_conditions_t *cond,
     uint8_t term = 0;
     uint64_t yours, offered;
     if (!m->have_terms) return 0;
-    if (!cond) cond = &m->cond;
-    int cls = gz_lobby_classify(&m->terms, &m->values, cond, &term);
-    fit_of(&cond->limits, &m->terms, &m->values, term, cls, &yours, &offered);
+    int cls = gz_lobby_member_class(m, cond, &term);
+    if (!cond) fit_values(m, term, cls, &yours, &offered);
+    else fit_of(&cond->limits, cond->limits.planning_feerate, &m->terms, &m->values, term, cls, &yours, &offered);
     f[0] = cls == GZ_FIT_YES ? GZ_VFIT_FITS : cls == GZ_FIT_NOW ? GZ_VFIT_FITS_NOW_ONLY : GZ_VFIT_DOES_NOT_FIT;
     f[1] = term;
     gz_put_u64(f + 2, yours);
@@ -267,7 +274,7 @@ static size_t member_view(gz_node_t *c, slot_t *s)
     }
     if (locked) put64(&w, GZ_VLB_LOCKED_SINCE, s->view.locked_ms);
     if (m->have_terms) {
-        int cls = gz_lobby_classify(&m->terms, &m->values, &m->cond, &term);
+        int cls = gz_lobby_member_class(m, NULL, &term);
         put(&w, GZ_VLB_OUTER, m->outer, m->outer_len);
         put(&w, GZ_VLB_OUTER_SIG, m->outer_sig, 64);
         if (m->current_len) {
@@ -295,6 +302,14 @@ static size_t member_view(gz_node_t *c, slot_t *s)
     put8(&w, GZ_VLB_DOING, doing);
     put64(&w, GZ_VLB_SINCE, s->view.since_ms);
     if (c->api.pause != GZ_PAUSE_OFF && gz_api_held(c, s->scope) >= 0) put8(&w, GZ_VLB_PAUSED, 1);
+    if (m->joined) {
+        if (m->has_host_reserve) put64(&w, GZ_VLB_HOST_RESERVE, m->host_reserve);
+    } else if (m->have_terms && !m->ended) {
+        uint32_t rate;
+        uint64_t sat, cap;
+        if (gz_lobby_member_reserve_on(m, &rate) && gz_lobby_host_reserve(&m->terms, rate, &sat, &cap))
+            put64(&w, GZ_VLB_HOST_RESERVE, sat);
+    }
     return w.bad ? 0 : w.at;
 }
 
@@ -413,7 +428,7 @@ gz_status_t gz_view_seen(gz_node_t *c, int k, gz_action_list_t *out)
     put(&w, GZ_VLB_CURRENT, f->current, f->current_len);
     put(&w, GZ_VLB_CURRENT_SIG, f->current_sig, 64);
     cls = gz_lobby_classify(&f->terms, &f->values, cond, &term);
-    fit_of(&cond->limits, &f->terms, &f->values, term, cls, &yours, &offered);
+    fit_of(&cond->limits, cond->limits.planning_feerate, &f->terms, &f->values, term, cls, &yours, &offered);
     fb[0] = cls == GZ_FIT_YES ? GZ_VFIT_FITS : cls == GZ_FIT_NOW ? GZ_VFIT_FITS_NOW_ONLY : GZ_VFIT_DOES_NOT_FIT;
     fb[1] = term;
     gz_put_u64(fb + 2, yours);

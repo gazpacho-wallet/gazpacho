@@ -135,7 +135,8 @@ typedef struct {
 static const tkind TK[] = {
     {16, 2, 0, {{0}}},
     {18, 1, 4, {{2, 1, 4096, 0, 1}, F(4, 64, 1), {6, 1, 1024, 0, 1}, F(8, 64, 1)}},
-    {20, 2, 1, {{7, 1, 32, 0, 0}}},                                       /* BD: no keys in a join */
+    /* BD: no keys in a join; record 10, the host reserve a member requires (messages.md 6.3): optional, a u64 */
+    {20, 2, 2, {{7, 1, 32, 0, 0}, F(10, 8, 0)}},
     /* B9-1: record 64, the payout script (34), optional: present in a design-2 lobby only (the engine's rule) */
     {22, 2, 9, {F(2, 32, 1), F(4, 4, 1), F(6, 32, 1), F(8, 32, 0), F(11, 2, 0), F(12, 33, 1), F(14, 64, 1), F(64, 34, 0), S}},
     {24, 2, 1, {F(1, 2, 0)}},
@@ -385,6 +386,14 @@ static void test_special_records(void)
             gz_tlv_put(&w, 7, (const uint8_t *)s, strlen(s));
             CHECK(gz_env_check(20, SCOPE, body, w.len, GZ_ENV_AT_HOST, NULL) == (g < 4 ? GZ_ENV_DELIVER : GZ_ENV_REFUSE));
         }
+        /* record 10 alone, as a member with no name and a host reserve sends it. Kills hostres-env-known. */
+        gz_tlv_writer_init(&w, body, sizeof body);
+        gz_tlv_put(&w, 10, v, 8);
+        CHECK(gz_env_check(20, SCOPE, body, w.len, GZ_ENV_AT_HOST, NULL) == GZ_ENV_DELIVER);
+        /* and at any other size it is refused before the lobby reads it. Kills hostres-env-size. */
+        gz_tlv_writer_init(&w, body, sizeof body);
+        gz_tlv_put(&w, 10, v, 4);
+        CHECK(gz_env_check(20, SCOPE, body, w.len, GZ_ENV_AT_HOST, NULL) == GZ_ENV_REFUSE);
         /* BD: a join of draft 2's form (records 2, 4 and 6, retired) is refused */
         gz_tlv_writer_init(&w, body, sizeof body);
         gz_tlv_put(&w, 2, v, 33);

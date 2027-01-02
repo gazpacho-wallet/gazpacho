@@ -5,7 +5,7 @@ Built on tentative owner decisions (2026-12-07); to be compared with the owner's
 Design note, 2026-12-17 (job jcompact), **fix rounds 1 to 4** after review revjca, its three re-checks, and PR #308's prior-art verdict. **Proposed, for two SAFE reviews before any code.**
 - Lane: **SAFE** (the journal, storage and backups, the penalty file, the tower's blob logic).
 - Docs only: nothing here changes code, a record or a rule yet.
-- The record and field numbers named below are proposals, checked free on 2026-12-17. The code PR that takes one checks it again first.
+- The record and field numbers named below are proposals, checked free on 2026-12-17 (`journal_lineage` moved to `0x00040018` on 2026-12-31, D-fix463-5 in `spec/payment.md`). The code PR that takes one checks it again first.
 
 **Step 1 is a separate note.** `JOURNAL-STEP1.md` (W1 here) is the first step and can be reviewed and built alone: sparse whole snapshots, 53 KB a member payment and 45 KB a routed payment. This note covers everything after it. Each later step works with or without step 1.
 
@@ -254,7 +254,7 @@ Each kept or replacement record stands where its source record stood (revjca L1)
 | The newest payment record | Kept, its snapshot sparse, as type `payment_state` with flags 0, so it is not a P-record whose order rules would ask for a dropped partner |
 | Every earlier payment record | Dropped. This meets `journal.md` 9.2's compaction rule as #304 words it: an invoice still in the table is in the newest snapshot, and one whose slot was taken under `payment.md` PM-3a may be dropped at compaction |
 | Every other record (Node, Lobby, Round, Funding, Exit, Watch, Local API, the test areas) | **Kept byte for byte, in order** |
-| First, a new record **`journal_lineage`** (`0x00040012` [P]) | **Every** journal this one descends from, newest first (revjca M3). Each entry gives the `file_id`, its newest sync mark (incarnation, offset) and the mark file's newest entry as read: 40 bytes a generation. Also the start counter, and this journal's retained size (for the next threshold) |
+| First, a new record **`journal_lineage`** (`0x00040018` [P]; it was `0x00040012`, which `restore_dated` took, 2026-12-31) | **Every** journal this one descends from, newest first (revjca M3). Each entry gives the `file_id`, its newest sync mark (incarnation, offset) and the mark file's newest entry as read: 40 bytes a generation. Also the start counter, and this journal's retained size (for the next threshold) |
 
 A record type the compactor does not know is kept byte for byte. An unknown even type already stops the start before any compaction.
 

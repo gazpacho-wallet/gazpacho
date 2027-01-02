@@ -87,6 +87,7 @@ Added 2026-12-21. The suite is specified in `docs/design-2026-12/THREAT-MODEL-2.
 | `hostile_host_recovery` | HH-35: random worlds of the host's design-2 recovery, every satoshi accounted for; no program | no |
 | `hostile_hh40_host_recovery_program` | HH-40: HH-35's worlds under the host's whole node, killed at any action, restored, with wrong clocks; no program | no |
 | `node_hostrec_regtest`, `exit_hostrec_regtest` | the host's recovery on a regtest node, by the whole node and by the engine alone; every satoshi from the blocks | yes |
+| `hostile_hh46_paid_twice` | HH-46: one invoice handed out again through a member's long use, the clock moving both ways, kills; an independent list of what was paid; no program | no |
 | `hostile_crash` (label `slow`) | the host killed at each step of the round | yes |
 | `hostile_reorg_unburied`, `hostile_reorg_buried` | C-8, C-9: the funding reorganised out | yes |
 | `hostile_exit_reorg_end` | HH-36: a tip that goes back below the end date, or was never true, in the exit engine; no program | no |

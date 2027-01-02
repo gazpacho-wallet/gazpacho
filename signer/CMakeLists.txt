@@ -8,7 +8,7 @@ set(GZ_SIGNER_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_ROOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 add_library(gazpacho_signer STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_balance.c chan_pay.c tower_session.c
-            round.c rebuild.c decode.c)
+            round.c rebuild.c decode.c chan_sweep.c)
 set_target_properties(gazpacho_signer PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_signer PUBLIC ${GZ_SIGNER_DIR}/include
   PRIVATE ${GZ_ROOT_DIR}/core/lobby/include)
@@ -82,6 +82,24 @@ set_target_properties(gazpacho_signer_exit_test_keys PROPERTIES C_STANDARD 11 C_
 target_include_directories(gazpacho_signer_exit_test_keys PUBLIC ${GZ_SIGNER_DIR}/tests)
 target_link_libraries(gazpacho_signer_exit_test_keys PUBLIC gazpacho_superscalar secp256k1)
 target_compile_options(gazpacho_signer_exit_test_keys PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
+# TEST ONLY: signer purpose 0x0612's operation (chan_sweep.c), which is OFF: the
+# shipped library above compiles chan_sweep.c to the refusing entry
+# gz_sg_ch_sweep alone (D-sweeps-1: the owner has not allowed the purpose).
+# This library compiles the same file with GZ_SWEEP_TEST_HOOK, which gives the
+# operation under the name gzst_sg_ch_sweep and not the shipped entry, and the
+# drivers' way to it (tests/sweep_test_hook.h). Linked by core/exit's
+# test_sweep_build and sweep_regtest only; never shipped
+# (tests/program/release_build.py). GZ_SWEEP_TEST_HOOK is defined on this
+# target and on the white-box tests test_signer_msweep and test_signer_hold_solo
+# alone: sweep_test_hook.c refuses to compile anywhere else.
+add_library(gazpacho_signer_sweep_test_hook STATIC tests/sweep_test_hook.c chan_sweep.c)
+set_target_properties(gazpacho_signer_sweep_test_hook PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_signer_sweep_test_hook PUBLIC ${GZ_SIGNER_DIR}/tests
+  PRIVATE ${GZ_SIGNER_DIR} ${GZ_ROOT_DIR}/core/lobby/include)
+target_compile_definitions(gazpacho_signer_sweep_test_hook PRIVATE GZ_SWEEP_TEST_HOOK=1)
+target_link_libraries(gazpacho_signer_sweep_test_hook PUBLIC gazpacho_signer gazpacho_wallet_sweep gazpacho_wallet_keys secp256k1)
+target_compile_options(gazpacho_signer_sweep_test_hook PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
 # The stand-in tree hold (tests/standin_hold.h; [MILESTONE-ONLY] MT-54): the
 # channel tests' stand-in leaves and the test program's stand-in opening hold
@@ -279,6 +297,39 @@ add_test(NAME refusal_hacked_member COMMAND test_refusal_histories member 0 60)
 add_test(NAME hostile_signer_balance COMMAND test_signer_balance hostile)
 set_tests_properties(hostile_signer_balance PROPERTIES LABELS hostile)
 
+# Signer purpose 0x0612, the member's sweep of its own delayed outputs (chan_sweep.c), which is OFF (D-sweeps-1).
+# test_signer_msweep: the operation behind the refusal, white box, compiled with GZ_SWEEP_TEST_HOOK (the only way
+# it is reached): the destination index by the signer's own receive mark and pins, its record through an unbind
+# and what a restart forgets until piece A4 (MT-85), its own sweep ceiling and absolute fee limit, only its own
+# delayed outputs of its own completed commitment at the delay it computes, the second stages by the same rule.
+# test_signer_msweep_off: the SHIPPED library refuses the very request that test signs. signer_msweep_off_guard:
+# the shipped library holds the refusing entry and nothing of the operation; the test library cannot stand in.
+add_executable(test_signer_msweep tests/test_signer_msweep.c ${GZ_SG_CH_SRC} chan_sweep.c)
+set_target_properties(test_signer_msweep PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(test_signer_msweep PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
+                           ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests ${GZ_ROOT_DIR}/tests/channel)
+target_link_libraries(test_signer_msweep PRIVATE gazpacho_wallet_sweep gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx
+                      gazpacho_tree gazpacho_channel gazpacho_lobby secp256k1)
+target_compile_options(test_signer_msweep PRIVATE ${GZ_NEW_CODE_WARNINGS})
+target_compile_definitions(test_signer_msweep PRIVATE GZ_SWEEP_TEST_HOOK=1)
+add_test(NAME signer_msweep COMMAND test_signer_msweep)
+add_test(NAME hostile_signer_msweep COMMAND test_signer_msweep hostile)
+set_tests_properties(hostile_signer_msweep PROPERTIES LABELS hostile)
+add_executable(test_signer_msweep_off tests/test_signer_msweep_off.c)
+set_target_properties(test_signer_msweep_off PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(test_signer_msweep_off PRIVATE ${GZ_ROOT_DIR}/tests ${GZ_ROOT_DIR}/tests/channel)
+target_link_libraries(test_signer_msweep_off PRIVATE gazpacho_signer_test_hold gazpacho_signer gazpacho_wallet_sweep
+                      gazpacho_wallet_keys secp256k1)
+target_compile_options(test_signer_msweep_off PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME signer_msweep_off COMMAND test_signer_msweep_off)
+add_test(NAME signer_msweep_off_guard
+  COMMAND sh ${GZ_SIGNER_DIR}/tests/msweep_off_guard.sh $<TARGET_FILE:gazpacho_signer>
+          $<TARGET_FILE:gazpacho_signer_sweep_test_hook>)
+# The guard's own test: the two libraries the other way round must fail it.
+add_test(NAME signer_msweep_off_guard_selftest
+  COMMAND sh ${GZ_SIGNER_DIR}/tests/msweep_off_guard.sh --expect-fail $<TARGET_FILE:gazpacho_signer_sweep_test_hook>
+          $<TARGET_FILE:gazpacho_signer>)
+
 # spec/safety-rule.md 3b (AX-R4; owner ruling 9): the register of automatic families compiled without AX-1, then
 # without AX-2, then without AX-17 (GZ_AX_TEST_DROP, test builds only): the signer refuses that family first, nothing
 # signed, and the watch engine refuses the penalties without AX-1. The register's object comes before the libraries, so
@@ -318,15 +369,19 @@ set_tests_properties(hostile_hh38_claim_signer PROPERTIES LABELS "hostile")
 # switched on (GZ_SG_SOLO_HOLD). The product build above holds no solo
 # factory before the exit piece (solo-4: GZ_TREE_BUILDER_VERSION_MAX 3), the
 # order rule, which test_signer_hold asserts; this build runs RS-6, one
-# wallet holding a rule-1 factory and a solo factory.
-add_executable(test_signer_hold_solo tests/test_signer_hold.c ${GZ_SG_CH_SRC})
+# wallet holding a rule-1 factory and a solo factory. It also compiles the
+# sweep's operation (GZ_SWEEP_TEST_HOOK, off in the product), to show that the
+# solo hold's terms and the sweep's rules each refuse alone in one signer.
+add_executable(test_signer_hold_solo tests/test_signer_hold.c ${GZ_SG_CH_SRC} chan_sweep.c)
 set_target_properties(test_signer_hold_solo PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_include_directories(test_signer_hold_solo PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
                            ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests)
-target_link_libraries(test_signer_hold_solo PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+target_link_libraries(test_signer_hold_solo PRIVATE gazpacho_wallet_sweep gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
                       gazpacho_tree_import gazpacho_channel gazpacho_onion gazpacho_superscalar gazpacho_lobby secp256k1)
 target_compile_options(test_signer_hold_solo PRIVATE ${GZ_NEW_CODE_WARNINGS})
+# The switch on a line of its own, which tests/exit/check_solo_unreachable.py knows whole.
 target_compile_definitions(test_signer_hold_solo PRIVATE GZ_SG_SOLO_HOLD=1)
+target_compile_definitions(test_signer_hold_solo PRIVATE GZ_SWEEP_TEST_HOOK=1)
 add_test(NAME signer_hold_solo COMMAND test_signer_hold_solo)
 
 # The round operations and the creation checks in the signer (S1-A piece

@@ -420,6 +420,9 @@ static gz_status_t on_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t
          * signing engine itself takes no tips); funding (P4.5) and test.
          * Lobbies take no tips. */
         c->tip = ev->u.chain.height;
+        /* First: a restore dated by this tip is on record before any engine acts on it (payment.md PM-4a). It fails
+         * only on a bug (a full list, a bracket open): its one small record is in the node part's counted worst step. */
+        if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP) st = np_restore_tip(c, ev->u.chain.block_time, gz_chp_opened_since(c), out);
         for (int e = ENG_TEST0; e < ENG_TEST0 + c->n_test && st == GZ_OK; e++) st = gz_c_bracket(c, e, ev, out);
         if (st == GZ_OK && c->fund_on) st = gz_c_bracket(c, ENG_FUNDING, ev, out);
         /* A member's signing engine: C11's funding deadline of its Complete rounds (review B of PR 81, B-1). */
@@ -594,6 +597,8 @@ gz_status_t gz_node_handle(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
     if (st == GZ_OK && c->n_sq) st = gz_sg_drain(c, out);
     /* The first channels opened inside their creation round (B9b), and what they came to. */
     if (st == GZ_OK) st = gz_op_drain(c, out);
+    /* The host's recovery: an attempt waiting for the chain view, and the watches of a plan just saved (test builds). */
+    if (st == GZ_OK) st = gz_rec_after(c, out);
 #if GZ_NODE_CHECKS
     /* DG-2's test-build invariants over the step's explanations, when the
      * side list is set (docs/notes/diag-explain.md 6.3). */

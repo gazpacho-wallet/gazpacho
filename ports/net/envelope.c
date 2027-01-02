@@ -61,8 +61,10 @@ static const rule_t R_PART[] = {FIX(2, 32, 1), FIX(4, 2, 1), FIX(6, 4, 1), FIX(8
 static const rule_t R_TERMS[] = {RANGE(2, 1, 4096, 1, CHK_NONE), FIX(4, 64, 1), RANGE(6, 1, 1024, 1, CHK_NONE),
                                  FIX(8, 64, 1)};
 /* BD (K1): a join carries no factory key and no binding; records 2, 4 and 6 are retired, so refused as
- * unknown even records. The factory key (12) and the contribution key's binding (14) are in every ready. */
-static const rule_t R_JOIN[] = {RANGE(7, 1, 32, 0, CHK_UTF8)};
+ * unknown even records. The factory key (12) and the contribution key's binding (14) are in every ready.
+ * Record 10, the host reserve a member requires (messages.md 6.3): present only when it requires one; the
+ * lobby engine checks its value against the terms; here only its size. */
+static const rule_t R_JOIN[] = {RANGE(7, 1, 32, 0, CHK_UTF8), FIX(10, 8, 0)};
 /* Record 64, the payout script (B9-1; messages.md 6.4): present in a design-2 lobby's ready only, which the
  * lobby engine checks against the terms; here only its size. */
 static const rule_t R_READY[] = {FIX(2, 32, 1), FIX(4, 4, 1), FIX(6, 32, 1), FIX(8, 32, 0), FIX(11, 2, 0),

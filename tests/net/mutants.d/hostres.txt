@@ -1,0 +1,3 @@
+# The opt-in host reserve (messages.md 6.3 record 10) at the transport's table; test_envelope kills both.
+hostres-env-known	ports/net/envelope.c	, FIX(10, 8, 0)};	};
+hostres-env-size	ports/net/envelope.c	FIX(10, 8, 0)};	RANGE(10, 1, 8, 0, CHK_NONE)};

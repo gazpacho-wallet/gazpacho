@@ -1,5 +1,5 @@
 {
- "about": "The effective ctest configuration of every hostile ctest, as ctest --show-only=json-v1 gives it (tools/check-hostile-cases.py, effective_errors). Any difference in the build fails the check; the manifest's own rules are manifest_errors.",
+ "about": "The effective ctest configuration of every hostile ctest, as ctest --show-only=json-v1 gives it (tools/check-hostile-cases.py, effective_errors). Any difference in the build fails the check; the manifest's own rules are manifest_errors. hostile_solo_gate runs over the node library every program links, which makes no end-date plan for a solo tree, so there every credit is refused and none is given; that the same cases give a credit where the plan is held, and only there, is node_solo_gate_walk (CMakeLists.txt), over the test library.",
  "tests": {
   "hostile_cases_listed": {
    "command": [
@@ -473,6 +473,18 @@
     "WORKING_DIRECTORY": "${BUILD}"
    }
   },
+  "hostile_hh46_paid_twice": {
+   "command": [
+    "${BUILD}/core/payment/test_payment_payer",
+    "hh46"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/payment"
+   }
+  },
   "hostile_host_recovery": {
    "command": [
     "${BUILD}/core/exit/test_exit_hostrec",
@@ -593,6 +605,18 @@
     "WORKING_DIRECTORY": "${BUILD}/signer"
    }
   },
+  "hostile_signer_msweep": {
+   "command": [
+    "${BUILD}/signer/test_signer_msweep",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/signer"
+   }
+  },
   "hostile_solo_channel": {
    "command": [
     "${BUILD}/test_node_solo",
@@ -665,6 +689,30 @@
     "WORKING_DIRECTORY": "${BUILD}/core/exit"
    }
   },
+  "hostile_sweep": {
+   "command": [
+    "${BUILD}/core/exit/test_exit_sweep",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
+  "hostile_sweep_signer": {
+   "command": [
+    "${BUILD}/core/exit/test_sweep_build",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}/core/exit"
+   }
+  },
   "hostile_withhold_complete": {
    "command": [
     "${PYTHON}",
@@ -699,6 +747,28 @@
     "SKIP_RETURN_CODE": 77,
     "TIMEOUT": 1500.0,
     "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "node_planfirst": {
+   "command": [
+    "${BUILD}/test_node_planfirst"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "node_planfirst_release": {
+   "command": [
+    "${BUILD}/test_node_planfirst_release"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
    }
   }
  }
