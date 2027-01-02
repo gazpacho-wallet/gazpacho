@@ -712,6 +712,12 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/release_payments.py $<TARGET_FILE:gazpacho> $<TARGET_FILE:gazpacho-test>
             ${CMAKE_SOURCE_DIR} ${CMAKE_C_COMPILER} "$<TARGET_PROPERTY:gazpacho_node,INTERFACE_INCLUDE_DIRECTORIES>")
   set_tests_properties(program_release_payments PROPERTIES TIMEOUT 300)
+  # Signer purpose 0x0612 is off (MT-84): no product source names the member's sweep and neither program holds a
+  # symbol of it, so no exit of theirs can ask for one; the two tests that do use it show that the look would see it.
+  add_test(NAME sweep_unreachable
+    COMMAND ${GZP_PY} ${PROJECT_SOURCE_DIR}/tests/exit/check_sweep_unreachable.py ${PROJECT_SOURCE_DIR}
+            --program $<TARGET_FILE:gazpacho> $<TARGET_FILE:gazpacho-test>
+            --holds $<TARGET_FILE:test_exit_sweep> $<TARGET_FILE:test_signer_msweep_off>)
   # Storage and node failures, the in-process restart (review of PR 27: H1, M5).
   add_test(NAME program_storage_failure
     COMMAND ${GZP_PY} ${GZP_T}/storage_failure.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/storage_failure)
@@ -864,6 +870,10 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/hostpay.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/hostpay_regtest
             --regtest)
   set_tests_properties(program_hostpay_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # The copy the harness takes of a running program's folder: a file of diag/ renamed in the middle of it does no
+  # harm, a file of the journal that vanishes still fails it. The order is forced; no program is run.
+  add_test(NAME program_copy_running COMMAND ${GZP_PY} ${GZP_T}/copy_running.py ${CMAKE_CURRENT_BINARY_DIR}/copy_running)
+  set_tests_properties(program_copy_running PROPERTIES TIMEOUT 60)
   # Slice 3, piece S3-4 (docs/SLICE-3-PLAN.md 7.2, 7.3): the member's close request and watch duty through the
   # programs: S3-T9 and S3-T10 in-host, S3-T6, S3-T4b, S3-T7's kill points K-M1 to K-M3, S3-T4's two branches, and
   # the host's hostile answers. The regtest form (CI only: skipped without bitcoind) runs the first three on a chain.
@@ -1178,6 +1188,11 @@ if(Python3_Interpreter_FOUND)
               --until-the-switch)
     set_tests_properties(program_solo_factory_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
   endif()
+  # The opt-in host reserve through the interface's own calls (terms.md 4.2a; tests 35 to 38 up to the opening), a host
+  # and three members, setting on and off, in a design-2 lobby on regtest. Skipped without bitcoind.
+  add_test(NAME program_host_reserve_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/host_reserve_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/host_reserve)
+  set_tests_properties(program_host_reserve_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 RESOURCE_LOCK gzp_free_port)
   # Discovery's wiring (program/disc.h; spec/discovery.md design C): one honest host, five lying hosts
   # and two members over the real transport on the local test chain; the host's signatures through the
   # test program's hook only (D-disc1-1).

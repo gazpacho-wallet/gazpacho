@@ -99,8 +99,52 @@ static void invoice_issue(void)
         u->amount = 3000;
         CHECK(sp_invoice(&S, 6001000u, &inv, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ABOVE_RECEIVABLE);   /* Kills sg-a5-l5-payee */
         CHECK(sp_invoice(&S, 6000000u, &inv, &why) == GZ_PAY_OK);
-        e->p = keep;
         e->env.copy_any = 1;
+        /* L2a (terms.md 4.2a): under a host reserve of 2,337 the room ends that much lower, the member's own pending
+         * payment counted there too: 1,000,000 - 2,337 - 3,000 - 1,000. One of the whole channel or more: none */
+        {
+            uint64_t can = 0, before = 0;
+            gz_pay_amounts(S.payee.pay, 0, NULL, &before);
+            e->cfg.host_reserve = 2337;
+            gz_pay_amounts(S.payee.pay, 0, NULL, &can);
+            CHECK(before == 996000 && can == 993663);                                /* Kills hostres-payee-room */
+            CHECK(sp_invoice(&S, 993664000u, &inv, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ABOVE_RECEIVABLE);   /* Kills hostres-payee-invoice */
+            CHECK(sp_invoice(&S, 993663000u, &inv, &why) == GZ_PAY_OK);
+            {   /* rev450a L4: a payment of the host's that the member failed back still counts, as in the engine's
+                 * own sum, until its removal leaves the log: 500 less room, with a reserve and without */
+                const uint32_t n0 = e->p.n_upd;
+                gz_che_upd_t *a = &e->p.upd[e->p.n_upd++], *f = &e->p.upd[e->p.n_upd++];
+                memset(a, 0, sizeof *a);
+                a->kind = GZ_CHE_ADD;
+                a->from = GZ_CH_SIDE_HOST;
+                a->id = 77;
+                a->amount = 500;
+                memset(f, 0, sizeof *f);
+                f->kind = GZ_CHE_FAIL;
+                f->from = GZ_CH_SIDE_MEMBER;
+                f->id = 77;
+                gz_pay_amounts(S.payee.pay, 0, NULL, &can);
+                CHECK(can == 993163);                                                /* Kills hostres-payee-failed-back */
+                CHECK(sp_invoice(&S, 993164000u, &inv, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ABOVE_RECEIVABLE);
+                e->cfg.host_reserve = 0;
+                gz_pay_amounts(S.payee.pay, 0, NULL, &can);
+                CHECK(can == 995500);
+                f->kind = GZ_CHE_FULFILL;                                            /* fulfilled: in the balance instead */
+                gz_pay_amounts(S.payee.pay, 0, NULL, &can);
+                CHECK(can == 995500);
+                e->p.n_upd = n0;
+                gz_pay_amounts(S.payee.pay, 0, NULL, &can);
+                CHECK(can == 996000);
+                e->cfg.host_reserve = 2337;
+            }
+            e->cfg.host_reserve = 1000000;
+            gz_pay_amounts(S.payee.pay, 0, NULL, &can);
+            CHECK(can == 0);
+            e->cfg.host_reserve = UINT64_MAX;
+            CHECK(sp_invoice(&S, 1000u, &inv, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ABOVE_RECEIVABLE);
+            e->cfg.host_reserve = 0;
+        }
+        e->p = keep;
     }
     /* refused: whole satoshis only; none without an amount */
     CHECK(sp_invoice(&S, 1500u, &inv, &why) == GZ_PAY_E_ARG);

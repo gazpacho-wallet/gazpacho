@@ -496,6 +496,10 @@ typedef struct {
     uint8_t opening;                /* O1 sent or taken, and not both commitments 0 stored */
     uint8_t unsaved;                /* host: O1 sent and channel_open not saved: its member's keys are not known */
     uint32_t k_index;               /* member: K's index in the receive chain, its seat's payout index (field 34) */
+    /* The host: accept_channel's record 34 when it was not the seat's join record 10 (channel_reserve, terms.md
+     * 4.2a), and whether it is still to be saved */
+    uint64_t said_reserve;
+    uint8_t said_have, said_unsaved;
     /* d2-open.md 3.2 R9: its own funding was Live here (channel_live, saved), with its payment address, alias(ch) of
      * payment.md 1: the host's random word, which the member has from the first channel_ready it takes (0: not yet).
      * due, this run's: it is to be re-established, which says channel_ready, once its funding stands (op_live_go) */
@@ -809,7 +813,9 @@ typedef struct {
 #define COND_HEAD 27u
 #define COND_TAIL 4u        /* the optional max_channel_feerate (u32) after the list (C463) */
 #define COND_TAIL_D2 16u    /* design 2, after it: min_tree_feerate u32, planning_feerate u32, max_exit_cost u64 */
-#define COND_MAX (COND_HEAD + 9u * GZ_TERMS_MAX_ADJ + COND_TAIL + COND_TAIL_D2)
+#define COND_TAIL_RES 1u   /* the last: require_host_reserve (u8 1), only when it is on (terms.md 4.2a) */
+#define COND_MAX (COND_HEAD + 9u * GZ_TERMS_MAX_ADJ + COND_TAIL + COND_TAIL_D2 + COND_TAIL_RES)
+#define COND_L_MAX (10u + GZ_TERMS_MAX_ADJ)   /* the codes a change can loosen (gz_api_loosens) */
 #define API_MAX_PRESET 16
 #define API_MAX_IDS (GZ_NODE_MAX_SLOTS + GZ_NODE_MAX_TOMBSTONES + 256)
 #define API_MAX_METHOD 16

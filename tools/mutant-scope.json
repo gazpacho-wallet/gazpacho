@@ -121,6 +121,8 @@
    "folders": [
     "core/channel/",
     "core/channel/include/gazpacho/",
+    "core/exit/",
+    "core/exit/include/gazpacho/",
     "core/gazpacho/",
     "core/gazpacho/include/gazpacho/",
     "core/lobby/",
@@ -144,6 +146,8 @@
     "tests/tree/",
     "wallet/include/gazpacho/",
     "wallet/src/",
+    "wallet/sweep/include/gazpacho/",
+    "wallet/sweep/src/",
     "wallet/tx/include/gazpacho/",
     "wallet/tx/src/"
    ],
@@ -164,6 +168,8 @@
     "test_signer_ctime",
     "test_signer_hold",
     "test_signer_hold_solo",
+    "test_signer_msweep",
+    "test_signer_msweep_off",
     "test_signer_round",
     "test_signer_round_ax_drop9",
     "test_signer_sweep",
