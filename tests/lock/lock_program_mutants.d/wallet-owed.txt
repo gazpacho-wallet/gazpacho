@@ -11,8 +11,8 @@ pend-takes-held	program/wport.c	if (w->held[j] && w->held[j] <= GZP_WPORT_PLANS)
 pend-blocks-itself	program/wport.c	if (w->held[j] && w->held[j] <= GZP_WPORT_PLANS) {	if (w->held[j]) {
 str-shallow	program/wport.c	&& (above || shallow)) {	&& above) {
 str-deep-asked	program/wport.c	change == 1 && (above || shallow)) {	change == 1) {
-str-unknown-unsaid	program/wport.c	if (above || !learnt) stranger = 1;	if (above) stranger = 1;
-str-shallow-told	program/wport.c	if (above || !learnt) stranger = 1;	stranger = 1;
+str-unknown-unsaid	program/wport.c	if (above || !learnt) stranger = 1;	if (above || (0 && !learnt)) stranger = 1;
+str-shallow-told	program/wport.c	if (above || !learnt) stranger = 1;	if (above || !learnt || 1) stranger = 1;
 str-all-asked	program/wport.c	asked++ < OWN_STRANGERS &&	asked++ < 4 * OWN_STRANGERS &&
 str-not-found	program/wport.c	    o->found = 1;	    (void)0;
 str-no-inputs	program/wport.c	        own_in(o, t.in[i].prev_txid, t.in[i].prev_vout);\n        for	        if (i) own_in(o, t.in[i].prev_txid, t.in[i].prev_vout);\n        for
