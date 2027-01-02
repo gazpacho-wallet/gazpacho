@@ -91,6 +91,7 @@ typedef struct {
     int forgot;                /* forget calls; the last one's inputs, how many told spent, and input 0's */
     size_t forgot_n, forgot_spent;
     uint8_t forgot_spent0;
+    uint8_t forgot_word[4];    /* its words for inputs 0 to 3 */
     size_t last_n_prev;
     uint64_t adopt_feerate;    /* the last adopt_plan's fee rate */
     uint8_t noted_tag;
@@ -266,6 +267,7 @@ static inline void ftw_forget(void *ctx, const uint8_t *tx, size_t len, const ui
     w->forgot_spent = 0;
     for (size_t i = 0; i < n_in; i++) w->forgot_spent += spent[i] ? 1 : 0;
     w->forgot_spent0 = n_in ? spent[0] : 0;
+    for (size_t i = 0; i < 4; i++) w->forgot_word[i] = i < n_in ? spent[i] : 0;
 }
 
 /* Holds a plan again after a restart, if its outputs are the factory's and

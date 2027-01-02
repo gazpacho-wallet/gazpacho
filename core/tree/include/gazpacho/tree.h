@@ -574,8 +574,25 @@ enum {
 int gz_tree_saved_form(const gz_tree_proposal_t *p, uint8_t profile, uint8_t *form, uint32_t *version);
 
 /* The highest `tree_profile` builder version this software loads (journal.md
- * 9.4): 2 until the solo tree's exit piece (solo-4) loads version 3. */
+ * 9.4): 2 until the solo tree's exit piece (solo-4) loads version 3.
+ * The switch (SOLO-SWITCHES.md 7, step 7; D-switch1-3 (b), the owner's answer
+ * of 2027-01-01): 3 only in the test builds' own copies of the libraries that
+ * hold the solo tree's locks, which alone are compiled with
+ * GZ_SOLO_TEST_BUILD (gazpacho_tree_solo, gazpacho_signer_solo,
+ * gazpacho_funding_solo, gazpacho_node_test_solo, gazpacho_program_test_solo).
+ * No library of a program people install is: each keeps 2 and every refusal
+ * (tests/exit/check_solo_unreachable.py, ctest solo_copies_linked). */
+#ifdef GZ_SOLO_TEST_BUILD
+/* The macro by itself, as a flag gives it to a whole build, opens nothing:
+ * the copies have it with their mark, from one line of
+ * core/tree/CMakeLists.txt (D-switch8-1; ctest solo_flag_refused). */
+#ifndef GZ_SOLO_COPY_NOT_A_RELEASE
+#error "the solo tree's switch outside the test builds' own copies: the libraries people install refuse a solo tree"
+#endif
+#define GZ_TREE_BUILDER_VERSION_MAX 3u
+#else
 #define GZ_TREE_BUILDER_VERSION_MAX 2u
+#endif
 typedef enum {
     GZ_TREE_V_OK = 0,
     GZ_TREE_V_NEWER,            /* either version above GZ_TREE_BUILDER_VERSION_MAX: "this factory needs newer software" */
@@ -1551,6 +1568,17 @@ int gz_tree_d2_round_id(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_
 uint32_t gz_tree_d2_place_end(uint32_t tip, uint32_t F, const gz_terms_outer_t *o, uint8_t D, uint32_t S,
                               const gz_exit_consts_t *c);
 
+#ifdef GZ_SOLO_TEST_BUILD
+/* exit.md 4.4a, the solo tree's placement, in the test builds' copy alone (SOLO-SWITCHES.md row 3):
+ * E = tip + F + lifetime + wind-down + (B - 1) + (D + 1) A + M_host; no spare, so no S. 22, 28 and 34 blocks after
+ * the end of the wind-down at D = 1, 2, 3 with the signet constants. 0 as gz_tree_d2_place_end. */
+uint32_t gz_tree_solo_place_end(uint32_t tip, uint32_t F, const gz_terms_outer_t *o, uint8_t D,
+                                const gz_exit_consts_t *c);
+/* 3, in the test builds' copy of this library and nowhere else: what is compiled for that copy asks for it once, so
+ * that it cannot be linked with the library a release links (top-level CMakeLists.txt, "The solo tree's switch"). */
+uint32_t gz_tree_solo_copy(void);
+#endif
+
 typedef enum {
     GZ_D2H_OK = 0,
     GZ_D2H_ARGUMENT,        /* a NULL input, a participant count outside 4..257, no funding set */
@@ -1594,6 +1622,13 @@ typedef struct {
  * proposes a tree a Gazpacho member must refuse on those rows. On any refusal `p` may be partly
  * written and must not be sent. */
 gz_d2h_err_t gz_tree_d2_propose(const gz_tree_d2_host_in_t *in, gz_tree_proposal_t *p);
+#ifdef GZ_SOLO_TEST_BUILD
+/* The same for the solo tree (terms.md 4.2b), in the test builds' copy alone (SOLO-SWITCHES.md row 3): the caller's
+ * funding_amount must be R_S(root) (gz_tree_params_solo); it fills record 54 = 1 and leaves records 52 and 56
+ * absent, places E by gz_tree_solo_place_end, and before GZ_D2H_OK runs steps 4 and 5 of every member's check on the
+ * bytes (gz_tree_solo_tree_check, gz_tree_solo_payout_check with record 44). in->lstock_delay must be 0 or 144. */
+gz_d2h_err_t gz_tree_solo_propose(const gz_tree_d2_host_in_t *in, gz_tree_proposal_t *p);
+#endif
 
 /* ---------------------- the zero-balance gate on a design-2 held set (C4) */
 

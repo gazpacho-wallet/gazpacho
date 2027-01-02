@@ -379,6 +379,8 @@ jobs:
     # 30 with those).
     # Six since 2027-01-01: five took up to 31.2 minutes (62 %), and the build
     # alone up to 18.1 (it was 15.1), so five are 36.4 planned (73 %), six 33.3.
+    # Seven since 2027-01-02: with the tests of the solo tree's switch and the
+    # first payments six are up to 34.5, at the alarm (35); seven 31.7.
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -390,6 +392,7 @@ jobs:
           - shard: 4
           - shard: 5
           - shard: 6
+          - shard: 7
     env:
       SANITIZE: "ON"
     steps:
@@ -418,7 +421,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 6 --serial '^valgrind_signing_' \
+          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 7 --serial '^valgrind_signing_' \
             --weights tools/ctest-weights-gcc-on.json --cost-data)
           [ -n "$re" ] || { echo "::error::shard $SHARD has no tests"; exit 1; }
           mkdir -p "$RUNNER_TEMP/lists"
@@ -1655,8 +1658,8 @@ jobs:
   # factor, alarm or limit is changed.
   # 130 since the host's saved plan and the first payments are joined, the same
   # day: 2,717 mutants, 36.4 minutes at worst (61 %), the payments' mutants
-  # measured; 120 would be at 39.0 (65 %). With the builder
-  # version at a start 2,824, 39.9 minutes (66 %): kept.
+  # measured; 120 would be at 39.0 (65 %). With the solo switch and the builder
+  # version at a start 2,860, 41.0 minutes (68 %, the alarm at 70 %): kept.
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
@@ -1698,7 +1701,7 @@ jobs:
           if-no-files-found: ignore
 
   # The signer's mutants (signer/tests/mutants.txt and its folder,
-  # tools/mutate-signer.py), in twelve shards split by measured time
+  # tools/mutate-signer.py), in 27 shards split by measured time
   # (tools/signer-mutant-weights.json, tools/time_shards.py), exactly as the
   # node mutants above. Not required for merging; "signer mutants" below is.
   # One job of 45 minutes held them until #316 added 77 mutants (333 in all):
@@ -1715,7 +1718,11 @@ jobs:
   # said 19.6 minutes where the shards took 24 to 45. Re-measured, the slowest
   # time of each mutant: 187 minutes in all. Twelve shards put 15.6 in each:
   # 21.8 at worst (49 %). A mutant with no weight counts as the 95th percentile
-  # of the weights (default_s "p95"); at most 5 % of the list may. The count is written once, in the matrix below:
+  # of the weights (default_s "p95"); at most 5 % of the list may. From the solo tree's switch in test builds
+  # (SOLO-SWITCHES.md 7, step 7) every mutant is built into the release signer and into the test builds' copy and
+  # both copies' tests run: until the weights are measured again a signer mutant counts twice its weight and the
+  # first build twice the setup (tools/mutate-signer.py, BOTH), an upper bound: 378 minutes, in 27 shards up to 14.1
+  # each, 22.2 at worst (49 %). The count is written once, in the matrix below:
   # the job's name and its shard argument take it from strategy.job-total, the
   # job "signer mutants" and agent-run.yml read it from the matrix. To change it, edit the
   # matrix only; `python3 -I tools/mutate-signer.py --plan` names the count to
@@ -1737,7 +1744,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

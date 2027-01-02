@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """T12 (second half), program_release_build (contract-v2.md section 12).
 
-    python3 -I release_build.py PATH_TO_GAZPACHO PATH_TO_GAZPACHO_TEST WORK_DIR [PATH_TO_TEST_SIGNER_VECTORS]
+    python3 -I release_build.py PATH_TO_GAZPACHO PATH_TO_GAZPACHO_TEST WORK_DIR [PATH_TO_TEST_SIGNER_VECTORS
+                                [PATH_TO_GAZPACHO_TEST_SOLO]]
 
 The release `gazpacho`:
   - its symbols hold no seeded random source (the simulator's sim_rng_*), no
@@ -10,6 +11,11 @@ The release `gazpacho`:
     (decision K20): not the marker gz_sg_vectors_build_never_ship by name or
     by content, and no gz_sgv_* symbol. The fourth argument, a program that
     does link that build, shows the check would see it (review B of #71, L8);
+  - neither it nor gazpacho-test holds any part of the test builds' own copies
+    of the libraries that hold the solo tree's locks (SOLO-SWITCHES.md 7, step
+    7; D-switch1-3 (b)): not a copy's mark, not a function only a copy has, not
+    a line only the solo node or program says. The fifth argument, the solo test
+    program, has each, so the check would see one;
   - it refuses every --test-* option: each name found in gazpacho-test is
     refused, and TEST_STRINGS must list each such name (Slice 1.5 P0), so the
     release binary is searched for all of them and for any --test-* at all;
@@ -139,6 +145,11 @@ def unregistered(blob, registry):
 
 VECTORS_NAME = re.compile(r"^(gz_sg_vectors_build_never_ship|gz_sgv_)")
 VECTORS_TEXT = b"gazpacho signer vectors build: never ship"
+# What only the test builds' own copies and the solo node and program over them have: each copy's mark, the host's solo
+# proposal, the signer's solo rebuild, the node's form of a factory; and the lines only they say.
+SOLO_NAMES = ("gz_tree_solo_copy", "gz_sg_solo_copy", "gz_fund_solo_copy", "gz_tree_solo_propose", "gz_tree_solo_place_end",
+              "sg_rebuild_solo", "sg_solo_shape", "gz_node_factory_form")
+SOLO_STRINGS = (b"sign-refused-not-solo", b"not the test copies of the libraries")
 
 
 def symbols(path):
@@ -176,6 +187,7 @@ def free_port():
 def main():
     rel, tst, work = (os.path.abspath(a) for a in sys.argv[1:4])
     vect = os.path.abspath(sys.argv[4]) if len(sys.argv) > 4 else None
+    solo = os.path.abspath(sys.argv[5]) if len(sys.argv) > 5 else None
     shutil.rmtree(work, ignore_errors=True)
     logs = os.path.join(work, "logs")
     os.makedirs(logs)
@@ -229,6 +241,20 @@ def main():
                   "the check would see it: test_signer_vectors holds the marker by name and by text")
         else:
             check(False, "no vectors-build program given: the check cannot show it would see one")
+        # The test builds' own copies of the solo tree's libraries: in neither program, by symbol or by text.
+        for name, syms, blob in (("gazpacho", rs, relb), ("gazpacho-test", ts, tstb)):
+            hits = sorted(s for s in syms if any(n in s for n in SOLO_NAMES)) + [t.decode() for t in SOLO_STRINGS if t in blob]
+            check(not hits, "%s holds no part of the test builds' copies of the solo tree's libraries %s" % (name, hits[:5]))
+        if solo:
+            with open(solo, "rb") as f:
+                sb = f.read()
+            ss = symbols(solo)
+            # sg_rebuild_solo is the signer's own (no public name): a release build may inline it away, the marks never
+            lost = [n for n in SOLO_NAMES if n != "sg_rebuild_solo" and not any(n in s for s in ss)] + \
+                   [t.decode() for t in SOLO_STRINGS if t not in sb]
+            check(not lost, "the check would see them: the solo test program has each (missing %s)" % lost)
+        else:
+            check(False, "no solo test program given: the check cannot show it would see a copy")
         code, out = run(rel, "--data-dir", os.path.join(work, "x"), "--role", "host", "--no-chain",
                         "--test-pings", "1")
         check(code == 2 and "only in the test build" in out and not os.path.exists(os.path.join(work, "x")),

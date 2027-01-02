@@ -384,7 +384,7 @@
     host_can_start: "Enough members are ready in a lobby you host: you can start it now.",
     host_funds_short: "A lobby you host needs more coins than this wallet has free.",
     coins_unknown: "Gazpacho cannot yet tell which coins this wallet holds, so it cannot fund a lobby. It keeps asking the chain server.",
-    coins_incomplete: "Gazpacho could not read all of this wallet's coins. Some may be missing from what it can spend on a lobby.",
+    coins_incomplete: "Gazpacho could not read all of this wallet's coins. Some may be missing from what it shows, and from what it can spend on a lobby.",
     member_refused: "A member of a lobby you host refused its values. Open the lobby to see which.",
     lobby_left_out: "A lobby you are in is waiting: this start could not get its keys. Nothing is signed or sent for it until it can.",
     /* the audit's missing words (UX plan UX-S6), and Slice 1.5's codes */

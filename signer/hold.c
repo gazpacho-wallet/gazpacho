@@ -103,6 +103,22 @@ static int rebuild_solo(gz_signer_t *sg, const gz_terms_outer_t *o, const gz_tre
                                      sg->hold_buf, sizeof sg->hold_buf, &at) == GZ_CHK_OK;
 }
 
+#ifdef GZ_SOLO_TEST_BUILD
+/* The creation round's rebuild of a solo tree (rebuild.c's sg_rebuild), in the test builds' own copy of the
+ * signer alone: the hold's rebuild above, under the signer's own tree crypto. */
+int sg_rebuild_solo(gz_signer_t *sg, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, uint32_t n)
+{
+    sg_crypto_ctx_t cc;
+    gz_tree_crypto_t cr;
+    sg_tree_crypto(sg, &cc, &cr);
+    return rebuild_solo(sg, o, p, n, &cr);
+}
+
+/* The mark of this copy: a target that means to link it names this function, and it names the tree copy's own
+ * mark, so neither links against a library of the programs people install (tests/isolation/check_solo_copies.py). */
+uint32_t gz_sg_solo_copy(void) { return gz_tree_solo_copy(); }
+#endif
+
 /* What the hold keeps, read from the signer's own build (sg->work and
  * sg->hold_pay): every tree txid, every payout txid (with the proposal's
  * record-64 scripts), each member's factory key and kickoff -> leaf pair,

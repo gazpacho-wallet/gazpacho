@@ -420,8 +420,10 @@ static int write_unlocked(gz_api_server *srv, gz_api_status_facts *f, gz_jw *w)
     gz_jw_kint(w, "can_send_sat", f->can_send_sat);
     gz_jw_kint(w, "can_receive_sat", f->can_receive_sat);
     gz_jw_kraw(w, "take_out_alone", f->take_out_alone_json);
-    gz_jw_kint(w, "on_chain_free_sat", f->on_chain_free_sat);
-    gz_jw_kint(w, "set_aside_sat", f->set_aside_sat);
+    if (f->on_chain_free_sat < 0) gz_jw_knull(w, "on_chain_free_sat");   /* not known: never a 0 (11.2) */
+    else gz_jw_kint(w, "on_chain_free_sat", f->on_chain_free_sat);
+    if (f->set_aside_sat < 0) gz_jw_knull(w, "set_aside_sat");
+    else gz_jw_kint(w, "set_aside_sat", f->set_aside_sat);
     gz_jw_kint(w, "inside_factories_sat", f->inside_factories_sat);
     gz_jw_kint(w, "forming_sat", f->forming_sat);
     gz_jw_kint(w, "hosted_factories_sat", f->hosted_factories_sat);

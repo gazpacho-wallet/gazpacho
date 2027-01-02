@@ -199,6 +199,74 @@ static const char *jstr0(const gz_json *b, const char *k)
     return v && v->type == GZ_JSON_STR ? v->s : NULL;
 }
 
+/* ---- the wallet shown (local-api.md 18) ------------------------------------ */
+
+/* The wallet GET /wallet and the status show: a host's, or a member's payout wallet once it is open. To look at only:
+ * every call that takes an address, asks for a read or spends asks a->wport, a host's alone. */
+static gzp_wport_t *shown_wallet(const gzp_api_t *a) { return a->wport ? a->wport : a->payout_wport; }
+
+/* The API runs on the loop's one thread: the static buffers are never shared, and are wiped after each answer. */
+#define COINS_SHOWN (GZP_WPORT_COINS + GZP_WPORT_WAITING)
+static gzt_coin coins_at[COINS_SHOWN];
+static uint32_t coins_height[COINS_SHOWN];
+static uint8_t coins_held[COINS_SHOWN];   /* GZP_HELD_* */
+typedef struct {
+    size_t n;
+    uint32_t tip;
+    uint64_t free_sat, aside;     /* aside: held by a plan, and waiting */
+    gzp_wport_sums_t sums;
+} wallet_read_t;
+
+/* What its last read found, set aside what a plan holds or is not buried yet. 0: it has not been read yet, and nothing is known. */
+static int wallet_read(const gzp_api_t *a, wallet_read_t *r)
+{
+    int published = 0;
+    memset(r, 0, sizeof *r);
+    r->n = gzp_wport_snapshot(shown_wallet(a), coins_at, coins_height, coins_held, COINS_SHOWN, &r->tip, &published,
+                              &r->sums);
+    r->aside = r->sums.waiting;   /* the sum, which holds more than are listed */
+    for (size_t i = 0; i < r->n; i++) {
+        if (coins_held[i] == GZP_HELD_PLAN) r->aside += coins_at[i].amount;
+        if (coins_held[i] == GZP_HELD_NOT) r->free_sat += coins_at[i].amount;
+    }
+    return published;
+}
+
+static void wipe_coins(void)
+{
+    OPENSSL_cleanse(coins_at, sizeof coins_at);
+    OPENSSL_cleanse(coins_height, sizeof coins_height);
+    OPENSSL_cleanse(coins_held, sizeof coins_held);
+}
+
+void gzp_api_wallet_facts(gzp_api_t *a, gz_api_status_facts *f)
+{
+    /* The wallet's coin list (11.2 coins; review of PR 88, M-1), a host's or a member's open one: its state, and
+     * coins_incomplete while it cannot be read or was published without an
+     * address (11.4), after the core's items. */
+    f->on_chain_free_sat = f->set_aside_sat = -1;   /* null until the wallet knows (D-memwallet-2) */
+    if (shown_wallet(a)) {
+        gzp_wport_coins_t c;
+        wallet_read_t r;
+        gzp_wport_coins(shown_wallet(a), &c);
+        if (wallet_read(a, &r)) {
+            f->on_chain_free_sat = (int64_t)r.free_sat;
+            f->set_aside_sat = (int64_t)r.aside;
+        }
+        wipe_coins();
+        if (gzp_wport_coins_json(&c, a->coins_json, sizeof a->coins_json) > 0) {
+            f->coins_json = a->coins_json;
+            if (gzp_wport_coins_attention(&c) && f->nattention < GZ_API_MAX_ATTENTION) {
+                gz_api_attention *t = &f->attention[f->nattention++];
+                memset(t, 0, sizeof *t);
+                t->id = "att_coins";
+                t->code = "coins_incomplete";
+                t->params_json = a->coins_json;
+            }
+        }
+    }
+}
+
 /* ---- status (local-api.md 11) --------------------------------------------- */
 
 static int status(void *be, gz_api_status_facts *f)
@@ -275,72 +343,62 @@ static int status(void *be, gz_api_status_facts *f)
     }
     /* the idle lock (local-api.md 4.10 IL-6): its object, and its attention items */
     if (w == GZ_API_WALLET_UNLOCKED) gzp_il_facts(a, f);
-    /* The host's coin list (11.2 coins; review of PR 88, M-1): its state, and
-     * coins_incomplete while it cannot be read or was published without an
-     * address (11.4), after the core's items. */
-    if (a->wport) {
-        gzp_wport_coins_t c;
-        gzp_wport_coins(a->wport, &c);
-        if (gzp_wport_coins_json(&c, a->coins_json, sizeof a->coins_json) > 0) {
-            f->coins_json = a->coins_json;
-            if (gzp_wport_coins_attention(&c) && f->nattention < GZ_API_MAX_ATTENTION) {
-                gz_api_attention *t = &f->attention[f->nattention++];
-                memset(t, 0, sizeof *t);
-                t->id = "att_coins";
-                t->code = "coins_incomplete";
-                t->params_json = a->coins_json;
-            }
-        }
-    }
+    gzp_api_wallet_facts(a, f);   /* after the core's items */
     return 0;
 }
 
 /* ---- calls ------------------------------------------------------------------ */
 
-/* GET /wallet (local-api.md 18) from the host's wallet port: its confirmed coins,
- * held ones set aside; unconfirmed coins are not listed by the port (0). The API
- * runs on the loop's one thread: the static buffers are never shared, and are
- * wiped after each answer. */
-static int wallet_json(gzp_api_t *a, gz_jw *w)
+/* GET /wallet (local-api.md 18): the confirmed coins, those not free set aside, and the sum of the unconfirmed. Before the
+ * wallet is open or read its state says so and every figure is null, never a 0 (D-memwallet-1, D-memwallet-2). */
+int gzp_api_wallet_json(gzp_api_t *a, gz_jw *w)
 {
-    static gzt_coin c[GZP_WPORT_COINS];
-    static uint32_t hs[GZP_WPORT_COINS];
-    static uint8_t held[GZP_WPORT_COINS];
-    uint32_t tip = 0;
-    int published = 0;
-    uint64_t free_sat = 0, aside = 0;
-    size_t n = gzp_wport_snapshot(a->wport, c, hs, held, GZP_WPORT_COINS, &tip, &published);
-    for (size_t i = 0; i < n; i++) {
-        if (held[i]) aside += c[i].amount;
-        else free_sat += c[i].amount;
+    static const char *const STATE[] = {"scanning", "complete", "incomplete"};
+    const char *state = "not_open";
+    wallet_read_t r;
+    int known = 0;
+    memset(&r, 0, sizeof r);
+    if (shown_wallet(a)) {
+        gzp_wport_coins_t c;
+        gzp_wport_coins(shown_wallet(a), &c);   /* before the read: never "complete" with no figure */
+        state = STATE[c.state];
+        known = wallet_read(a, &r);
     }
     gz_jw_obj(w);
-    gz_jw_kint(w, "free_sat", (int64_t)free_sat);
-    gz_jw_kint(w, "unconfirmed_sat", 0);
-    gz_jw_kint(w, "set_aside_sat", (int64_t)aside);
+    gz_jw_kstr(w, "state", state);
+    if (known) {
+        gz_jw_kint(w, "free_sat", (int64_t)r.free_sat);
+        gz_jw_kint(w, "unconfirmed_sat", (int64_t)r.sums.unconfirmed);
+        gz_jw_kint(w, "set_aside_sat", (int64_t)r.aside);
+        gz_jw_kint(w, "waiting_sat", (int64_t)r.sums.waiting);
+    } else {
+        gz_jw_knull(w, "free_sat");
+        gz_jw_knull(w, "unconfirmed_sat");
+        gz_jw_knull(w, "set_aside_sat");
+        gz_jw_knull(w, "waiting_sat");
+    }
     gz_jw_kraw(w, "set_aside_for", "[]");
     gz_jw_key(w, "coins");
     gz_jw_arr(w);
-    for (size_t i = 0; i < n && i < 50; i++) {
+    for (size_t i = 0; i < r.n && i < 50; i++) {
         char hex[65];
-        gz_hash_to_hex(c[i].txid, hex);
+        gz_hash_to_hex(coins_at[i].txid, hex);
         gz_jw_obj(w);
         gz_jw_kstr(w, "txid", hex);
-        gz_jw_kint(w, "vout", c[i].vout);
-        gz_jw_kint(w, "amount_sat", (int64_t)c[i].amount);
-        gz_jw_kint(w, "confirmations", hs[i] && tip >= hs[i] ? (int64_t)(tip - hs[i] + 1) : 0);
+        gz_jw_kint(w, "vout", coins_at[i].vout);
+        gz_jw_kint(w, "amount_sat", (int64_t)coins_at[i].amount);
+        gz_jw_kint(w, "confirmations", coins_height[i] && r.tip >= coins_height[i] ? (int64_t)(r.tip - coins_height[i] + 1) : 0);
         gz_jw_knull(w, "received_at");
-        if (held[i]) gz_jw_kstr(w, "held_for", "lobby");
+        if (coins_held[i]) gz_jw_kstr(w, "held_for", coins_held[i] == GZP_HELD_BURIAL ? "burial" : "lobby");
         else gz_jw_knull(w, "held_for");
         gz_jw_end_obj(w);
     }
     gz_jw_end_arr(w);
-    gz_jw_kint(w, "as_of_height", published ? (int64_t)tip : 0);
+    if (known) gz_jw_kint(w, "as_of_height", (int64_t)r.tip);
+    else gz_jw_knull(w, "as_of_height");
     gz_jw_kstr(w, "chain_view", "in_doubt");   /* one source (11.2) */
     gz_jw_end_obj(w);
-    OPENSSL_cleanse(c, sizeof c);
-    OPENSSL_cleanse(hs, sizeof hs);
-    OPENSSL_cleanse(held, sizeof held);
+    wipe_coins();
     return 200;
 }
 
@@ -348,6 +406,52 @@ static int not_yet(gz_api_error *err, const char *needs)
 {
     gz_api_err_set(err, "not_in_this_release", NULL, "{\"release\":\"slice1\",\"needs\":\"%s\"}", needs);
     return 501;
+}
+
+/* POST /wallet/address and POST /wallet/refresh (18): a host's wallet alone. A member's open one is shown and no more
+ * (D-memwallet-3, -6), so neither asks shown_wallet. */
+int gzp_api_wallet_address(gzp_api_t *a, gz_jw *w, gz_api_error *err)
+{
+    gzp_wport_t *host = a->wport;
+    char addr[GZW_ADDRESS_MAX];
+    int r;
+    if (!host) return not_yet(err, "wallet");   /* a host's wallet port only, in Slice 1 */
+    r = gzp_wport_new_address(host, addr, sizeof addr);
+    if (r == GZP_ADDR_BUSY) {
+        gz_api_err_set(err, "node_busy", NULL, NULL);
+        return 503;
+    }
+    if (r == GZP_ADDR_NO_WALLET) {
+        gz_api_err_set(err, "no_wallet", NULL, NULL);
+        return 409;
+    }
+    if (r == GZP_ADDR_UNPAID || r == GZP_ADDR_FULL) {
+        gz_api_err_set(err, r == GZP_ADDR_UNPAID ? "addresses_unpaid" : "addresses_exhausted", NULL, NULL);
+        return 409;
+    }
+    if (r != GZP_ADDR_OK) {
+        gz_api_err_set(err, "internal", NULL, NULL);
+        return 500;
+    }
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "address", addr);
+    gz_jw_end_obj(w);
+    return 200;
+}
+
+int gzp_api_wallet_refresh(gzp_api_t *a, gz_jw *w, gz_api_error *err)
+{
+    gzp_wport_t *host = a->wport;
+    int r;
+    if (!host) return not_yet(err, "wallet");
+    r = gzp_wport_request_rescan(host);
+    gz_jw_obj(w);
+    gz_jw_kbool(w, "reading", r == 1);
+    /* the truth (reviews of #139, A M4): held while a plan is live, or nothing reads */
+    if (r != 1) gz_jw_kstr(w, "reason", r < 0 ? "funding_plan_live" : "no_reader");
+    gz_jw_kbool(w, "pending", r < 0);
+    gz_jw_end_obj(w);
+    return 202;
 }
 
 static const char *jstr(const gz_json *b, const char *k)
@@ -802,17 +906,7 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         return 404;
     }
     case GZ_API_C_WALLET:
-        if (a->wport) return wallet_json(a, w);
-        gz_jw_obj(w);
-        gz_jw_kint(w, "free_sat", 0);
-        gz_jw_kint(w, "unconfirmed_sat", 0);
-        gz_jw_kint(w, "set_aside_sat", 0);
-        gz_jw_kraw(w, "set_aside_for", "[]");
-        gz_jw_kraw(w, "coins", "[]");
-        gz_jw_kint(w, "as_of_height", a->chain && a->chain->have_tip ? (int64_t)a->chain->tip.height : 0);
-        gz_jw_kstr(w, "chain_view", "in_doubt");   /* one source (11.2) */
-        gz_jw_end_obj(w);
-        return 200;
+        return gzp_api_wallet_json(a, w);
     case GZ_API_C_LOCK: {
         const char *cf = jstr(c->body, "confirm");
         if (!cf || strcmp(cf, "lock_wallet") != 0) {
@@ -823,44 +917,10 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
          * turn of the loop, gzp_il_turn), wait, or refuse */
         return gzp_il_manual_lock(a, err, w, effect);
     }
-    case GZ_API_C_WALLET_ADDRESS: {
-        char addr[GZW_ADDRESS_MAX];
-        int r;
-        if (!a->wport) return not_yet(err, "wallet");   /* a host's wallet port only, in Slice 1 */
-        r = gzp_wport_new_address(a->wport, addr, sizeof addr);
-        if (r == GZP_ADDR_BUSY) {
-            gz_api_err_set(err, "node_busy", NULL, NULL);
-            return 503;
-        }
-        if (r == GZP_ADDR_NO_WALLET) {
-            gz_api_err_set(err, "no_wallet", NULL, NULL);
-            return 409;
-        }
-        if (r == GZP_ADDR_UNPAID || r == GZP_ADDR_FULL) {
-            gz_api_err_set(err, r == GZP_ADDR_UNPAID ? "addresses_unpaid" : "addresses_exhausted", NULL, NULL);
-            return 409;
-        }
-        if (r != GZP_ADDR_OK) {
-            gz_api_err_set(err, "internal", NULL, NULL);
-            return 500;
-        }
-        gz_jw_obj(w);
-        gz_jw_kstr(w, "address", addr);
-        gz_jw_end_obj(w);
-        return 200;
-    }
-    case GZ_API_C_WALLET_REFRESH: {
-        int r;
-        if (!a->wport) return not_yet(err, "wallet");
-        r = gzp_wport_request_rescan(a->wport);
-        gz_jw_obj(w);
-        gz_jw_kbool(w, "reading", r == 1);
-        /* the truth (reviews of #139, A M4): held while a plan is live, or nothing reads */
-        if (r != 1) gz_jw_kstr(w, "reason", r < 0 ? "funding_plan_live" : "no_reader");
-        gz_jw_kbool(w, "pending", r < 0);
-        gz_jw_end_obj(w);
-        return 202;
-    }
+    case GZ_API_C_WALLET_ADDRESS:
+        return gzp_api_wallet_address(a, w, err);
+    case GZ_API_C_WALLET_REFRESH:
+        return gzp_api_wallet_refresh(a, w, err);
     case GZ_API_C_SIGNING_GET:
         signing_get(a, w);
         return 200;
@@ -1233,6 +1293,14 @@ static const char *fac_lobby_id(void *ctx, const uint8_t scope[32])
 
 static int64_t fac_reserve(void *ctx, const uint8_t scope[32]) { return gzp_api_lobby_reserve(ctx, scope); }
 
+#ifdef GZ_SOLO_TEST_BUILD
+static uint8_t fac_form(void *ctx, const uint8_t scope[32], const uint8_t txid[32])
+{
+    gzp_api_t *a = ctx;
+    return a->node && *a->node && a->node_running ? gz_node_factory_form(*a->node, scope, txid) : 0;
+}
+#endif
+
 static void fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x)
 {
     memset(x, 0, sizeof *x);
@@ -1240,6 +1308,9 @@ static void fac_ctx(gzp_api_t *a, gzp_fac_ctx_t *x)
     x->lobby_id = fac_lobby_id;
     x->lobby_ctx = a;
     x->reserve = fac_reserve;
+#ifdef GZ_SOLO_TEST_BUILD
+    x->form = fac_form;
+#endif
     x->tip = a->chain && a->chain->have_tip ? a->chain->tip.height : 0;
     x->now_s = (int64_t)(gzp_wall_ms() / 1000);
     x->planning_feerate = gzp_api_planning_feerate(a);

@@ -191,6 +191,11 @@ def test_committed_weights():
     check(0 < ms.UNMEASURED <= 0.05 and ms.DEFAULT_FLOOR >= 22.0, "at most 5 % unmeasured, the default at least 22 s")
     check(0.5 < ms.ALARM <= 0.60 and 0 < ms.TARGET <= 0.50 and ms.SLOW >= 1.25 and ms.SETUP >= 2.3,
           "the alarm is at most 60 %, the target at most 50 %, the slow factor and setup at least those measured")
+    # both copies of the signer (SOLO-SWITCHES.md 7, step 7): never counted as less than the release copy alone
+    both = ms.both_weights(MUTANTS, weights, default)
+    check(ms.BOTH >= 1.0 and sorted(both) == sorted(NAMES) and all(both[x] >= weights.get(x, default) for x in NAMES)
+          and all(both[m[0]] == ms.BOTH * weights.get(m[0], default) for m in MUTANTS if m[1].startswith("signer/")),
+          "both copies: a mutant of signer/ counts %.1f times its weight, no mutant less than its weight" % ms.BOTH)
 
 
 def test_new_mutants():
@@ -208,10 +213,11 @@ def test_new_mutants():
           "%d shards: the list and 60 unweighed mutants, each in exactly one shard" % N)
     _, load = ms.pick(more, 0, N, weights, default)
     _, base = ms.pick(MUTANTS, 0, N, weights, default)
-    check(abs(sum(load) - sum(base) - 60 * default) < 1e-6,
-          "the 60 new mutants count %ss each (%.1f more minutes)" % (default, (sum(load) - sum(base)) / 60))
+    check(abs(sum(load) - sum(base) - 60 * ms.BOTH * default) < 1e-6,
+          "the 60 new mutants count %ss a copy each (%.1f more minutes)" % (default, (sum(load) - sum(base)) / 60))
     text, need, worst = ms.plan(MUTANTS, N, LIMIT, weights, default)
-    fits = [ms.worst_minutes(ts.split(NAMES, k, weights, default)[1]) <= ms.TARGET * LIMIT for k in (need - 1, need)]
+    both = ms.both_weights(MUTANTS, weights, default)
+    fits = [ms.worst_minutes(ts.split(NAMES, k, both, default)[1]) <= ms.TARGET * LIMIT for k in (need - 1, need)]
     check(fits == [need == 1, True], "plan(): %d is the smallest shard count within %d%% of %d minutes" % (
         need, ms.TARGET * 100, LIMIT))
     # Not a gate (the alarm is test 2's): how far CI's count is from the target.

@@ -83,7 +83,7 @@ Added 2026-12-21. The suite is specified in `docs/design-2026-12/THREAT-MODEL-2.
 | `hostile_version_start`, `hostile_version_start_solo` | HH-50: a saved factory whose builder version does not fit its proposal, or is newer software's: kept to its exit, which goes out as ever, its neighbours as before; whole nodes over both libraries, no program | no |
 | `program_builder_version_regtest` | HH-50 in the program: one wallet, two live factories, one of them damaged | yes |
 | `hostile_solo_leave` | HH-39: a member leaves a solo tree before its end date, judged for it and for every sibling; no program | no |
-| `node_solo_gate_walk` | HH-42h: no credit on a solo tree when the member's own exit engine lacks its plan or its payouts, each cause by name; whole nodes, no program | no |
+| `node_solo_gate_walk` | HH-42h: no credit on a solo tree when the member's own exit engine lacks its plan or its payouts, each cause by name; whole nodes, no program. The one test of the gate that sees a credit given; `tools/check-hostile-cases.py` requires it | no |
 | `hostile_solo_gate` | HH-42: a balance offered on a solo tree whose member lacks a signed item of its path, holds a signature for something else, or whose attempt is not live; whole nodes, no program | no |
 | `hostile_solo_locked` | HH-37: a wallet locked over the end date of a solo tree, its bundle and its locked watcher; no program | no |
 | `hostile_solo_walk` | HH-34: the end-date walk of a solo tree in the exit engine under each of its dangers; no program | no |

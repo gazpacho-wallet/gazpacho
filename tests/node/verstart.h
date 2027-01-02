@@ -1554,8 +1554,9 @@ static void vt_kept(void)
     for (int i = 0; i < 6; i++) {
         const int known = i < 2 || i == 5;
         vj_new();
+        if (i == 2) vj_status(VT_SCOPE, tx2, GZ_FUND_ST_LIVE, 0);
         vj_status(VT_SCOPE, VT_TX, i == 3 ? GZ_FUND_ST_ACKED : GZ_FUND_ST_LIVE, 1);
-        if (i == 2 || i == 5) vj_status(VT_SCOPE, tx2, i == 5 ? GZ_FUND_ST_ACKED : GZ_FUND_ST_LIVE, 0);
+        if (i == 5) vj_status(VT_SCOPE, tx2, GZ_FUND_ST_ACKED, 0);
         vj_scan(1);
         memcpy(b + 2, VT_SCOPE, 32);
         memset(&n->xs_live[k].funding, 0x77, sizeof n->xs_live[k].funding);

@@ -171,6 +171,20 @@ static void test_chain_table(void)
                      strncmp(T[i].watching, "nobody", 6) == 0 ? "not_applicable" : "up_to_date") == 0);
         gz_json_free(&d);
     }
+    /* a figure of the wallet that is not known is null, never 0; 0 and more are said (11.2, D-memwallet-2) */
+    for (int64_t v = -1; v <= 1; v++) {
+        gz_json_doc d;
+        const gz_json *fr, *as;
+        base();
+        g_facts.on_chain_free_sat = v;
+        g_facts.set_aside_sat = -v;
+        CHECK(write_status(s, 0, 1, &d) == 0);
+        fr = gz_json_get(gz_json_get(d.root, "money"), "on_chain_free_sat");
+        as = gz_json_get(gz_json_get(d.root, "money"), "set_aside_sat");
+        CHECK(fr && as && (v < 0 ? fr->type == GZ_JSON_NULL : fr->type == GZ_JSON_INT && fr->i == v));   /* kills mw-money-free-zero, mw-money-free-null */
+        CHECK(fr && as && (v > 0 ? as->type == GZ_JSON_NULL : as->type == GZ_JSON_INT && as->i == -v));   /* kills mw-money-aside-zero, mw-money-aside-null */
+        gz_json_free(&d);
+    }
     /* nothing to watch wins over the chain table; the money view still follows it (11.2) */
     {
         gz_json_doc d;
