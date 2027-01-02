@@ -84,17 +84,17 @@ Line numbers are those of this branch.
 | Change | Line |
 |---|---|
 | Take `--until-payments` out | `program/CMakeLists.txt`, the two commands `program_solo_payments_stays_regtest` and `program_solo_payments_gone_regtest` |
-| Nothing for requests 1, 2 and 3: it answers them (read at 0d726e24), the `decoded=` line in every test build, the terms' fee, and S-B and S-C opened together in test builds (`pay_opens`). If the fee is not charged the run fails at m1's first payment | `pay_steps.py:195` |
+| Nothing for requests 1, 2 and 3: it answers them (read at 0d726e24), the `decoded=` line in every test build, the terms' fee, and S-B and S-C opened together in test builds (`pay_opens`). If the fee is not charged the run fails at m1's first payment | `pay_steps.py:202` |
 | A ninth signing round: nine rounds, a start, then a payment (the review of #462, L2). Not written: it needs a lobby that fails eight times | `solo_payments_regtest.py:365` |
 | A channel whose output is spent is stopped: expect `not_live` from then on, and ask for it once the root is in a block | `solo_payments_regtest.py:281` |
-| The watch the host puts off holds a member's payments: if that shows as a refusal here, `linked()` must wait for it | `pay_steps.py:111` |
+| The watch the host puts off holds a member's payments: if that shows as a refusal here, `linked()` must wait for it | `pay_steps.py:118` |
 
 **#463, a member pays once**
 
 | Change | Line |
 |---|---|
-| One member makes 16 payments; the next is refused, `records_full` (read at dcc0e957), and nothing moves. It stays so until a paid invoice has expired **and** its expiry block has passed: move the clock and mine past both. Then the next is paid, and the first invoice given again is refused by name, and nothing moves | after `pay_steps.py:346` |
-| `forged()` invoices pass in the decoded form only. Give at least one payment as its string | `pay_steps.py:363` |
+| One member makes 16 payments; the next is refused, `records_full` (read at dcc0e957), and nothing moves. It stays so until a paid invoice has expired **and** its expiry block has passed: move the clock and mine past both. Then the next is paid, and the first invoice given again is refused by name, and nothing moves | after `pay_steps.py:353` |
+| `forged()` invoices pass in the decoded form only. Give at least one payment as its string | `pay_steps.py:370` |
 | Invoices of 7 days sit just under its bound of 7 days and one hour: no change | `solo_payments_regtest.py:204` |
 | If it renumbers the channel records or grows the saved state, `own_commit.py` refuses to read it, by name | `own_commit.py:68` |
 

@@ -20,6 +20,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hostpay as HP  # noqa: E402
+import own_commit as OC  # noqa: E402
 import pay_ledger as L  # noqa: E402
 import pay_ledger_test as T  # noqa: E402
 import pay_steps as P  # noqa: E402
@@ -317,6 +318,19 @@ def first_steps():
             return tx
         r = SimpleNamespace(rt=SimpleNamespace(cli=cli), funding=tx["txid"], refusal=lambda: refused)
         check(N.at_node(r) == want and (not refused or len(asked) == 2), "the funding asked of the node, %s: %s" % (what, "taken" if want else "an end, and nothing taken"))
+    # the host says its first signed commitment a moment after the channel is open
+    for what, late, want in (("said at once", 0, 3), ("said a moment later", 4, 3), ("never said", 10 ** 9, 0)):
+        bad, looks, f = [], [], P.Steps.__new__(P.Steps)
+        f.members = {n: SimpleNamespace(chan=OC.name(*T.PLACE[n], True)) for n in S.MEMBERS}
+        f.book, f.check = SimpleNamespace(funding={}), lambda cond, what: bool(cond) or bad.append(what) or False
+        f.raw = lambda n: looks.append(n) or (T.Fake().raw(n) if looks.count(n) > late else None)
+        clock, P.time = P.time, N.time
+        try:
+            f.identify()
+        finally:
+            P.time = clock
+        check(len(f.book.funding) == want and len(bad) == 3 - want and all("signed no commitment" in b for b in bad),
+              "each channel's output, the host's first commitment %s: %s" % (what, "taken" if want else "the run fails for it, by name"))
 
 
 class Cut(P.Steps):

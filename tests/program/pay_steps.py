@@ -53,7 +53,14 @@ class Steps(H.Factory):
         """Each channel's output, as the host's first commitment names it, and by it the channel's id (the calls and the
         journals take it) and its name in the lines. Every later commitment is held to that output."""
         for n, m in self.members.items():
-            t = L.CL.parse_tx(bytes.fromhex(self.raw(n)))
+            end, raw = time.time() + 60, self.raw(n)
+            while raw is None and time.time() < end:       # it is said a moment after the channel is open
+                time.sleep(0.2)
+                raw = self.raw(n)
+            if raw is None:
+                self.check(False, "the host signed no commitment of %s's channel that it said within a minute" % n)
+                continue
+            t = L.CL.parse_tx(bytes.fromhex(raw))
             at = self.book.funding[n] = (t["inputs"][0]["prev_txid"], t["inputs"][0]["prev_vout"])
             m.id = OC.channel_id(*at)
             self.check(m.chan == OC.name(*at, self.real), "%s's channel is named by its own output (%s)" % (n, m.chan))
