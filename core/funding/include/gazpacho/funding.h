@@ -282,13 +282,23 @@ typedef struct {
                       const uint8_t script[34], uint64_t amount, uint64_t feerate);
     /* Optional (may be NULL): the factory of this plan has ended (live,
      * dead or failed); the wallet frees what it holds for it (M-1, review B
-     * of PR 101). spent[i] is 1 for each of the plan's n_in inputs now spent
-     * on chain (all of a live funding's; a dead one's spent elsewhere), whose
-     * coin leaves the wallet's list (F-1, review B of PR 101, round 2); 0 for
-     * an input still the wallet's. A plan it does not hold is ignored. */
+     * of PR 101). spent[i], for each of the plan's n_in inputs, is a
+     * GZ_FUND_SPENT_*: any but NOT and its coin leaves the wallet's list
+     * (F-1, review B of PR 101, round 2); which one says what the wallet may
+     * own instead. A plan the wallet was given back and does not hold yet
+     * is dropped with it; one it does not know is ignored. */
     void (*forget)(void *ctx, const uint8_t *tx, size_t tx_len, const uint8_t *spent, size_t n_in);
     void *ctx;
 } gz_wallet_port_t;
+
+/* forget's word on an input. */
+enum {
+    GZ_FUND_SPENT_NOT = 0,       /* still the wallet's */
+    GZ_FUND_SPENT_FUNDED = 1,    /* spent by this plan's own transaction, live */
+    GZ_FUND_SPENT_BACK = 2,      /* spent by the last spend-back the wallet made for this plan */
+    GZ_FUND_SPENT_ELSEWHERE = 3, /* spent by another transaction, which the engine does not know */
+    GZ_FUND_SPENT_UNSEEN = 4     /* a dead funding's input that was not watched: taken as spent until the coins are read again */
+};
 
 /* ---- what the engine tells the composite ------------------------------- */
 
@@ -455,6 +465,7 @@ typedef struct {
 typedef struct {
     uint8_t scope[32];
     uint8_t state;
+    uint8_t sent;                       /* 0 only at a host: the funding was never saved as signed, so it never went out */
     uint32_t height;
 } gz_fund_ended_t;
 

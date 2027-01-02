@@ -5,8 +5,8 @@
 zb-solo-verifier	core/node/zbgate.c	            if (d2 == GZ_SG_HELD_SOLO) in.design2_payouts = gz_tree_held_solo_payouts;   /* RULE-NODE:ZB_SOLO_VERIFIER */\n	
 zb-solo-form-agrees	core/node/zbgate.c	if (p != GZ_PROFILE_SOLO) {                                                 /* RULE-NODE:ZB_SOLO_FORM_AGREES */	if (0) {                                                 /* RULE-NODE:ZB_SOLO_FORM_AGREES */
 zb-solo-signed-ignored	core/node/zbgate.c	} else if (!zb_solo_signed(c, r, &w)) {	} else if (!(zb_solo_signed(c, r, &w) | 1)) {
-zb-solo-live-any	core/node/zbgate.c	} else if (r->state != GZ_SIGN_ROUND_LIVE) {	} else if (0) {
-zb-solo-live-complete	core/node/zbgate.c	} else if (r->state != GZ_SIGN_ROUND_LIVE) {	} else if (r->state != GZ_SIGN_ROUND_LIVE && r->state != GZ_SIGN_ROUND_COMPLETE) {
+zb-solo-live-any	core/node/zbgate.c	            } else if (!live) { 	            } else if (0) { 
+zb-solo-live-complete	core/node/zbgate.c	r->me, r->state == GZ_SIGN_ROUND_LIVE, 1, scope	r->me, r->state == GZ_SIGN_ROUND_LIVE || r->state == GZ_SIGN_ROUND_COMPLETE, 1, scope
 zb-solo-never-signed-live	core/node/zbgate.c	                solo_live = 1;	                solo_live = 0;
 zb-solo-decide-plain	core/node/zbgate.c	    if (p == GZ_PROFILE_SOLO) return gz_tree_zb_decide_solo(p, solo_live, owed_held, owed_new);\n	
 zb-solo-decide-forced	core/node/zbgate.c	return gz_tree_zb_decide_solo(p, solo_live, owed_held, owed_new);	return gz_tree_zb_decide_solo(p, 1, owed_held, owed_new);
@@ -22,13 +22,13 @@ zb-solo-from-54	core/node/signslot.c	    if (!gz_tree_saved_form(p, GZ_TREE_PROF
 zb-solo-in-form	core/node/signslot.c	    bi->leaf_form = GZ_TREE_LEAF_FORM_SOLO;\n	
 zb-solo-in-rule	core/node/signslot.c	    bi->spare_rule = GZ_TREE_SPARE_RULE_0;\n    bi->leaf_form	    bi->spare_rule = GZ_TREE_SPARE_RULE_1;\n    bi->leaf_form
 zb-solo-in-capacity	core/node/signslot.c	    bi->capacity = prm->capacity;        /* c: every channel output exactly it */\n	
-zb-solo-terms-rate	core/node/signslot.c	    if (p->tree_feerate != prm->tree_feerate) return GZ_ZBW_TERMS;                      /* RULE-NODE:ZB_SOLO_TERMS_RATE */\n	
-zb-solo-terms-levels	core/node/signslot.c	    if (p->fixed_levels != prm->D) return GZ_ZBW_TERMS;                                 /* RULE-NODE:ZB_SOLO_TERMS_LEVELS */\n	
-zb-solo-terms-funding	core/node/signslot.c	    if (p->funding_amount != prm->funding_amount) return GZ_ZBW_TERMS;                  /* RULE-NODE:ZB_SOLO_TERMS_FUNDING */\n	
-zb-solo-terms-none	core/node/signslot.c	    if (p->tree_feerate != prm->tree_feerate) return GZ_ZBW_TERMS;                      /* RULE-NODE:ZB_SOLO_TERMS_RATE */\n    if (p->fixed_levels != prm->D) return GZ_ZBW_TERMS;                                 /* RULE-NODE:ZB_SOLO_TERMS_LEVELS */\n    if (p->funding_amount != prm->funding_amount) return GZ_ZBW_TERMS;                  /* RULE-NODE:ZB_SOLO_TERMS_FUNDING */\n	
+zb-solo-terms-rate	core/node/chanterms.c	    if (rate != prm->tree_feerate) return GZ_CT_TERMS_DIFFER;                             /* RULE-NODE:SOLO_TERMS_RATE */\n	
+zb-solo-terms-levels	core/node/chanterms.c	    if (fixed_levels != prm->D) return GZ_CT_TERMS_DIFFER;                                /* RULE-NODE:SOLO_TERMS_LEVELS */\n	
+zb-solo-terms-funding	core/node/chanterms.c	    if (funding_amount != prm->funding_amount) return GZ_CT_TERMS_DIFFER;                 /* RULE-NODE:SOLO_TERMS_FUNDING */\n	
+zb-solo-terms-none	core/node/signslot.c	    case GZ_CT_TERMS_DIFFER: return GZ_ZBW_TERMS; 	    case GZ_CT_TERMS_DIFFER: break; 
 zb-solo-participants	core/node/signslot.c	        if (p->n_participants != r->def.n_participants) return sg_held_no(why, GZ_ZBW_RECORDS);   /* RULE-NODE:ZB_SOLO_PARTICIPANTS */\n	
 zb-solo-end-height	core/node/signslot.c	        if (p->end_height != r->def.end_height) return sg_held_no(why, GZ_ZBW_RECORDS);           /* RULE-NODE:ZB_SOLO_END_HEIGHT */\n	
-zb-solo-own-key	core/node/signslot.c	        if (!sg_same(p->participants[r->me].factory_key, s->lobby.m.factory_key, 33))\n            return sg_held_no(why, GZ_ZBW_OWN_KEY);                                     /* RULE-NODE:ZB_SOLO_OWN_KEY */\n	
+zb-solo-own-key	core/node/signslot.c	        if (!sg_same(p->participants[r->me].factory_key, s->host ? s->lobby.h.me.factory_key : s->lobby.m.factory_key, 33))\n            return sg_held_no(why, GZ_ZBW_OWN_KEY);                                     /* RULE-NODE:ZB_SOLO_OWN_KEY */\n	
 zb-why-unreadable	core/node/signslot.c	return sg_held_no(why, GZ_ZBW_RECORDS);                                         /* RULE-NODE:ZB_WHY_UNREADABLE */	return 0;
 zb-why-records-solo	core/node/signslot.c	&d->bi)) != GZ_ZBW_OK) return sg_held_no(why, w);	&d->bi)) != GZ_ZBW_OK) return 0;
 zb-why-records-pair	core/node/signslot.c	gz_tree_proposal_rule(p, GZ_TREE_PROFILE_D2, &rule) ? GZ_ZBW_REBUILD : GZ_ZBW_RECORDS);	GZ_ZBW_REBUILD);
@@ -36,7 +36,24 @@ zb-why-rebuild	core/node/signslot.c	gz_tree_proposal_rule(p, GZ_TREE_PROFILE_D2,
 zb-why-count	core/node/signslot.c	return sg_held_no(why, GZ_ZBW_COUNT);	return 0;
 zb-solo-record-44	core/node/signslot.c	    if (!p->has_distribution) return sg_held_no(why, GZ_ZBW_RECORDS);\n	
 zb-solo-funding-script	core/node/signslot.c	    if (solo && (p->funding_script_len != 34 || !sg_same(d->t2.node[0].spent_script, p->funding_script, 34)))\n        return sg_held_no(why, GZ_ZBW_REBUILD);                                         /* RULE-NODE:ZB_SOLO_FUNDING_SCRIPT */\n	
-zb-why-params	core/node/signslot.c	if (gz_tree_params_solo(o, n, prm) != GZ_TREE_P_OK) return GZ_ZBW_REBUILD;	if (gz_tree_params_solo(o, n, prm) != GZ_TREE_P_OK) return GZ_ZBW_RECORDS;
+zb-why-params	core/node/signslot.c	    default: return GZ_ZBW_REBUILD;\n    }	    default: return GZ_ZBW_RECORDS;\n    }
 zb-why-build	core/node/signslot.c	!= GZ_TREE_B_OK) return sg_held_no(why, GZ_ZBW_REBUILD);	!= GZ_TREE_B_OK) return 0;
 # equivalent zb-solo-only-by-54: defence in depth: under records that name a leaf-pair tree the profile's verifier is gz_tree_held_d2_payouts, which rebuilds a leaf-pair tree and requires the held bytes to equal it; a leaf-pair tree's bytes are never SOLO (gz_tree_profile: the two never both hold), so SOLO cannot be answered there
 # equivalent zb-solo-from-54: defence in depth: gz_tree_solo_records on the next line refuses every mix of records 52, 54 and 56 that gz_tree_saved_form refuses or names another tree for (54 not 1, 52 present, 56 present); test_solo_gate's record cases pass through both
+# M1 of the review of #459 (SOLO-SWITCHES.md row 37): the walk's plan and payouts of this funding, asked last
+# (core/node/exitslot.c gz_xs_solo_walk_held). Killed by test_node_solo solo-gate (sgn_walk).
+zb-solo-walk-unasked	core/node/zbgate.c	} else if (walk && !gz_xs_solo_walk_held(c, scope, funding)) {	} else if (0) {
+zb-walk-any-place	core/node/exitslot.c	    int i = gz_xs_on(c) && !c->cfg.host ? xs_find(c, scope) : -1;                       /* RULE-NODE:WALK_ENGINE_ON */	    int i = 0;                       /* RULE-NODE:WALK_ENGINE_ON */
+zb-walk-no-plan	core/node/exitslot.c	    if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;	    if (!x || !x->plan.solo || x->ended) return 0;
+zb-walk-ended	core/node/exitslot.c	    if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;	    if (!x || !x->have_plan || !x->plan.solo) return 0;
+zb-walk-over	core/node/exitslot.c	    if (xs_is_ended(c, scope)) return 0;            /* it ended	    if (0) return 0;            /* it ended
+zb-plan-ended	core/node/exitslot.c	    if (xs_is_ended(c, scope)) return xs_pend_drop(c, scope), GZ_OK;	    if (0) return GZ_OK;
+zb-walk-any-funding	core/node/exitslot.c	    if (!xs_same_op(&x->plan.funding, funding)) return 0;                               /* RULE-NODE:WALK_THIS_FUNDING */\n	
+zb-walk-no-payouts	core/node/exitslot.c	    return x->have_held && gz_xe_payouts_fit(x, &x->plan, &x->held); 	    return gz_xe_payouts_fit(x, &x->plan, &x->held); 
+zb-walk-any-plan	core/node/exitslot.c	    if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;	    if (!x || !x->have_plan || x->ended) return 0;
+# equivalent zb-walk-any-plan: defence in depth: the gate asks only for a round whose tree is a solo one, and the engine makes the plan of that round's own proposal, so a plan of this funding is a solo one; a leaf pair's payouts would not fit it (held_fits_plan)
+zb-walk-unfit	core/node/exitslot.c	    return x->have_held && gz_xe_payouts_fit(x, &x->plan, &x->held); 	    return x->have_held; 
+# equivalent zb-walk-unfit: defence in depth: the engine takes no payouts beside a plan they do not fit (gz_xe_use_payouts, plan_held_refusal), so the two are never held together unfit
+zb-own-pend-kept	core/node/exitslot.c	    if (xs_is_ended(c, scope)) return xs_pend_drop(c, scope), GZ_OK;	    if (xs_is_ended(c, scope)) return GZ_OK;
+zb-own-walk-host	core/node/exitslot.c	    int i = gz_xs_on(c) && !c->cfg.host ? xs_find(c, scope) : -1;                       /* RULE-NODE:WALK_ENGINE_ON */	    int i = gz_xs_on(c) ? xs_find(c, scope) : -1;                       /* RULE-NODE:WALK_ENGINE_ON */
+# equivalent zb-own-walk-host: defence in depth: the gate credits a member (gz_c_zb_credit_why answers a host before it asks for a walk), and a host's exit table holds no solo plan, which the next line asks for

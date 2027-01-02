@@ -76,7 +76,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gzp_harness import kill_all, passphrase_file  # noqa: E402
+from gzp_harness import copy_running, kill_all, passphrase_file  # noqa: E402
 import lobby  # noqa: E402
 import slice1  # noqa: E402
 from lobby import cmd, parse_tlv, started, tlv  # noqa: E402
@@ -229,7 +229,8 @@ def params(tool, n):
     out = subprocess.run([tool, "params", str(n), str(RATE), shape_for(n)], capture_output=True, text=True, timeout=120)
     w = out.stdout.split()
     if out.returncode != 0 or len(w) < 8:
-        raise RuntimeError("tree_massexit params %d: %s" % (n, out.stderr.strip()))
+        tool_failed("tree_massexit params %d" % n, out.returncode, out.stdout, out.stderr)
+        raise RuntimeError("tree_massexit params %d: %s" % (n, out.stderr.strip()[-300:]))
     d = dict(zip(w[0::2], w[1::2]))
     return {"levels": d["levels"], "D": int(d["D"]), "funding": int(d["funding"]), "nodes": int(d["nodes"]),
             "script": d["script"]}
@@ -267,10 +268,23 @@ def load1():
         return float(f.read().split()[0])
 
 
+def last_lines(text, n=15):
+    """The last n lines of a tool's output, indented, or a word that it said nothing."""
+    lines = [l[:300] for l in text.splitlines() if l.strip()][-n:]
+    return "\n".join("    | " + l for l in lines) or "    | (no output)"
+
+
+def tool_failed(what, code, out, err):
+    """Prints a tool's own last lines beside its failure."""
+    print("%s ended with %d; its last lines, output then errors:\n%s\n%s"
+          % (what, code, last_lines(out), last_lines(err)), flush=True)
+
+
 class Guard:
-    """The ramp's gate and the 2 GB watchdog."""
+    """The ramp's gate and the 2 GB watchdog. why_shut: after a gate that stayed shut, what kept it shut."""
 
     def __init__(self):
+        self.why_shut = ""
         self.procs, self.tripped, self.lock = [], None, threading.Lock()
         self.swap_free = meminfo().get("SwapFree", 0)
         self.low = meminfo()["MemAvailable"]
@@ -291,12 +305,28 @@ class Guard:
                     kill_all(self.procs)
             time.sleep(2)
 
+    def _shut(self, loads, avail, grew):
+        why = []
+        if max(loads) >= GATE_LOAD:
+            why.append("1-minute load %.2f to %.2f (it must be below %.1f; it was not in %d)"
+                       % (min(loads), max(loads), GATE_LOAD, sum(l >= GATE_LOAD for l in loads)))
+        if min(avail) <= GATE_AVAIL_MB:
+            why.append("available memory %d to %d MB (it must be above %d MB; it was not in %d)"
+                       % (min(avail), max(avail), GATE_AVAIL_MB, sum(a <= GATE_AVAIL_MB for a in avail)))
+        if grew:
+            why.append("swap growing in %d" % grew)
+        return "the gate did not open in %d looks over %d s: %s" % (len(loads), GATE_WAIT_S * (len(loads) - 1), "; ".join(why))
+
     def gate(self, label):
         """True when the next size may start; waits at most GATE_TRIES times."""
+        loads, avail, grew = [], [], 0
         for i in range(GATE_TRIES + 1):
             m, l = meminfo(), load1()
             growing = m.get("SwapFree", 0) < self.swap_free - 16
             self.swap_free = m.get("SwapFree", 0)
+            loads.append(l)
+            avail.append(m["MemAvailable"])
+            grew += growing
             ok = l < GATE_LOAD and m["MemAvailable"] > GATE_AVAIL_MB and not growing and not self.tripped
             print("gate %s: load %.2f, available %d MB, swap free %d MB%s -> %s"
                   % (label, l, m["MemAvailable"], self.swap_free, " (growing)" if growing else "",
@@ -304,6 +334,7 @@ class Guard:
             if ok:
                 return True
             if self.tripped or i == GATE_TRIES:
+                self.why_shut = self.tripped or self._shut(loads, avail, grew)
                 return False
             time.sleep(GATE_WAIT_S)
         return False
@@ -523,13 +554,15 @@ def sweep_tool(w, height, *extra):
     src = os.path.join(w.work, "host")
     dst = os.path.join(w.work, "host-copy")
     shutil.rmtree(dst, ignore_errors=True)
-    shutil.copytree(src, dst, symlinks=True)
+    copy_running(src, dst, symlinks=True)          # the first call finds the host still running
     a = w.args("host", "host")
     a[a.index("--data-dir") + 1] = dst
     a += ["--test-sweep", str(height), "--test-passphrase-file", passphrase_file(), "--test-kdf-floor"] + list(extra)
     r = subprocess.run(a, capture_output=True, text=True, timeout=300)
     kv = lambda l: dict(x.split("=", 1) for x in l.split()[1:] if "=" in x)  # noqa: E731
     lines = r.stdout.splitlines()
+    if r.returncode or any(l.startswith("sweep-error") for l in lines):
+        tool_failed("the host's tool (--test-sweep %s)" % height, r.returncode, r.stdout, r.stderr)
     return {k: [kv(l) for l in lines if l.startswith("sweep-" + k + " ") or l.startswith("sweep-" + k + "\t")]
             for k in ("round", "tree", "refused", "spend")} | {
         "error": [l for l in lines if l.startswith("sweep-error")] + ([r.stderr.strip()[-300:]] if r.returncode else [])}
@@ -820,6 +853,8 @@ def tree_size(tool, work, rt, n, guard, report):
     rec["signing_s"] = round(time.time() - t0, 2)
     rec["signing_cpu_s"] = round(use.ru_utime + use.ru_stime, 2)
     rec["memory_kb"] = {"tree_massexit_peak": use.ru_maxrss}
+    if r.returncode:
+        tool_failed("tree_massexit build %d" % n, r.returncode, out, err)
     if not check(r.returncode == 0, "%s: the tree is built by the rules and the import, byte for byte, and signed (%s)"
                  % (name, err.strip()[-200:])):
         return False
@@ -906,12 +941,15 @@ def main():
     print("the program's ceiling: %d members; the ramp: %s; one process: %s" % (ceiling, sizes, tree_sizes), flush=True)
     guard = Guard()
     rt = slice1.Regtest(bindir, work)
+    ran = None
     try:
         for kind, n in [("program", n) for n in sizes] + [("one-process", n) for n in tree_sizes]:
             if not guard.gate("%s %d" % (kind, n)):
-                report["stopped"] = "before %s %d: %s" % (kind, n, guard.tripped or "the server's load or memory")
-                check(False, "the ramp stopped %s; the last size that fit ran" % report["stopped"])
+                report["stopped"] = "before %s %d: %s" % (kind, n, guard.why_shut)
+                check(False, "%s; the ramp stopped %s" % ("NOT RUN, no size was tried, so nothing is said of the program" if ran is None
+                                                          else "the last size that ran: %s" % ran, report["stopped"]))
                 break
+            ran = "%s %d" % (kind, n)
             ok = (program_size(exe, tool, work, rt, n, guard, report) if kind == "program"
                   else tree_size(tool, work, rt, n, guard, report))
             if guard.tripped:

@@ -15,7 +15,8 @@ static uint32_t OP_SEAT;
 static uint8_t OP_CKEY[4][33];   /* the round's contribution keys: 0 the host's, else the node's at that seat */
 static gz_sign_round_t OP_HR, OP_MR;   /* both sides' rounds as the openings find them */
 
-static gz_sign_round_t *op_round(int n) { return &N[n].n->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1]; }
+static int OP_RSLOT = GZ_SIGN_MAX_ROUNDS - 1;   /* the round's place in each engine; a second factory's is the one before */
+static gz_sign_round_t *op_round(int n) { return &N[n].n->sign->rounds[OP_RSLOT]; }
 
 static chp_idx_t *op_idx(int n)
 {
@@ -202,12 +203,15 @@ static void op_honest(const ct_world_t *w)
         if (!k) return;
         CHECK(k->e.p.own_n == 0 && k->e.p.other_n == 0 && k->e.p.open_flags != 0);
         CHECK(k->ct.factory && k->ct.d == d && k->ct.force_by == e.force_by && k->funding_amount == e.capacity);
+        /* the seat's join record 10 (terms.md 4.2a), on both sides, where the member requires it and where not */
+        CHECK(k->ct.host_reserve == (CT_BEFORE_JOIN ? 2337u : 0u) && k->e.cfg.host_reserve == k->ct.host_reserve && !k->said_have);
         /* term 44: the channel opened in the round has the D of the signed terms, and so has what its signer signed;
          * at a D other than 144 this also kills cdelay-constant */
         CHECK(k->ct.claim_delay == CT_D && k->ct.fwd_delta == e.fwd_delta && k->e.cfg.base.claim_delay == CT_D &&
               CT_SG[n].last.claim_delay == CT_D);
         CHECK(CT_SG[n].signed_other == 1 && CT_SG[n].completed == 1 && CT_SG[n].last.member_balance == 0 && CT_SG[n].owed == 0);
         CHECK(op_idx(n)->state == 2);
+        CHECK(gz_node_payout_held(N[n].n) == n);                   /* the member's; a host has no payout wallet. Kills payout-held-host, payout-held-never */
         CHECK(sent_count(n, s0, 1032) == 0);                       /* channel_ready says the factory is buried; kills b9b3-ready-sent */
     }
     /* K: the key of the seat's payout script, at its index, the same on both sides; no other index is taken */
@@ -290,36 +294,40 @@ static void op_restarts(int n)
         } else if (b > c0) {
             CHECK(k && k->active && k->in_round && !k->opening && x && x->state == 2);   /* kills b9b3-in-round-unsaved */
             CHECK(k && k->k_index == ct_chan(n)->k_index && !memcmp(k->member_K, ct_chan(n)->member_K, 33));   /* kills b9b3-k-index-unsaved */
+            CHECK(k && k->ct.host_reserve == ct_chan(n)->ct.host_reserve && k->e.cfg.host_reserve == k->ct.host_reserve);
         }
         CHECK(op_channel_sends(SCRATCH, NSENT) == 0);
         ct_replay_end();
     }
 }
 
-/* channel_open's field 34 is its last: of another length, or no receive index (the host's is 0), the journal is
+/* channel_open's field 34, before its last (35, the slot, 3 bytes): of another length, or no receive index (the host's is 0), the journal is
  * corrupt. */
 static void op_bad_field34(int n)
 {
     int open = op_batch_of(n, OP_REC_OPEN, 0, 0, 0);
     gz_record_t *r = NULL;
-    uint8_t *v, was[4];
+    uint8_t *v, was[7];
     chp_chan_t *k;
     for (size_t i = 0; open >= 0 && i < N[n].batches[open].n; i++)
         if (N[n].batches[open].recs[i].type == OP_REC_OPEN) r = &N[n].batches[open].recs[i];
     CHECK(r && r->bytes.len > 6);
     if (!r) return;
-    v = (uint8_t *)(uintptr_t)r->bytes.data + r->bytes.len - 4;
-    CHECK(v[-2] == 34 && v[-1] == 4);
+    v = (uint8_t *)(uintptr_t)r->bytes.data + r->bytes.len - 7;
+    CHECK(v[-2] == 34 && v[-1] == 4 && v[4] == 35 && v[5] == 1);
     memcpy(was, v, 4);
     gz_put_u32(v, n ? GZ_LOBBY_PAYOUT_INDEX_END : 1);
     CHECK(ct_replay(n, N[n].n_batches, &k) == GZ_ERR_CORRUPT);     /* kills b9b3-f34-range */
     ct_replay_end();
     memcpy(v, was, 4);
+    memcpy(was, v, 7);
     v[-1] = 3;
+    memmove(v + 3, v + 4, 3);
     r->bytes.len--;
     CHECK(ct_replay(n, N[n].n_batches, &k) == GZ_ERR_CORRUPT);     /* kills b9b3-f34-length */
     ct_replay_end();
     v[-1] = 4;
+    memcpy(v, was, 7);
     r->bytes.len++;
 }
 
@@ -339,6 +347,7 @@ static void op_failed_restarts(const ct_world_t *w)
     CHECK(ct_chan(1) && ct_chan(1)->opening);
     w_peer(1, &CT_LINK[1], 0, 1, 0, 0);
     CHECK(!ct_chan(1) && op_idx(1)->state == 3);
+    CHECK(!gz_node_payout_held(N[1].n));                           /* nothing will be paid by it. Kills payout-held-retired */
     open = op_batch_of(1, OP_REC_OPEN, 0, 0, 0);
     CHECK(open > 0 && op_batch_of(1, OP_REC_INDEX, 18, 3, 0) > open);
     for (int b = open + 1; b <= (int)N[1].n_batches; b++) {
@@ -607,14 +616,84 @@ static void op_forget(void)   /* see op_host_hostile */
     CT_SG[0].signed_other = 0;
 }
 
+/* Node 0 started on the journal as a real one is: what was saved before any opening (`pre` batches), then from `from`
+ * on. These cases open one channel id again and again, which only a test can do, and a start refuses the second. */
+static gz_status_t op_replay_case(size_t pre, size_t from, chp_chan_t **back)
+{
+    const size_t n = N[0].n_batches;
+    h_batch_t *all = malloc(n * sizeof *all);
+    gz_status_t st;
+    CHECK(all && pre <= from && from <= n);
+    memcpy(all, N[0].batches, n * sizeof *all);
+    memmove(&N[0].batches[pre], &N[0].batches[from], (n - from) * sizeof *all);
+    st = ct_replay(0, pre + (n - from), back);
+    memcpy(N[0].batches, all, n * sizeof *all);
+    free(all);
+    return st;
+}
+
+/* The opening of a round this host runs, answered by a member whose accept_channel says another reserve than its join
+ * (terms.md 4.2a, D-hostres-2): the round is not spent for it. The value is kept, once, after the channel_open it
+ * belongs to, and the larger of the two is what the host offers up to, now and after a restart; an accept_channel the
+ * engine does not take leaves nothing. */
+static void op_reserve_said(const ct_world_t *w, const uint8_t *o2, size_t n2, size_t pre)
+{
+    const uint64_t join = N[1].n->slots[gz_route_slot_by_scope(N[1].n, w->scope)].lobby.m.host_reserve;
+    static const int64_t by[] = {1, 50001, -1};
+    uint8_t b[1024];
+    uint64_t said = 0;
+    for (size_t i = 0; i < sizeof by / sizeof by[0]; i++)
+        for (int refuses = 0; refuses <= 1; refuses++) {
+            const size_t b0 = N[0].n_batches, m0 = h_mark(&N[0]);
+            const uint64_t value = join + (uint64_t)by[i];   /* -1 under a join of none: the largest there is */
+            const int had = ct_evidence(0, &said);
+            size_t s0;
+            chp_chan_t *k, *back;
+            *op_round(0) = OP_HR;
+            op_start();
+            k = ct_chan(0);
+            CHECK(k && k->opening && k->ct.host_reserve == join && k->e.cfg.host_reserve == join);
+            if (!k) return;
+            memcpy(b, o2, n2);
+            ct_add(b, n2, 34, by[i]);
+            CHECK(ct_u64(b, n2, 34) == value);
+            s0 = NSENT;
+            CT_SIGN_REFUSES = refuses;
+            w_msg(0, &CT_LINK[0], 1026, w->scope, b, n2);
+            CT_SIGN_REFUSES = 0;
+            if (refuses) {
+                op_failed_at_host(m0, s0, 0, "why=engine", __LINE__);
+                CHECK(ct_evidence(0, &said) == had && !h_said(&N[0], m0, "chan-reserve-differs"));
+            } else {
+                const uint64_t larger = value > join ? value : join;
+                int open = op_batch_of(0, OP_REC_OPEN, 0, 0, b0);
+                CHECK(!k->e.p.failed && k->opening && !k->unsaved && CT_SG[0].signed_other == 1);
+                CHECK(h_said(&N[0], m0, "chan-reserve-differs"));              /* Kills hostres-op-settle */
+                CHECK(ct_evidence(0, &said) == had + 1 && said == value);      /* Kills hostres-op-evidence */
+                CHECK(k->said_have && k->e.cfg.host_reserve == larger && k->ct.host_reserve == join);
+                CHECK(open >= 0 && op_batch_of(0, 0x00050024u, 0, 0, b0) >= open);
+                CHECK(op_replay_case(pre, b0, &back) == GZ_OK && back);
+                if (back) CHECK(back->said_have && back->said_reserve == value && back->ct.host_reserve == join);
+                ct_replay_end();
+                /* and the round ends here for the next case: its member's connection is gone */
+                s0 = NSENT;
+                w_peer(0, &CT_LINK[0], 0, 0, 0, 0);
+                w_peer(0, &CT_LINK[0], 1, 0, 0, 0);
+                CHECK(op_places(0) == 0 && op_channel_sends(0, s0) == 0);
+            }
+            op_flush();
+            op_forget();
+        }
+}
+
 static void op_host_hostile(const ct_world_t *w)
 {
     uint8_t o1[1024], o2[1024], o4[1024], b[1024];
     static const struct { uint64_t field; int64_t by; const char *why; } bad[] = {
-        {20, 1, "why=W"}, {26, 1000, "why=in_flight"}, {34, 1, "why=reserve"}, {24, -1000, "why="},
-    };
+        {20, 1, "why=W"}, {26, 1000, "why=in_flight"}, {24, -1000, "why="},
+    };   /* record 34, the member's reserve on the host, is no ground to refuse (D-hostres-2): op_reserve_said */
     static const uint64_t keys[] = {4, 8, 10, 16, 36};
-    size_t s0, m0, n1, n2, n4, b0;
+    size_t s0, m0, n1, n2, n4, b0, pre;
     uint32_t c_was;
     gz_link_t other;
     op_world(w);
@@ -628,7 +707,7 @@ static void op_host_hostile(const ct_world_t *w)
     CHECK(op_channel_sends(0, s0) == 0 && op_places(0) == 0 && op_round(0)->state == GZ_SIGN_ROUND_ACTIVE);
     /* O1, O2 and O4 as the honest member sends them */
 #define BEGIN() do { *op_round(0) = OP_HR; op_start(); CHECK(op_places(0) == 3 && op_idx(0)); s0 = NSENT; m0 = h_mark(&N[0]); } while (0)
-    b0 = N[0].n_batches;
+    b0 = pre = N[0].n_batches;
     s0 = NSENT;
     op_start();
     n1 = op_o1(s0, o1);
@@ -708,6 +787,7 @@ static void op_host_hostile(const ct_world_t *w)
     CT_BAD_PSIG = 0;
     op_failed_at_host(m0, s0, 1, "why=engine", __LINE__);
     FORGET();
+    op_reserve_said(w, o2, n2, pre);
     CT_HOLD_REFUSE = 1;                                            /* its own signer does not hold the tree: no O1 at all */
     memset(N[0].n->op_held, 0, 32);
     *op_round(0) = OP_HR;
@@ -1452,6 +1532,10 @@ static void test_chan_opening(void)
         CT_BODY = op_body_honest;
         zd_gate_at(seat);
     }
+    CT_BODY = op_body_honest;
+    CT_BEFORE_JOIN = ct_require_reserve;   /* the same opening with the host reserve required at its join */
+    zd_gate_at(1);
+    CT_BEFORE_JOIN = NULL;
     CT_D = W_CLAIM_DELAY = 180;   /* the longest D T1's life allows: the round's opening again under it (term 44) */
     CT_BODY = op_body_honest;
     zd_gate_at(2);

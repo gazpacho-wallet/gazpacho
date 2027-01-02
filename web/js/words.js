@@ -161,7 +161,8 @@
     min_tree_feerate: "Lowest pre-paid fee rate I accept",
     max_tree_feerate: "Highest pre-paid fee rate I accept",
     planning_feerate: "Fee rate to plan for",
-    max_exit_cost_sat: "Most I would pay in fees to get out, at the rate I plan for"
+    max_exit_cost_sat: "Most I would pay in fees to get out, at the rate I plan for",
+    require_host_reserve: "Require a host reserve"
   };
   var conditionUnits = {
     min_members: "members", min_channel_sat: "sats", max_joining_fee_sat: "sats", max_fee_base_msat: "msat",
@@ -169,6 +170,13 @@
     min_confirmations: "blocks", min_tree_feerate: "sat per 1,000 vB", planning_feerate: "sat per 1,000 vB",
     max_exit_cost_sat: "sats"
   };
+
+  /* terms.md 4.2a: why a lobby does not fit a required host reserve; offered 0: its factories carry none */
+  function reserveText(yours, offered) {
+    if (!offered) return "The host reserve you require cannot be kept in this lobby's factories.";
+    return "The host reserve you require would take more than half your receiving room at your planning rate: it would be " +
+      gz.ui.value(yours) + " sats, and this lobby allows at most " + gz.ui.value(offered) + ".";
+  }
 
   /* The join rule: the host's pre-paid rate under the network's minimum (local-api.md 13.4). Not a setting. */
   function hostRateText(offered, least) {
@@ -203,6 +211,7 @@
   /* A refusal always carries both numbers (8). */
   function failuresText(failures) {
     return failures.map(function (f) {
+      if (f.condition === "require_host_reserve") return reserveText(f.yours, f.offered);
       if (f.condition === "min_host_rate_sat_per_kvb") return hostRateText(f.offered, f.yours);   /* the join rule, not a limit of theirs */
       if (f.condition === "claim_delay_blocks") return claimDelayText(f.offered, f.yours);
       /* a condition may be a list (profiles) or a range (payment_sizes_sat): ui.value shows each kind */
@@ -218,7 +227,8 @@
     people_blocked: "People blocked", move_fee: "Move fee", seat_cost: "Seat cost", receiving_room_fee: "Receiving room fee",
     claim_delay_blocks: "Time to claim a payment on the chain (blocks)",
     tree_feerate_sat_per_kvb: "Pre-paid fee rate (sat per 1,000 vB)",
-    min_host_rate_sat_per_kvb: "Pre-paid fee rate, least this app joins at (sat per 1,000 vB)", max_exit_cost_sat: "Worst-case exit cost (sats)"
+    min_host_rate_sat_per_kvb: "Pre-paid fee rate, least this app joins at (sat per 1,000 vB)", max_exit_cost_sat: "Worst-case exit cost (sats)",
+    host_reserve_sat: "Host reserve (sats)"
   };
   var fitResults = { fits: "Fits", fits_now_only: "Fits only now", fails: "Does not fit", not_compared: "Not compared" };
   var fitClass = { fits: "Fits your conditions", fits_only_now: "Fits only now", does_not_fit: "Does not fit your conditions" };
@@ -374,7 +384,7 @@
     host_can_start: "Enough members are ready in a lobby you host: you can start it now.",
     host_funds_short: "A lobby you host needs more coins than this wallet has free.",
     coins_unknown: "Gazpacho cannot yet tell which coins this wallet holds, so it cannot fund a lobby. It keeps asking the chain server.",
-    coins_incomplete: "Gazpacho could not read all of this wallet's coins. Some may be missing from what it can spend on a lobby.",
+    coins_incomplete: "Gazpacho could not read all of this wallet's coins. Some may be missing from what it shows, and from what it can spend on a lobby.",
     member_refused: "A member of a lobby you host refused its values. Open the lobby to see which.",
     lobby_left_out: "A lobby you are in is waiting: this start could not get its keys. Nothing is signed or sent for it until it can.",
     /* the audit's missing words (UX plan UX-S6), and Slice 1.5's codes */
@@ -624,7 +634,7 @@
 
   gz.words = {
     errorText: errorText, waitText: waitText, failuresText: failuresText, hostRateText: hostRateText, claimDelayText: claimDelayText, hostWarningText: hostWarningText, known: known, lookup: lookup,
-    conditionNames: conditionNames, conditionUnits: conditionUnits, fitTerms: fitTerms, fitResults: fitResults,
+    conditionNames: conditionNames, conditionUnits: conditionUnits, fitTerms: fitTerms, reserveText: reserveText, fitResults: fitResults,
     fitClass: fitClass, refusedWhich: refusedWhich, stages: stages, seats: seats, rounds: rounds, hostRounds: hostRounds, checks: checks,
     funding: funding, factoryStates: factoryStates, exitKinds: exitKinds, exitSteps: exitSteps, exitEnded: exitEnded,
     leaveEnded: leaveEnded, chain: chain, watching: watching, dateKinds: dateKinds,

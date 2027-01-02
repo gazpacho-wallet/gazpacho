@@ -47,6 +47,7 @@ import urllib.error
 import urllib.request
 
 from gzp_harness import Proc, free_port
+from mine_blocks import mine_blocks  # noqa: E402
 
 TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools")
 P2A = "51024e73"                                          # pay-to-anchor, keyless
@@ -428,7 +429,7 @@ class Net:
 
     def mine(self, n=1, address=None):
         """n blocks on node 0 (its mempool in them), every node then on them."""
-        hashes = self.nodes[0].rpc("generatetoaddress", n, address or self.miner)
+        hashes = mine_blocks(self.nodes[0].rpc, n, address or self.miner)
         self.sync()
         return hashes
 
@@ -483,7 +484,7 @@ class Net:
         blocks = depth + 1 if blocks is None else blocks
         addr = self.nodes[0].address()
         if only is None:
-            new = self.nodes[0].rpc("generatetoaddress", blocks, addr)
+            new = mine_blocks(self.nodes[0].rpc, blocks, addr)
         else:
             new = [self.nodes[0].rpc("generateblock", addr, list(only))["hash"]]
             new += [self.nodes[0].rpc("generateblock", addr, [])["hash"] for _ in range(blocks - 1)]

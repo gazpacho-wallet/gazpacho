@@ -119,6 +119,7 @@
 
   function failing(fit) {
     return (fit && fit.rows ? fit.rows : []).filter(function (r) { return r.result === "fails" || r.result === "fits_now_only"; }).map(function (r) {
+      if (r.term === "host_reserve_sat") return W.reserveText(r.yours, r.offered);
       if (r.term === "min_host_rate_sat_per_kvb") return W.hostRateText(r.offered, r.yours);
       if (r.term === "claim_delay_blocks") return W.claimDelayText(r.offered, r.yours);
       return W.known(W.fitTerms, r.term) + ": the lobby offers " + ui.value(r.offered) + "; your limit is " + ui.value(r.yours) + ".";
@@ -290,6 +291,13 @@
     return kvb % 1000 === 0 ? u.number(kvb / 1000) : String(kvb / 1000);
   }
 
+  /* terms.md 4.2a: a seat joined before the reserve was required has none; `open`: it can still leave and join again. */
+  function reserveAfterJoin(e, open) {
+    return "You can receive up to " + u.sats(e.receiving_room_sat) + " in this channel. You joined here before you required a host reserve, so there is none in this channel; " +
+      "the setting applies to lobbies you join after turning it on." + (open ? " If you leave this lobby before its factory is signed and join it again, the host is told that you require one, and you can receive up to " +
+      u.sats(e.receiving_room_with_reserve_sat) + "." : "");
+  }
+
   /* exit.md 5.10 (UX plan SC-13) and owner decision OD-16 (b), 2026-12-13: what
      getting out could cost this person in fees, before it joins (and, in the
      wallet, in its live factory), at its own planning rate and at 1, 10 and 50
@@ -318,14 +326,25 @@
     return h("div", { id: "exit-cost", "data-planning-feerate": String(e.planning_feerate) },
       h("h3", {}, live ? "What getting out could cost you in fees" : "What getting out could cost you in fees, before you join"),
       h("p", { id: "cost-who-pays" }, h("b", {}, "These fees come from your own funds, not the host's, and they change with the fee market. "),
-        "The host keeps no reserve for them. The figures below are estimates at the fee rates shown; when it matters the rate may be different."),
+        e.host_reserve_required && !e.host_reserve_sat ? "You require a host reserve, but at the rate you planned for it is nothing: the host keeps nothing extra. " :
+        e.host_reserve_required ? "The host keeps " + u.sats(e.host_reserve_sat) + " in reserve in your channel, because you require it. " :
+          e.host_reserve_required === false ? "The host keeps no reserve for them. " : "",
+        "The figures below are estimates at the fee rates shown; when it matters the rate may be different."),
       h("div", { class: "tablewrap" }, h("table", { id: "cost-table" }, h("caption", {}, "Fees you may pay, by fee rate"), h("thead", {}, head), h("tbody", {}, body))),
       h("p", { id: "cost-end", "data-sat": String(e.end_date_own_leaf_sat) }, "At your planning rate, collecting your money at the end date costs about " + ownLeaf +
         ", or up to " + u.sats(e.end_date_own_leaf_pinned_sat) + " if someone deliberately delays it."),
       h("p", { id: "cost-leave", "data-sat": String(e.leave_now_sat) }, "Leaving alone at your planning rate costs about " + u.sats(e.leave_now_sat) +
         ", or up to " + u.sats(e.leave_now_pinned_sat) + " if someone deliberately delays it."),
-      h("p", { id: "cost-room" }, "You can receive up to " + u.sats(e.receiving_room_sat) + " in this channel. A host reserve, which would make the host carry about " + ownLeaf +
-        " of these fees, would lower that to " + u.sats(e.receiving_room_with_reserve_sat) + "; requiring one when you join is not in this app yet."),
+      e.host_reserve_required && !e.host_reserve_sat ?
+        h("p", { id: "cost-room", "data-reserve-sat": "0" }, "You can receive up to " + u.sats(e.receiving_room_sat) + " in this channel. The host reserve you require is nothing at the rate you planned for, " +
+          "so it lowers nothing. It is fixed when you join, and the host is told that you require it.") :
+      e.host_reserve_required ?
+        h("p", { id: "cost-room", "data-reserve-sat": String(e.host_reserve_sat) }, "You can receive up to " + u.sats(e.receiving_room_with_reserve_sat) + " in this channel, instead of " +
+          u.sats(e.receiving_room_sat) + ", because of the host reserve you require. It is fixed when you join, and the host is told that you require it.") :
+      e.host_reserve_after_join ?
+        h("p", { id: "cost-room" }, reserveAfterJoin(e, !live)) :
+        h("p", { id: "cost-room" }, "You can receive up to " + u.sats(e.receiving_room_sat) + " in this channel. A host reserve, which would make the host carry about " + ownLeaf +
+          " of these fees, would lower that to " + u.sats(e.receiving_room_with_reserve_sat) + ". You can require one in Conditions; it applies to lobbies you join after that, and the host is told."),
       live && !e.now ? h("p", { id: "cost-now-missing", class: "small" }, "The app has no current fee estimate yet, so only the fixed rates are shown.") : null,
       h("p", { id: "cost-budget" }, "If fees are higher when it matters, Gazpacho may spend more to keep your money safe: up to a quarter of what it recovers, or most of it if a deadline is close."),
       h("p", { id: "cost-duty" }, "If the host does its duty (moves you, or closes your channel itself before the end date), this costs you nothing."));
@@ -359,6 +378,8 @@
         out.push(h("p", { id: "refused-exit-cost" }, "At " + satVb(e.planning_feerate) + " sat/vB, leaving could cost " + u.sats(row.offered) +
           " before your channel's own closing, above your limit of " + u.number(row.yours) + ". Gazpacho will not join." +
           (e.leave_now_sat && e.leave_now_sat !== row.offered ? " With the closing and its sweep it is " + u.sats(e.leave_now_sat) + ", as shown above; your limit is not yet checked against that figure." : "")));
+      } else if (row.term === "host_reserve_sat") {
+        out.push(h("p", { id: "refused-host-reserve" }, W.reserveText(row.yours, row.offered) + " Gazpacho will not join."));
       } else if (row.term === "tree_feerate_sat_per_kvb" && row.yours > row.offered) {
         out.push(h("p", { id: "refused-floor" }, "This host pre-pays " + satVb(row.offered) + " sat/vB; you asked for at least " + satVb(row.yours) + "."));
       }
@@ -507,6 +528,8 @@
             " Host: ", u.quoted(l.host && l.host.alias), " · ", l.host ? String(l.host.address) : ""),
           outcome(l),
           inIt ? waiting(l, sg) : null,
+          inIt && l.exit_cost && l.exit_cost.host_reserve_after_join ?      /* the figures below are shown before joining only */
+            h("div", { id: "reserve-after-join" }, ui.notice("warn", "No host reserve in this lobby.", reserveAfterJoin(l.exit_cost, l.stage === "open"))) : null,
           signing(l),
           fundingCard(l),
           accountability(l.accountability),

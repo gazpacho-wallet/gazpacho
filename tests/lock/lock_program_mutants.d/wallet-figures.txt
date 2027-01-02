@@ -1,0 +1,94 @@
+# Mutants of what the wallet shows between two reads (program/wport.c; spec/local-api.md 18, job fix466c): a funding live or
+# given up, a read put off, a read that a funding overtook. Each is named in tests/program/test_wport.c, test_figures_*.
+# tests: ^program_wport$
+#
+fig-live-change-lost	program/wport.c	if (funded && t->n_out == 2) {	if (funded && 0) {
+fig-live-change-sum	program/wport.c	    q->sat += amount;	    (void)0;
+fig-live-change-one	program/wport.c	    q->sat += amount;	    q->sat = amount;
+fig-live-change-unlisted	program/wport.c	    q->height[q->n++] = height;	    q->height[q->n] = height;
+fig-live-change-vout	program/wport.c	wait_locked(w, txid, 1, 	wait_locked(w, txid, 0, 
+fig-live-no-read	program/wport.c	            w->rescan = 1;\n        }	            (void)0;\n        }
+fig-live-twice	program/wport.c	take_off_locked(w, &t->in[i], &amount, &height)) {	(take_off_locked(w, &t->in[i], &amount, &height) || 1)) {
+fig-none-spent	program/wport.c	if (spent[i] != GZ_FUND_SPENT_NOT && take_off	if (take_off
+fig-put-off-unsaid	program/wport.c	        if (new_block) behind_locked(w, "funding_plan_live");	        (void)0;
+fig-put-off-asked	program/wport.c	        if (new_block) behind_locked(w, "funding_plan_live");	        behind_locked(w, "funding_plan_live");
+fig-behind-attempts	program/wport.c	    w->coin_list.reason = why;\n    w->coin_list.attempts = 0;	    w->coin_list.reason = why;
+fig-behind-incomplete	program/wport.c	    if (w->coin_list.state != GZP_COINS_COMPLETE) return;	    (void)0;
+fig-back-not-noted	program/wport.c	    note_back_locked(w, tx, len);	    (void)0;
+fig-back-lost	program/wport.c	&n)) note_back_locked(w, bare, n);	&n)) (void)0;
+fig-foreign-unsaid	program/wport.c	        if (unknown) behind_locked(w, "coin_spent");	        (void)unknown;
+fig-foreign-counted	program/wport.c	                else unknown = 1;	                else wait_locked(w, t->in[i].prev_txid, t->in[i].prev_vout, amount, height);
+fig-unseen-lost	program/wport.c	GZ_FUND_SPENT_UNSEEN && ours)	GZ_FUND_SPENT_UNSEEN && 0 && ours)
+fig-unseen-claimed	program/wport.c	GZ_FUND_SPENT_UNSEEN && ours)	GZ_FUND_SPENT_UNSEEN && (ours || 1))
+fig-unseen-height	program/wport.c	t->in[i].prev_vout, amount, height);	t->in[i].prev_vout, amount, 0);
+fig-input-waiting-kept	program/wport.c	        if (same_out(q->coin[j].txid, q->coin[j].vout, in->prev_txid, in->prev_vout)) {	        if (0) {
+fig-input-waiting-sum	program/wport.c	            q->sat -= *amount;	            (void)0;
+fig-read-torn-untold	program/wport.c	    if (torn) {\n        set_coins_locked(w, GZP_COINS_SCANNING, "coin_spent", -1, -1, NULL);	    if (torn) {\n        (void)0;
+fig-back-not-replaced	program/wport.c	w->back[i].used && !w->back[i].raised &&\n	w->back[i].used &&\n
+fig-back-no-txid	program/wport.c	    memcpy(w->back[at].txid, txid, 32);	    (void)0;
+fig-back-kept	program/wport.c	            drop_backs_locked(w, &t->in[i]);	            if (0) drop_backs_locked(w, &t->in[i]);
+fig-read-stale	program/wport.c	counts == OWN_TWICE || w->spends != spends;	counts == OWN_TWICE || (0 && w->spends != spends);
+fig-read-spends	program/wport.c	            w->spends++;\n            w->rescan = 1;	            w->rescan = 1;
+fig-read-torn	program/wport.c	counts == OWN_TWICE || w->spends != spends;	w->spends != spends;
+# A read that one of the wallet's own transactions overtakes (job fix466d): test_overtaken_*, test_spend_back_raised_often.
+own-plan	program/wport.c	        if (w->used[k]) {\n            o = own_add	        if (0) {\n            o = own_add
+own-plan-inputs	program/wport.c	            for (uint32_t i = 0; i < p->n_in; i++) own_in(	            for (uint32_t i = 0; i + 1 < p->n_in; i++) own_in(
+own-plan-pays	program/wport.c	w->plans[k].info.txid, w->plans[k].info.has_change);	w->plans[k].info.txid, 0);
+own-plan-change	program/wport.c	w->plans[k].info.txid, w->plans[k].info.has_change);	w->plans[k].info.txid, 1);
+own-pend	program/wport.c	        if (w->pend[k].used && gzt_tx_parse(	        if (0 && gzt_tx_parse(
+own-pend-no-txid	program/wport.c	            gz_tx_txid(w->pend[k].tx, w->pend[k].len, txid);	            memset(txid, 0, 32);
+own-pend-inputs	program/wport.c	            for (uint32_t i = 0; i < t.n_in; i++) own_in(	            for (uint32_t i = 0; i + 1 < t.n_in; i++) own_in(
+own-pend-pays	program/wport.c	own_add(own, &n, txid, t.n_out == 2);	own_add(own, &n, txid, 0);
+own-pend-change	program/wport.c	own_add(own, &n, txid, t.n_out == 2);	own_add(own, &n, txid, 1);
+own-back	program/wport.c	        if (w->back[i].used) own_in(	        if (0) own_in(
+own-back-pays	program/wport.c	w->back[i].txid, 1), w->back	w->back[i].txid, 0), w->back
+own-one-slot	program/wport.c	&own[(*n)++];	&own[*n = 1, 0];
+own-one-input	program/wport.c	    o->in[o->n_in++].vout = vout;	    o->in[0].vout = vout, o->n_in = 1;
+own-in-no-txid	program/wport.c	    memcpy(o->in[o->n_in].txid, txid, 32);	    (void)txid;
+own-list-kept	program/wport.c	    memset(o, 0, sizeof *o);	    (void)0;
+own-list-empty	program/wport.c	    n_own = own_list_locked(w, own);	    n_own = 0 * own_list_locked(w, own);
+own-unseen	program/wport.c	if (!own_seen(own, n_own, &outs[i]) && change	if (!own_seen(own, 0, &outs[i]) && change
+own-unfound	program/wport.c	made = own[k].found = 1;	made = 1;
+own-coin-uncounted	program/wport.c	own[k].counted[i] = 1;	own[k].counted[i] = 0;
+own-coin-not-in-sum	program/wport.c	int times = own[k].counted[i], all_pay	int times = 0, all_pay
+own-both-ways	program/wport.c	                        times += own[q].found;	                        times += q == k && own[q].found;
+own-no-change-missed	program/wport.c	if (times == 0 && all_pay) r	if (times == 0) r
+own-neither	program/wport.c	if (times == 0 && all_pay) r = OWN_MISSED;	(void)all_pay;
+own-neither-unsaid	program/wport.c	if (counts == OWN_MISSED || stranger) behind	if (stranger) behind
+own-attention	program/wport.c	_QUIET) w->coin_list.attempts = 0;	_QUIET) (void)0;
+own-attention-late	program/wport.c	if (w->overtaken <= GZP_WPORT_OVERTAKEN_QUIET)	if (w->overtaken > GZP_WPORT_OVERTAKEN_QUIET)
+own-attention-never	program/wport.c	        if (w->overtaken <= GZP_WPORT_OVERTAKEN_QUIET) w	        w
+own-in-a-row	program/wport.c	torn ? overtaken + 1 : 0;	torn ? overtaken * 0 + 1 : 0;
+own-stranger-confirmed	program/wport.c	&outs[i]) && change == 1 && !outs[i].confirmed) stranger	&outs[i]) && change == 1) stranger
+own-stranger-receive	program/wport.c	&outs[i]) && change == 1 && !outs[i].confirmed) stranger	&outs[i]) && !outs[i].confirmed) stranger
+own-stranger-always	program/wport.c	made = own[k].found = 1;	own[k].found = 1;
+own-stranger	program/wport.c	!outs[i].confirmed) stranger = 1;	!outs[i].confirmed) stranger = 0;
+own-stranger-unsaid	program/wport.c	if (counts == OWN_MISSED || stranger) behind	if (counts == OWN_MISSED || stranger > 1) behind
+own-sign-unsaid	program/wport.c	            w->spends++;   /* it can be sent from here on */	            (void)0;
+own-adopt-unsaid	program/wport.c	    w->spends++;   /* the engine sends it again from here on */	    (void)0;
+own-note-unsaid	program/wport.c	    int at = -1, old = -1;\n    w->spends++;	    int at = -1, old = -1;
+own-back-again	program/wport.c	txid, 32) == 0) w->back[i].used = 0;   /* the same one again */	txid, 32) == 0) (void)0;
+own-back-replaced	program/wport.c	            w->back[i].raised = 1;	            w->back[i].used = 0;
+own-back-full	program/wport.c	    if (at < 0) at = old;	    (void)old;
+own-back-pushed-out	program/wport.c	w->back[i].used && w->back[i].raised && old < 0) old	w->back[i].used && old < 0) old
+own-back-raised-kept	program/wport.c	    w->back[at].raised = 0;	    (void)0;
+own-again-late	program/wport.c	w->overtaken = torn ? overtaken + 1 : 0;	(void)overtaken;
+own-again-slow	program/wport.c	(wait_ms < GZP_WPORT_AGAIN_MS ? wait_ms : GZP_WPORT_AGAIN_MS, overtaken	(wait_ms, overtaken
+own-again-often	program/wport.c	GZP_WPORT_AGAIN_MS, overtaken_in_row++,	GZP_WPORT_AGAIN_MS, overtaken_in_row,
+own-again-stuck	program/wport.c	    w->overtaken = 0;	    (void)0;
+# A plan of the journal that is not held: its lobby ends before the first list, or the list refuses it (job fix466d):
+# test_journal_plan_ended_early.
+fig-live-no-change	program/wport.c	if (funded && t->n_out == 2) {	if (funded) {
+pend-kept	program/wport.c	    if (at >= 0) memset(&w->pend[at], 0, sizeof w->pend[at]);	    (void)0;
+pend-released	program/wport.c	    if (k >= 0 && w->pend[k].used == 2) w->pend[k].used = 0;	    if (k >= 0) w->pend[k].used = 0;
+pend-replaced-kept	program/wport.c	    if (k >= 0 && w->pend[k].used == 2) w->pend[k].used = 0;	    (void)0;
+pend-twice	program/wport.c	    at = pend_of(w, tx, len);\n    if (r && at	    at = -1;\n    if (r && at
+pend-twice-refused	program/wport.c	r = !w->published;      /*	r = 0;      /*
+pend-wait-unsaid	program/wport.c	            r = !w->published;\n            if (r) gzp_log	            r = 0;\n            if (r) gzp_log
+pend-spent-unsaid	program/wport.c	if (spent[i] != GZ_FUND_SPENT_NOT) off = 1;	(void)0;
+pend-not-read	program/wport.c	GZT_OK) t = &from_journal;	GZT_OK) t = NULL;
+pend-refused-waits	program/wport.c	w->pend[k].used == 1) return 1;	w->pend[k].used) return 1;
+pend-late-waits	program/wport.c	w->pend[at].used = w->published ? 2 : 1;	w->pend[at].used = 1;
+pend-refused-lost	program/wport.c	w->pend[k].feerate) ? 0 : 2;	w->pend[k].feerate) ? 0 : 0;
+pend-retried	program/wport.c	        if (w->pend[k].used == 1)\n	        if (w->pend[k].used)\n
+pend-held-twice	program/wport.c	        w->pend[at].used = 0;   /* refused before, and held now */	        (void)0;

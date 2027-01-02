@@ -64,6 +64,11 @@ typedef struct gz_fake {
     int64_t cond_version;
     int64_t cond_max_joining_fee_sat, cond_min_members, cond_min_confirmations, cond_max_fee_ppm;
     int64_t cond_max_exit_cost;   /* max_exit_cost_sat (terms.md 9, S3); 0: none */
+    int cond_reserve;             /* require_host_reserve (terms.md 4.2a) */
+    int seat_reserve;             /* lob_7k2q was joined with it: the seat's, whatever the setting is now */
+    int reserve_refuse;           /* "reserve-refuse N": the lobbies hold a reserve of at most reserve_most */
+    int reserve_most;
+    int reserve_zero;             /* "reserve-zero": a required reserve is 0 at the planning rate (D-hostres-3) */
     char cond_preset[16];
     int pause_on;
     int64_t pause_since;
@@ -75,6 +80,8 @@ typedef struct gz_fake {
     int host_cancelled;
     int host_seat_removed;
     int64_t set_aside_sat;
+    int wallet_shows;                 /* the wallet's figures: 0 known, 1 not_open, 2 scanning, 3 incomplete, 4 change waits for its burial,
+                                       * 5 the same, a read still to come, and a sum not confirmed, 6 the same, the server having failed */
     int64_t address_no;
     int64_t query_no;
     int64_t query_last_at;
@@ -143,7 +150,7 @@ void gz_fake_free(gz_fake *f);
 /* Confirm every held save: held calls (f->hold) are answered. Any thread. */
 void gz_fake_release(gz_fake *f);
 /* One line of the story's script: step, member-refuse, member-refuse-list,
- * member-refuse-safety, join-refuse-list, member-unfinished,
+ * member-refuse-safety, join-refuse-list, reserve-refuse N, reserve-zero, member-unfinished,
  * member-cancel, host-seats N, host-leave, chain STATE, hold on|off|forever,
  * release, restore-done, files-behind, pp-delay MS, fail-derivation,
  * restart, host-locked N, member-removed, host-moves-fee, join-second,
@@ -151,7 +158,7 @@ void gz_fake_release(gz_fake *f);
  * CODE, recover-step, recover-auto, recover-none, leave-next CODE, leave-step,
  * leave-late, leave-outbid, leave-at-risk, leave-end ENDED_HOW, leave-fee N, leave-expire, neighbour-left, host-funding, member-funding,
  * funding-wait normal|amber|red|spend-back|spent-back, speed-up-handle
- * change|none, attention CODE, member-joined, schedule-empty, schedule-off.
+ * change|none, wallet-shows not-open|scanning|incomplete|waiting|behind|no-server|coin-spent|known, attention CODE, member-joined, schedule-empty, schedule-off.
  * Any thread. 0, or -1 for a line it does not know. */
 int gz_fake_cmd(gz_fake *f, const char *line);
 extern const gz_api_backend gz_fake_backend;

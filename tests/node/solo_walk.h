@@ -1075,6 +1075,50 @@ static void sw_told_before(void)
     sw_end();
 }
 
+/* A channel that came with a backup counts as all its output holds (row 46, D-fix464-1). At E nothing else spends the channel
+ * output: the payout goes with the wallet's own child, restored or not. `race` 0: and is mined. `race` 1: it is not, and a
+ * commitment of the host's takes its place in the mempools. Not restored, the child signed before the race goes into it, and
+ * the person may choose a higher fee; restored, the payout is pushed with its anchor-only child and the person is refused,
+ * whatever the saved balance says: the cost D-fix464-1 names. */
+static void sw_restored(int race, int restored)
+{
+    gz_xso_preview_t pv;
+    uint64_t got;
+    size_t n;
+    int c;
+    sw_begin(1, 0, SW_E - 6);
+    SW.owed = 41000;
+    N[SCRATCH].restored = restored;
+    sw_restart();
+    N[SCRATCH].restored = 0;
+    sw_hear();
+    sw_path(0);
+    sw_until(SW_E - 1);
+    CHECK(SW.n_push == 0 && sw_x()->owed_known);
+    CHECK(sw_x()->owed_sat == (restored ? sw_x()->plan.node[sw_x()->plan.n_nodes - 1].chan_amount : 41000u));
+    if (race) SW.least = UINT64_MAX;
+    sw_next();
+    CHECK(SW.n_push == 1 && SW.push[0].own && !memcmp(SW.push[0].par, sw_pay(GZ_PAYOUT_CHANNEL)->txid, 32));
+    if (race) {
+        for (size_t i = 0; i < SWT_N; i++) if (SWT[i].live && !SWT[i].height) SWT[i].live = 0;
+        CHECK((c = sw_commitment(0, 41000, 20000)) >= 0);
+        SWT[c].lock = SW.tip;                           /* as the payout: no miner takes it, and the race goes on */
+        for (int i = 0; i < 4; i++) {
+            n = SW.n_push;
+            sw_next();
+            CHECK(SWT[c].live && !SWT[c].height && SW.n_push > n);
+            for (; n < SW.n_push; n++) CHECK(SW.push[n].own == !restored);                       /* kills node-owed-restored */
+            CHECK(gz_xe_solo_preview(sw_x(), &pv) == GZ_XSO_OK && pv.has_y && pv.y <= pv.limit);
+            CHECK(pv.possible == !restored);                                                     /* kills node-owed-restored */
+        }
+    } else {
+        sw_until(SW_E + 1 + sw_x()->plan.c.B);
+        got = sw_paid(GZ_PAYOUT_CHANNEL, GZ_XE_END_PAID_AT_END_DATE);
+        CHECK(got + SW.push[SW.n_push - 1].fee == SW_SAT);
+    }
+    sw_end();
+}
+
 /* A channel whose record cannot be read counts as the whole output, never as unknown or more; both sides' states and
  * what is in flight count, the higher. */
 static void sw_owed_number(void)
@@ -1222,6 +1266,19 @@ static void sw_owed_number(void)
         k->active = was;
         k->have_snap = had;
     }
+    /* the same journal come back from a backup, and a later start that no longer says so: what the record says may be old, so
+     * the walk counts all its output holds and bids nothing. Kills node-owed-restored. */
+    for (int i = 0; i < 2; i++) {
+        N[SCRATCH].restored = i == 0;
+        sw_restart();
+        sw_hear();
+        n = N[SCRATCH].n;
+        CHECK(sw_x()->owed_known && sw_x()->owed_sat == sw_x()->plan.node[sw_x()->plan.n_nodes - 1].chan_amount);
+        CHECK(gz_chp_owed(n, scope, &op, &sat) == 1 && sat == UINT64_MAX);
+        gz_c_channel_state(n, scope, &has, &sat);
+        CHECK(has == 1 && sat == 0);                                   /* the other readers: as the record has it */
+    }
+    N[SCRATCH].restored = 0;
     sw_end();
 }
 
@@ -1310,6 +1367,7 @@ static void sw_body(const ct_world_t *w)
     sw_told_first();
     sw_race_unbound();
     sw_told_before();
+    for (int i = 1; i < 4; i++) sw_restored(i >> 1, i & 1);
     for (int i = 0; i < 4; i++) sw_breach(i & 1 ? 90000 : 41000, i >> 1);
     sw_no_leave();
     sw_dead_attempt();
@@ -1328,6 +1386,142 @@ static void sw_body(const ct_world_t *w)
     CT_XSOLO = NULL;
     free(CT_XMEM);
     CT_XMEM = NULL;
+    free(N[1].cfg.exit_mem);
+    N[1].cfg.exit_mem = N[1].n->cfg.exit_mem = N[1].n->xs_mem = NULL;
+    N[1].n->xs_cap = N[1].n->xs_att_cap = 0;
+    memset(N[1].n->xs_used, 0, sizeof N[1].n->xs_used);
+}
+
+/* ---- a whole factory that agrees with itself and not with the frozen terms (SOLO-SWITCHES.md row 33) ------------- */
+
+/* The member's round again, whole: the tree, payouts and signatures of a proposal built by the terms `o`; then `field`
+ * of the saved proposal alone moved (1 the fee rate, 2 the fixed levels, 3 the funding amount; 0 none). */
+static void sw_terms_round(const ct_world_t *w, const gz_terms_outer_t *o, int field)
+{
+    gz_sign_round_t *r = op_round(1);
+    gz_tree_params_t prm;
+    gz_tree_proposal_t pr = *w->pr;
+    gz_rmsg_propose_in_t in = *w->in;
+    gz_rmsg_wr_t wr;
+    uint8_t sig[64];
+    size_t h, k;
+    CHECK(gz_tree_params_solo(o, 3, &prm) == GZ_TREE_P_OK);
+    zd_solo_propose(&pr, &prm, w->di->crypto, pr.participants, w->scripts, o);
+    memset(r->have_final, 0, sizeof r->have_final);
+    r->def.funding_amount = pr.funding_amount;
+    r->def.n_items = (uint16_t)zd_items(r, w->scripts);
+    CHECK(r->def.n_items == ZD_T.n_nodes + ZD_PS.n);
+    op_finals(w);
+    r->state = GZ_SIGN_ROUND_COMPLETE;
+    if (field == 1) pr.tree_feerate++;
+    if (field == 2) pr.fixed_levels++;
+    if (field == 3) pr.funding_amount++;
+    in.p = &pr;
+    in.distribution = pr.distribution;
+    in.distribution_len = pr.distribution_len;
+    h = gz_rmsg_header(r->proposal, sizeof r->proposal, GZ_KIND_ROUND_PROPOSE, w->scope);
+    k = gz_rmsg_propose_encode(&in, r->proposal + h, sizeof r->proposal - h);
+    CHECK(h > 0 && k > 0);
+    memset(sig, 0x14, 64);
+    gz_rmsg_wr_init(&wr, r->proposal + h + k, sizeof r->proposal - h - k);
+    gz_rmsg_put(&wr, GZ_RMSG_SIG_TYPE, sig, 64);
+    r->proposal_len = (uint32_t)(h + k + wr.n);
+}
+
+static int sw_al_said(const gz_action_list_t *al, const char *what)
+{
+    for (size_t i = 0; i < al->count; i++) {
+        char t[200];
+        if (al->slots[i].kind != GZ_ACTION_NOTIFY || al->slots[i].u.notify.code != GZ_NOTIFY_LOG) continue;
+        h_text(al->slots[i].u.notify.bytes, 0, t, sizeof t);
+        if (strstr(t, what)) return 1;
+    }
+    return 0;
+}
+
+/* What the member's node makes of the round it holds: `good`, everything; else nothing, each by its name. */
+static void sw_terms_ask(const ct_world_t *w, const chp_idx_t *x, int good)
+{
+    gz_node_t *c = N[1].n;
+    gz_record_t recs[4];
+    gz_action_list_t al;
+    gz_ct_t ct;
+    gz_ct_leaf_t lf;
+    const char *why = NULL;
+    int saves = 0;
+    const gz_xe_t *e;
+    memset(recs, 0, sizeof recs);
+    memset(c->xs_pend, 0, sizeof c->xs_pend);                 /* so that a name said before is said again */
+    /* the payouts, and so the ack */
+    gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+    c->sg_out = &al;
+    c->sg_line_st = GZ_OK;
+    CHECK(zd_held(c, op_round(1), recs) == (good ? 1u : 0u));   /* kills zb-solo-terms-rate, solo-terms-rate-any (an ack) */
+    c->sg_out = NULL;
+    CHECK(sw_al_said(&al, "payouts-refused-terms") == !good);   /* kills zb-solo-terms-levels, zb-solo-terms-funding, solo-terms-held-unnamed */
+    /* the exit plan */
+    gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+    op_own_key(w, 1);
+    CHECK(gz_xs_plan_at_ack(c, w->scope, &al) == GZ_OK);
+    op_own_key(w, 1);
+    for (size_t i = 0; i < al.count; i++) saves += al.slots[i].kind == GZ_ACTION_SAVE;
+    e = gz_xs_find(c, w->scope);
+    CHECK((saves > 0) == good && (e && e->have_plan) == good);
+    CHECK(sw_al_said(&al, "exit-refused-terms") == !good && !sw_al_said(&al, "exit-no-tree"));   /* kills solo-terms-exit-unnamed */
+    /* the channel's terms */
+    memset(&ct, 0, sizeof ct);
+    gz_ct_constants(&ct);
+    if (good) {
+        CHECK(gz_ct_from_round(c, x, &ct, &lf, &why) == GZ_CT_OK);
+    } else {
+        CHECK(gz_ct_from_round(c, x, &ct, &lf, &why) == GZ_CT_WRONG && why && !strcmp(why, "terms"));   /* kills solo-terms-chan-unnamed */
+    }
+}
+
+static void sw_terms(const ct_world_t *w)
+{
+    static gz_terms_outer_t o, other;
+    gz_tree_params_t is, was;
+    chp_idx_t *x = NULL;
+    uint8_t txid[32];
+    uint32_t vout;
+    uint64_t amount;
+    if (!sc_setup(w)) return;
+    N[1].cfg.exit_mem = N[1].n->cfg.exit_mem = calloc(1, gz_node_exit_size());
+    N[1].cfg.exit_mem_size = N[1].n->cfg.exit_mem_size = gz_node_exit_size();
+    CHECK(gz_xs_init(N[1].n) == GZ_OK);
+    CHECK(gz_tree_solo_channel(&ZD_T, w->seat - 1u, txid, &vout, &amount) == 1);
+    sc_id(txid, vout, CT_ID);
+    CHECK(ct_reserve(1, w, w->prm->depth[w->seat - 1u], &CT_C[1]) == 200);
+    CHECK((x = op_idx(1)) != NULL);
+    if (!x) return;
+    o = *w->di->outer;
+    CHECK(gz_tree_params_solo(&o, 3, &was) == GZ_TREE_P_OK);
+    /* 20 times the fee rate, the channel output's amount c the same: the member's channel payout would pay it less */
+    other = o;
+    other.tree_feerate *= 20u;
+    CHECK(gz_tree_params_solo(&other, 3, &is) == GZ_TREE_P_OK && is.capacity > was.capacity);
+    other.channel_sat -= is.capacity - was.capacity;
+    CHECK(gz_tree_params_solo(&other, 3, &is) == GZ_TREE_P_OK && is.capacity == was.capacity &&
+          is.funding_amount != was.funding_amount);           /* its own R_S(root) */
+    sw_terms_round(w, &other, 0);
+    sw_terms_ask(w, x, 0);
+    /* another channel size, so another funding amount at the same rate and levels */
+    other = o;
+    other.channel_sat += 1000u;
+    CHECK(gz_tree_params_solo(&other, 3, &is) == GZ_TREE_P_OK && is.D == was.D && is.funding_amount != was.funding_amount);
+    sw_terms_round(w, &other, 0);
+    sw_terms_ask(w, x, 0);
+    /* and each figure of the saved proposal alone (the fixed levels only so: three members split in one way under any
+     * terms, and a tree is built only with all its levels fixed, so no whole tree of other levels exists) */
+    for (int f = 1; f <= 3; f++) {
+        sw_terms_round(w, &o, f);
+        sw_terms_ask(w, x, 0);
+    }
+    CHECK(h_records_of(&N[1], GZ_XE_REC_PAYOUTS_HELD) == 0 && h_records_of(&N[1], GZ_XE_REC_PLAN) == 0);
+    /* the factory of the terms: held, planned, its channel has terms. Nothing else was wrong. */
+    sw_terms_round(w, &o, 0);
+    sw_terms_ask(w, x, 1);
     free(N[1].cfg.exit_mem);
     N[1].cfg.exit_mem = N[1].n->cfg.exit_mem = N[1].n->xs_mem = NULL;
     N[1].n->xs_cap = N[1].n->xs_att_cap = 0;
@@ -1362,6 +1556,10 @@ static void test_solo_walk(void)
     ZD_SOLO = 1;
     CT_BODY = SC_ON ? sw_body : sw_shut;
     for (uint32_t seat = 1; seat <= 3; seat++) zd_gate_at(seat);
+    if (SC_ON) {
+        CT_BODY = sw_terms;
+        for (uint32_t seat = 1; seat <= 3; seat++) zd_gate_at(seat);
+    }
     CT_BODY = NULL;
     ZD_SOLO = 0;
 }

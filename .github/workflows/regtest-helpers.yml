@@ -12,6 +12,9 @@ name: Regtest helpers
 # engines and their node slots, the node's watch routing and payment gate, the program's executor, the recovery API. Pull requests and the merge queue never run tests that need a
 # node, and the deep checks' regtest share runs one night in three: #240 broke program_recover_api unseen
 # (the recoverfix job).
+# program_host_reserve_regtest (spec/terms.md 4.2a: the opt-in host reserve between real programs, a host and three
+# members) runs here for the same reason: it needs a node, and no job of ci.yml has one. Its paths: the test, the
+# lobby engines with the reserve's amount, the node's lobby slot and view, the program's setting and its figures.
 #
 #   pull requests that touch the helpers or that code, and on demand:
 #     gh workflow run regtest-helpers.yml -R gazpacho-wallet/gazpacho -r <branch>
@@ -30,6 +33,7 @@ on:
       - tools/core-floor.py
       - tools/electrs_format.py
       - tests/program/regtest_kit.py
+      - tests/program/mine_blocks.py
       - tests/program/regtest_helpers.py
       - tests/program/slice1.py
       - tests/program/slice15.py
@@ -47,6 +51,14 @@ on:
       - tests/program/recovery.py
       - tests/program/recovery_restart.py
       - tests/program/recover_api.py
+      - tests/program/host_reserve_regtest.py
+      - core/node/lobbyslot.c
+      - core/lobby/member.c
+      - core/lobby/host.c
+      - core/lobby/fit.c
+      - core/node/view.c
+      - program/api_lobby.c
+      - program/api_calls.c
       - ports/chain/watch.c
       - ports/chain/watch.h
       - ports/chain/chainw.c
@@ -155,7 +167,7 @@ jobs:
           [ -x "$GZ_BITCOIN_BIN/bitcoind" ] && [ -x "$GZ_BITCOIN_BIN/bitcoin-cli" ] || { echo "::error::no bitcoind in $GZ_BITCOIN_BIN"; exit 1; }
           # program_packages exists only where gz-chain-test is built (libcurl): it must be there
           ctest --test-dir build -N -R '^program_packages$' | grep -q 'Total Tests: 1' || { echo "::error::program_packages is not registered"; exit 1; }
-          ctest --test-dir build -R '^program_(slice1|slice1_nopackage|slice15|slice15_s23|sweep|recovery|recovery_restart|recover_api|host_funds|chain_throttle|never_fund|fund_late|replace_funding|funding_package|withhold_ack|replay_propose|packages)$' \
+          ctest --test-dir build -R '^program_(slice1|slice1_nopackage|slice15|slice15_s23|sweep|recovery|recovery_restart|recover_api|host_funds|chain_throttle|never_fund|fund_late|replace_funding|funding_package|withhold_ack|replay_propose|packages|host_reserve_regtest)$' \
             --output-on-failure --no-tests=error -j 2 2>&1 | tee look-alike.log
           [ "${PIPESTATUS[0]}" -eq 0 ] || exit 1
           if grep -q 'Skipped' look-alike.log; then echo "::error::a regtest test skipped"; exit 1; fi
@@ -181,5 +193,6 @@ jobs:
             build/program/withhold_ack
             build/program/replay_propose
             build/program/packages
+            build/program/host_reserve
           retention-days: 14
           if-no-files-found: warn

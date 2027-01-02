@@ -1675,7 +1675,9 @@ typedef enum {
     GZ_ZBW_NOT_DESIGN2 = 14,  /* the held tree is INTERIM, or neither */
     GZ_ZBW_TERMS = 15,        /* solo: the saved proposal's fee rate, fixed levels or funding amount is not what the
                                * lobby's frozen terms give (3a C8), however well the set agrees with itself */
-    GZ_ZBW_OWN_KEY = 16       /* solo: the key at the member's seat is not its own factory key for this lobby (C2) */
+    GZ_ZBW_OWN_KEY = 16,      /* solo: the key at the member's seat is not its own factory key for this lobby (C2) */
+    GZ_ZBW_NO_WALK = 17       /* solo: all of the above holds, and the exit engine does not hold the plan and the payouts
+                               * of this funding: nothing would send the member's payout at the end date (exit.md 6.4a) */
 } gz_zb_why_t;
 
 /* What kind of held item a reason names. */

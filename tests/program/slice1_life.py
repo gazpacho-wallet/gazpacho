@@ -216,7 +216,7 @@ class Life:
         def shows():
             host.ok("POST", "/wallet/refresh", {}, codes=(202,))
             time.sleep(3)
-            return host.ok("GET", "/wallet")["free_sat"] >= FUND_SAT
+            return (host.ok("GET", "/wallet")["free_sat"] or 0) >= FUND_SAT
         self.wait(shows, "GET /wallet shows the coin (no restart)")
         self.log("  ok: host: GET /wallet shows the coin, with no restart")
 
@@ -467,7 +467,7 @@ class Life:
             w = host.ok("GET", "/wallet")
             last.update(refresh=r, free=w["free_sat"], coins=[(c["txid"][:16], c["vout"], c["amount_sat"], c["confirmations"],
                                                                c.get("held_for")) for c in w.get("coins", [])])
-            return w["free_sat"] >= 100000
+            return (w["free_sat"] or 0) >= 100000
         try:
             self.wait(change_shows, "GET /wallet shows the host's change free after the first funding")
         except Failed as e:

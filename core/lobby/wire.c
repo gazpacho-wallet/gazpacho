@@ -77,6 +77,7 @@ static const row_t ROWS[] = {
     /* invitation (messages.md 6.3, 6.11): odd, so any length passes as it did before it was known; only the
      * host of an invitation-only lobby reads it, and refuses one that is not 88 bytes with a reason (23) */
     {GZ_KIND_JOIN, 9, 0, GZ_LOBBY_MAX_RECORDS, 0},
+    FIX(GZ_KIND_JOIN, 10, 8, 0),   /* host_reserve (terms.md 4.2a) */
     FIX(GZ_KIND_READY, 2, 32, 1), FIX(GZ_KIND_READY, 4, 4, 1), FIX(GZ_KIND_READY, 6, 32, 1),
     FIX(GZ_KIND_READY, 8, 32, 0), FIX(GZ_KIND_READY, 11, 2, 0), FIX(GZ_KIND_READY, 12, 33, 1),
     FIX(GZ_KIND_READY, 14, 64, 1), FIX(GZ_KIND_READY, 240, 64, 1),
@@ -118,6 +119,7 @@ static void set_field(gz_lobby_msg_t *m, uint8_t type, const uint8_t *v, size_t 
     case GZ_KIND_TERMS_OFFER * 256 + 8: m->current_sig = v; break;
     case GZ_KIND_JOIN * 256 + 7: m->display_name = v; m->display_name_len = n; break;
     case GZ_KIND_JOIN * 256 + 9: m->invitation = v; m->invitation_len = n; break;
+    case GZ_KIND_JOIN * 256 + 10: m->host_reserve = gz_lw_get(v, 8); m->has_host_reserve = 1; break;
     case GZ_KIND_READY * 256 + 2: m->outer_digest = v; break;
     case GZ_KIND_READY * 256 + 4: case GZ_KIND_READY_CHECK * 256 + 4:
     case GZ_KIND_LOBBY_STATUS * 256 + 6: m->version = (uint32_t)gz_lw_get(v, 4); break;

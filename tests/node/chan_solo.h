@@ -323,14 +323,14 @@ static void sc_hostile_saved(int n, uint32_t vout)
         size_t after, len = open->bytes.len;
         for (size_t i = 0; i < N[n].n_batches; i++)
             if (rec > N[n].batches[i].recs && rec < N[n].batches[i].recs + N[n].batches[i].n) bt = &N[n].batches[i];
-        CHECK(bt && open->bytes.data[len - 38] == 30 && open->bytes.data[len - 37] == 36);
+        CHECK(bt != NULL);
         if (!bt) return;
         {   /* a kickoff field with no bytes in it: not the absence a solo channel's record has */
             static uint8_t e[4096];
             gz_bytes_t f = {NULL, 0};
             size_t at = 0;
             CHECK(len + 8 < sizeof e);
-            for (uint64_t t = 1; t <= 34; t++) {
+            for (uint64_t t = 1; t <= 35; t++) {
                 if (t == 26) CHECK(gz_rec_find(open->bytes, 26, &f) == 0 && gz_rec_put(e, sizeof e, &at, 26, e, 0) == GZ_OK);
                 else if (gz_rec_find(open->bytes, t, &f) == 1) CHECK(gz_rec_put(e, sizeof e, &at, t, f.data, f.len) == GZ_OK);
             }
@@ -344,10 +344,14 @@ static void sc_hostile_saved(int n, uint32_t vout)
         ct_replay_end();
         CHECK(ct_replay(n, N[n].n_batches, &k) == GZ_ERR_CORRUPT);
         ct_replay_end();
-        open->bytes.len = len - 38;
+        static uint8_t no[4096];
+        const gz_bytes_t whole = open->bytes;
+        open->bytes.len = ct_without(open, 30, no, sizeof no);
+        open->bytes.data = no;
+        CHECK(len == open->bytes.len + 38);
         CHECK(ct_replay(n, ob + 1, &k) == GZ_ERR_CORRUPT);                   /* kills solo-open-no-factory */
         ct_replay_end();
-        open->bytes.len = len;
+        open->bytes = whole;
         memmove(rec + 1, rec, after * sizeof *rec);
         *rec = gone;
         bt->n++;
@@ -389,6 +393,21 @@ static void sc_word(gz_chain_kind_t kind, const uint8_t txid[32], uint32_t vout,
 static void sc_spent(const uint8_t txid[32], uint32_t vout, const uint8_t spender[32])
 {
     sc_word(GZ_CHAIN_OUTPOINT_SPENT, txid, vout, spender);
+    w_run(500, 100);
+}
+
+/* The same, as deep as a spend is final. */
+static void sc_deep(const uint8_t txid[32], uint32_t vout, const uint8_t spender[32])
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+    memcpy(ev.u.chain.outpoint.txid, txid, 32);
+    ev.u.chain.outpoint.vout = vout;
+    memcpy(ev.u.chain.txid, spender, 32);
+    ev.u.chain.confirmations = CHP_BURY;
+    CHECK(w_event(1, &ev) == GZ_OK);
     w_run(500, 100);
 }
 
@@ -544,6 +563,36 @@ static void sc_claim(const uint8_t txid[32], uint32_t vout, gz_chw_pen_t *pen)
     CHECK(h_said(&N[1], m, "chan-lwclaim-recorded") && k->n_lwc == 1 && !k->lwc[0].checked);   /* kills solo-claim-output-zero */
 }
 
+/* A breach on record, one of its penalties confirmed (`rung`), and the chain's word on the two outputs of the transaction
+ * (channel.md 10.3b rules 2 and 7): the neighbour's output spent for good ends nothing here, and the neighbour's output
+ * unspent again sends nothing again; the channel's own output does both. */
+static void sc_breach_stands(chp_chan_t *k, const uint8_t txid[32], uint32_t vout, const gz_chw_pen_t *rung)
+{
+    static const uint8_t other[32] = {0x77};
+    const uint32_t retry = k->n_retry;
+    uint32_t rest = 0;
+    size_t mark;
+    for (uint32_t i = 0; i < k->n_retry; i++) rest += k->retry[i].conf != 0;
+    CHECK(rest == 1 && retry >= 1);                                                        /* the rung rests on its confirmation */
+    mark = h_mark(&N[1]);
+    sc_deep(txid, vout ^ 1u, other);
+    CHECK(k->n_breach == 1 && k->n_retry == retry && !h_said(&N[1], mark, "chan-breach-dropped"));   /* kills solo-final-any-output */
+    sc_word(GZ_CHAIN_OUTPOINT_UNSPENT, txid, vout ^ 1u, other);
+    CHECK(!h_said(&N[1], mark, "chan-penalty-unspent"));                                   /* kills solo-again-any-output */
+    mark = h_mark(&N[1]);
+    w_tip(1, 1002);
+    CHECK(h_count(&N[1], mark, GZ_ACTION_BROADCAST) == retry - 1u);                        /* the rung still rests */
+    mark = h_mark(&N[1]);
+    sc_word(GZ_CHAIN_OUTPOINT_UNSPENT, txid, vout, rung->prev_txid);
+    CHECK(h_said(&N[1], mark, "chan-penalty-unspent") && k->n_breach == 1);                /* kills solo-again-output-zero */
+    mark = h_mark(&N[1]);
+    w_tip(1, 1003);
+    CHECK(h_count(&N[1], mark, GZ_ACTION_BROADCAST) == retry);
+    mark = h_mark(&N[1]);
+    sc_deep(txid, vout, other);
+    CHECK(k->n_breach == 0 && k->n_retry == 0 && h_said(&N[1], mark, "chan-breach-dropped"));   /* kills solo-final-output-zero */
+}
+
 /* D-solo4b-26, the fault itself (HH-44e): the host's revoked commitment spends the member's channel output. Reported on the
  * neighbour's output of the same transaction, or on output 0 of the transaction the id alone would name, it is not
  * this channel's and nothing is answered; reported on the channel's own output it is a breach, recorded and
@@ -589,6 +638,7 @@ static void sc_breach(const uint8_t txid[32], const uint8_t id[32], uint32_t vou
     mark = h_mark(&N[1]);
     sc_spent(claimed.prev_txid, claimed.prev_vout, claimed.txid);
     CHECK(h_said(&N[1], mark, "chan-lwclaim-checked") && k->lwc[0].checked);               /* kills solo-claim-checked-zero */
+    sc_breach_stands(k, txid, vout, &claimed);
 }
 
 /* HH-44i: the host's recovery (core/node/recslot.c) names a channel by its member's key and publishes the commitment it
@@ -604,6 +654,7 @@ static void sc_recovery(const ct_world_t *w, const uint8_t txid[32], uint32_t vo
     static uint8_t tx[GZ_CHHP_MAX_TX];
     chp_chan_t *k = NULL, *at[2];
     uint8_t script[2][34], key[2][33];
+    gz_outpoint_t op[2];
     gz_node_t *c;
     CHECK(ct_replay(0, N[0].n_batches, &k) == GZ_OK && k && k->active);
     if (!k || !k->active) { ct_replay_end(); return; }
@@ -616,26 +667,33 @@ static void sc_recovery(const ct_world_t *w, const uint8_t txid[32], uint32_t vo
     if (!at[1]) { ct_replay_end(); return; }
     *at[1] = *k;
     at[1]->peer.key[9] ^= 1;
+    at[1]->other_factory[9] ^= 1;
     at[1]->chan_vout = at[1]->ct.vout = (uint8_t)(vout ^ 1u);
     sc_id(txid, vout ^ 1u, at[1]->channel_id);
     at[1]->e.cfg.base.funding_vout = at[1]->e.p.own_state.funding_vout = at[1]->e.p.other_state.funding_vout = vout ^ 1u;
     for (int i = 0; i < 2; i++) {
-        memcpy(key[i], at[i]->peer.key, 33);
+        memcpy(key[i], at[i]->other_factory, 33);
+        memcpy(op[i].txid, txid, 32);               /* what the plan names for this seat */
+        op[i].vout = vout ^ (uint32_t)i;
         ct_rec_name(at[i]);
         ct_rec_sign(at[i], LABEL[i], script[i]);
     }
     CHECK(memcmp(at[0]->e.p.own_txid, at[1]->e.p.own_txid, 32) != 0);
     for (int i = 0; i < 2; i++) {
-        CHECK(gz_chp_rec_read(c, w->scope, key[i], script[i], &hp, &hw, &d, tx, sizeof tx) == 1 && d.present && d.len > 43);
+        CHECK(gz_chp_rec_read(c, w->scope, key[i], &op[i], script[i], &hp, &hw, &d, tx, sizeof tx) == 1 && d.present && d.len > 43);
         CHECK(!memcmp(d.own_txid, at[i]->e.p.own_txid, 32) && d.n_theirs >= 1 &&
               !memcmp(d.theirs[0].txid, at[i]->e.p.other_txid, 32));
         /* version, marker and flag, one input: its outpoint, the index little-endian */
         CHECK(tx[6] == 1 && !memcmp(tx + 7, txid, 32) && tx[39] == (vout ^ (uint32_t)i) && !tx[40] && !tx[41] && !tx[42]);
-        CHECK(gz_chp_rec_read(c, w->scope, key[i], script[1 - i], &hp, &hw, &d, tx, sizeof tx) == 1 && !d.present);
+        CHECK(gz_chp_rec_read(c, w->scope, key[i], &op[i], script[1 - i], &hp, &hw, &d, tx, sizeof tx) == 1 && !d.present);
+        /* this member at the neighbour's output of the same transaction: no channel, neither read nor stopped */
+        CHECK(gz_chp_rec_read(c, w->scope, key[i], &op[1 - i], script[i], &hp, &hw, &d, tx, sizeof tx) == 0);   /* kills rec-chan-any-vout */
+        CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, w->scope, key[i], &op[1 - i], &N[SCRATCH].list));
+        CHECK(!at[0]->e.p.stopped && !at[1]->e.p.stopped);
     }
-    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, w->scope, key[1], &N[SCRATCH].list));
+    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, w->scope, key[1], &op[1], &N[SCRATCH].list));
     CHECK(at[1]->e.p.stopped && !at[0]->e.p.stopped);
-    CHECK(gz_chp_rec_read(c, w->scope, key[0], script[0], &hp, &hw, &d, tx, sizeof tx) == 1 && !d.stopped);
+    CHECK(gz_chp_rec_read(c, w->scope, key[0], &op[0], script[0], &hp, &hw, &d, tx, sizeof tx) == 1 && !d.stopped);
     ct_replay_end();
 }
 
@@ -741,6 +799,7 @@ static void sc_body(const ct_world_t *w)
     const uint32_t m = w->seat - 1u, E = w->r->def.end_height;
     const uint32_t d = w->prm->depth[m], D = w->prm->D;
     const int node = (int)ZD_T.leaf_state[m];
+    const uint64_t reserve = CT_BEFORE_JOIN ? 2337u : 0u;
     gz_outpoint_t fo;
     uint8_t txid[32], id[32], o1[1024], o2[1024];
     uint32_t vout = 99;
@@ -821,6 +880,8 @@ static void sc_body(const ct_world_t *w)
         /* its id and its output: this member's, not output 0 by habit */
         CHECK(!memcmp(k->channel_id, id, 32) && !memcmp(k->chan_txid, txid, 32) && k->chan_vout == vout);
         CHECK(k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO && k->ct.vout == vout);                /* kills solo-vout-zero */
+        /* the seat's host reserve (terms.md 4.2a) is carried as in a leaf pair: a join cannot know the tree's form */
+        CHECK(k->ct.host_reserve == reserve && k->e.cfg.host_reserve == reserve);              /* Kills hostres-solo-dropped */
         /* exit.md 4.4a, by hand: n = d + 1 and its dates */
         CHECK(k->ct.d == d && k->ct.n == d + 1u && k->ct.end_height == E && k->ct.path_seq1 == 1);
         CHECK(k->ct.force_by == E - 2u - (d + 1u) * 6u - 8u && k->ct.stop_credit == k->ct.force_by - 6u);
@@ -865,6 +926,10 @@ static void sc_body(const ct_world_t *w)
         memcpy(SC[w->seat].view[n], k->view_id, sizeof k->view_id);
     }
     if (ct_chan(1)->e.p.own_n != 0 || ct_chan(0)->e.p.own_n != 0) return;
+    if (reserve) CHECK(ct_grind(&ct_chan(1)->ct) == reserve);   /* HH-41a over a solo tree: the line, to the satoshi */
+    /* exit.md 6.4a: what the walk at E may bid against the host's commitment is the output less b, payments in flight
+     * counted in b as L2a counts them: never less than the reserve */
+    if (reserve) CHECK(CT_OWED == 100000 - reserve && gz_xe_solo_race_cap(100000, 1, CT_OWED) == reserve);
     CHECK(!memcmp(ct_chan(0)->snap.own_txid, ct_chan(1)->snap.other_txid, 32) &&
           !memcmp(ct_chan(1)->snap.own_txid, ct_chan(0)->snap.other_txid, 32));   /* the same two transactions */
 
@@ -945,6 +1010,7 @@ static void sc_body(const ct_world_t *w)
             k->ct = was;
         }
         ct_replay_end();
+        if (reserve) ct_reserve_at_start(n, w);
     }
     sc_hostile_saved(0, vout);
     sc_hostile_saved(1, vout);
@@ -1009,6 +1075,13 @@ static void test_chan_solo(void)
     ZD_SOLO = 0;
     if (!SC_ON) return;
     sc_across();
+    ZD_SOLO = 1;
+    CT_BODY = sc_body;
+    CT_BEFORE_JOIN = ct_require_reserve;   /* the same channel, at the output its neighbour shares, under a host reserve */
+    zd_gate_at(3);
+    CT_BEFORE_JOIN = NULL;
+    CT_BODY = NULL;
+    ZD_SOLO = 0;
     ZD_SOLO = 1;
     CT_BODY = sc_in_round;
     for (SC_FAIL = 0; SC_FAIL <= 1; SC_FAIL++)

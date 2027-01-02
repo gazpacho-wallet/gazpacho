@@ -573,7 +573,7 @@ f1-loosen-floor	core/node/api.c	        gz_terms_floor(b) < gz_terms_floor(a))	 
 f1-loosen-cost-raised	core/node/api.c	(!b->max_exit_cost || b->max_exit_cost > a->max_exit_cost || rate_of(b) < rate_of(a))	(!b->max_exit_cost || rate_of(b) < rate_of(a))
 f1-loosen-cost-rate	core/node/api.c	b->max_exit_cost > a->max_exit_cost || rate_of(b) < rate_of(a))	b->max_exit_cost > a->max_exit_cost)
 f1-cond-tail-zeros	core/node/lobbyslot.c	        if (!c->limits.min_tree_feerate && !c->limits.planning_feerate && !c->limits.max_exit_cost) return 0;\n	
-f1-cond-tail-dropped	core/node/lobbyslot.c	+ (tail ? COND_TAIL_D2 : 0u)) > cap) return 0;	+ 0u) > cap) return 0;
+f1-cond-tail-dropped	core/node/lobbyslot.c	+ (tail ? COND_TAIL_D2 : 0u) +	+ 0u +
 # --- signslot.c: the member's floor at signing (rev2nd194 M2)
 m2-sign-floor-dropped	core/node/signslot.c	    cond->min_tree_feerate = gz_terms_floor(h->limits);\n	
 m2-floor-none-at-zero	core/tree/include/gazpacho/terms.h	if (!l || !l->min_tree_feerate) return 0;	if (!l) return 0;
@@ -596,7 +596,8 @@ exit-room-counted-off-by-one	core/node/exitslot.c	if (same32(*set[k], scope)) re
 exit-verify-any	core/node/exitslot.c	return secp256k1_schnorrsig_verify((const secp256k1_context *)c->cfg.secp, w + 2, msg, 32, &pk);	return 1;
 exit-same-tree-count	core/node/exitslot.c	if (m->tree.n_nodes != r->def.n_items || m->tree.n_nodes > GZ_NODE_MAX_TREE)	if (m->tree.n_nodes > GZ_NODE_MAX_TREE)
 exit-same-tree-bytes	core/node/exitslot.c	memcmp(m->tree.node[k].tx, gz_sign_item_tx(&r->def, k), r->def.items[k].tx_len) != 0)	0)
-exit-same-tree-final	core/node/exitslot.c	if (!r->have_final[k] || m->tree.node[k].tx_len	if (m->tree.node[k].tx_len
+exit-same-tree-final	core/node/exitslot.c	        if (!r->have_final[k]) return "exit-plan-refused-unsigned"; 	        (void)0; 
+exit-unsigned-as-tree	core/node/exitslot.c	return "exit-plan-refused-unsigned";	return "exit-plan-refused-tree";
 exit-no-lobby	core/node/exitslot.c	    if (i < 0 || !c->slots[i].host || c->slots[i].kind != SLOT_KIND_LOBBY) return -1;	    if (i < 0) return -1;
 exit-terms-kept-gone	core/node/exitslot.c	i >= 0 && c->xh->h[i].hold_kept ? &c->xh->h[i].hold : NULL)	NULL)
 exit-terms-not-saved	core/node/exitslot.c	    c->xh->h[i].hold_kept = 1;	    (void)0;
@@ -801,8 +802,8 @@ ch-gate-open-ignored	core/channel/chan_engine.c	    if (!e->cfg.gate_passed || !
 ch-gate-host-add-skipped	core/channel/chan_engine.c	if (me(e) == GZ_CH_SIDE_HOST && !gate_credit(e, amount)) return GZ_CHE_E_REFUSED;	if (0) return GZ_CHE_E_REFUSED;
 ch-gate-member-in-skipped	core/channel/chan_engine.c	        if (!g) return fail(e, out);	        if (0) return fail(e, out);
 ch-gate-release-skipped	core/channel/chan_engine.c	if (!g || !expiry_ok(e, a) ||	if (!expiry_ok(e, a) ||
-chp-gate-call-removed	core/node/chanpart.c	    z = chp_zb(k->node, k, owed_held, owed_new);	    z = ((void)owed_held, (void)owed_new, GZ_ZB_OK);
-chp-zb-answer-ignored	core/node/chanpart.c	    return gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL);	    return (void)gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL), GZ_ZB_OK;
+chp-gate-call-removed	core/node/chanpart.c	    z = chp_zb(k->node, k, owed_held, owed_new, NULL);	    z = ((void)owed_held, (void)owed_new, GZ_ZB_OK);
+chp-zb-answer-ignored	core/node/chanpart.c	    return gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, profile);	    return (void)gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, profile), GZ_ZB_OK;
 chp-open-gate-ignored	core/node/chanpart.c	    cfg->gate_passed = z == GZ_ZB_OK;	    cfg->gate_passed = 1;
 chp-open-no-callback	core/node/chanpart.c	    cfg->gate = chp_gate;	    cfg->gate = NULL;
 # --- CN-18 (channel.md 14; safety-rule.md 12; register row 590): a member holding a balance whose factory fails the
@@ -937,7 +938,7 @@ guard-lost-host-side	core/node/fundslot.c	return c->cfg.host ? 0 : gz_chp_member
 guard-void-exit-not-ended	core/node/exitslot.c	st = gz_xe_end_void(xs_at(c, (size_t)i), out, &refused);	st = GZ_OK;
 guard-pay-call-open	core/node/chanpart.c	if (gz_fd_payments_stopped(c, k->scope)) return "not_live";	(void)0;
 guard-credit-open	core/node/chanpart.c	if (owed_new > owed_held && gz_fd_payments_stopped(k->node, k->scope)) return 0;	(void)0;
-guard-credit-at-start	core/node/chanpart.c	gz_outpoint_t op;\n#ifdef GZ_TEST_KINDS	gz_outpoint_t op;\n    if (gz_fd_payments_stopped(c, k->scope)) return 0;\n#ifdef GZ_TEST_KINDS
+guard-credit-at-start	core/node/chanpart.c	    if (profile) *profile = GZ_PROFILE_UNKNOWN;\n#ifdef GZ_TEST_KINDS	    if (profile) *profile = GZ_PROFILE_UNKNOWN;\n    if (gz_fd_payments_stopped(c, k->scope)) return 0;\n#ifdef GZ_TEST_KINDS
 guard-held-counts-host	core/node/chanpart.c	if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;	if (!k->used || !k->active || memcmp(k->scope, scope, 32) != 0) continue;
 guard-lost-skips-offered	core/node/chanpart.c	if (!k->e.p.own_state.htlcs[j].offered_by_host)	if (0)
 guard-stopped-view-not-kept	core/node/fundslot.c	if (!t->used) continue;	continue;

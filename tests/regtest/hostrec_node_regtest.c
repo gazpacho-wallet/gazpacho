@@ -17,6 +17,7 @@
 #include "gazpacho/test_engine.h"
 #include "gazpacho/view.h"
 #include "internal.h"
+#include "../node/rec_lobby.h"
 #include "../../program/runclock.h"
 #include <time.h>
 
@@ -331,7 +332,14 @@ static int node_round(char **a)                            /* STATE TXID VOUT E 
         def.wind_down = (uint32_t)strtoul(a[4], NULL, 10);
         gz_xf_consts_signet(&def.k, 0);
         gz_node_rec_arm(NODE.n, &def);
+        {   /* its lobby's frozen terms, as keys() took them */
+            gz_terms_outer_t t;
+            t1_terms(&t);
+            t.tree_feerate = 100;
+            rec_lobby(NODE.n, scope, &t);
+        }
         if (h_cmd(&NODE, GZ_TE_CMD_REC_ARM, NULL, 0) != GZ_OK) die("the plan");
+        rec_lobby(NODE.n, scope, NULL);
         for (size_t k = 0; k < NODE.n_log; k++)
             if (strncmp(NODE.log[k].text, "result ", 7) == 0 && strncmp(NODE.log[k].text, "result 200", 10) != 0) die(NODE.log[k].text);
     }

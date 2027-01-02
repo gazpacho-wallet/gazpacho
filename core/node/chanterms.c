@@ -254,8 +254,19 @@ const gz_sign_round_t *gz_ct_round(const gz_node_t *c, const chp_idx_t *x)
     return NULL;
 }
 
+int gz_ct_solo_terms(const gz_terms_outer_t *o, uint32_t n, uint64_t rate, uint32_t fixed_levels, uint64_t funding_amount,
+                     gz_tree_params_t *prm)
+{
+    if (gz_tree_params_solo(o, n, prm) != GZ_TREE_P_OK) return GZ_CT_TERMS_NONE;
+    if (rate != prm->tree_feerate) return GZ_CT_TERMS_DIFFER;                             /* RULE-NODE:SOLO_TERMS_RATE */
+    if (fixed_levels != prm->D) return GZ_CT_TERMS_DIFFER;                                /* RULE-NODE:SOLO_TERMS_LEVELS */
+    if (funding_amount != prm->funding_amount) return GZ_CT_TERMS_DIFFER;                 /* RULE-NODE:SOLO_TERMS_FUNDING */
+    return GZ_CT_TERMS_SAME;
+}
+
 /* The solo tree of proposal p (terms.md 4.2b) into *t, as the signer's own rebuild makes it (signer/hold.c
- * rebuild_solo): the records of step 1, the solo builder under c and R_S(root), step 4 on the bytes. */
+ * rebuild_solo): the records of step 1, the frozen terms' figures, the solo builder under c and R_S(root), step 4 on
+ * the bytes. 1; 0; or GZ_CT_HELD_TERMS, its figures are not the terms'. */
 static int ct_solo_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_params_t *prm,
                         gz_tree_t *t)
 {
@@ -263,7 +274,11 @@ static int ct_solo_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_p
     const uint32_t n = (uint32_t)p->n_participants - 1u;
     gz_tree_build_in_t bi;
     int32_t at = -1;
-    if (gz_tree_solo_records(p) != GZ_CHK_OK || gz_tree_params_solo(o, n, prm) != GZ_TREE_P_OK) return 0;
+    int same;
+    if (gz_tree_solo_records(p) != GZ_CHK_OK) return 0;
+    same = gz_ct_solo_terms(o, n, p->tree_feerate, p->fixed_levels, p->funding_amount, prm);
+    if (same == GZ_CT_TERMS_DIFFER) return GZ_CT_HELD_TERMS;                              /* RULE-NODE:CT_SOLO_TERMS */
+    if (same != GZ_CT_TERMS_SAME) return 0;
     if (n > GZ_NODE_MAX_PARTICIPANTS - 1u || !p->payout_scripts || p->n_payout_scripts != n) return 0;
     for (uint32_t i = 0; i < n; i++) memcpy(c->sg_keys[i], p->participants[i + 1].factory_key, 33);
     memset(&bi, 0, sizeof bi);
@@ -292,10 +307,12 @@ int gz_ct_solo_held(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_propo
     gz_tree_params_t prm;
     uint8_t form = GZ_TREE_FORM_NONE;
     uint32_t version = 0;
-    if (!gz_tree_saved_form(p, GZ_TREE_PROFILE_D2, &form, &version) || form != GZ_TREE_FORM_SOLO) return -1;
+    int got;
+    if (!gz_tree_saved_form(p, GZ_TREE_PROFILE_D2, &form, &version) || form != GZ_TREE_FORM_SOLO) return GZ_CT_HELD_NOT_SOLO;
     if (!GZ_CT_SOLO) return 0;                                                            /* RULE-NODE:XS_SOLO_SWITCH */
-    return p->has_distribution && c->sg_d2 && c->cfg.tree_crypto && ct_solo_tree(c, o, p, &prm, t) &&
-           gz_tree_payouts(t, p->end_height, p->tree_feerate, &c->sg_d2->ps) == GZ_PAYOUT_OK;
+    if (!p->has_distribution || !c->sg_d2 || !c->cfg.tree_crypto) return 0;
+    if ((got = ct_solo_tree(c, o, p, &prm, t)) != 1) return got;
+    return gz_tree_payouts(t, p->end_height, p->tree_feerate, &c->sg_d2->ps) == GZ_PAYOUT_OK;
 }
 
 /* Round r's tree rebuilt into c->sg_tree, its proposal in c->sg_d2->prop.p and its parameters in *prm. */
@@ -332,7 +349,9 @@ static int ct_rebuild(gz_node_t *c, const gz_sign_round_t *r, gz_tree_params_t *
         *why = "solo_not_loaded";
         if (!GZ_CT_SOLO) return GZ_CT_WRONG;                                              /* RULE-NODE:CT_SOLO_SWITCH */
         *why = "tree";
-        if (!ct_solo_tree(c, o, p, prm, c->sg_tree)) return GZ_CT_WRONG;
+        int got = ct_solo_tree(c, o, p, prm, c->sg_tree);
+        if (got == GZ_CT_HELD_TERMS) *why = "terms";
+        if (got != 1) return GZ_CT_WRONG;
     } else if (!gz_tree_proposal_rule(p, GZ_TREE_PROFILE_D2, &rule) ||
                gz_tree_params_rule(o, (uint32_t)p->n_participants - 1u, GZ_TREE_PROFILE_D2, rule, prm) != GZ_TREE_P_OK ||
                !gz_sg_tree(c, o, p, c->sg_tree)) {
@@ -374,7 +393,7 @@ int gz_ct_from_round(gz_node_t *c, const chp_idx_t *x, gz_ct_t *out, gz_ct_leaf_
     gz_tree_params_t prm;
     uint8_t id[32], txid[32];
     uint32_t m;
-    int leaf, kick, st;
+    int leaf, kick, st, opening = !out->factory;   /* at a start the saved terms are the channel's (ct_at_start) */
     if ((st = ct_rebuild(c, r, &prm, &s, why)) != GZ_CT_OK) return st;
     p = &c->sg_d2->prop.p;
     /* CE-1's D from the signed terms, before anything that is worked out from it */
@@ -393,6 +412,29 @@ int gz_ct_from_round(gz_node_t *c, const chp_idx_t *x, gz_ct_t *out, gz_ct_leaf_
     if (!gz_ct_channel_id(txid, out->vout, id) || memcmp(id, x->channel_id, 32) != 0) return GZ_CT_WRONG;   /* RULE-NODE:CT_OWN_LEAF */
     *why = "depth";
     if (!s->host && x->d != out->d) return GZ_CT_WRONG;                                   /* RULE-NODE:CT_SAVED_DEPTH */
+    {
+        /* terms.md 4.2a: the value declared in the join of the seat this round signed with, never the setting or the
+         * planning rate now. A seat that is not this round's has none to give: refused, never taken for 0. At a start
+         * the saved value is the channel's, and the seat must still say the same */
+        const uint64_t saved = out->host_reserve;
+        *why = "seat";
+        if (s->host) {
+            const gz_lobby_host_t *h = &s->lobby.h;
+            const gz_lobby_seat_t *q = NULL;
+            for (uint16_t j = 0; j < h->n_seats && !q; j++)
+                if (memcmp(h->seats[j].ckey, p->participants[m].contribution_key, 33) == 0) q = &h->seats[j];
+            if (!q) return GZ_CT_WRONG;                                                   /* RULE-NODE:CT_RESERVE_SEAT */
+            out->host_reserve = q->host_reserve;
+        } else {
+            if (memcmp(s->lobby.m.ckey, p->participants[m].contribution_key, 33) != 0) return GZ_CT_WRONG;
+            out->host_reserve = s->lobby.m.host_reserve;
+            /* a seat given up with its key epoch (BD2) has no join left to compare: the saved value stands */
+            if (!opening && !s->lobby.m.joined) out->host_reserve = saved;                /* RULE-NODE:CT_RESERVE_NO_SEAT */
+        }
+        *why = "reserve";
+        if (out->host_reserve > o->channel_sat / 2) return GZ_CT_WRONG;                   /* RULE-NODE:CT_RESERVE_CAP */
+        if (!opening && out->host_reserve != saved) return GZ_CT_WRONG;                   /* RULE-NODE:CT_RESERVE_SAME */
+    }
     lf->leaf = c->sg_tree->node[leaf].tx;
     lf->leaf_len = c->sg_tree->node[leaf].tx_len;
     lf->kick = kick >= 0 ? c->sg_tree->node[kick].tx : NULL;   /* a solo tree's channel has no kickoff (CN-1a) */
@@ -418,3 +460,35 @@ int gz_ct_ack_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t depth)
     }
     return 0;
 }
+
+/* ---- the host's fee ------------------------------------------------------- */
+
+#ifdef GZ_TEST_KINDS   /* a release opens no payment, so it charges none */
+int gz_ct_fee(const gz_node_t *c, const gz_sign_round_t *r, uint32_t *base_msat, uint32_t *ppm)
+{
+    const gz_terms_outer_t *o;
+    gz_terms_current_t v;
+    const slot_t *s;
+    const uint8_t *cur;
+    uint8_t d[32];
+    size_t len;
+    int i;
+    *base_msat = *ppm = 0;
+    if (!r || (i = gz_route_slot_by_scope(c, r->def.outer_digest)) < 0) return 0;
+    s = &c->slots[i];
+    if (s->kind != SLOT_KIND_LOBBY) return 0;
+    o = s->host ? &s->lobby.h.terms : &s->lobby.m.terms;
+    cur = s->host ? s->lobby.h.current : s->lobby.m.current;
+    len = s->host ? s->lobby.h.current_len : s->lobby.m.current_len;
+    /* the bytes the round's signers froze (record 10 of the proposal they signed), never the lobby's latest */
+    gz_terms_current_digest(cur, len, d);
+    if (memcmp(d, r->def.terms_digest, 32) != 0) return 0;                                /* RULE-NODE:CT_FEE_FROZEN */
+    if (gz_terms_decode_current(cur, len, o, &v) != GZ_TERMS_OK) return 0;
+    for (uint8_t k = 0; k < v.n_values && k < GZ_TERMS_MAX_ADJ; k++) {
+        if (v.val[k].type != GZ_TT_FEE_BASE && v.val[k].type != GZ_TT_FEE_PROP) continue;
+        if (v.val[k].value > UINT32_MAX) return 0;
+        *(v.val[k].type == GZ_TT_FEE_BASE ? base_msat : ppm) = (uint32_t)v.val[k].value;  /* RULE-NODE:CT_FEE_TERMS */
+    }
+    return 1;
+}
+#endif

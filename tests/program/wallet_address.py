@@ -28,6 +28,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import regtest_kit  # noqa: E402
+from mine_blocks import mine_blocks  # noqa: E402
 
 FAILS = []
 PASS = "wallet address test passphrase, test only"
@@ -178,7 +179,7 @@ def main():
         shim = regtest_kit.Shim(node, log=os.path.join(work, "esplora.log"))
         node.cli("createwallet", "miner")
         miner = node.cli("-rpcwallet=miner", "getnewaddress")
-        node.cli("generatetoaddress", "101", miner)
+        mine_blocks(lambda m, k, to: node.cli(m, str(k), to), 101, miner)
 
         def pay(addr, sat):
             node.cli("-rpcwallet=miner", "-named", "sendtoaddress", "address=" + addr, "amount=%.8f" % (sat / 1e8),

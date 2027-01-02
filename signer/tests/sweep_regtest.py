@@ -34,6 +34,9 @@ import subprocess
 import sys
 import time
 
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tests", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
+
 WALLET = "gz-sweep"
 INDEX = 3
 RATE = 100   # sat/kvB: the owner's 0.1 sat/vB
@@ -113,7 +116,7 @@ def vector(name):
 def mine_to(node, addr, height):
     tip = node.rpc("getblockcount")
     if tip < height:
-        node.rpc("generatetoaddress", height - tip, addr)
+        mine_blocks(node.rpc, height - tip, addr)
 
 
 def factory(node, tool, addr, k, end_after):
@@ -184,7 +187,7 @@ def main():
     try:
         node.rpc("createwallet", WALLET)
         addr = node.rpc("getnewaddress", wallet=WALLET)
-        node.rpc("generatetoaddress", 101, addr)
+        mine_blocks(node.rpc, 101, addr)
 
         print("A. the root's outputs, through the host-only CLTV leaf at E - 5")
         ftxid, vout, E, nodes = factory(node, tool, addr, 1, 30)

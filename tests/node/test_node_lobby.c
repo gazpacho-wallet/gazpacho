@@ -450,6 +450,53 @@ static int lg_allowed(int n, const h_batch_t *bt, const gz_record_t *r, uint8_t 
     }
 }
 
+/* The oracle's own two answers for an automatic spend over the fee cap, each in its one place: an exit's (exit_spend, verdict
+ * 2) is asked and not sent, and names its factory; a breach's (chan_spend) has an entry where it judges a penalty and
+ * none where its list is there and empty; a host's has none. */
+static void test_ledger_spends(void)
+{
+    static gz_node_t node;
+    gz_node_t *was = N[1].n;
+    static const uint8_t one[1] = {1}, two[1] = {2}, five[1] = {5};
+    uint8_t scope[32], pen[32], b[256], ks[4] = {0};
+    const uint8_t *s = NULL;
+    h_batch_t bt;
+    gz_record_t r;
+    size_t at;
+    memset(&node, 0, sizeof node);
+    memset(&bt, 0, sizeof bt);
+    memset(&r, 0, sizeof r);
+    memset(scope, 0x5c, 32);
+    memset(pen, 0x9e, 32);
+    N[1].n = &node;
+    r.bytes.data = b;
+    for (int asked = 0; asked <= 1; asked++) {
+        at = 0;
+        CHECK(gz_rec_put(b, sizeof b, &at, 0, scope, 32) == GZ_OK && gz_rec_put(b, sizeof b, &at, 2, two, 1) == GZ_OK &&
+              gz_rec_put(b, sizeof b, &at, 12, asked ? two : one, 1) == GZ_OK);
+        r.type = GZ_XE_REC_SPEND;
+        r.bytes.len = at;
+        CHECK(lg_allowed(1, &bt, &r, ks, &s) == 1 && ks[0] == (asked ? GZ_ACT_SPEND_ASKED : GZ_ACT_PAYOUT_SENT));
+        CHECK(s && !memcmp(s, scope, 32));
+    }
+    at = 0;
+    CHECK(gz_rec_put(b, sizeof b, &at, 2, five, 1) == GZ_OK && gz_rec_put(b, sizeof b, &at, 12, two, 1) == GZ_OK);
+    r.bytes.len = at;
+    CHECK(lg_allowed(1, &bt, &r, ks, &s) == 0);               /* no entry of this kind yet */
+    r.type = 0x00050016u;
+    for (size_t len = 0; len <= 32; len += 32) {
+        at = 0;
+        CHECK(gz_rec_put(b, sizeof b, &at, 2, scope, 32) == GZ_OK && gz_rec_put(b, sizeof b, &at, 9, pen, len) == GZ_OK);
+        r.bytes.len = at;
+        CHECK(lg_allowed(1, &bt, &r, ks, &s) == (len ? 2 : 0));
+        CHECK((lg_ident(&r) != 0) == (len != 0));
+    }
+    CHECK(ks[0] == GZ_ACT_OLD_STATE_ANSWERED && ks[1] == GZ_ACT_SPEND_ASKED && s == NULL);
+    node.cfg.host = 1;
+    CHECK(lg_allowed(1, &bt, &r, ks, &s) == 0);
+    N[1].n = was;
+}
+
 static void ledger_oracle(int n)
 {
     h_t *h = &N[n];
@@ -571,6 +618,9 @@ static int rs_count(int n, uint64_t f)
 /* What node `n` did since log entry `from`: its sends go on their way, its
  * CONNECTs and DISCONNECTs change the connections, its timers are kept. The
  * payloads are still in the node's list here. */
+#define RAW_KEPT 8
+static char RAW_LINE[NN][RAW_KEPT][1000];   /* each node's last chan-own-raw lines, whole (the log keeps 160 characters) */
+static unsigned RAW_NEXT[NN];
 static void post(int n, size_t from)
 {
     h_t *h = &N[n];
@@ -625,6 +675,8 @@ static void post(int n, size_t from)
                 c->up = -1;
                 c->closer = n;
             }
+        } else if (a->kind == GZ_ACTION_NOTIFY && a->u.notify.code == GZ_NOTIFY_LOG && !strncmp(h->log[i].text, "chan-own-raw", 12)) {
+            h_text(a->u.notify.bytes, 0, RAW_LINE[n][RAW_NEXT[n]++ % RAW_KEPT], sizeof RAW_LINE[0][0]);
         } else if (a->kind == GZ_ACTION_NOTIFY && a->u.notify.code == GZ_NOTIFY_COMMAND_RESULT) {
             RES_LEN[n] = a->u.notify.bytes.len <= sizeof RES[0] ? a->u.notify.bytes.len : 0;
             if (RES_LEN[n]) memcpy(RES[n], a->u.notify.bytes.data, RES_LEN[n]);
@@ -1309,6 +1361,7 @@ typedef struct {
  * after T1's (a different lobby for each `plus`); T2 for it. */
 static uint8_t W_TREE_DESIGN;   /* B9-1: term 40 of the next make_terms (0: absent, INTERIM) */
 static uint16_t W_CLAIM_DELAY = 144;   /* term 44 of the next make_terms of a design-2 lobby (0: absent) */
+static uint64_t W_CHANNEL_SAT;  /* channel_sat of the next make_terms (0: T1's 100,000) */
 static uint32_t W_RATE;         /* term 32 of the next make_terms, sat/kvB (0: T1's 100) */
 static void make_terms(terms_t *t, uint16_t target, uint16_t minimum, uint32_t plus)
 {
@@ -1331,6 +1384,7 @@ static void make_terms(terms_t *t, uint16_t target, uint16_t minimum, uint32_t p
     o.tree_design = W_TREE_DESIGN;
     o.claim_delay = W_TREE_DESIGN == 2 ? W_CLAIM_DELAY : 0;
     if (W_RATE) o.tree_feerate = W_RATE;
+    if (W_CHANNEL_SAT) o.channel_sat = W_CHANNEL_SAT;
     t->on = gz_terms_encode_outer(&o, t->outer, sizeof t->outer);
     CHECK(t->on > 0);
     gz_terms_outer_digest(t->outer, t->on, t->scope);
@@ -4437,7 +4491,7 @@ static void test_api_conditions_d2(void)
     uint8_t fr = GZ_TT_FEERATE, ec = GZ_TT_FIT_EXIT_COST, b[COND_MAX];
     char q[600], p[600], id1[GZ_LOCAL_ID_MAX + 1], id2[GZ_LOCAL_ID_MAX + 1];
     size_t bl, nl;
-    uint8_t l[8 + GZ_TERMS_MAX_ADJ];
+    uint8_t l[COND_L_MAX];
     gz_bytes_t v;
     wview_t *w;
     memset(&floor101, 0, sizeof floor101);
@@ -4466,6 +4520,38 @@ static void test_api_conditions_d2(void)
     nl = gz_api_loosens(&floor100, &back, l); CHECK(nl == 0);
     back.limits.min_tree_feerate = 0; back.limits.max_tree_feerate = 0;
     nl = gz_api_loosens(&floor101, &back, l); CHECK(nl == 1 && l[0] == GZ_TT_FEERATE);   /* floor 101 to none */
+    {   /* the opt-in host reserve (terms.md 4.2a): one byte at the end, 1, only when it is on */
+        gz_lobby_conditions_t on = cost, off = cost;
+        uint8_t b2[COND_MAX];
+        size_t n0, n1;
+        off.max_channel_feerate = on.max_channel_feerate = 5000;
+        on.require_host_reserve = 1;
+        n0 = gz_ls_cond_encode(&off, b, sizeof b);
+        n1 = gz_ls_cond_encode(&on, b2, sizeof b2);
+        CHECK(n0 == COND_HEAD + COND_TAIL + COND_TAIL_D2 && n1 == n0 + 1 && !memcmp(b, b2, n0) && b2[n0] == 1);
+        CHECK(gz_ls_cond_decode(b2, n1, &back) && back.require_host_reserve == 1 && back.max_channel_feerate == 5000 &&
+              back.limits.max_exit_cost == 10625);
+        CHECK(gz_ls_cond_decode(b, n0, &back) && back.require_host_reserve == 0);
+        b2[n0] = 0;
+        CHECK(!gz_ls_cond_decode(b2, n1, &back));                           /* Kills hostres-cond-two-forms */
+        b2[n0] = 2;
+        CHECK(!gz_ls_cond_decode(b2, n1, &back));
+        CHECK(gz_ls_cond_encode(&on, b2, n1 - 1) == 0);
+        memset(&on, 0, sizeof on);
+        on.require_host_reserve = 1;
+        CHECK(gz_ls_cond_encode(&on, b2, sizeof b2) == COND_HEAD + 1 && gz_ls_cond_decode(b2, COND_HEAD + 1, &back) &&
+              back.require_host_reserve == 1);
+        /* dropping it loosens, named by its own code; a lower planning rate under it does, asking for it does not */
+        off = on;
+        off.require_host_reserve = 0;
+        nl = gz_api_loosens(&on, &off, l); CHECK(nl == 1 && l[0] == GZ_TT_FIT_HOST_RESERVE);   /* Kills hostres-off-silent */
+        nl = gz_api_loosens(&off, &on, l); CHECK(nl == 0);
+        back = on; back.limits.planning_feerate = 9999;
+        nl = gz_api_loosens(&on, &back, l); CHECK(nl == 1 && l[0] == GZ_TT_FIT_EXIT_COST);   /* Kills hostres-rate-silent */
+        nl = gz_api_loosens(&back, &on, l); CHECK(nl == 0);
+        back.require_host_reserve = 0;
+        nl = gz_api_loosens(&off, &back, l); CHECK(nl == 0);                 /* the rate alone, nothing required */
+    }
 
     w_world(2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
     make_terms(&t, 4, 3, 1950);
@@ -4516,7 +4602,7 @@ static void test_api_conditions_d2(void)
 static void test_cond_channel_feerate(void)
 {
     gz_lobby_conditions_t a, b;
-    uint8_t buf[COND_MAX], l[8 + GZ_TERMS_MAX_ADJ];
+    uint8_t buf[COND_MAX], l[COND_L_MAX];
     size_t n, k;
     int found;
     memset(&a, 0, sizeof a);
@@ -6355,11 +6441,14 @@ typedef struct {
     const uint8_t (*scripts)[34];
 } ct_world_t;
 static void (*CT_BODY)(const ct_world_t *w);
+static void (*CT_BEFORE_JOIN)(void);   /* what member 1's person sets before the lobby is joined */
 
 /* The solo tree (terms.md 4.2b; channel.md CN-1a), for chan_solo.h: the same world with the round's proposal a
  * solo-tree one, built by hand from the tree library's solo builder as signer/tests/test_signer_hold.c does (no host
  * proposes record 54 before the switch): record 54 = 1, no 52, no 56, the tree in ZD_T and its payouts in ZD_PS. */
 static int ZD_SOLO;
+/* Payments on (chan_pay_on.h): node 3, which op_rounds seats at 3 when node 1 is at 2, is a whole node too. */
+static int ZD_TWO;
 #define ZD_SOLO_E 5000u
 static uint8_t ZD_SOLO_KEYS[3][33];
 
@@ -6439,20 +6528,24 @@ static void zd_gate_at(uint32_t seat)
     ZD_IDX_REFUSE = 0;
     if (CT_BODY) {
         FC_ON[0] = FC_ON[1] = 3;
+        FC_ON[3] = ZD_TWO ? 3 : 0;
         w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
         FC_ON[0] = 0;
     } else {
         w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
     }
     w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
-    for (int n = 2; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    if (ZD_TWO) w_node_engine(3, 3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    else w_node(3, 3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
     W_PAYOUT = 0;
-    FC_ON[1] = 0;
+    FC_ON[1] = FC_ON[3] = 0;
     for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
     W_TREE_DESIGN = 2;
     make_terms(&t, 3, 3, 4300 + seat);
     W_TREE_DESIGN = 0;
     CHECK(host_open(&t, 0) == 200);
+    if (CT_BODY && CT_BEFORE_JOIN) CT_BEFORE_JOIN();
     for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
     w_run(4000, 100);
     CHECK(host_ready(&t) == 3);
@@ -6466,8 +6559,21 @@ static void zd_gate_at(uint32_t seat)
      * Every byte set (B9b: the proposal handed to the hold port is compared byte for byte, under valgrind too) */
     memset(parts, 0, sizeof parts);
     for (uint32_t i = 0; i < 4; i++) CHECK(d2s_pub(TCTX, i, parts[i].factory_key));
+    {   /* each member's contribution key, by which a round's participant is its lobby seat (chanterms.c) */
+        lt_key_t hk;
+        int other = 2;
+        whost(&hk);
+        memcpy(parts[0].contribution_key, hk.pub, 33);
+        for (uint32_t i = 1; i <= 3; i++) {
+            const int n = i == seat ? 1 : other++;
+            const slot_t *o = slot(n, &t);
+            CHECK(o != NULL);
+            if (o) memcpy(parts[i].contribution_key, o->lobby.m.ckey, 33);
+        }
+    }
     for (uint32_t m = 0; m < 3; m++) {
         if (m == seat - 1) { memcpy(scripts[m], s->lobby.m.payout_script, 34); continue; }
+        if (ZD_TWO && m == 2) { memcpy(scripts[m], slot(3, &t)->lobby.m.payout_script, 34); continue; }
         scripts[m][0] = 0x51; scripts[m][1] = 0x20;
         memcpy(scripts[m] + 2, parts[m + 1].factory_key + 1, 32);
     }
@@ -10110,7 +10216,7 @@ static void test_chan_open_terms(void)
         BAD("why=penalty_terms", 0, 0, gz_put_u32(t->ladder + 13, 100000));      /* a lower top rung */
         BAD("why=penalty_terms", 0, 1, gz_put_u32(t->ladder + 1, 20000));   /* the host's: equal to its own */
         BAD("why=fwd_delta", 1, 0, t->fwd = (uint16_t)(fwd - 1));
-        BAD("why=reserve", 0, 0, t->reserve = 1);
+        BAD("why=reserve", 1, 0, t->reserve = 1);   /* the host keeps another value as evidence (chan_terms.h) */
         BAD("why=K", 0, 1, t->K_off = 1);
 #undef BAD
         ix_node(&h, host, 16);
@@ -10379,7 +10485,11 @@ static void test_chan_commit0_hook(void)
 #include "chan_opening.h" /* B9b: the openings O1 to O4 inside the creation round */
 #include "chan_ready.h"   /* B9b, part two: channel_ready at Live */
 #include "chan_solo.h"    /* CN-1a: a solo tree's channel on its own output of the last tree transaction */
+#if SC_ON
+#include "chan_pay_on.h"  /* payments on, by the zero-balance gate */
+#endif
 #include "solo_walk.h"    /* exit.md 6.4a: that member's end date in the whole node */
+#include "hostrec_solo.h" /* rows 15 and 16: the host's recovery over its own channels, its plan saved by the node */
 #include "solo_gate.h"    /* P4: the zero-balance gate on a held solo round (HH-42) */
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
@@ -14378,8 +14488,15 @@ static void test_breach_duty_held(void)
     ix_free(&h);
 }
 
+#ifdef PLAN_AND_WALK
+int plan_and_walk_main(int argc, char **argv);   /* test_node_planfirst.c, built into test_node_solo */
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef PLAN_AND_WALK
+    if (argc > 1 && !strcmp(argv[1], "plan-and-walk")) return plan_and_walk_main(argc - 1, argv + 1);   /* node_plan_and_walk */
+#endif
     if (argc > 1 && !strcmp(argv[1], "opening")) {   /* the ctest hostile_channel_opening (HH-33) */
         RUN_COUNTED(test_chan_opening);
         CHECK(LG_ERRORS == 0);
@@ -14396,8 +14513,19 @@ int main(int argc, char **argv)
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
+#if SC_ON
+    if (argc > 1 && !strcmp(argv[1], "pay-on")) {   /* the ctests hostile_payments_on and _lost (HH-47), a part each */
+        const int part = argc > 2 ? atoi(argv[2]) : 0;   /* 0: both */
+        CHECK(part >= 0 && part <= 2);
+        if (part != 2) RUN_COUNTED(test_pay_on);
+        if (part != 1) RUN_COUNTED(test_pay_on_lost);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
+#endif
     if (argc > 1 && !strcmp(argv[1], "solo")) {   /* the ctests hostile_solo_channel and node_solo_locked */
         RUN_COUNTED(test_chan_solo);
+        RUN_COUNTED(test_hostrec_solo);
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
@@ -14493,6 +14621,7 @@ int main(int argc, char **argv)
     test_node_record_fields();
     test_index_ceiling();
     test_sign_needs_secp();
+    RUN_COUNTED(test_ledger_spends);
     RUN_COUNTED(test_zero_balance_gate_composite);
     RUN_COUNTED(test_zero_balance_gate_design2);
     RUN_COUNTED(test_solo_gate);                 /* P4: the gate on a held solo round */

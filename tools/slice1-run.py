@@ -110,7 +110,8 @@ class RegtestChain:
         return ["--test-regtest", "--chain-url", self.url, "--chain-poll-ms", "250"]
 
     def mine(self, n):
-        return self.node.cli("generatetoaddress", str(n), self.miner)
+        from mine_blocks import mine_blocks   # tests/program, on the path since __init__
+        return mine_blocks(lambda m, k, to: self.node.cli(m, str(k), to), n, self.miner)
 
     def _miner(self):
         """Mine while the mempool holds anything, then six blocks more, one every 3 s."""
@@ -387,6 +388,7 @@ class Party:
         f = open(os.path.join(self.out, "%s-%d.log" % (self.name, self.runs)), "w")
         f.write("args: %s\n" % " ".join(self.argv))
         self.proc = subprocess.Popen(self.argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                     stdin=subprocess.PIPE if "--test-commands" in self.argv else None,
                                      env=dict(os.environ, XDG_RUNTIME_DIR=self.dir))
 
         def reader():
@@ -566,7 +568,7 @@ def api_run(args, chain, ctl, n, log):
         while True:
             host.ok("POST", "/wallet/refresh", {}, codes=(202,))
             time.sleep(3)
-            free = host.ok("GET", "/wallet")["free_sat"]
+            free = host.ok("GET", "/wallet")["free_sat"] or 0   # null until the wallet is read
             if free >= args.fund_sat:
                 break
             if time.time() > end:

@@ -185,6 +185,19 @@ def main():
         rt.mine(1)
         check(h.wait_for(r"package-queued id=\d+ parent=(%s|%s) " % (root["txid"], bytes.fromhex(root["txid"])[::-1].hex()), timeout=60) is not None,
               "at %d the recovery starts: the root kickoff queued with its anchor's child" % auto)
+        # The run's record names every transaction sent: both of a package, whole (SOLO-SWITCHES.md row 36).
+        p = h.wait_for(r"test-broadcast-package len=(\d+) parent_len=(\d+) hex=([0-9a-f]+)", timeout=30)
+        n, cut = (int(p.group(1)), int(p.group(2))) if p else (0, 0)
+        both = []
+        for x in (p.group(3)[:2 * cut], p.group(3)[2 * cut:]) if p else ():
+            try:
+                both.append(rt.cli("decoderawtransaction", x))
+            except RuntimeError:                 # no transaction: the check below says so by name
+                both.append(None)
+        check(p is not None and len(p.group(3)) == 2 * n and 0 < cut < n and all(isinstance(x, dict) for x in both)
+              and len(both) == 2 and both[0].get("txid") in (root["txid"], bytes.fromhex(root["txid"])[::-1].hex())
+              and [v.get("txid") for v in both[1].get("vin", [])] == [both[0].get("txid")],
+              "the package's line gives the root kickoff and the child that spends it, each whole")
         end = time.time() + 60
         while time.time() < end and not in_mempool(rt, root["txid"]):
             time.sleep(0.5)

@@ -151,6 +151,7 @@ static void test_auto_live(void)
     CHECK(memcmp(t->h.r[0].funding.txid, p.funding.txid, 32) == 0);
     CHECK(t->w.forgot == 1);   /* the wallet frees its hold: the factory is live (M-1, review B of PR 101) */
     CHECK(t->w.forgot_n > 0 && t->w.forgot_spent == t->w.forgot_n);   /* every input spent (F-1) */
+    CHECK(t->w.forgot_spent0 == GZ_FUND_SPENT_FUNDED);   /* kills forget-funded-untold */
     /* live: the live-funding guard keeps the funding's watch and its input's (spec/exit.md C-9), nothing given back */
     {
         gz_outpoint_t g;
@@ -405,6 +406,120 @@ static void test_confirm_deadline(void)
     free(t);
 }
 
+/* What an end keeps of whether its funding ever went out (the host's recovery frees a dead lobby's place by it,
+ * core/node/fundslot.c gz_fd_host_over), in the run that ends it and in one that reads the journal. */
+static int end_sent(ft_t *t, int state)
+{
+    ft_t *u = ft_restart(t);
+    const gz_fund_ended_t *e = &t->f.ended[0], *r = &u->f.ended[0];
+    int sent = e->sent;
+    CHECK(t->f.n_ended == 1 && u->f.n_ended == 1 && e->state == state && r->state == state && r->sent == sent);
+    free(u);
+    return sent;
+}
+
+static void test_end_sent(void)
+{
+    for (int confirm = 0; confirm < 2; confirm++) {          /* given up at the deadline, its spend-back buried: Dead */
+        ft_t *t = ft_new(1, confirm ? GZ_HOST_FUNDING_CONFIRM : GZ_HOST_FUNDING_AUTO);
+        gz_event_t e = ev_tip(300);
+        uint8_t in0[36], sb[32];
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        host_fund(t, SCOPE_A, 0);
+        e = ev_tip(300 + 39);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_tick();
+        CHECK(ft_ev(t, &e) == GZ_OK && ft_saved_state(t) == GZ_FUND_ST_ABANDONED && t->f.fac[0].sb_len != 0);
+        memcpy(in0, t->f.fac[0].in0, 36);
+        memcpy(sb, t->f.fac[0].sb_txid, 32);
+        e = ev_spent(in0, sb, 3);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_tick();
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        CHECK(end_sent(t, GZ_FUND_ST_DEAD) == !confirm);      /* kills end-sent-never, end-sent-dead */
+        free(t);
+    }
+    {                                                         /* signed in memory for H1, then dropped: it never left */
+        ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO);
+        gz_event_t e = ev_tip(300);
+        gz_fund_plan_in_t in = plan_in(SCOPE_A, 0);
+        gz_fund_plan_out_t res;
+        gz_fund_h1_in_t h;
+        uint8_t acked[3] = { 1, 1, 1 }, sig[5] = { 1, 1, 1, 1, 1 }, prop[GZ_FUND_MAX_TX];
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        ft_reset(t);
+        CHECK(gz_fund_host_plan(&t->f, &in, &t->out, &res) == GZ_OK && res.ok);
+        ft_after(t);
+        memcpy(prop, res.tx, res.tx_len);
+        memset(&h, 0, sizeof h);
+        memcpy(h.scope, SCOPE_A, 32);
+        h.n_members = 3; h.acked = acked; h.n_nodes = 5; h.signed_ok = sig;
+        h.proposed_tx = prop; h.proposed_len = res.tx_len;
+        CHECK(gz_fund_host_h1(&t->f, &h) == GZ_H1_OK && t->f.fac[0].signed_len != 0);
+        ft_reset(t);
+        CHECK(gz_fund_host_drop(&t->f, SCOPE_A, &t->out) == GZ_OK);
+        ft_after(t);
+        CHECK(end_sent(t, GZ_FUND_ST_FAILED) == 0);           /* kills end-sent-memory */
+        free(t);
+    }
+    {                                     /* never confirmed here, yet buried: its keys signed it elsewhere, it went out */
+        ft_t *t = ft_new(1, GZ_HOST_FUNDING_CONFIRM);
+        gz_event_t e = ev_tip(300);
+        uint8_t id[32];
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        host_fund(t, SCOPE_A, 0);
+        memcpy(id, t->f.fac[0].funding.txid, 32);
+        e = ev_tip(300 + 37);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_tick();
+        CHECK(ft_ev(t, &e) == GZ_OK && ft_saved_state(t) == GZ_FUND_ST_ABANDONED && t->f.fac[0].signed_len == 0);
+        e = ev_conf(id, 3, 301 + 37);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_tip(300 + 40);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_tick();
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        CHECK(end_sent(t, GZ_FUND_ST_LIVE_LATE) == 1);        /* kills end-sent-live-late */
+        free(t);
+    }
+    {                                     /* an end that went out, then a later one of the same lobby that did not */
+        ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO), *u;
+        gz_event_t e = ev_tip(300);
+        uint8_t in0[36], sb[32];
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        host_fund(t, SCOPE_A, 0);
+        e = ev_tip(300 + 39);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_tick();
+        CHECK(ft_ev(t, &e) == GZ_OK && t->f.fac[0].sb_len != 0);
+        memcpy(in0, t->f.fac[0].in0, 36);
+        memcpy(sb, t->f.fac[0].sb_txid, 32);
+        e = ev_spent(in0, sb, 3);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_tick();
+        CHECK(ft_ev(t, &e) == GZ_OK && t->f.n_ended == 1 && t->f.ended[0].sent == 1);
+        for (int k = 0; k < 2; k++) {
+            gz_fund_plan_in_t in = plan_in(k ? SCOPE_A : SCOPE_B, 0);
+            gz_fund_plan_out_t res;
+            ft_reset(t);
+            CHECK(gz_fund_host_plan(&t->f, &in, &t->out, &res) == GZ_OK && res.ok);
+            ft_after(t);
+            ft_reset(t);
+            CHECK(gz_fund_host_drop(&t->f, k ? SCOPE_A : SCOPE_B, &t->out) == GZ_OK);
+            ft_after(t);
+        }
+        u = ft_restart(t);
+        for (int k = 0; k < 2; k++) {
+            const gz_fund_t *f = k ? &u->f : &t->f;
+            CHECK(f->n_ended == 3 && f->ended[1].state == GZ_FUND_ST_FAILED && f->ended[2].state == GZ_FUND_ST_FAILED);
+            CHECK(f->ended[1].sent == 0);                     /* another lobby's word is its own: kills end-sent-any-lobby */
+            CHECK(f->ended[2].sent == 1);                     /* kills end-sent-forgotten */
+        }
+        free(u);
+        free(t);
+    }
+}
+
 static void test_abandon_replace(void)
 {
     ft_t *t = ft_new(1, GZ_HOST_FUNDING_AUTO);
@@ -461,7 +576,7 @@ static void test_abandon_replace(void)
     CHECK(ft_saved_state(t) == GZ_FUND_ST_DEAD && t->h.n == 1 && t->f.n_watches == 0);
     CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_DEAD);
     /* dead: only the input spent elsewhere (the spend-back's) is told spent (F-1) */
-    CHECK(t->w.forgot == 1 && t->w.forgot_n >= 1 && t->w.forgot_spent == 1 && t->w.forgot_spent0 == 1);
+    CHECK(t->w.forgot == 1 && t->w.forgot_n >= 1 && t->w.forgot_spent == 1 && t->w.forgot_spent0 == GZ_FUND_SPENT_BACK);   /* kills forget-back-untold */
     free(t);
 }
 
@@ -501,7 +616,9 @@ static void test_host_dead_and_reorg(void)
     uint8_t in0[36], other[32];
     memset(other, 0x99, 32);
     CHECK(ft_ev(t, &e) == GZ_OK);
+    t->w.n_in = 3;
     p = host_fund(t, SCOPE_A, 0);
+    t->w.n_in = 0;
     q = host_fund(t, SCOPE_B, 0);
     memcpy(in0, p.tx + 5, 36);
     /* Reorganised away before burial: not live. */
@@ -529,6 +646,9 @@ static void test_host_dead_and_reorg(void)
     drain(t);
     CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_DEAD && t->h.r[0].cancel_reason == 4);
     CHECK(memcmp(t->h.r[0].scope, SCOPE_A, 32) == 0);
+    /* the wallet is told of each input what the engine knows: spent by a transaction not its own; not spent; not watched */
+    CHECK(t->w.forgot == 1 && t->w.forgot_n == 3 && t->w.forgot_word[0] == GZ_FUND_SPENT_ELSEWHERE);
+    CHECK(t->w.forgot_word[1] == GZ_FUND_SPENT_NOT && t->w.forgot_word[2] == GZ_FUND_SPENT_UNSEEN);   /* kills forget-unseen-untold */
     /* Both due at once: one change per tick. */
     e = ev_conf(q.funding.txid, 3, 603);
     CHECK(ft_ev(t, &e) == GZ_OK);
@@ -978,6 +1098,11 @@ static void test_spend_back_settled(void)
         CHECK(ft_ev(t, &e) == GZ_OK && ft_count(t, GZ_ACTION_BROADCAST) == 0 && ft_count(t, GZ_ACTION_SAVE) == 0);
     }
     CHECK(x->sb_escalated == esc && t->w.sb_n == 1 && x->used);
+    /* that block taken back, and the input spent by a transaction that is not the spend-back, buried */
+    e = ev_spent(in0, other, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->w.forgot == 1 && t->w.forgot_word[0] == GZ_FUND_SPENT_ELSEWHERE);   /* kills forget-elsewhere-ours */
     free(t);
 }
 
@@ -4080,6 +4205,7 @@ int main(void)
     test_h1();
     test_confirm();
     test_confirm_deadline();
+    test_end_sent();
     test_abandon_replace();
     test_abandon_unseen_then_late();
     test_host_dead_and_reorg();

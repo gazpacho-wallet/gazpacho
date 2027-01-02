@@ -205,6 +205,7 @@ typedef struct {
     const gz_node_t *node;         /* the funding engine's facts (node_read.h); NULL: none (all unknown) */
     /* The lobby's local id for a scope (7.3, saved by the node's API engine), or NULL. */
     const char *(*lobby_id)(void *ctx, const uint8_t scope[32]);
+    int64_t (*reserve)(void *ctx, const uint8_t scope[32]);   /* gzp_api_lobby_reserve, with lobby_ctx */
     void *lobby_ctx;
     uint32_t tip;                  /* the chain view's tip, 0 unknown (a fallback for the engine's) */
     int64_t now_s;
