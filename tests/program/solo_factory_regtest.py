@@ -355,9 +355,11 @@ def end_with_host(r):
 
 
 def end_without_host(r):
+    """The end with the host gone, by the chain alone: the distribution, every satoshi of it. What each seat was paid, in
+    the seats' order, or None when the funding is not spent. Of the members' programs it asks nothing."""
     s = r.spender(r.funding, 0)
     if not r.ok(s.get("spent"), "the funding is spent after the end date, the host gone"):
-        return
+        return None
     tx = chain_tx(r.rt, s["txid"])
     r.ok(tx.get("locktime") == r.E and s["status"]["block_height"] > r.E, "by the distribution: lock time E, mined after it")
     r.ok(len(tx.get("vout", [])) == 4, "it pays the three members and one anchor")
@@ -370,6 +372,14 @@ def end_without_host(r):
     r.ok(ok, "every satoshi: %d = %d + %d + %d to the members, no anchor left, %d of fees %s"
          % ((FUNDING_SAT,) + tuple(pay) + (DISTRIBUTION_FEE + ANCHOR_SAT, err)))
     r.ok(all(v >= CHANNEL_SAT for v in pay), "no member gets less than its whole channel")
+    return pay
+
+
+def wallets_without_host(r, pay):
+    """The same end in each member's own program: how its walk ended, and its own wallet before and after. `pay`: what
+    end_without_host gave; None: it has failed there already."""
+    if pay is None:
+        return
     # SOLO-SWITCHES.md 10, items 2 and 3: each member's own wallet, through its program's own count (wallet-coins):
     # nothing before E, and once the distribution is buried exactly its share, one coin
     paid = {who: pay[r.order.index(r.script[who])] for who in MEMBERS}
@@ -490,7 +500,10 @@ def case(exe, work, rt, name, folder, host_stays, libs=None, release=None):
             r.before = {who: wallet_total(m) for who, m in r.ms.items()}
         if not r.to(r.E + 12):
             return
-        (end_with_host if host_stays else end_without_host)(r)
+        if host_stays:
+            end_with_host(r)
+        else:
+            wallets_without_host(r, end_without_host(r))
         r.ok(len(r.alive()) == (4 if host_stays else 3), "every process still runs")
         r.w.clean(name)
         release_refuses(r, libs, release)
