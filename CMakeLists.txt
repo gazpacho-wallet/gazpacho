@@ -206,12 +206,6 @@ gz_add_test(node_planfirst_release tests/node/test_node_planfirst.c gazpacho_nod
 target_include_directories(test_node_planfirst_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node ${secp256k1-zkp_SOURCE_DIR}/include)
 target_link_libraries(test_node_planfirst_release PRIVATE secp256k1 gazpacho_tree_import)
 set_tests_properties(node_planfirst node_planfirst_release PROPERTIES LABELS hostile)
-# The host's plan and the member's end-date walk, each asked once and in this order, on the two sides of one round; over
-# the library that loads a solo tree, as test_node_solo.
-gz_add_test(node_plan_and_walk tests/node/test_node_planfirst.c gazpacho_node_test_solo)
-target_include_directories(test_node_plan_and_walk PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node ${secp256k1-zkp_SOURCE_DIR}/include)
-target_compile_definitions(test_node_plan_and_walk PRIVATE GZ_TEST_KINDS GZ_CT_SOLO=1 PLAN_AND_WALK)
-target_link_libraries(test_node_plan_and_walk PRIVATE secp256k1 gazpacho_tree_import)
 # The release node: no test engine, and kind 32767 is just an unknown kind.
 gz_add_test(node_release tests/node/test_node_release.c gazpacho_node)
 # The lobby in the composite (P4.2): whole nodes, a host and its members with
@@ -302,18 +296,22 @@ add_test(NAME node_exit_choice COMMAND test_node_lobby exit-choice)
 # solo tree, each member's channel on its own output of its last tree transaction. hostile_solo_channel (HH-44) runs over the
 # test library with the solo rebuild switched on (gazpacho_node_test_solo); node_solo_locked over the library every
 # program links, where a solo-tree factory gives a channel no terms (the order rule, SOLO-TREE.md 6).
-add_executable(test_node_solo tests/node/test_node_lobby.c program/view.c)
+add_executable(test_node_solo tests/node/test_node_lobby.c tests/node/test_node_planfirst.c program/view.c)
 target_link_libraries(test_node_solo PRIVATE gazpacho_node_test_solo secp256k1 gazpacho_tree_import gazpacho_api)
 target_include_directories(test_node_solo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node ${secp256k1-zkp_SOURCE_DIR}/include
                            ${CMAKE_CURRENT_SOURCE_DIR}/ports/api/include)
 target_compile_options(test_node_solo PRIVATE ${GZ_NEW_CODE_WARNINGS})
 target_compile_definitions(test_node_solo PRIVATE GZ_TEST_KINDS GZ_CT_SOLO=1)
+target_compile_definitions(test_node_solo PRIVATE PLAN_AND_WALK)
 add_test(NAME hostile_solo_channel COMMAND test_node_solo solo)
 set_tests_properties(hostile_solo_channel PROPERTIES LABELS hostile)
 # Payments on, opened by the zero-balance gate alone (docs/notes/d2-open.md 10; tests/node/chan_pay_on.h; HH-47): the same
 # library, two members' channels of one transaction, killed at every record of a payment.
 add_test(NAME hostile_payments_on COMMAND test_node_solo pay-on)
 set_tests_properties(hostile_payments_on PROPERTIES LABELS hostile)
+# The host's plan and the member's end-date walk, each asked once and in this order, on the two sides of one round
+# (tests/node/test_node_planfirst.c, built into the program that loads a solo tree).
+add_test(NAME node_plan_and_walk COMMAND test_node_solo plan-and-walk)
 add_test(NAME node_solo_locked COMMAND test_node_lobby solo)
 # The zero-balance gate's last question (safety-rule.md 3a; tests/node/solo_gate.h sgn_walk): a credit only while the exit
 # engine holds the plan and the payouts of this funding. The same cases as hostile_solo_gate, over the library that can

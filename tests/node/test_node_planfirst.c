@@ -10,7 +10,7 @@
  * engine calls. The plan is made by the node alone: no test hands it a definition, and gz_node_rec_arm is never called.
  * Two builds run it: node_planfirst over the test library, and node_planfirst_release over the one a release links, which
  * has no recovery: every solo tree's funding is refused there, and every other form goes where it went (test_release).
- * A third, node_plan_and_walk, is over the library that loads a solo tree (GZ_CT_SOLO) and runs one test alone: the
+ * test_node_solo, over the library that loads a solo tree, builds it a third time (PLAN_AND_WALK) for one test alone: the
  * host's question above and the member's, whether its end-date walk is there, on the two sides of one round (D-landc-1).
  * A KILL is a jump out of the node's list: what was not done yet never happens.
  * Each mutant of tests/node/mutants.d/planfirst.txt is named beside the assertion that kills it. */
@@ -1527,7 +1527,12 @@ static void test_plan_and_walk(void)
 }
 #endif
 
+#ifdef PLAN_AND_WALK
+int plan_and_walk_main(int argc, char **argv);   /* test_node_lobby.c, mode plan-and-walk */
+int plan_and_walk_main(int argc, char **argv)
+#else
 int main(int argc, char **argv)
+#endif
 {
     (void)argv;
     gz_tree_secp_crypto(test_ctx(), &CR);

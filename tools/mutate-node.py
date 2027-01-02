@@ -106,7 +106,6 @@ TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and w
          "core/channel/channel_hostpub",   # HOST-RECOVERY.md: the host's own commitment read back (chan_hostpub.c)
          "node_hostrec",   # HOST-RECOVERY.md part 2: the recovery run by the composite (recslot.c)
          "node_planfirst_release", "node_planfirst",   # SOLO-SWITCHES.md rows 13 and 14: no funding signed without the recovery's saved plan
-         "node_plan_and_walk",   # rows 13, 14 and 37 on one round: the host's plan, then the member's end-date walk
          "node_j1_ax_drop2",   # safety-rule.md 3b: the release_ladder's replay with the register compiled without AX-2
          # rules 39 and 40: the host's floor on the commitments still to come (channel.md 7.1). Last: with its random
          # histories the slowest of the engine's tests, and no other test's mutant should wait for it
@@ -116,7 +115,7 @@ TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 # holds the hostile cases of the member's close request as a mode of its own (the ctest hostile_leave), and
 # some of leave.c's mutants are killed only there.
 # test_channel_feechange holds its random histories as a mode of its own (the ctests channel_feechange_histories_*).
-MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"], ["solo-gate"], ["pay-on"]],
+MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"], ["solo-gate"], ["pay-on"], ["plan-and-walk"]],
          "core/channel/channel_feechange": [[], ["histories", "40", "0"]],
          # test_payment_hostpay part by part, the quick ones first (its random histories and the member's kill
          # matrix kill no listed mutant the other parts do not)
@@ -131,7 +130,7 @@ FIRST = {"rec-own-seat": [("node_solo", ["solo"])], "rec-own-stop": [("node_solo
          "planfirst-released": [("node_planfirst_release", [])],
          "planfirst-asked": [("node_exit_host", [])],
          "planfirst-": [("node_planfirst", [])],
-         "both-": [("node_plan_and_walk", [])],
+         "both-": [("node_solo", ["plan-and-walk"])],
          "rec-": [("node_release", []), ("node_lobby", ["terms"]), ("node_hostrec", [])],   # HOST-RECOVERY.md part 2
          "payon-release-": [("node_release", [])],   # the release build's half of the gate
          "ch-cap-": [("core/channel/channel_limits", [])],   # the cap's own number, at the engine alone
