@@ -27,7 +27,12 @@ valgrind-tests.py fails if one of them names no test, as in CI. With them
 --known-only (agent-run.yml's fallback, for a branch that has no copy of this
 file and so may lack tests that main has added since), only the --args of
 tests that BUILD_DIR registers are passed; every registered test still runs
-under memcheck, and CI never passes it. Standard library only.
+under memcheck, and CI never passes it.
+
+A test and its twin (the same test over the test builds' copy of a library,
+solocopy_NAME or NAME_solocopy) must have the same case here, or the run stops
+before any test: a twin left out would run whole, unseen, in a shard planned
+for its original's short case (rev472f L2). Standard library only.
 """
 import argparse
 import json
@@ -107,6 +112,21 @@ ARGS = [
 ]
 
 
+def twins_without(cmds, args):
+    """The twins among the registered tests CMDS ({name: command}) whose case under memcheck is not their original's in
+    ARGS: [(twin, the case its original has or None, the case it has or None)]. A twin is the same test over the test
+    builds' copy of a library (signer/CMakeLists.txt and core/tree), named solocopy_NAME or NAME_solocopy beside a
+    registered NAME. Read from what ctest registered, so one registered in a loop is seen like any other."""
+    given = dict(a.split("=", 1) for a in args)
+    out = []
+    for twin in sorted(cmds):
+        name = (twin[len("solocopy_"):] if twin.startswith("solocopy_") else
+                twin[:-len("_solocopy")] if twin.endswith("_solocopy") else None)
+        if name in cmds and given.get(twin) != given.get(name):
+            out.append((twin, given.get(name), given.get(twin)))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("build")
@@ -127,7 +147,8 @@ def main():
     if a.manifest:
         cmd += ["--manifest", a.manifest]
     named = {spec.partition("=")[0] for spec in ARGS}
-    derived = tiny_specs(commands(a.build), named)
+    cmds = commands(a.build)
+    derived = tiny_specs(cmds, named)
     for spec in derived:
         print("ci-valgrind: %s runs a signing section in full: given its tiny set (%s)" % tuple(spec.split("=", 1)), flush=True)
     for spec in ARGS + derived:
@@ -140,6 +161,12 @@ def main():
             print("ci-valgrind: --known-only: %s is not registered in this build, its --args left out" % name)
             continue
         cmd += ["--args", spec]
+    wrong = twins_without(cmds, ARGS + derived)
+    for twin, want, got in wrong:
+        print("%s: %s has %s under memcheck and its original has %s: give both the same in ARGS (tools/ci-valgrind.py)" % (
+            "note" if a.known_only else "::error::ci-valgrind", twin, got or "its whole case", want or "its whole case"), flush=True)
+    if wrong and not a.known_only:   # the fallback for a branch without this file: that branch may have twins ARGS does not know
+        return 1
     return subprocess.run(cmd).returncode
 
 

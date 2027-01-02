@@ -202,6 +202,41 @@ def test_manifests():
         check(code == 1, "manifests of 4 shards with only 3 present fail")
 
 
+def test_twins_registered():
+    """tools/ci-valgrind.py stops when a test ctest registers and its twin (solocopy_NAME, NAME_solocopy) have not the same
+    case. It reads the twins from ctest, so one registered in a loop (no literal name in any CMake file) is seen too."""
+    short = "signer_balance_kill_host"
+    with open(CI_VALGRIND) as f:
+        given = re.search(r'"%s=([^"]+)"' % short, f.read()).group(1)
+    sides = 'foreach(side host)\n  add_test(NAME solocopy_signer_balance_kill_${side} COMMAND t kill ${side})\nendforeach()\n'
+    check("solocopy_" + short not in sides, "the loop's text does not name its twin, so a search of the text misses it")
+    for what, twin, extra, want in (
+            ("a twin from a loop without its original's short case", "solocopy_" + short, "", 1),
+            ("the same of the other name form", short + "_solocopy", "", 1),
+            ("one with another case", "solocopy_" + short, ', "solocopy_%s=kill host 11"' % short, 1),
+            ("one with the same case", "solocopy_" + short, ', "solocopy_%s=%s"' % (short, given), 0),
+            ("a twin whose original is not registered", "solocopy_other", "", 0)):
+        with tempfile.TemporaryDirectory() as d:
+            bin_, tools = os.path.join(d, "bin"), os.path.join(d, "tools")
+            os.makedirs(bin_)
+            os.makedirs(tools)
+            with open(CI_VALGRIND) as f:
+                text = f.read()
+            at = '"%s=%s"' % (short, given)
+            check(text.count(at) == 1, "%s: the list names the original once" % what)
+            with open(os.path.join(tools, "ci-valgrind.py"), "w") as f:
+                f.write(text.replace(at, at + extra))
+            write_exe(os.path.join(tools, "valgrind-tests.py"), "print('RAN')\n")
+            tests = [{"name": n, "command": [os.path.join(d, "t"), "kill", "host"]} for n in (short, twin)]
+            with open(os.path.join(d, "tests.json"), "w") as f:
+                json.dump({"tests": tests}, f)
+            write_exe(os.path.join(bin_, "ctest"), "#!/bin/sh\ncat \"%s\"\n" % os.path.join(d, "tests.json"))
+            r = subprocess.run([sys.executable, "-I", os.path.join(tools, "ci-valgrind.py"), d], stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, env=dict(os.environ, PATH=bin_ + os.pathsep + os.environ["PATH"]))
+            check(r.returncode == want and ("RAN" in r.stdout) == (want == 0) and (twin in r.stdout) == (want == 1),
+                  "%s: %s" % (what, "refused by name, before any test" if want else "runs"))
+
+
 def write_exe(path, body):
     with open(path, "w") as f:
         f.write(body)
@@ -292,6 +327,7 @@ def main():
     test_split()
     test_committed_balance()
     test_manifests()
+    test_twins_registered()
     test_end_to_end()
     test_tiny_specs()
     if failures:
