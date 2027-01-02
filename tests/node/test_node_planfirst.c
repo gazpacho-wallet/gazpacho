@@ -10,6 +10,8 @@
  * engine calls. The plan is made by the node alone: no test hands it a definition, and gz_node_rec_arm is never called.
  * Two builds run it: node_planfirst over the test library, and node_planfirst_release over the one a release links, which
  * has no recovery: every solo tree's funding is refused there, and every other form goes where it went (test_release).
+ * A third, node_plan_and_walk, is over the library that loads a solo tree (GZ_CT_SOLO) and runs one test alone: the
+ * host's question above and the member's, whether its end-date walk is there, on the two sides of one round (D-landc-1).
  * A KILL is a jump out of the node's list: what was not done yet never happens.
  * Each mutant of tests/node/mutants.d/planfirst.txt is named beside the assertion that kills it. */
 #include <setjmp.h>
@@ -305,6 +307,7 @@ static void put_lobby(int i, int state)
     h->crypto = lt_crypto(&HOST_KEYS);
     h->ports = node()->ports;
     memcpy(h->scope, SCOPE, 32);
+    memcpy(h->me.factory_key, PARTS[0].factory_key, 33);
     gz_sg_signing(s, &h->signing);
     h->n_seats = NM;
     for (uint32_t k = 0; k < NM; k++) {
@@ -425,6 +428,7 @@ static int attempt_as(att_t *t, uint16_t no, int released, uint8_t tag, const gz
     t->r.attempt = no;
     t->r.seq = tag;
     t->r.def.purpose = 1;
+    t->r.def.design2 = 1;
     memcpy(t->r.def.outer_digest, SCOPE, 32);
     memcpy(t->r.def.funding_txid, p.funding_txid, 32);
     t->r.def.funding_vout = p.funding_vout; t->r.def.funding_amount = p.funding_amount;
@@ -454,6 +458,8 @@ static int attempt_as(att_t *t, uint16_t no, int released, uint8_t tag, const gz
         }
         for (uint32_t m = 0; m < count; m++) idx[1 + m] = 1u + first + m;
         CHECK(gz_sign_item_set_tx(&t->r.def, (uint16_t)n, tx, len));
+        t->r.def.items[n].n_signers = (uint8_t)(1u + count);
+        for (uint32_t m = 0; m <= count; m++) t->r.def.items[n].signers[m] = (uint8_t)idx[m];
         CHECK(d2s_sign(test_ctx(), idx, 1u + count, merkle, msg, t->r.final_sig[n], out) && memcmp(out, spent + 2, 32) == 0);
         t->r.have_final[n] = 1;
     }
@@ -1378,9 +1384,163 @@ static void test_release(void)
 }
 #endif
 
-int main(void)
+#ifdef PLAN_AND_WALK
+/* ---- both questions on one round (SOLO-SWITCHES.md rows 13, 14 and 37; D-landc-1) ----
+ *
+ * A solo factory pays nobody back by itself, so each side is asked once whether its own way out is saved, and each where
+ * a no still costs nothing: the host before its funding is signed (its recovery's plan, exit.md 6.8), the member before it
+ * is credited (its end-date walk, safety-rule.md 3a). The host's comes first by the round itself: without its plan there is
+ * no funding, so nothing is ever Live, and the member's gate does not come as far as the walk. */
+static h_t W;                            /* member 1's whole node, over its own journal */
+static void *W_SIGN, *W_EXIT;
+
+static size_t w_records(uint32_t type) { return h_records_of(&W, type); }
+
+/* The member's node with the lobby it readied in, and the round as it holds it once complete: the signatures of its own
+ * path. Nothing of its exit engine is saved yet. */
+static gz_sign_round_t *member_of(const att_t *t)
 {
+    slot_t *s;
+    gz_sign_round_t *r;
+    if (W.batches) h_free(&W);
+    h_init(&W, 0, 0);
+    W.cfg.secp = test_ctx();
+    W.cfg.tree_crypto = &CR;
+    W.cfg.sign_mem_size = gz_node_sign_size();
+    W.cfg.sign_mem = W_SIGN ? W_SIGN : (W_SIGN = malloc(gz_node_sign_size()));
+    W.cfg.exit_mem_size = gz_node_exit_size();
+    W.cfg.exit_mem = W_EXIT ? W_EXIT : (W_EXIT = malloc(gz_node_exit_size()));
+    if (!W_SIGN || !W_EXIT) abort();
+    W.cfg.tip = TIP0;
+    h_new_node(&W);
+    CHECK(h_start(&W) == GZ_OK);
+    s = &W.n->slots[0];
+    s->state = SLOT_OPEN; s->kind = SLOT_KIND_LOBBY; s->host = 0; s->node = W.n;
+    memcpy(s->scope, SCOPE, 32);
+    s->key_epoch = 1; s->key_index = 2;
+    s->lobby.m.terms = TERMS;
+    s->lobby.m.have_terms = 1;
+    s->lobby.m.payout_records = 1;
+    s->lobby.m.seat_key_saved = 1;
+    memcpy(s->lobby.m.scope, SCOPE, 32);
+    memcpy(s->lobby.m.payout_script, SCRIPTS[0], 34);
+    memcpy(s->lobby.m.factory_key, PARTS[1].factory_key, 33);
+    memcpy(s->lobby.m.ckey, PARTS[1].contribution_key, 33);
+    r = &W.n->sign->rounds[0];
+    *r = t->r;
+    r->me = 1;
+    r->state = GZ_SIGN_ROUND_COMPLETE;
+    for (uint16_t i = 0; i < r->def.n_items; i++) {
+        r->have_final[i] = 0;
+        for (uint8_t k = 1; k < r->def.items[i].n_signers; k++) if (r->def.items[i].signers[k] == 1) r->have_final[i] = 1;
+    }
+    return r;
+}
+/* Its ack, by the node's own hooks: the payouts, then the end-date walk's plan, both saved. */
+static void member_acks(const gz_sign_round_t *r)
+{
+    gz_record_t recs[4];
+    gz_action_t a;
+    memset(recs, 0, sizeof recs);
+    gz_action_list_reset(&W.list);
+    CHECK(W.n->sign->cfg.held(W.n->sign->cfg.hook_ctx, r, recs, 4) == 1);
+    memset(&a, 0, sizeof a);
+    a.kind = GZ_ACTION_SAVE;
+    a.u.save.records = recs;
+    a.u.save.n_records = 1;
+    CHECK(gz_action_list_add(&W.list, &a) == GZ_OK && gz_xs_plan_at_ack(W.n, SCOPE, &W.list) == GZ_OK);
+    h_execute(&W, &W.list);
+}
+
+static int host_says(const att_t *t, int live, gz_zb_t zb, gz_zb_why_t why)      /* 1 sat for member 1, asked of the host */
+{
+    gz_tree_profile_t p = GZ_PROFILE_UNKNOWN;
+    gz_zb_reason_t w = {GZ_ZBW_OK, 99, 99};
+    gz_zb_t got = gz_c_zb_credit_host(node(), SCOPE, &t->funding, 1, live, 0, 1, &p, &w);
+    if (got != zb || w.why != why) printf("  the host says %d, why %d\n", (int)got, (int)w.why);
+    return got == zb && w.why == why;
+}
+static int member_says(const att_t *t, gz_zb_t zb, gz_zb_why_t why)              /* the same, asked of the member */
+{
+    gz_tree_profile_t p = GZ_PROFILE_UNKNOWN;
+    gz_zb_reason_t w = {GZ_ZBW_OK, 99, 99};
+    gz_zb_t got = gz_c_zb_credit_why(W.n, SCOPE, &t->funding, 0, 1, &p, &w);
+    if (got != zb || w.why != why) printf("  the member says %d, why %d\n", (int)got, (int)w.why);
+    return got == zb && w.why == why;
+}
+
+static void test_plan_and_walk(void)
+{
+    gz_sign_round_t *r;
+    size_t saved;
+    int plan, sig;
+    /* the host has no way to get its money back: its question ends the round, whatever the member holds. Nothing is funded,
+     * so nothing goes Live, and the member with its whole walk is credited nothing */
+    WITH_REC = 0;
+    world(41);
+    r = member_of(&A[0]);
+    member_acks(r);
+    CHECK(gz_xs_solo_walk_held(W.n, SCOPE, &A[0].funding));
+    complete(&A[0]);
+    nothing_funded("exit-plan-refused-no-recovery", 0);       /* kills planfirst-engine-unasked */
+    CHECK(member_says(&A[0], GZ_ZB_REFUSED, GZ_ZBW_NOT_LIVE));
+    CHECK(host_says(&A[0], 0, GZ_ZB_REFUSED, GZ_ZBW_NOT_HELD));   /* its lobby is over */
+    WITH_REC = 1;
+
+    /* the host's question, once: at the check, ahead of the funding's signature in one list */
+    world(42);
+    r = member_of(&A[0]);
+    CHECK(host_says(&A[0], 0, GZ_ZB_REFUSED, GZ_ZBW_NOT_LIVE));
+    CHECK(host_says(&A[0], 1, GZ_ZB_OK, GZ_ZBW_OK));          /* the gate does not ask it a second time: kills both-plan-at-gate */
+    CHECK(records(GZ_REC_INPUTS) == 0 && !gz_rec_planned(node(), SCOPE, &A[0].funding));
+    complete(&A[0]);
+    FUNDED(&A[0], 1);                                         /* kills planfirst-never-asked */
+    plan = saves_in_list(GZ_REC_INPUTS); sig = saves_in_list(GZ_FUND_REC_SIGNED);
+    CHECK(plan >= 0 && sig > plan);
+    CHECK(!gz_xs_solo_walk_held(W.n, SCOPE, &A[0].funding));  /* and the host's plan is not the member's walk */
+
+    /* the member's question, the last of its gate: Live is asked before it */
+    CHECK(member_says(&A[0], GZ_ZB_REFUSED, GZ_ZBW_NOT_LIVE));   /* kills both-walk-before-live */
+    r->state = GZ_SIGN_ROUND_LIVE;
+    CHECK(member_says(&A[0], GZ_ZB_REFUSED, GZ_ZBW_NO_WALK)); /* planned and funded by its host: kills zb-solo-walk-unasked */
+    CHECK(host_says(&A[0], 1, GZ_ZB_OK, GZ_ZBW_OK));          /* the host is not asked for it: kills payon-host-walk */
+    r->state = GZ_SIGN_ROUND_COMPLETE;
+    member_acks(r);
+    CHECK(w_records(GZ_XE_REC_PAYOUTS_HELD) == 1 && w_records(GZ_REC_INPUTS) == 0);
+    CHECK(member_says(&A[0], GZ_ZB_REFUSED, GZ_ZBW_NOT_LIVE));
+    r->state = GZ_SIGN_ROUND_LIVE;
+    CHECK(member_says(&A[0], GZ_ZB_OK, GZ_ZBW_OK));
+    CHECK(host_says(&A[0], 1, GZ_ZB_OK, GZ_ZBW_OK));
+
+    /* each once: no answer of either gate saves a thing or asks for a plan, and a start brings the host's back as it was */
+    CHECK(records(GZ_REC_INPUTS) == 1);
+    saved = W.n_batches;
+    for (int i = 0; i < 3; i++) CHECK(member_says(&A[0], GZ_ZB_OK, GZ_ZBW_OK) && host_says(&A[0], 1, GZ_ZB_OK, GZ_ZBW_OK));
+    CHECK(W.n_batches == saved && records(GZ_REC_INPUTS) == 1);
+    back(&A[0]);
+    CHECK(planned(&A[0]) && records(GZ_REC_INPUTS) == 1);
+    CHECK(host_says(&A[0], 1, GZ_ZB_OK, GZ_ZBW_OK));
+    CHECK_NO_NODE_ERROR(&N);
+    CHECK_NO_NODE_ERROR(&W);
+    h_free(&W);
+    free(W_SIGN); free(W_EXIT);
+}
+#endif
+
+int main(int argc, char **argv)
+{
+    (void)argv;
     gz_tree_secp_crypto(test_ctx(), &CR);
+#ifdef PLAN_AND_WALK
+    if (argc < 2) {                      /* with any argument this build runs the others instead, over its own library */
+        test_plan_and_walk();
+        h_free(&N);
+        free(MEM_SIGN); free(MEM_EXIT); free(MEM_REC); free(MEM_CLOSE);
+        return check_done();
+    }
+#else
+    (void)argc;
+#endif
 #ifdef GZ_TEST_KINDS
     test_planned_then_funded();
     test_hostile_rounds();

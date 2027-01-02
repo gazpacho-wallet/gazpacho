@@ -206,6 +206,12 @@ gz_add_test(node_planfirst_release tests/node/test_node_planfirst.c gazpacho_nod
 target_include_directories(test_node_planfirst_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node ${secp256k1-zkp_SOURCE_DIR}/include)
 target_link_libraries(test_node_planfirst_release PRIVATE secp256k1 gazpacho_tree_import)
 set_tests_properties(node_planfirst node_planfirst_release PROPERTIES LABELS hostile)
+# The host's plan and the member's end-date walk, each asked once and in this order, on the two sides of one round; over
+# the library that loads a solo tree, as test_node_solo.
+gz_add_test(node_plan_and_walk tests/node/test_node_planfirst.c gazpacho_node_test_solo)
+target_include_directories(test_node_plan_and_walk PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node ${secp256k1-zkp_SOURCE_DIR}/include)
+target_compile_definitions(test_node_plan_and_walk PRIVATE GZ_TEST_KINDS GZ_CT_SOLO=1 PLAN_AND_WALK)
+target_link_libraries(test_node_plan_and_walk PRIVATE secp256k1 gazpacho_tree_import)
 # The release node: no test engine, and kind 32767 is just an unknown kind.
 gz_add_test(node_release tests/node/test_node_release.c gazpacho_node)
 # The lobby in the composite (P4.2): whole nodes, a host and its members with
