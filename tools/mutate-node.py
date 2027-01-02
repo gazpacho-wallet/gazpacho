@@ -100,6 +100,7 @@ TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and w
          "core/channel/channel_limits",   # claim safety I-2: L8a, the floor (chan_engine.c expiry_ok)
          "core/payment/payment_states",   # claim safety I-2, fix round 1: the view of a payment with no own route
          "core/payment/payment_deadline",   # claim safety I-2, fix round 1: no payer-chosen expiry forces the host
+         "core/payment/payment_back",   # job heldpay: the records of a channel not bound again (pay_back.c, payment.md PM-13)
          "core/payment/payment_hostpay",   # job hostpay: the host pays a member's invoice (pay_hostpay.c, payment.md 15a)
          "node_j1", "core/channel/channel_j1",   # J-1: the release journaled (record codec; the engine's release)
          "core/channel/channel_ce2",   # CE-2: the rung message, its check, a covered release (chan_cover.c, chan_engine.c)
@@ -131,6 +132,9 @@ FIRST = {"rec-own-s": [("node_solo", ["solo"]), ("node_hostrec", [])],   # rows 
          "ch-cap-": [("core/channel/channel_limits", [])],   # the cap's own number, at the engine alone
          "hostpay-over-": [("core/payment/payment_hostpay", ["full"]), ("node_solo", ["pay-on"])],
          "pay-unbound-": [("core/payment/payment_hostpay", ["readd"])],
+         "pay-over-": [("core/payment/payment_hostpay", ["readd"]), ("node_solo", ["pay-on"])],
+         "pay-held-dates": [("node_solo", ["pay-on"])],
+         "pay-held-": [("core/payment/payment_back", []), ("core/payment/payment_extpay", []), ("node_solo", ["pay-on"])],
          "open-slot-": [("node_solo", ["pay-on"])],
          "pay-pick-": [("node_solo", ["pay-on"])],
          "lv-since-": [("node_solo", ["pay-on"])],
