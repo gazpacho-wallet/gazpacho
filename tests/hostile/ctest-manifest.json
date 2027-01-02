@@ -782,6 +782,18 @@
     ],
     "WORKING_DIRECTORY": "${BUILD}"
    }
+  },
+  "node_solo_gate_walk": {
+   "command": [
+    "${BUILD}/test_node_solo",
+    "solo-gate"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
   }
  }
 }

@@ -343,6 +343,7 @@ add_test(NAME node_solo_walk_locked COMMAND test_node_lobby solo-walk)
 add_test(NAME hostile_solo_switch COMMAND test_node_solo solo-switch)
 set_tests_properties(hostile_solo_switch PROPERTIES LABELS hostile)
 add_test(NAME node_solo_switch_locked COMMAND test_node_lobby solo-switch)
+set_tests_properties(node_solo_gate_walk PROPERTIES LABELS hostile)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)
