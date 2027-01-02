@@ -60,7 +60,7 @@ own-stranger-confirmed	program/wport.c	&outs[i]) && change == 1 && !outs[i].conf
 own-stranger-receive	program/wport.c	&outs[i]) && change == 1 && !outs[i].confirmed) stranger	&outs[i]) && !outs[i].confirmed) stranger
 own-stranger-always	program/wport.c	made = own[k].found = 1;	own[k].found = 1;
 own-stranger	program/wport.c	!outs[i].confirmed) stranger = 1;	!outs[i].confirmed) stranger = 0;
-own-stranger-unsaid	program/wport.c	if (counts == OWN_MISSED || stranger) behind	if (counts == OWN_MISSED) behind
+own-stranger-unsaid	program/wport.c	if (counts == OWN_MISSED || stranger) behind	if (counts == OWN_MISSED || stranger > 1) behind
 own-sign-unsaid	program/wport.c	            w->spends++;   /* it can be sent from here on */	            (void)0;
 own-adopt-unsaid	program/wport.c	    w->spends++;   /* the engine sends it again from here on */	    (void)0;
 own-note-unsaid	program/wport.c	    int at = -1, old = -1;\n    w->spends++;	    int at = -1, old = -1;

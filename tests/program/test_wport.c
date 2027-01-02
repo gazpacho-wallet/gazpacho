@@ -3605,7 +3605,7 @@ static void test_figures_read_running(void)
         f.mid = MID[i];
         f.mid_at = 3;                                /* the coin is read, its change address not yet */
         f.tip_before = f.tip_later = i == 0 ? 110 : 111;
-        CHECK(gzp_wport_scan_view(&w, &view) == 0);  /* kills fig-read-stale, fig-read-spends, fig-read-torn, own-plan */
+        CHECK(gzp_wport_scan_view(&w, &view) == 0);  /* kills fig-read-stale, fig-read-torn, own-plan */
         before = i == 0 ? (long long)mid_change.amount : 500000;
         CHECK(row(&a, "a funding goes its way while a read runs", before, before, "scanning", "coin_spent"));   /* kills fig-read-torn-untold */
         CHECK(held_by_txid_tag(&w, 0xd1) == (i == 0 ? -1 : 1));   /* and no plan is offered what was spent */
@@ -3726,7 +3726,7 @@ static void test_overtaken_at_start(void)
         CHECK(r == 0);
         if (r) (void)row(&a, "overtaken at a start, and published", owned, 0, "complete", "");   /* says what it showed */
         /* kills own-pend, own-pend-no-txid, own-pend-inputs, own-adopt-unsaid, own-note-unsaid, own-back, own-list-empty,
-         * own-unseen, own-unfound, own-in-no-txid, own-one-slot, own-coin-not-in-sum */
+         * own-unseen, own-unfound, own-in-no-txid, own-coin-not-in-sum */
         CHECK(shown(&a, "{\"state\":\"scanning\",\"free_sat\":null,\"unconfirmed_sat\":null,\"set_aside_sat\":null,", &st));
         CHECK(w.n_coins == 0 && !w.published);
         CHECK(gzp_wport_scan_view(&w, &view) == 1);  /* the next one holds one of the two: never stuck. Kills own-list-kept */
@@ -3844,7 +3844,7 @@ static void test_overtaken_by_another(void)
         if (how == 0) ov_sent(&f);
         else ov_back0(&f);
         CHECK(ov_read(&w, &f, &view, how == 0 ? ov_back0 : how == 1 ? ov_back1 : ov_make_back1, how == 0 ? 6 : 7) == 0);
-        /* kills own-both-ways, own-back-replaced, own-raise-unsaid */
+        /* kills own-both-ways, own-back-replaced, own-raise-unsaid, own-one-slot */
         CHECK(row(&a, "one in the other's place", 500000, 500000, "scanning", "coin_spent"));
         CHECK(gzp_wport_scan_view(&w, &view) == 1);
         CHECK(row(&a, "and read again", how == 0 ? 499800 : 499750, 0, "complete", ""));
@@ -3958,10 +3958,10 @@ static void test_overtaken_read_again_soon(void)
     fk_add(&f, &mid_change, 0);
     f.tip_calls = 0;
     f.stop_w = &w;
-    f.stop_after = 4;
+    f.stop_after = 6;
     t0 = now_ms();
     CHECK(gzp_wport_scan_until(&w, &view, 100) == -1);
-    CHECK(now_ms() - t0 >= 600);                     /* 100, 200, 400. Kills own-again-often */
+    CHECK(now_ms() - t0 >= 3000);                    /* 100 to 1,600, doubling: 3,100, not 500. Kills own-again-often */
     CHECK(w.overtaken == 0);                         /* stopped, so not for that */
     w.stop = 0;
     f.stop_w = NULL;
@@ -4041,7 +4041,7 @@ static void test_journal_plan_ended_early(void)
         started_again(&w, &lost);
         a.wport = &w;
         CHECK(w.port.adopt_plan(w.port.ctx, mid_tx, mid_len, ov_prev, ov_np, factory, 499900, 100) == 1);
-        CHECK(ov_read(&w, &f, &view, how ? ov_ended_elsewhere : ov_ended_live, 3) == 0);   /* kills pend-spent-unsaid */
+        CHECK(ov_read(&w, &f, &view, how ? ov_ended_elsewhere : ov_ended_live, 3) == 0);   /* kills pend-spent-unsaid, fig-read-spends */
         CHECK(!w.published && w.n_coins == 0);
         CHECK(gzp_wport_scan_view(&w, &view) == 1 && w.n_coins == 0);
         CHECK(row(&a, "ended while the first read ran", 0, 0, "complete", ""));

@@ -53,7 +53,7 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 
 ## Changes, 2027-01-01: a read that the wallet's own transactions overtake (job fix466d)
 
-SAFE lane (it tells a host what it owns, and which coins a plan may use). Found by the third review of the work below: after a restart the journal sends its funding again while the first read runs, and that read was published with the coin and its change both, `state` `complete`. D-fix466c-5 now holds for every transaction that spends the wallet's coins, from wherever it comes. The events are tests: `program_wport`, `test_overtaken_*`.
+SAFE lane (it tells a host what it owns, and which coins a plan may use). Found by the third review of the work below: after a restart the journal sends its funding again while the first read runs, and that read was published with the coin and its change both, `state` `complete`. D-fix466c-5 now holds for every transaction that spends the wallet's coins, from wherever it comes. The events are tests: `program_wport`, `test_overtaken_*`, and for D-fix466d-4 and the raised spend-backs `test_journal_plan_ended_early` and `test_spend_back_raised_often`.
 
 | Change | Where |
 |---|---|
