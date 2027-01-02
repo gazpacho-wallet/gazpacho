@@ -48,7 +48,7 @@ import run_dates as RD  # noqa: E402
 import solo_factory_regtest as S  # noqa: E402
 from gzp_harness import kill_all  # noqa: E402
 from lobby import parse_tlv, started  # noqa: E402
-from slice1 import Regtest, bury, chain_tx  # noqa: E402
+from slice1 import Regtest, bury  # noqa: E402
 
 check = S.check
 TERM_FEE_BASE, TERM_FEE_PPM = 66, 68              # terms.md 4.6, in the current values
@@ -325,7 +325,9 @@ def case(exe, work, rt, name, folder, host_stays):
         if r.funding is None:
             S.stopped(r)
             return
-        tx = chain_tx(rt, r.funding)
+        tx = S.at_node(r)
+        if not tx:
+            return
         r.funding = tx.get("txid", r.funding)
         S.funded(r, tx)
         if not r.ok(bury(rt, [p for _, p in r.all()], r.t), "it is buried, and every party is Live by its own chain view"):
