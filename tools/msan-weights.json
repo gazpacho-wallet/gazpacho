@@ -333,7 +333,7 @@
   "node_fuzz": 254,
   "node_handoff": 1,
   "node_hostile": 2,
-  "node_hostrec": 100,
+  "node_hostrec": 82,
   "node_hostrec_regtest": 1,
   "node_hostrec_wide": 1,
   "node_isolation": 39,

@@ -237,7 +237,7 @@
   "node_fuzz": 3,
   "node_handoff": 1,
   "node_hostile": 2,
-  "node_hostrec": 177,
+  "node_hostrec": 121,
   "node_hostrec_wide": 20,
   "node_j1": 2,
   "node_leave": 1,
