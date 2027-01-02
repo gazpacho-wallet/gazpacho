@@ -1,5 +1,5 @@
 {
- "about": "Seconds each test takes in CI's job(s) for this build (ctest -LE slow, 4 at a time on a 4-core runner): the larger time of the merge-queue runs 53053621621 (green) and 53083356464 (cancelled late; all its build, clang and MemorySanitizer shards had finished). Refresh: python3 -I tools/ctest-weights.py gcc-on --run RUN_ID [--run RUN_ID ...] (read job by job); read by tools/ctest-shard.py --weights, which counts a test with PROCESSORS 2 (exit_mutants_1 to 14) as two. A test missing here counts as default_s. 'estimated' lists the weights not yet measured in CI: channel_refusals_broken0 to 5, six parts of what those runs ran as three: each the old part's time times the new part's share of it under memcheck (tools/valgrind-weights.json). Refresh them from the first green run with the six parts.",
+ "about": "Seconds each test takes in CI's job(s) for this build (ctest -LE slow, 4 at a time on a 4-core runner): the larger time of the merge-queue runs 53053621621 (green) and 53083356464 (cancelled late; all its build, clang and MemorySanitizer shards had finished). Refresh: python3 -I tools/ctest-weights.py gcc-on --run RUN_ID [--run RUN_ID ...] (read job by job); read by tools/ctest-shard.py --weights, which counts a test with PROCESSORS 2 (exit_mutants_1 to 14) as two. A test missing here counts as default_s. 'estimated' lists the weights not yet measured in CI: channel_refusals_broken0 to 5, six parts of what those runs ran as three: each the old part's time times the new part's share of it under memcheck (tools/valgrind-weights.json). Refresh them from the first green run with the six parts. node_hostrec with #464's new cases (2027-01-01) is an estimate too: the measured 108 s times its processor time on the build server with the cases over the time before them (136 s over 81 s). The saved plan before a funding (2027-01-01): node_planfirst and node_planfirst_release are estimates until the next refresh: measured under ASan and UBSan on the build server (47 s of processor time, 54 s elapsed; the release twin ten times its 0.2 s).",
  "default_s": 18,
  "estimated": [
   "channel_refusals_broken0",
@@ -7,7 +7,10 @@
   "channel_refusals_broken2",
   "channel_refusals_broken3",
   "channel_refusals_broken4",
-  "channel_refusals_broken5"
+  "channel_refusals_broken5",
+  "node_hostrec",
+  "node_planfirst",
+  "node_planfirst_release"
  ],
  "tests": {
   "action": 1,
@@ -344,7 +347,7 @@
   "node_fuzz": 61,
   "node_handoff": 1,
   "node_hostile": 1,
-  "node_hostrec": 108,
+  "node_hostrec": 182,
   "node_hostrec_regtest": 1,
   "node_hostrec_wide": 2,
   "node_isolation": 31,
@@ -352,6 +355,8 @@
   "node_leave": 1,
   "node_lobby": 69,
   "node_mutant_shards": 30,
+  "node_planfirst": 55,
+  "node_planfirst_release": 2,
   "node_release": 1,
   "node_route": 1,
   "node_run_clock_regtest": 1,

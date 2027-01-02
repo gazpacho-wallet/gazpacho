@@ -650,6 +650,7 @@ static void sc_recovery(const ct_world_t *w, const uint8_t txid[32], uint32_t vo
     static uint8_t tx[GZ_CHHP_MAX_TX];
     chp_chan_t *k = NULL, *at[2];
     uint8_t script[2][34], key[2][33];
+    gz_outpoint_t op[2];
     gz_node_t *c;
     CHECK(ct_replay(0, N[0].n_batches, &k) == GZ_OK && k && k->active);
     if (!k || !k->active) { ct_replay_end(); return; }
@@ -662,26 +663,33 @@ static void sc_recovery(const ct_world_t *w, const uint8_t txid[32], uint32_t vo
     if (!at[1]) { ct_replay_end(); return; }
     *at[1] = *k;
     at[1]->peer.key[9] ^= 1;
+    at[1]->other_factory[9] ^= 1;
     at[1]->chan_vout = at[1]->ct.vout = (uint8_t)(vout ^ 1u);
     sc_id(txid, vout ^ 1u, at[1]->channel_id);
     at[1]->e.cfg.base.funding_vout = at[1]->e.p.own_state.funding_vout = at[1]->e.p.other_state.funding_vout = vout ^ 1u;
     for (int i = 0; i < 2; i++) {
-        memcpy(key[i], at[i]->peer.key, 33);
+        memcpy(key[i], at[i]->other_factory, 33);
+        memcpy(op[i].txid, txid, 32);               /* what the plan names for this seat */
+        op[i].vout = vout ^ (uint32_t)i;
         ct_rec_name(at[i]);
         ct_rec_sign(at[i], LABEL[i], script[i]);
     }
     CHECK(memcmp(at[0]->e.p.own_txid, at[1]->e.p.own_txid, 32) != 0);
     for (int i = 0; i < 2; i++) {
-        CHECK(gz_chp_rec_read(c, w->scope, key[i], script[i], &hp, &hw, &d, tx, sizeof tx) == 1 && d.present && d.len > 43);
+        CHECK(gz_chp_rec_read(c, w->scope, key[i], &op[i], script[i], &hp, &hw, &d, tx, sizeof tx) == 1 && d.present && d.len > 43);
         CHECK(!memcmp(d.own_txid, at[i]->e.p.own_txid, 32) && d.n_theirs >= 1 &&
               !memcmp(d.theirs[0].txid, at[i]->e.p.other_txid, 32));
         /* version, marker and flag, one input: its outpoint, the index little-endian */
         CHECK(tx[6] == 1 && !memcmp(tx + 7, txid, 32) && tx[39] == (vout ^ (uint32_t)i) && !tx[40] && !tx[41] && !tx[42]);
-        CHECK(gz_chp_rec_read(c, w->scope, key[i], script[1 - i], &hp, &hw, &d, tx, sizeof tx) == 1 && !d.present);
+        CHECK(gz_chp_rec_read(c, w->scope, key[i], &op[i], script[1 - i], &hp, &hw, &d, tx, sizeof tx) == 1 && !d.present);
+        /* this member at the neighbour's output of the same transaction: no channel, neither read nor stopped */
+        CHECK(gz_chp_rec_read(c, w->scope, key[i], &op[1 - i], script[i], &hp, &hw, &d, tx, sizeof tx) == 0);   /* kills rec-chan-any-vout */
+        CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, w->scope, key[i], &op[1 - i], &N[SCRATCH].list));
+        CHECK(!at[0]->e.p.stopped && !at[1]->e.p.stopped);
     }
-    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, w->scope, key[1], &N[SCRATCH].list));
+    CT_REC_DO(SCRATCH, gz_chp_rec_stop(c, w->scope, key[1], &op[1], &N[SCRATCH].list));
     CHECK(at[1]->e.p.stopped && !at[0]->e.p.stopped);
-    CHECK(gz_chp_rec_read(c, w->scope, key[0], script[0], &hp, &hw, &d, tx, sizeof tx) == 1 && !d.stopped);
+    CHECK(gz_chp_rec_read(c, w->scope, key[0], &op[0], script[0], &hp, &hw, &d, tx, sizeof tx) == 1 && !d.stopped);
     ct_replay_end();
 }
 

@@ -18,7 +18,7 @@ rec-answered	core/node/recslot.c	(uint8_t)(c->rec->synced && f->all);	(uint8_t)(
 rec-no-sweep-said	core/node/recslot.c	            l_str(&t, " sweep=not_built_yet");	            (void)0;
 rec-deep	core/node/recslot.c	return deep(c, f, a) ? GZ_OK : do_send(c, a, out);	return do_send(c, a, out);
 rec-state-unsaved	core/node/recslot.c	if ((st = save(out, GZ_REC_STATE, m->rec, n)) != GZ_OK) return st;	
-rec-inputs-unsaved	core/node/recslot.c	    st = save(out, GZ_REC_INPUTS, m->rec, n);	    st = GZ_OK;
+rec-inputs-unsaved	core/node/recslot.c	    *st = save(out, GZ_REC_INPUTS, m->rec, n);	    *st = GZ_OK;
 rec-loss-unsaved	core/node/recslot.c	if ((st = save(out, GZ_REC_LOSS, m->rec, n)) != GZ_OK) return st;	
 rec-loss-void-unsaved	core/node/recslot.c	if ((st = save(out, GZ_REC_LOSS_VOID, m->rec, n)) != GZ_OK) return st;	
 rec-clock-round	core/node/recslot.c	return run(c, mono(c) - c->rec->round_ms >= REC_RESEND_MS, 0, out);	return GZ_OK;
@@ -26,11 +26,16 @@ rec-no-resend	core/node/recslot.c	return run(c, mono(c) - c->rec->round_ms >= RE
 rec-now	core/node/recslot.c	d->now = (uint8_t)(d->stopped && f->x.m[i].started_at == 0);	d->now = 0;
 rec-watch-late	core/node/recslot.c	            st = watch(&c->rec->f[j], 0, out);                /* a step	            (void)0;                /* a step
 rec-watch-never-again	core/node/recslot.c	(again && (w) == W_FAILED)	(0 && (w) == W_FAILED)
-rec-planned-twice	core/node/recslot.c	    if (find(c, d->scope)) return np_command_result(out, cmd, 409, "already_planned");\n	
+rec-planned-twice	core/node/recslot.c	    if (old && !may_replace(c, old, d)) return	    if (0) return
+rec-terms-unasked	core/node/recslot.c	    if ((why = rebuild(c, r, f)) != NULL || (why = terms_differ(c, f)) != NULL) {	    if ((why = rebuild(c, r, f)) != NULL) {
+rec-terms-no-lobby	core/node/recslot.c	|| !c->slots[i].host) return "lobby";	|| !c->slots[i].host) return NULL;
+rec-terms-at-start	core/node/recslot.c	            if (why == WHY_TERMS) return GZ_ERR_CORRUPT; 	            (void)why; 
 rec-h22	core/node/chanpart.c	(uint8_t)(P(c)->pay_ready && gz_pay_may_force(&P(c)->pay, (uint32_t)(k - P(c)->ch)))	1
 rec-cap-tx	core/node/chanpart.c	if (!h->present || h->len > cap) return 1;	if (!h->present) return 1;
-rec-chan-key	core/node/chanpart.c	        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0 &&\n            memcmp(k->peer.key, key, 33) == 0)	        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0)
-rec-chan-scope	core/node/chanpart.c	        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0 &&\n            memcmp(k->peer.key, key, 33) == 0)	        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->peer.key, key, 33) == 0)
+rec-chan-key	core/node/chanpart.c	        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0 &&\n            memcmp(k->other_factory, key, 33) == 0 && k->chan_vout == op->vout &&	        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0 &&\n            (key[0] || 1) && k->chan_vout == op->vout &&
+rec-chan-first	core/node/chanpart.c	            memcmp(k->chan_txid, op->txid, 32) == 0)                                              /* RULE-NODE:REC_OWN_OUTPUT */	            (op->txid[0] || 1))                                              /* RULE-NODE:REC_OWN_OUTPUT */
+rec-chan-any-vout	core/node/chanpart.c	memcmp(k->other_factory, key, 33) == 0 && k->chan_vout == op->vout &&	memcmp(k->other_factory, key, 33) == 0 &&
+rec-chan-scope	core/node/chanpart.c	        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0 &&\n            memcmp(k->other_factory, key, 33) == 0 && k->chan_vout == op->vout &&	        if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && (scope[0] || 1) &&\n            memcmp(k->other_factory, key, 33) == 0 && k->chan_vout == op->vout &&
 rec-stop-unsaved	core/node/chanpart.c	    if ((st = save_batch(c, k, 0, &k->e.p, NULL, out)) != GZ_OK) return st;                        /* RULE-NODE:REC_STOP	    st = GZ_OK;                        /* RULE-NODE:REC_STOP
 rec-stop-unsaid	core/node/chanpart.c	    out->stopped = k->e.p.stopped;\n	
 rec-stop-again	core/node/chanpart.c	if (!k || k->e.p.stopped || gz_che_host_stop	if (!k || gz_che_host_stop
@@ -61,12 +66,12 @@ rec-stop-room	core/node/recslot.c	        if (!c->rec->chan[i].stopped) return R
 # untested rec-stop-room: needs a step within a channel record (41 KB) of its 64 KB; the test channels are a port that saves nothing, and the limits of node_hostrec_wide reach 7 KB. The bound itself is a static assertion
 rec-stop-uncounted	core/node/recslot.c	    st = gz_c_slot_inline(c, ENG_CHAN, stop_inline, out);	    st = gz_c_slot_inline(c, ENG_CHAN, stop_inline, out); m->from_used += out->used - used;
 # untested rec-stop-uncounted: the same: only a recovery over the node's own channels with saves near the worst size would show it; node_lobby terms stop one channel through gz_chp_rec_stop itself
-rec-plan-kept	core/node/recslot.c	    if (st != GZ_OK) { memset(f, 0, sizeof *f); return st; }	    if (st != GZ_OK) { f->used = 1; return st; }
+rec-plan-kept	core/node/recslot.c	        if (old) *f = m->was;\n        else memset(f, 0, sizeof *f);\n        return "not_saved";	        f->used = 1;\n        return "not_saved";
 # untested rec-plan-kept: the save fails only on a full action list, and the node's list is sized for every engine's worst step (handoff.c), so no test can make it fail
 # rev449b M-2: the reader of the recovery's records (core/node/recslot.c gz_rec_load) refuses what the engine did not
 # write. Killed by node_hostrec (test_old_programs: a control that starts, then each form).
 rec-load-tip	core/node/recslot.c	return gz_tdl_decode(&c->rec->tdl, r.data, r.len, now_s(c)) ? GZ_OK : GZ_ERR_CORRUPT;	{ (void)gz_tdl_decode(&c->rec->tdl, r.data, r.len, now_s(c)); return GZ_OK; }
-rec-load-plan-twice	core/node/recslot.c	        if (f) return GZ_ERR_CORRUPT; 	        if (0) return GZ_ERR_CORRUPT; 
+rec-load-plan-twice	core/node/recslot.c	        if (has != (f != NULL) || (f && (v.len != 36 || memcmp(v.data, old, 36) != 0))) return	        if (0) return
 rec-load-state	core/node/recslot.c	return gz_xhr_restore(&f->x, &f->plan, r.data, r.len) == GZ_XHR_OK ? GZ_OK : GZ_ERR_CORRUPT;	{ (void)gz_xhr_restore(&f->x, &f->plan, r.data, r.len); return GZ_OK; }
 rec-load-no-plan	core/node/recslot.c	    if (!f) return GZ_ERR_CORRUPT;	    if (!f) return GZ_OK;
 rec-load-loss	core/node/recslot.c	&cap, &bal, &spare, &h) && member < f->plan.n	&cap, &bal, &spare, &h) || 1
@@ -76,3 +81,48 @@ rec-load-void-member	core/node/recslot.c	    return fix(r, 2, 4, &v) && gz_get_u
 rec-load-void-height	core/node/recslot.c	< f->plan.n && fix(r, 4, 4, &v) ? GZ_OK : GZ_ERR_CORRUPT;	< f->plan.n ? GZ_OK : GZ_ERR_CORRUPT;
 # rev449d L-1: a withdrawal with a height and no member (the form with neither dies through the missing height alone)
 rec-load-void-no-member	core/node/recslot.c	    return fix(r, 2, 4, &v) && gz_get_u32(v.data) < f->plan.n && fix(r, 4, 4, &v) ?	    return (!fix(r, 2, 4, &v) || gz_get_u32(v.data) < f->plan.n) && fix(r, 4, 4, &v) ?
+# Row 15 of SOLO-SWITCHES.md: a lobby's next attempt takes the place of a plan whose funding was never signed, and of no
+# other (core/node/recslot.c may_replace, core/node/fundslot.c gz_fd_host_never_sent). Killed by node_hostrec
+# (test_next_attempt).
+unsent-state	core/node/fundslot.c	if (x->state != 0 || x->signed_len) return 0;	if (x->signed_len) return 0;
+unsent-signed	core/node/fundslot.c	if (x->state != 0 || x->signed_len) return 0;	if (x->state != 0) return 0;
+unsent-ended	core/node/fundslot.c	&& f->ended[k].state != GZ_FUND_ST_FAILED) return 0;	&& f->ended[k].state > 250) return 0;
+unsent-any-txid	core/node/fundslot.c	if (memcmp(x->funding.txid, op->txid, 32) != 0 || x->funding.vout != op->vout) return 0;	if (x->funding.vout != op->vout) return 0;
+unsent-any-vout	core/node/fundslot.c	if (memcmp(x->funding.txid, op->txid, 32) != 0 || x->funding.vout != op->vout) return 0;	if (memcmp(x->funding.txid, op->txid, 32) != 0) return 0;
+unsent-unshown	core/node/fundslot.c	    return planned;	    return planned || 1;
+unsent-list-full	core/node/fundslot.c	 || f->n_ended >= GZ_FUND_MAX_ENDED) return 0;	) return 0;
+rec-replace-restored	core/node/recslot.c	if (old->epoch != epoch_now(c) || c->restored) return 0;	(void)old->epoch;
+rec-replace-seen	core/node/recslot.c	    if (old->fund_height) return 0;	    (void)old->fund_height;
+rec-replace-unanswered	core/node/recslot.c	return c->rec->synced && old->w_fund == W_ANSWERED;	return c->rec->synced;
+rec-replace-unsynced	core/node/recslot.c	return c->rec->synced && old->w_fund == W_ANSWERED;	return old->w_fund == W_ANSWERED;
+rec-fund-drop-sent	core/funding/funding.c	    if (!x || x->state != 0) return GZ_OK;\n    f->cfg.wallet.release	    if (!x) return GZ_OK;\n    f->cfg.wallet.release
+rec-fund-plan-sent	core/funding/funding.c	    if (old && old->state != 0) return plan_failed(	    if (0) return plan_failed(
+rec-replace-begun	core/node/recslot.c	if (old->x.m[i].noticed_at || old->x.m[i].started_at || old->x.m[i].loss_at) return 0;	(void)i;
+rec-replace-lost	core/node/recslot.c	        if (old) *f = m->was;                                 /* the earlier plan stands */	        if (old) (void)0;
+rec-replace-watched	core/node/recslot.c	    if (replaced) st = unwatch(&c->rec->was, out);	    (void)unwatch; (void)replaced;
+rec-load-replaces-any	core/node/recslot.c	(f && (v.len != 36 || memcmp(v.data, old, 36) != 0))	(f && v.len != 36)
+rec-load-replaces-none	core/node/recslot.c	if (has != (f != NULL) || (f &&	if ((f != NULL && !has) || (f &&
+# Rows 15 and 16 on a host's own node with no port (tests/node/hostrec_solo.h, node_solo): the output the recovery asks for
+# is the plan's for that seat; a member is found by its factory key and told over its contribution key's link.
+rec-chan-link-key	core/node/chanpart.c	            memcmp(k->other_factory, key, 33) == 0 && k->chan_vout	            memcmp(k->peer.key, key, 33) == 0 && k->chan_vout
+rec-own-seat-txid	core/node/recslot.c	    memcpy(op.txid, f->plan.node[f->plan.seat[i].node].txid, 32);	    memcpy(op.txid, f->fund_txid, 32);
+rec-own-seat-vout	core/node/recslot.c	    op.vout = f->plan.seat[i].vout;	    op.vout = f->plan.seat[i].vout + 7u;
+rec-own-stop-op	core/node/recslot.c	    m->stop_op = seat_op(f, i);	    memset(&m->stop_op, 0, sizeof m->stop_op);
+rec-notice-tree-key	core/node/recslot.c	    if (c->rec->port.read) {\n        memcpy(out	    if (c->rec) {\n        memcpy(out
+# Killed by node_hostrec: a plan made after a restore has the restore's key epoch (test_planned_after_restore); a
+# connection hears its own member's notice only (test_life).
+rec-plan-epoch-zero	core/node/recslot.c	    PUT32(2, epoch);	    PUT32(2, epoch & 0u);
+rec-notice-any-link	core/node/recslot.c	            if (!link_key(c, f, i, key) || memcmp(key, ev->u.peer.link.remote.key, 33) != 0) continue;	            if (!link_key(c, f, i, key)) continue;
+# Killed by node_hostrec (test_next_attempt): each half of "never after a restore" alone, and the block the view answered for.
+rec-own-epoch	core/node/recslot.c	if (old->epoch != epoch_now(c) || c->restored) return 0;	if (c->restored) return 0;
+rec-own-restored-flag	core/node/recslot.c	if (old->epoch != epoch_now(c) || c->restored) return 0;	if (old->epoch != epoch_now(c)) return 0;
+rec-synced-by-height	core/node/recslot.c	e->height == c->rec->tip && same(e->block_hash, c->rec->tip_hash);	e->height == c->rec->tip;
+rec-own-seen-node	core/node/recslot.c	        if (old->in[i].height) return 0;	        (void)i;
+rec-own-loss	core/node/recslot.c	if (old->x.m[i].noticed_at || old->x.m[i].started_at || old->x.m[i].loss_at) return 0;	if (old->x.m[i].noticed_at || old->x.m[i].started_at) return 0;
+rec-own-started	core/node/recslot.c	if (old->x.m[i].noticed_at || old->x.m[i].started_at || old->x.m[i].loss_at) return 0;	if (old->x.m[i].noticed_at || old->x.m[i].loss_at) return 0;
+# equivalent rec-own-started: a start needs the notice before it (core/exit/exit_hostrec.c: started_at is set only where noticed_at is, and get_members refuses a record with the one and not the other), so the first term says it already
+rec-own-unwatch-tx-only	core/node/recslot.c	        if (f->w_in[i] == W_NONE) continue;\n        memcpy(a.u.unwatch.what.txid	        if (f->w_in[i] != 250) continue;\n        memcpy(a.u.unwatch.what.txid
+rec-own-any-slot	core/node/recslot.c	    if (i < 0 || c->slots[i].kind != SLOT_KIND_LOBBY || !c->slots[i].host) return "lobby";	    if (i < 0) return "lobby";
+# equivalent rec-own-any-slot: defence in depth: the engine is a host's alone (gz_rec_init refuses its memory to a member), and a host's node has no slot of a lobby it only joins; the scope of a plan is a lobby's, which no other kind of slot answers to
+rec-own-fund-off	core/node/fundslot.c	    if (!c->fund_on || !f || !c->cfg.host || f->n_ended	    if (!f || f->n_ended
+# equivalent rec-own-fund-off: defence in depth: a node with the funding engine off holds no table (f NULL), and only a host's command reaches this (gz_rec_init)

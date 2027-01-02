@@ -455,6 +455,7 @@ typedef struct {
 typedef struct {
     uint8_t scope[32];
     uint8_t state;
+    uint8_t sent;                       /* 0 only at a host: the funding was never saved as signed, so it never went out */
     uint32_t height;
 } gz_fund_ended_t;
 

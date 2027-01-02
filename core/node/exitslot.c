@@ -386,6 +386,16 @@ int gz_xs_hold_attempt(gz_node_t *c, const gz_xe_held_t *h)
     return 1;
 }
 
+int gz_xs_solo_walk_held(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding)
+{
+    int i = gz_xs_on(c) && !c->cfg.host ? xs_find(c, scope) : -1;                       /* RULE-NODE:WALK_ENGINE_ON */
+    const gz_xe_t *x = i >= 0 ? xs_at(c, (size_t)i) : NULL;
+    if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;                     /* RULE-NODE:WALK_PLANNED */
+    if (xs_is_ended(c, scope)) return 0;            /* it ended, and its place was given away */  /* RULE-NODE:WALK_OVER */
+    if (!xs_same_op(&x->plan.funding, funding)) return 0;                               /* RULE-NODE:WALK_THIS_FUNDING */
+    return x->have_held && gz_xe_payouts_fit(x, &x->plan, &x->held);                    /* RULE-NODE:WALK_PAYOUTS_IN_USE */
+}
+
 /* A payouts_held record read back: one an attempt, by its own funding. A second of the same funding is damage, and so
  * is one that is not its plan's, or that comes after its own exit started. */
 static gz_status_t xs_att_load(gz_node_t *c, gz_xe_t *x, const gz_record_t *rec)
@@ -669,6 +679,7 @@ static gz_status_t xs_plan_scope(gz_node_t *c, const uint8_t scope[32], gz_actio
     /* A plan of another attempt's tree (made at an older ack), not started:
      * made again from the round whose funding went Live (review of #137, H2). */
     if (xs_plan_current(c, i)) return xs_pend_drop(c, scope), GZ_OK;
+    if (xs_is_ended(c, scope)) return xs_pend_drop(c, scope), GZ_OK;   /* over, its place given away */  /* RULE-NODE:ENDED_NOT_PLANNED */
     xs_pend_add(c, scope);                        /* until a plan is saved, tried at every tip (H3) */
     a = xs_att_pick(c, scope, &sure);
     if (!funding && a) funding = &a->held.funding;
@@ -676,8 +687,10 @@ static gz_status_t xs_plan_scope(gz_node_t *c, const uint8_t scope[32], gz_actio
     int why = gz_sg_exit_input(c, scope, funding, &c->xs_tin, &c->xs_member, c->xs_key);
     if (why == 0) return gz_c_exit_live(c, &c->xs_tin, c->xs_member, c->xs_key, out);
     c->xs_failed++;
-    return xs_note(c, scope, "exit-no-tree: no completed round with the path's finals, lobby or rebuilt tree", (uint64_t)why,
-                   out);
+    if (why == GZ_SG_EXIT_TERMS)
+        return xs_note(c, scope, "exit-refused-terms: the saved tree's rate, levels or funding are not the lobby's terms'",
+                       (uint64_t)why, out);
+    return xs_note(c, scope, "exit-no-tree: no completed round with the path's finals, lobby or rebuilt tree", (uint64_t)why, out);
 }
 
 gz_status_t gz_xs_plan_at_ack(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out)
@@ -1423,7 +1436,8 @@ static const char *xs_build(gz_node_t *c, const uint8_t scope[32], const gz_sign
     /* The tree the round signed, byte for byte, every transaction with its final signature. */
     if (m->tree.n_nodes != r->def.n_items || m->tree.n_nodes > GZ_NODE_MAX_TREE) return "exit-plan-refused-tree";   /* RULE-NODE:EXIT_SAME_TREE */
     for (uint16_t k = 0; k < m->tree.n_nodes; k++) {
-        if (!r->have_final[k] || m->tree.node[k].tx_len != r->def.items[k].tx_len ||
+        if (!r->have_final[k]) return "exit-plan-refused-unsigned";                   /* RULE-NODE:EXIT_ALL_SIGNED */
+        if (m->tree.node[k].tx_len != r->def.items[k].tx_len ||
             memcmp(m->tree.node[k].tx, gz_sign_item_tx(&r->def, k), r->def.items[k].tx_len) != 0)
             return "exit-plan-refused-tree";
         memcpy(m->sigs[k], r->final_sig[k], 64);
@@ -1463,13 +1477,40 @@ static gz_status_t xs_save_hold(gz_node_t *c, int i, gz_action_list_t *out)
     return xs_save1(out, GZ_XS_REC_HOLD, buf, n);
 }
 
+/* By the proposal the round was begun with and its records alone (54), as every rebuild asks; never by the terms. */
+int gz_xs_solo_round(gz_node_t *c, const gz_sign_round_t *r, const gz_tree_proposal_t **p)
+{
+    const gz_tree_proposal_t *q = NULL;
+    uint8_t form = GZ_TREE_FORM_NONE;
+    uint32_t version = 0;
+    if (!r || !gz_fd_proposal(c, r, &q) || !q->has_distribution) return 0;
+    if (p) *p = q;
+    return gz_tree_saved_form(q, GZ_TREE_PROFILE_D2, &form, &version) && form == GZ_TREE_FORM_SOLO;
+}
+
+/* The close's basis, in the check's own list (closeslot.c): beside exit_hold, or beside the recovery's plan. */
+static const char *xs_basis(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, gz_action_list_t *out,
+                            gz_status_t *st)
+{
+    if (gz_cl_on(c) && gz_sg_close_basis_host(c, scope, r, gz_cl_work(c)) &&
+        (*st = gz_cl_basis_save(c, gz_cl_work(c), out)) != GZ_OK)                              /* RULE-NODE:CLOSE_BASIS_AT_CHECK */
+        return "exit-plan-refused";
+    return NULL;
+}
+
 const char *gz_xs_check(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, gz_action_list_t *out,
                         gz_status_t *st)
 {
+    const gz_tree_proposal_t *p = NULL;
     const char *why;
     int i;
     *st = GZ_OK;
     if (!gz_xs_host_on(c)) return "exit-plan-refused-no-engine";                                 /* RULE-NODE:EXIT_NEEDED */
+    /* a solo tree: the host's recovery has the plan, in places of its own (recslot.c); a release refuses it there */
+    if (gz_xs_solo_round(c, r, &p)) {                                                     /* RULE-NODE:EXIT_SOLO_ASKS_RECOVERY */
+        why = gz_rec_check(c, scope, r, p, out, st);
+        return why || *st != GZ_OK ? why : xs_basis(c, scope, r, out, st);
+    }
     if (!gz_xs_room(c, scope)) return "exit-plan-refused-slots";                            /* RULE-NODE:EXIT_ROOM_AT_FUNDING */
     if ((i = xs_find(c, scope)) >= 0 && xs_at(c, (size_t)i)->have_plan) return "exit-plan-refused-planned";
     if ((why = xs_build(c, scope, r, NULL)) != NULL) return why;
@@ -1489,11 +1530,7 @@ const char *gz_xs_check(gz_node_t *c, const uint8_t scope[32], const gz_sign_rou
         return "exit-plan-refused";
     }
     c->xh->h[i].have_hold = 1;
-    /* the close's basis, beside exit_hold (closeslot.c) */
-    if (gz_cl_on(c) && gz_sg_close_basis_host(c, scope, r, gz_cl_work(c)) &&
-        (*st = gz_cl_basis_save(c, gz_cl_work(c), out)) != GZ_OK)                              /* RULE-NODE:CLOSE_BASIS_AT_CHECK */
-        return "exit-plan-refused";
-    return NULL;
+    return xs_basis(c, scope, r, out, st);
 }
 
 static gz_status_t xs_unplanned(gz_node_t *c, const uint8_t scope[32], const char *why, gz_action_list_t *out)
@@ -1511,6 +1548,7 @@ gz_status_t gz_xs_live(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_
     size_t from;
     gz_status_t st;
     if (!gz_xs_host_on(c)) return xs_unplanned(c, scope, "exit-plan-refused-no-engine", out);
+    if (gz_rec_planned(c, scope, funding)) return GZ_OK;      /* a solo tree: its plan was saved before its funding was signed */
     if ((i = xs_find(c, scope)) >= 0 && xs_at(c, (size_t)i)->have_plan) return GZ_OK;   /* already planned (a replay) */
     /* The plan again, on the same bytes: the round that funded this outpoint, from the build inputs its check
      * kept (so a lobby closed since does not leave the factory unplanned; rev162 M1), else the open lobby's
