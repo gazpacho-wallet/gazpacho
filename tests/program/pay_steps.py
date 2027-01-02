@@ -238,13 +238,11 @@ class Steps(H.Factory):
         if kill:
             self.killed(step, kill)
         state = self.ended(payer, inv)
-        if kill and kill[0] == "host" and state == "failed":
-            # the host, back, had the payer's channel again before the payee was: PM-10 step 3 fails the payment back, by
-            # this code alone. Nothing may have moved, and the same payment, asked for anew, must go through.
-            got = self.fail_codes.get(inv[:8].hex())
+        if state == "failed" and kill and kill[:2] == ("host", "revoke") and self.fail_codes.get(inv[:8].hex()) == F_TEMPORARY:
+            # D-ledg1-1: the host, started again before it has the payee back, offers it nothing and returns the payment
+            # (payment.md PM-10 step 3). Taken in this one place: nothing may have moved, and asked anew it must be done.
             self.book.failed(payer, payee, sat, inv[:8].hex())
-            return self.check(got == F_TEMPORARY, "%s: the payee was not back yet, and the host fails it back (%s)" % (step, got)) and \
-                self.check_money(step) and self.pay(payer, payee, sat)
+            return self.check_money("%s: returned, temporary_channel_failure" % step) and self.pay(payer, payee, sat)
         self.check(state == "done", "%s: done in the payer's journal (%s)" % (step, state))
         if state == "done":
             self.book.paid(payer, payee, sat, inv[:8].hex())

@@ -83,7 +83,7 @@ Line numbers are those of this branch.
 |---|---|
 | Take `--until-payments` out | `program/CMakeLists.txt`, the two commands `program_solo_payments_stays_regtest` and `program_solo_payments_gone_regtest` |
 | Nothing for requests 1, 2 and 3: it answers them (read at 0d726e24), the `decoded=` line in every test build, the terms' fee, and S-B and S-C opened together in test builds (`pay_opens`). If the fee is not charged the run fails at m1's first payment | `pay_steps.py:176` |
-| A ninth signing round: nine rounds, a start, then a payment (the review of #462, L2). Not written: it needs a lobby that fails eight times | `solo_payments_regtest.py:331` |
+| A ninth signing round: nine rounds, a start, then a payment (the review of #462, L2). Not written: it needs a lobby that fails eight times | `solo_payments_regtest.py:341` |
 | A channel whose output is spent is stopped: expect `not_live` from then on, and ask for it once the root is in a block | `solo_payments_regtest.py:249` |
 | The watch the host puts off holds a member's payments: if that shows as a refusal here, `linked()` must wait for it | `pay_steps.py:98` |
 
@@ -91,10 +91,10 @@ Line numbers are those of this branch.
 
 | Change | Line |
 |---|---|
-| One member makes 16 payments; the next is refused, `records_full` (read at dcc0e957), and nothing moves. It stays so until a paid invoice has expired **and** its expiry block has passed: move the clock and mine past both. Then the next is paid, and the first invoice given again is refused by name, and nothing moves | after `pay_steps.py:302` |
-| `forged()` invoices pass in the decoded form only. Give at least one payment as its string | `pay_steps.py:319` |
+| One member makes 16 payments; the next is refused, `records_full` (read at dcc0e957), and nothing moves. It stays so until a paid invoice has expired **and** its expiry block has passed: move the clock and mine past both. Then the next is paid, and the first invoice given again is refused by name, and nothing moves | after `pay_steps.py:307` |
+| `forged()` invoices pass in the decoded form only. Give at least one payment as its string | `pay_steps.py:324` |
 | Invoices of 7 days sit just under its bound of 7 days and one hour: no change | `solo_payments_regtest.py:180` |
-| If it renumbers the channel records or grows the saved state, `own_commit.py` refuses to read it, by name | `own_commit.py:27` |
+| If it renumbers the channel records or grows the saved state, `own_commit.py` refuses to read it, by name | `own_commit.py:55` |
 
 **#464, the preparation: merged into this branch**
 
@@ -119,7 +119,7 @@ Line numbers are those of this branch.
 
 | Change | Line |
 |---|---|
-| No mining and no moved clock: `block()`, `to()`, `bury()` and `RunClock` need a form that waits for real blocks. 288 blocks are two days: the script must go on after its own restart | `solo_payments_regtest.py:109`, `solo_payments_regtest.py:340` |
+| No mining and no moved clock: `block()`, `to()`, `bury()` and `RunClock` need a form that waits for real blocks. 288 blocks are two days: the script must go on after its own restart | `solo_payments_regtest.py:109`, `solo_payments_regtest.py:352` |
 | Two servers, without `--one-server`; reorganisations | `solo_factory_regtest.py:280` |
 | Real fees: fees for each transaction, not fixed totals; strangers take anchors, which `chain_end()` refuses today | `pay_ledger.py:301`, `solo_factory_regtest.py:70` |
 | The coin is not 10,000,000 sat: amount and change from the wallet | `solo_factory_regtest.py:74` |
@@ -168,3 +168,4 @@ Waits lengthened for a loaded runner: 30 s for the decoded invoice (5), 10 s for
 - `D-fix461b-6 [OPTIONS] How the dates' formulas are held — options: (a) the constants alone, and say so; (b) the source text of each formula as well — choice: (b): a formula that drops a constant was seen by the live run alone. A harmless rewrite fails too, and costs one line here.`
 - `D-fix461c-1 [OPTIONS] Where each party's end date is read, in both runs — options: (a) the proposal each saved; (b) the terms each running program prints for its channels; (c) both — choice: (c): the saved one is what a restart goes by, the printed one what the program counts by, and a member may be wrong in either alone. It costs no block and no wait — revisit if the line chan-terms changes.`
 - `D-fix461c-2 [OPTIONS] The word --until-payments outside the two payment commands — options: (a) say in the document that only program/CMakeLists.txt is looked at; (b) count it everywhere, as --until-the-switch — choice: (b): it tightens the pin and costs two lines.`
+- `D-ledg1-1 [OPTIONS] A payment the host's own restart cuts (narrows D-payrun-3 for one kill) — the host killed with the payer's payment taken and the payee's not yet offered may come back before the payee does; payment.md PM-10 step 3 then has it return the payment, temporary_channel_failure; seen in 1 of 3 runs — options: (a) ask for done, a race; (b) take that one failure, with that code alone, after that kill alone, hold both ends to the ledger, and ask for the same amount anew, which must be done; (c) the host waits for a payee that was connected before the restart: a change of PM-10 step 3 — choice: (b): it is what the specification says, and every other kill still asks for done. (c) is the owner's — revisit if PM-10 step 3 changes.`

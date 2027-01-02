@@ -303,7 +303,7 @@ class Book:
         returns (ok, its words, its report). A step that was a block late goes with a child that burns its anchor
         (core/exit/exit_hostrec.c), which no date of the run decides: so the burned anchors are counted first, each
         known by its one input and its empty output, and the totals must then be right to the satoshi."""
-        _, words, report = ledger(*self.chain_forced(raws, tree_txs, tree_fee))
+        ok, words, report = ledger(*self.chain_forced(raws, tree_txs, tree_fee))
         if report is None:
             return False, words
         fees = {funding: None, **{self.funding[n][0]: tree_fee for n in self.bal}}
@@ -320,7 +320,8 @@ class Book:
                     bad.append("transaction %s, with a fee of %d, is none the run names, and no anchor's own child" % (t["txid"], t["fee"]))
             elif fees[t["txid"]] not in (None, t["fee"]):
                 bad.append("the fee of %s is %d, not %d" % (t["txid"], t["fee"], fees[t["txid"]]))
-        ok, words, _ = ledger(*self.chain_forced(raws, tree_txs, tree_fee, burned))
+        if burned:                        # with none, the totals asked for are the ones just compared
+            ok, words, _ = ledger(*self.chain_forced(raws, tree_txs, tree_fee, burned))
         return ok and not bad, "; ".join(bad + ([words] if words else []))
 
 

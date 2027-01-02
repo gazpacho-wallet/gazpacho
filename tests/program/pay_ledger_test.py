@@ -353,6 +353,13 @@ def key_checks():
     check(OC.name(shown, 0, False) == "0001020304050607", "a leaf pair's is its id's first 8 bytes")
 
 
+def product_checks():
+    """own_commit.py's products of the generator, from its table, are those of the reference's own multiplication."""
+    ks = [0, 1, 2, 15, 16, 17, 255, 1 << 255, OC.R.N - 1, OC.R.N, OC.R.N + 5, HOST_SECRET] + \
+         [int.from_bytes(hashlib.sha256(b"product %d" % i).digest(), "big") for i in range(12)]
+    check(all(OC.R.pmul(OC.R.G, x) == OC.plain_pmul(OC.R.G, x) for x in ks), "%d products of the generator are the reference's own" % len(ks))
+
+
 def wallet_answers():
     """What a wallet's API may answer, and whether the run takes it for the one coin (local-api.md 18)."""
     coin = {("ab" * 32, 1): 6619}
@@ -384,7 +391,8 @@ def main():
     work = os.path.abspath(sys.argv[1])
     os.makedirs(work, exist_ok=True)
     k, f = run()
-    check(k.problems(f.view()) == [], "the run's payments, done right, agree (%s)" % k.problems(f.view()))
+    bad = k.problems(f.view())
+    check(bad == [], "the run's payments, done right, agree (%s)" % bad)
     check(k.bal == {"m1": 6619, "m2": 2309, "m3": 6042} and k.given == 15000 and k.earned == 30,
           "worked by hand: 6,619, 2,309 and 6,042; the host gave 15,000 and earned 30 (%s, %d, %d)" % (k.bal, k.given, k.earned))
     check([k.cost(s) for s in (21, 2300, 1000, 999)] == [23, 2304, 1002, 1001] and k.just_over(2309) == 2306,
@@ -394,7 +402,8 @@ def main():
     for what, plant in (("a payment sent twice", {"times": 2}), ("a missing fee", {"fee": 0}), ("a fee one satoshi short", {"fee": 3}),
                         ("a fee one satoshi over", {"fee": 5})):
         k2, f2 = run(p4=plant)
-        check(k2.problems(f2.view()), "planted, %s: refused (%s)" % (what, k2.problems(f2.view())[:1]))
+        bad = k2.problems(f2.view())
+        check(bad, "planted, %s: refused (%s)" % (what, bad[:1]))
     k2, f2 = run(p4={"fee": 5}, p5={"fee": 3})
     check(k2.problems(f2.view()), "planted, a fee one satoshi over at one payment and under at the next: refused")
     for what, moved in (("10 sat of m3's credited to m1 at every end alike", {"m3": -10, "m1": 10}), ("m1 a satoshi over at both ends", {"m1": 1}),
@@ -422,15 +431,17 @@ def main():
     k2, f2 = book(), Fake()
     k2.host_paid("m2", 200, "dust")
     f2.move("host", "m2", 200, "dust")
-    outs = [o["value"] for o in L.CL.parse_tx(bytes.fromhex(f2.view().own["m2"][0].hex))["outputs"]]
-    check(k2.problems(f2.view()) == [] and outs[0] == 330 and k2.commitment("m2")[0] == 330,
-          "a balance of 200 is an output of 330 on both commitments (%s)" % k2.problems(f2.view()))
+    v = f2.view()
+    outs, bad = [o["value"] for o in L.CL.parse_tx(bytes.fromhex(v.own["m2"][0].hex))["outputs"]], k2.problems(v)
+    check(bad == [] and outs[0] == 330 and k2.commitment("m2")[0] == 330,
+          "a balance of 200 is an output of 330 on both commitments (%s)" % bad)
     # one satoshi off, anywhere
     n = 0
     for what, w in altered(f.view()):
         n += 1
         check(k.problems(w), "planted, %s: refused" % what)
     check(n == 72 + 60, "%d alterations tried" % n)
+    product_checks()
     key_checks()
     wallet_answers()
     for what, seq, drop in (("a relative lock on the host's commitment", 2, 0), ("no anchor on the host's commitment", 1, 1)):
@@ -438,7 +449,8 @@ def main():
         t = L.CL.parse_tx(bytes.fromhex(v.raw["m1"]))
         v.raw["m1"] = ser_tx(3, [(*PLACE["m1"], seq)], [(o["value"], o["script"]) for o in t["outputs"] if not drop or o["script"] != L.P2A])
         v.txids["m1"] = ((txid(v.raw["m1"]),) * 2, v.txids["m1"][1])
-        check(k.problems(v), "planted, %s: refused (%s)" % (what, k.problems(v)[:1]))
+        bad = k.problems(v)
+        check(bad, "planted, %s: refused (%s)" % (what, bad[:1]))
     v = f.view()
     v.own["m2"] = (own("m2", OC.MEMBER, f.b["m2"], pending=1), v.own["m2"][1])
     check(any("pending" in p for p in k.problems(v)), "planted, a payment pending on m2's own commitment alone: refused")

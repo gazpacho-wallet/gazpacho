@@ -81,10 +81,9 @@ def main():
 
 
 def host_send(f, member, inv, proc=None):
-    """The host's own command: pay `inv` over `member`'s channel. (result, refusal reason)."""
+    """The host's own command: pay `inv` over `member`'s channel, by its whole id when the steps know it. (result, reason)."""
     m = f.members[member]
-    # the whole id where the steps know it (pay_steps.identify): in a solo tree m.chan is a name for the lines, no id
-    _, r, why = f._call(proc or f.host.proc, HOSTPAY, (12, bytes.fromhex(getattr(m, "id", m.chan))), (14, inv))
+    _, r, why = f._call(proc or f.host.proc, HOSTPAY, (12, bytes.fromhex(getattr(m, "id", None) or m.chan)), (14, inv))
     return r, why
 
 

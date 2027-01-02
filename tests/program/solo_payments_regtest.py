@@ -48,7 +48,7 @@ import run_dates as RD  # noqa: E402
 import solo_factory_regtest as S  # noqa: E402
 from gzp_harness import kill_all  # noqa: E402
 from lobby import parse_tlv, started  # noqa: E402
-from slice1 import Regtest, bury  # noqa: E402
+from slice1 import Regtest, bury, chain_tx  # noqa: E402
 
 check = S.check
 TERM_FEE_BASE, TERM_FEE_PPM = 66, 68              # terms.md 4.6, in the current values
@@ -332,6 +332,16 @@ def run_2_end(r, f):
     f.everyone("m2 unlocked again")
 
 
+def at_node(r):
+    """The funding as the node has it, waited for: the host queues it, and sends it a moment later. {} when something
+    refuses first, or after a minute."""
+    tx, end = chain_tx(r.rt, r.funding), time.time() + 60
+    while not tx and time.time() < end and r.refusal() is None:
+        time.sleep(0.2)
+        tx = chain_tx(r.rt, r.funding)
+    return tx
+
+
 def case(exe, work, rt, name, folder, host_stays):
     r = Run(exe, work, rt, name, folder)
     try:
@@ -340,8 +350,8 @@ def case(exe, work, rt, name, folder, host_stays):
         if r.funding is None:
             S.stopped(r)
             return
-        tx = S.at_node(r)
-        if not tx:
+        tx = at_node(r)
+        if not r.ok(tx, "the node has the funding the host sent (refused: %s)" % (r.refusal(),)):
             return
         r.funding = tx.get("txid", r.funding)
         S.funded(r, tx)
