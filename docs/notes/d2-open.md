@@ -526,9 +526,23 @@ No other commit of SL2-B9 changes either line. The B9d PR body lists, with PR nu
 
 T-S asserts at B9b and again at B9c that a host offer is failed back while the gate answers DESIGN2.
 
+**In a capped test build the gate opens both** (2026-12-31, piece P6 of the real-payment test; tentative, D-payon-1 to D-payon-5). Under `GZ_TEST_KINDS` alone, `core/node/chanpart.c` `pay_opens` asks the zero-balance gate on the factory this side saved, and a yes opens S-B and S-C together for that run: when the channel is bound, when its funding is found Live, and at each tip while the answer is no. Rules:
+- only a **solo tree** opens payments; a leaf-pair factory stays shut whatever its gate says;
+- the **host asks for itself**, on its own round, with the script record 64 names for that member (`core/node/zbgate.c` `gz_c_zb_credit_host`), and offers nothing a member may not hold;
+- each payment call asks again, and the channel engine asks before each credit. A no refuses; a member that holds a balance is frozen (CN-18) and keeps it. A payment offered to a member whose own gate says no and that holds nothing is the host's breach (L1): the channel fails, with nothing credited;
+- **the fee** is the one in the current terms whose digest the round's signers froze (types 66 and 68; 0 in every lobby the program opens today). A side that no longer has those bytes opens nothing;
+- `UNPROTECTED_MAX`, balance 0 at commitment 0, and every stop date hold as before;
+- **the factory's round stays in memory** while a channel of this node is over it (D-fix462-1): the gate reads it there, and a node holds eight;
+- **a host watches each such channel's output** and stops the channel for good when it is spent; at a start it re-establishes the channel only once the watch is answered, and while the view puts it off it forwards nothing from or to that member (D-fix462-3). A member can still cost the host up to the cap, by a payment made before the host's view speaks or before it publishes a revoked commitment, which nothing on the host's side answers. A watch that fails is not asked for again in that run, so it holds that member until the host starts again; the log says so once (`chan-watch-lost`);
+- **a payment the host left pending on such a channel** frees its record once the spend is buried and its dates have passed (`spec/payment.md` D-fix462b-2);
+- **what every test build prints**: the decoded invoice (`pay-test-invoice decoded=`), and at a member as at the host its own signed commitment (`chan-own-raw`), so a test reads what it pays without this program's account of it;
+- **`--test-pay-live` opens none of this**: it fakes a stand-in channel, which is over no factory (D-fix462-2).
+
+A release build compiles none of it: both lines stand there, and `program_release_payments` checks that on the release program and on the text its compiler sees. B9d still owes a release its own switch, with section 11's rows.
+
 **A repository check, not a test, guards the switch** (fix round 1, revbsb L-4): `tools/check-milestone-marks.py` rule 5 (built with B9b's first pieces, 2026-12-16). While MT-58's marker exists in this note, `core/node/chanpart.c` must contain both `cc->design2 = 0` and the channel engine's `GZ_CH_STANDIN_STOP_UNKNOWN` assignment. Removing either therefore needs MT-58 removed in the same change, which is B9d's.
 
-[MILESTONE-ONLY] MT-58, The payment stop stand-in kept as a second lock. Here: from B9b to B9d a design-2 channel's payments stay refused by the L8 stand-in stop although the real stop dates are computed, so a member balance needs two independent changes. Real 1.0: the factory's own `host_stop_credit` (min with the member's bound) bounds payments, with no stand-in. Designed: `docs/notes/d2-open.md` 8.
+[MILESTONE-ONLY] MT-58, The payment stop stand-in kept as a second lock. Here: from B9b to B9d a design-2 channel's payments stay refused by the L8 stand-in stop although the real stop dates are computed, so a member balance needs two independent changes; a test build opens both by the zero-balance gate's answer (P6), a release build neither. Real 1.0: the factory's own `host_stop_credit` (min with the member's bound) bounds payments, with no stand-in. Designed: `docs/notes/d2-open.md` 8.
 
 ## 11. Owner decisions each part depends on (H-3)
 

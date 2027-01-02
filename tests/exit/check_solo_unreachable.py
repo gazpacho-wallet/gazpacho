@@ -92,8 +92,7 @@ SETS_SWITCH = re.compile(r"^[ \t]*(?:#|%:|\?\?=)[ \t]*(define|undef)[ \t]+(GZ_TR
 SETS_IN = {"GZ_TREE_BUILDER_VERSION_MAX": "core/tree/include/gazpacho/tree.h", "GZ_CT_SOLO": SWITCH_FILE,
            "GZ_SG_SOLO_HOLD": "signer/hold.c"}
 HOLD = re.compile(r"GZ_SG_SOLO_HOLD")
-HOLD_LINES = {"signer/CMakeLists.txt": (
-    "target_compile_definitions(test_signer_hold_solo PRIVATE GZ_SG_SOLO_HOLD=1 GZ_SWEEP_TEST_HOOK=1)",)}
+HOLD_LINES = {"signer/CMakeLists.txt": ("target_compile_definitions(test_signer_hold_solo PRIVATE GZ_SG_SOLO_HOLD=1)",)}
 # the locks of SOLO-SWITCHES.md section 1, each as it stands while the switch is shut: once in its file, blanks aside
 LOCKS = (
     ("row 3", "core/tree/propose.c", "p->has_spare_rule = 1;"),
@@ -127,7 +126,7 @@ USES = {
     "core/node/chanterms.c": (0, 2, 0),
     "core/node/exitslot.c": (0, 4, 0),
     "core/node/signslot.c": (0, 1, 0),
-    "core/node/verstart.c": (0, 1, 0),
+    "core/node/verstart.c": (0, 3, 0),
     "signer/hold.c": (1, 0, 3),
 }
 DOC = re.compile(r"\.(?:md|txt|json|png|svg|ico|gz|bin|dat|pdf|woff2?)$")   # prose and data no compiler is given

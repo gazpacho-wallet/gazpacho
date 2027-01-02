@@ -72,7 +72,8 @@ exit-unread-passed	core/node/exitslot.c	if (rec->type != GZ_XS_REC_LIVE && gz_vs
 vs-restored-uncompared	core/node/verstart.c	if (c->vs.ent[i].used) c->vs.ent[i].finding	if (c->vs.ent[i].used && !storage->restored) c->vs.ent[i].finding
 vs-load-not-judged	core/node/composite.c	gz_vs_scan(c, storage);	memset(&c->vs, 0, sizeof c->vs);
 vs-findings-unsaid	core/node/composite.c	if ((st = gz_vs_resume(c, out, &done)) != GZ_OK) return st;	done = 1;
-vs-not-frozen	core/node/chanpart.c	if (gz_vs_locked(c, k->scope, &op)) {	if (0) {
+vs-not-frozen	core/node/chanpart.c	if (k->role == GZ_CH_SIDE_MEMBER && gz_vs_locked(c, k->scope, &op)) {	if (0) {
+vs-payments-over-a-lock	core/node/chanpart.c	else (void)pay_opens(c, k, cfg);	(void)pay_opens(c, k, cfg);
 vs-host-set-up	core/node/chanpart.c	if (k->role == GZ_CH_SIDE_HOST && gz_vs_locked(c, k->scope, &k->fund_op)) return "newer";	(void)0;
 vs-left-by-itself	core/node/chanpart.c	if (k->vs_only) continue;	(void)0;
 vs-gate-failed-hidden	core/node/chanpart.c	k->vs_only = !cfg->gate_failed;	k->vs_only = 1;

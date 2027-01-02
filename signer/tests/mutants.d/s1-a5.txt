@@ -9,6 +9,7 @@ sg-cap-skip	signer/chan_balance.c	|| sum <= cap) return 1;	|| sum <= cap || last
 sg-a5-ch14	signer/chan_balance.c	    if (sum > ch->capacity) return 0;	    (void)ch;
 sg-a5-cap-own	signer/chan_balance.c	    for (i = 0; i < st->n_htlcs; i++) sum += st->htlcs[i].amount;	    for (i = 0; i < st->n_htlcs; i++) sum += st->htlcs[i].offered_by_host ? st->htlcs[i].amount : 0;
 sg-a5-cap-percent	signer/chan_balance.c	    return one < 10000 ? one : 10000;	    return 10000;
+sg-a5-cap-number	signer/chan_balance.c	    return one < 10000 ? one : 10000;	    return one < 20000 ? one : 20000;
 sg-a5-cap-code	signer/chan_balance.c	have ? last : NULL)) return GZ_SG_E_LIMIT;	have ? last : NULL)) return GZ_SG_E_KIND;
 sg-a5-sane	signer/chan_balance.c	    if (st->n_htlcs > GZ_CH_MAX_HTLC || st->member_balance > GZ_CH_MAX_AMOUNT) return 0;	    if (0) return 0;
 sg-a5-open-any	signer/chan_balance.c	    return sg->test_opening || (st->member_balance == 0 && st->n_htlcs == 0);	    return 1;

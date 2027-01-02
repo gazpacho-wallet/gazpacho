@@ -20,7 +20,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef CHW_FUNDING   /* a test of another channel size says its own (test_channel_limits.c) */
 #define CHW_FUNDING 1000500u          /* the channel output: channel_sat 1,000,000 + P(r) 500 */
+#endif
 #define CHW_RESERVE 500u
 #define CHW_KICK (CHW_FUNDING + 240u) /* the kickoff's output into the leaf */
 #define CHW_C 3u                      /* the channel index */

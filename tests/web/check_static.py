@@ -140,6 +140,10 @@ def program_words():
     m = re.search(r'factory_exit_only: "([^"]*)"', js)
     if not m or re.search(r"end date|pays|paid|not lost", m.group(1)) or "install the newest version" not in m.group(1):
         bad.append("js/words.js: factory_exit_only promises a payout, or does not say to install the newest version")
+    # a host gets it too, and its leave-alone is refused (409 host_factory); over the node's table of 64 (verstart.h,
+    # GZ_VS_MAX) more than the one factory told may be locked
+    if m and ("if you host it, use Recover" not in m.group(1) or "more than 64" not in m.group(1)):
+        bad.append("js/words.js: factory_exit_only does not tell a host to use Recover, or that the others go on only up to 64")
     return bad
 
 

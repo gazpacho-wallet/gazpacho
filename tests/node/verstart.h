@@ -836,17 +836,29 @@ static void vt_unpack(h_t *h, const char *hex, int keep)   /* keep 1: behind wha
 }
 static void vt_old(h_t *h) { vt_unpack(h, VT_OLD_HEX, 0); }
 static void vt_solo(h_t *h) { vt_unpack(h, VT_SOLO_HEX, 0); }
+/* 1 when x is y and one field more: a channel_open's field 35, the channel's slot (journal.md, 2027-01-01), which the
+ * software that wrote the kept folders did not save yet. */
+static int vt_slot_more(const gz_record_t *x, const gz_record_t *y)
+{
+    const uint8_t *a = x->bytes.data, *b = y->bytes.data;
+    const size_t n = y->bytes.len;
+    size_t at = 0;
+    if (x->type != 0x00050002u || x->bytes.len != n + 3) return 0;
+    while (at < n && a[at] == b[at]) at++;
+    return a[at] == 35 && a[at + 1] == 1 && a[at + 2] < GZ_NODE_MAX_CHANNELS && !memcmp(a + at + 3, b + at, n - at);
+}
 /* Every record this version writes on the way to Live is what that one wrote, byte for byte, but for the number in
- * tree_profile: 2 now, 1 then (`want` 1; 0: no byte differs). */
+ * tree_profile, 2 now, 1 then (`want` 1; 0: no byte differs), and the slot of its one channel. */
 static h_t VT_THEN;
 static void vt_same_bytes(const h_t *now, const h_t *then, size_t want)
 {
-    size_t differ = 0;
+    size_t differ = 0, slots = 0;
     CHECK(now->n_batches == then->n_batches);
     for (size_t b = 0; b < now->n_batches && b < then->n_batches; b++) {
         CHECK(now->batches[b].n == then->batches[b].n);
         for (size_t i = 0; i < now->batches[b].n && i < then->batches[b].n; i++) {
             const gz_record_t *x = &now->batches[b].recs[i], *y = &then->batches[b].recs[i];
+            if (x->type == y->type && vt_slot_more(x, y)) { slots++; continue; }
             CHECK(x->type == y->type && x->bytes.len == y->bytes.len);
             if (x->type != y->type || x->bytes.len != y->bytes.len) return;
             for (size_t k = 0; k < x->bytes.len; k++)
@@ -856,7 +868,7 @@ static void vt_same_bytes(const h_t *now, const h_t *then, size_t want)
                 }
         }
     }
-    CHECK(differ == want);
+    CHECK(differ == want && slots == 1);
 }
 
 /* What the started node sends at the end date of its factory, as one number; 0: nothing. Its exit begins there by itself,
@@ -1270,7 +1282,7 @@ static void vt_live(const ct_world_t *w)
 
 /* A host and a member whose channel carried a payment; the member starts again, as it was, locked down (VT_LOCK_FORM 1)
  * or locked down with its gate failed (2).
- * As it was, the next payment settles. Locked down, the host's offer gets no signature, no revocation and no new state
+ * As it was, nothing of it is frozen (what it pays then: vt_pays). Locked down, the host's offer gets no signature, no revocation and no new state
  * from it, its own payment and its invoice are refused, and the host's old state is punished all the same, at every
  * tip. */
 static void vt_pair(const ct_world_t *w)
@@ -1334,14 +1346,11 @@ static void vt_pair(const ct_world_t *w)
     s0 = NSENT;
     (void)rd_pay_at(0, 0x75);
     rd_pump();
-    if (!VT_LOCK_FORM) {
-        /* kills chp-open-no-callback */
-        CHECK(CT_SG[1].signed_other > signs && k->e.p.own_n > state && k->e.p.own_state.n_htlcs == 0);
-    } else {
+    if (VT_LOCK_FORM) {
         CHECK(CT_SG[1].signed_other == signs && k->e.p.own_n == state && !k->e.p.failed);
         CHECK(sent_count(SCRATCH, s0, 1034) == 0 && sent_count(SCRATCH, s0, 1036) == 0 && sent_count(SCRATCH, s0, 1038) == 0);
     }
-    CHECK(rd_invoice(SCRATCH, "not_live") == VT_LOCK_FORM);          /* no invoice over it; as it was, another reason or none */
+    if (VT_LOCK_FORM) CHECK(rd_invoice(SCRATCH, "not_live") == 1);   /* no invoice over it */
     /* the host's state before its last one that this member holds penalties for */
     e = &k->file->e[1];
     all = e->count;
@@ -1351,6 +1360,62 @@ static void vt_pair(const ct_world_t *w)
     CHECK(gz_node_error_status(N[SCRATCH].n) == GZ_OK);
     rd_end();
 }
+
+#if SC_ON
+/* The same where payments are really open: two members of one solo tree (chan_pay_on.h, no --test-pay-live), each with a
+ * balance the real gate let it have. Member A starts again, as it was or with one tree_profile too many behind its journal
+ * (VT_LOCK_FORM 1). As it was, it pays and is paid. Locked down, its gate would say yes as before, and all the same no
+ * payment goes in or out, at the start or at a later tip, and its balance stays; its neighbour pays and is paid. */
+static void vt_pays(const ct_world_t *w)
+{
+    uint8_t a[GZ_PAY_CMD_INVOICE_LEN], b[GZ_PAY_CMD_INVOICE_LEN], x[GZ_PAY_CMD_INVOICE_LEN];
+    const int locked = VT_LOCK_FORM != 0;
+    gz_tree_profile_t p = GZ_PROFILE_UNKNOWN;
+    const chp_chan_t *k;
+    uint32_t signs;
+    uint64_t state;
+    if (!po_ready(w)) return;
+    CHECK(po_give(PO_A, 300, "before") && po_invoice(PO_A, 40, a) == 201 && po_invoice(PO_B, 20, b) == 201);
+    vt_forms(w);
+    k = po_ch(PO_A, PO_A);
+    memcpy(VT_TX, k->fund_op.txid, 32);
+    if (locked) {
+        vj_new();
+        vj_profile(VT_SCOPE, VT_TX, GZ_PROFILE_DESIGN2, 2);
+        vt_add(&N[PO_A]);
+    }
+    if (!po_restart(PO_A, N[PO_A].n_batches)) { CHECK(0); return; }
+    for (uint32_t t = 1001; t < 1004; t++) w_tip(PO_A, t);
+    po_turns();
+    k = po_ch(PO_A, PO_A);
+    CHECK(vt_locked(PO_A, VT_SCOPE, VT_TX) == locked && h_said(&N[PO_A], 0, "kept=exit_only") == locked);
+    CHECK(k->vs_only == locked && gz_che_frozen(&k->e) == locked && po_bal(PO_A) == 300);
+    /* the gate itself says yes both times: only the lock shuts it. kills vs-not-frozen, vs-payments-over-a-lock */
+    CHECK(gz_c_zb_credit(N[PO_A].n, VT_SCOPE, &k->fund_op, 300, 301, &p) == GZ_ZB_OK && p == GZ_PROFILE_SOLO);
+    CHECK(k->pay_open == !locked && k->e.cfg.gate_passed == !locked);
+    CHECK((k->e.cfg.host_stop_credit == gz_ct_stop(&k->ct, 1)) == !locked);
+    signs = CT_SG[1].signed_other;
+    state = k->e.p.own_n;
+    /* kills chp-open-no-callback, chp-cn18-start */
+    CHECK(po_invoice(PO_A, 5, x) == (locked ? 409 : 201));
+    (void)po_hostpay(PO_A, a, "a-after");
+    po_turns();
+    if (locked) {
+        CHECK(k->e.p.own_n == state && CT_SG[1].signed_other == signs && !k->e.p.failed);
+        CHECK(k->e.p.own_state.member_balance == 300 && k->e.p.other_state.member_balance == 300);
+        CHECK(po_send(PO_A, b, 20, "a-sends") == 409);
+    } else {
+        CHECK(k->e.p.own_n > state && CT_SG[1].signed_other > signs && po_bal(PO_A) == 340);
+        CHECK(po_send(PO_A, b, 20, "a-sends") == 202);
+    }
+    po_turns();
+    CHECK(k->e.p.own_state.member_balance == (locked ? 300 : 320));
+    CHECK(po_bal(PO_B) == (locked ? 0 : 20));
+    /* its neighbour's channel over the same tree is whole */
+    CHECK(po_give(PO_B, 30, "neighbour"));
+    no_errors(0);
+}
+#endif
 
 /* ---- all of it ------------------------------------------------------------------------------------------------------------ */
 
@@ -1384,6 +1449,9 @@ static void test_version_start(void)
     if (SC_ON) vt_run(vt_live, 2, 1);
     ZD_REAL = 0;
     for (VT_LOCK_FORM = 0; VT_LOCK_FORM <= 2; VT_LOCK_FORM++) vt_run(vt_pair, 2, 0);
+#if SC_ON
+    for (VT_LOCK_FORM = 0; VT_LOCK_FORM <= 1; VT_LOCK_FORM++) po_run(vt_pays);
+#endif
     VT_LOCK_FORM = 0;
     if (!SC_ON) {
         vt_exits(ea_body, 2, VTF_RULE1, 1, 1);                          /* row g */

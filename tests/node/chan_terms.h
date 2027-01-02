@@ -274,16 +274,18 @@ static uint32_t CT_C[2];
 static int ct_reserve(int n, const ct_world_t *w, uint8_t d, uint32_t *c_out)
 {
     slot_t *s = &N[n].n->slots[gz_route_slot_by_scope(N[n].n, w->scope)];
-    uint8_t ki[4], pos[2];
-    h_arg_t a[5];
+    uint8_t ki[4], pos[2], ep[4];
+    h_arg_t a[6];
     size_t na = 0;
     int st;
     gz_put_u32(ki, s->key_index);
+    gz_put_u32(ep, s->key_epoch);
     gz_put_u16(pos, (uint16_t)w->seat);
     a[na++] = (h_arg_t){12, w->scope, 32};
     a[na++] = (h_arg_t){14, ki, 4};
     a[na++] = (h_arg_t){16, CT_ID, 32};
     a[na++] = (h_arg_t){18, w->r->id, 32};
+    a[na++] = (h_arg_t){20, ep, 4};
     if (n == 0) a[na++] = (h_arg_t){22, pos, 2};
     else a[na++] = (h_arg_t){24, &d, 1};
     st = w_cmd(n, 0x7e96, a, na);
@@ -993,6 +995,33 @@ static void ct_told(uint64_t at, const char *word)
     CHECK(w_cmd(CT_M, GZ_CMD_PAY_SEND, a, 4) == 409 && h_said(&N[CT_M], m, want));
 }
 
+/* A restored wallet holds its old channel beside the new one, and in front of it (rev463f L-1): `ch`, which dates the
+ * restore, is copied to a later slot and made the older one itself, of the epoch before the restore or come with the
+ * backup. The new one behind it still counts, and without it nothing does. */
+static void ct_since_behind(gz_node_t *c, uint32_t ch, uint32_t older)
+{
+    static chp_chan_t keep;                                        /* large: not on the stack */
+    chp_chan_t *k = &c->chp->ch[ch], *l = &c->chp->ch[GZ_NODE_MAX_CHANNELS - 1];
+    const uint32_t epoch = k->key_epoch;
+    const int from_backup = k->from_backup;
+    CHECK(k < l && !l->used && older != epoch && !from_backup);
+    if (k >= l || l->used) return;
+    keep = *l;
+    *l = *k;
+    k->key_epoch = older;
+    CHECK(gz_chp_opened_since(c));                                 /* kills payonce-since-older-first */
+    l->used = 0;
+    CHECK(!gz_chp_opened_since(c));
+    l->used = 1;
+    k->key_epoch = epoch;
+    k->from_backup = 1;
+    CHECK(gz_chp_opened_since(c));                                 /* kills payonce-since-backup-first */
+    l->used = 0;
+    CHECK(!gz_chp_opened_since(c));
+    k->from_backup = from_backup;
+    *l = keep;
+}
+
 /* A clock and a chain that are both behind agree (rev463c M1): the clock a month behind at the restore, and the chain
  * source, catching up, at a block of an hour before that clock. The payments of the month are on no record. So a tip
  * dates the restore only once the chain has shown the funding of a channel made since: its member key is of the epoch
@@ -1028,6 +1057,7 @@ static void ct_restore_since(gz_pay_t *pay, uint32_t ch, const np_t *was)
      * run, reorganised out: no proof */
     k->live.shown = 1;
     CHECK(gz_chp_opened_since(c));                                 /* kills payonce-since-late */
+    ct_since_behind(c, ch, epoch);
     k->in_round = 1;
     k->live.have = 0;
     CHECK(!gz_chp_opened_since(c));                                /* kills payonce-since-live */
@@ -1508,6 +1538,20 @@ static gz_status_t ct_start_with(int n, gz_record_t *r, const uint8_t *bytes, si
     return st;
 }
 
+/* Record r without its field `gone`, every other as it is, into b: its new length. */
+static size_t ct_without(const gz_record_t *r, uint64_t gone, uint8_t *b, size_t cap)
+{
+    size_t at = 0, left = 0;
+    gz_bytes_t f;
+    for (uint64_t t = 1; t < 64; t++) {
+        if (gz_rec_find(r->bytes, t, &f) != 1) continue;
+        if (t == gone) left = f.len + 2;
+        else CHECK(gz_rec_put(b, cap, &at, t, f.data, f.len) == GZ_OK);
+    }
+    CHECK(left && at + left == r->bytes.len);   /* the field was there, and nothing else is lost (type and length, a byte each) */
+    return at;
+}
+
 /* A later version's journal, and terms where they cannot be: no start. */
 static void ct_other_records(int n, gz_record_t *terms, size_t ob)
 {
@@ -1521,20 +1565,20 @@ static void ct_other_records(int n, gz_record_t *terms, size_t ob)
         uint8_t one = 1;
         CHECK(at + 8 < sizeof b);
         memcpy(b, r->bytes.data, at);
-        CHECK(gz_rec_put(b, sizeof b, &at, 32, &one, 1) == GZ_OK);
+        CHECK(gz_rec_put(b, sizeof b, &at, 36, &one, 1) == GZ_OK);
         x.type = r->type;
         x.bytes.data = b;
         x.bytes.len = at;
         /* the start's read-only pass, then the load; kills b9c-open-in-pass, b9c-open-even-unknown, b9c-terms-even-unknown */
         CHECK(gz_chp_version_scan(N[n].n, r) == GZ_OK && gz_chp_version_scan(N[n].n, &x) == GZ_ERR_VERSION);
-        CHECK(N[n].n->chp->ver_type == r->type && N[n].n->chp->ver_field == 32);
+        CHECK(N[n].n->chp->ver_type == r->type && N[n].n->chp->ver_field == 36);
         N[n].n->chp->ver_have = 0;
         CHECK(ct_start_with(n, r, b, at) == GZ_ERR_VERSION);
     }
-    {   /* a channel_open with no funding outpoint (its last field, 36 bytes), and the terms */
-        size_t len = open->bytes.len;
-        CHECK(open->bytes.data[len - 38] == 30 && open->bytes.data[len - 37] == 36);
-        CHECK(ct_start_with(n, open, open->bytes.data, len - 38) == GZ_ERR_CORRUPT);   /* kills b9c-terms-no-outpoint */
+    {   /* a channel_open with no funding outpoint (field 30, 36 bytes), and the terms */
+        const size_t len = ct_without(open, 30, b, sizeof b);
+        CHECK(len + 38 == open->bytes.len);
+        CHECK(ct_start_with(n, open, b, len) == GZ_ERR_CORRUPT);   /* kills b9c-terms-no-outpoint */
     }
     {   /* the terms a second time, in the channel_open's batch or after a commitment is saved */
         size_t nr = bt->n;

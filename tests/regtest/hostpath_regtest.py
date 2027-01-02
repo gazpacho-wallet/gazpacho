@@ -54,6 +54,9 @@ import subprocess
 import sys
 import time
 
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
+
 MARKET = 150              # sat/kvB: the busy miner's -blockmintxfee, 0.15 sat/vB
 EST = 180                 # the host's estimate, a little above the market: its child (two P2TR
                           # inputs, the anchor keyed) is a few vB over the 153 the core sizes on
@@ -174,7 +177,7 @@ class Lab:
         for w in ("gz", "host", "attacker"):
             node.rpc("createwallet", w)
         self.addr = node.rpc("getnewaddress", "", "bech32m", wallet="gz")
-        node.rpc("generatetoaddress", 150, self.addr)
+        mine_blocks(node.rpc, 150, self.addr)
         self.incr = sats(node.rpc("getnetworkinfo")["incrementalfee"])   # sat/kvB
         outs = {node.rpc("getnewaddress", "", "bech32m", wallet="attacker"): 0.002 for _ in range(120)}
         node.rpc("sendmany", "", outs, 0, "", [], True, None, "unset", 2, wallet="gz")
@@ -188,7 +191,7 @@ class Lab:
         return self.node.rpc("getaddressinfo", a, wallet=wallet)["scriptPubKey"]
 
     def mine(self, n=1):
-        self.node.rpc("generatetoaddress", n, self.addr)
+        mine_blocks(self.node.rpc, n, self.addr)
 
     def coin(self, wallet, amount):
         for u in self.node.rpc("listunspent", 1, 9999999, [], True, wallet=wallet):

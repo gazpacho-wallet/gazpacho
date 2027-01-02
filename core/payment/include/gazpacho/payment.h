@@ -185,6 +185,9 @@ typedef struct {
     uint8_t design2;                 /* L1: a design-2 factory that passed the gate */
     uint8_t path_seq1;               /* PM-2: every transaction of the member's path has nSequence 1 */
     uint8_t connected;               /* the host's: the member is connected */
+    uint8_t over;                    /* the host's: the channel's output is spent and that is buried (never saved: the
+                                      * caller's chain view says it again in each run). HP-7: a payment still pending
+                                      * there no longer needs its channel */
     uint8_t node_id[33];             /* the member's node_key(ch) (the payee's invoice key) */
     uint8_t host_id[33];             /* the host's long-term key */
     uint8_t channel_id[32];          /* Part 2: the channel_id a quote or hold invoice names (PW-3, PW-12) */

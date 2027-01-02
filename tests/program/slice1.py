@@ -44,6 +44,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gzp_harness import Checks, Proc, kill_all, passphrase_file  # noqa: E402
 import lobby  # noqa: E402
 import regtest_kit  # noqa: E402
+from mine_blocks import mine_blocks  # noqa: E402
 from lobby import World, cmd, conditions, parse_tlv, started, state, tlv  # noqa: E402
 
 check = Checks()
@@ -92,7 +93,7 @@ class Regtest:
         return self.node.cli(*args)
 
     def mine(self, n):
-        return self.cli("generatetoaddress", str(n), self.miner)
+        return mine_blocks(lambda m, k, to: self.cli(m, str(k), to), n, self.miner)
 
     def pay(self, address, sat, fee_rate=0.1):
         txid = self.cli("-rpcwallet=miner", "-named", "sendtoaddress", "address=" + address,

@@ -527,6 +527,32 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_payments_on": {
+   "command": [
+    "${BUILD}/test_node_solo",
+    "pay-on",
+    "1"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "hostile_payments_on_lost": {
+   "command": [
+    "${BUILD}/test_node_solo",
+    "pay-on",
+    "2"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
   "hostile_reorg_buried": {
    "command": [
     "${PYTHON}",

@@ -464,7 +464,8 @@ typedef struct {
     uint32_t lv_n_out;
     gz_lv_saved_t lv_saved;         /* what the journal holds of lv's durable part (chan_spend field 10) */
     uint8_t lv_sync;                /* this run: the chain view has answered the channel output's watch (a spend
-                                     * report, or WATCH_SYNCED), and has not since put it off or failed it */
+                                     * report, or WATCH_SYNCED), and has not since put it off or failed it; in a
+                                     * test build a host's solo-tree channel too (host_watches) */
     uint8_t lv_reported;            /* this run: it reported the channel output spent (before its WATCH_SYNCED) */
     uint64_t lv_line;               /* the last chan-leave line's hash: logged again only when it changes */
     /* test builds only (CHP_CMD_LEAVE): the towers the channel's blobs were given to (the tower ledger comes
@@ -511,6 +512,16 @@ typedef struct {
         uint64_t alias;
     } live;
     uint8_t live_now;               /* within op_live_go only: re-established in this step */
+#ifdef GZ_TEST_KINDS
+    /* Payments on (d2-open.md 10, D-payon-1): 1 once the zero-balance gate, asked on the saved solo-tree factory in
+     * this run, said yes and the host's fee was read from the terms its round froze. Never saved; a release build has
+     * no such field, and its payments stay behind S-B and S-C. */
+    uint8_t pay_open;
+    uint32_t fee_base_msat, fee_ppm;   /* the frozen terms' (gz_ct_fee) */
+    uint8_t watch_said;             /* a host: the last word its log has of this output's watch, GZ_CHAIN_WATCH_PENDING or
+                                     * _FAILED; 0 when it is answered or nothing was said (host_watch_word) */
+    uint8_t spent_deep;             /* a host: this run's view has the output's spend CHP_BURY deep (host_spent) */
+#endif
     uint32_t snap_restores;         /* the restored records loaded before its first snapshot (np.restores_loaded) */
     int from_backup;                /* at this start: it existed before a restore, so its state may be an old one */
     /* channel.md 12.2, 12.3; exit.md CH-21: why the channel is stopped, saved with the stop (field 29), 0 none said
@@ -1888,6 +1899,13 @@ int gz_chp_commit0(gz_node_t *c, const gz_sign_round_t *r, gz_pset_t *missing);
 /* The host's start, before any channel is set up (d2-open.md OF-6, K-H3): 1 if this journal, and no backup, holds
  * commitment 0 of every member's channel of round r, signed on both sides. */
 int gz_chp_commit0_saved(const gz_node_t *c, const gz_sign_round_t *r);
+#ifdef GZ_TEST_KINDS
+/* The signing engine's `keep` (signing.h; ctx is the node): 1 for the round of a channel this node holds, one round a
+ * channel, so at most GZ_NODE_MAX_CHANNELS of the engine's places. The zero-balance gate reads a factory from its
+ * round (zbgate.c); pushed out by later rounds, the gate would say no and freeze a member's balance until E. */
+int gz_chp_keeps_round(void *ctx, const gz_sign_round_t *r);
+_Static_assert(GZ_NODE_MAX_CHANNELS < GZ_SIGN_MAX_ROUNDS, "rounds kept for channels leave places for new ones");
+#endif
 /* The watch_dropped notice (re-reviews of #137, round 6, ruling 50): `count` lobbies dropped; the newest `n`, each its
  * local id (NULL or empty: none) and host key (NULL: none), the first named as the item's lobby; since `since`. */
 gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,
@@ -1994,10 +2012,11 @@ int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t
  * its records are the solo tree's (gz_tree_solo_records), the lobby's frozen terms give its parameters
  * (gz_tree_params_solo) and the proposal's rate, fixed levels and funding amount are those, its end height and
  * participants are the round's and the key at the member's seat is its own; the held set's inputs then name the
- * solo tree. No round of a solo tree can be held yet (the member's check refuses record 54, RULE:SOLO_NOT_YET), so this is reached by tests only. */
+ * solo tree. `seat` is the member asked about: at a member its own seat in the round and no other; at a host (a solo
+ * tree alone, gz_c_zb_credit_host) the member whose channel it is, whose script is then record 64's. No round of a solo tree can be held yet (the member's check refuses record 54, RULE:SOLO_NOT_YET), so this is reached by tests only. */
 #define GZ_SG_HELD_PAIR 1
 #define GZ_SG_HELD_SOLO 2
-int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes, gz_zb_why_t *why);
+int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, uint32_t seat, size_t *n_nodes, gz_zb_why_t *why);
 gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_sg_drain(gz_node_t *c, gz_action_list_t *out);
 void gz_sg_keyed_add(gz_node_t *c, const slot_t *s);
@@ -2055,6 +2074,12 @@ typedef struct {
  * terms. *why names the reason of the last two. */
 enum { GZ_CT_OK = 0, GZ_CT_NOT_HELD, GZ_CT_WRONG };
 int gz_ct_from_round(gz_node_t *c, const chp_idx_t *x, gz_ct_t *out, gz_ct_leaf_t *lf, const char **why);
+/* The host's fee for a payment over a channel of round r's factory (terms.md 4.6, types 66 and 68; 0 where the terms
+ * name none): from the current terms whose digest the round's signers froze, and from no other. 1; or 0 when this side
+ * no longer has those very bytes, and then nobody can say what the fee is. Test builds only: a release takes none. */
+#ifdef GZ_TEST_KINDS
+int gz_ct_fee(const gz_node_t *c, const gz_sign_round_t *r, uint32_t *base_msat, uint32_t *ppm);
+#endif
 /* d2-open.md 8: at a design-2 round's ack, 1 only if the member's reservation of the round holds this depth. */
 int gz_ct_ack_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t depth);
 const gz_sign_round_t *gz_fd_round(const gz_node_t *c, const uint8_t *round_id, const uint8_t scope[32]);
@@ -2081,6 +2106,13 @@ gz_zb_t gz_c_zb_credit(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_
  * path and its channel payout, for the attempt whose round is Live; *profile is SOLO when all but Live hold. */
 gz_zb_t gz_c_zb_credit_why(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, uint64_t owed_held,
                            uint64_t owed_new, gz_tree_profile_t *profile, gz_zb_reason_t *why);
+#ifdef GZ_TEST_KINDS
+/* The host's own answer for the member at `seat` of its solo-tree factory (zbgate.c; D-payon-2). `live`: this host's
+ * chain view found that funding buried. Never asked by a release build, whose host credits no member. */
+gz_zb_t gz_c_zb_credit_host(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, uint32_t seat,
+                            int live, uint64_t owed_held, uint64_t owed_new, gz_tree_profile_t *profile,
+                            gz_zb_reason_t *why);
+#endif
 
 /* ---- the cooperative close (closeslot.c; spec/close.md) ------------------------ */
 
