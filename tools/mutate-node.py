@@ -64,9 +64,11 @@ CI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "
 CI_JOB = "node-mutants-shard"
 # A shard's worst case in minutes: its weights times SLOW, plus SETUP. Measured 2026-12-23 over 21 merge-queue
 # and nightly runs (docs/notes/ci.md, "node mutants"): a shard's mutants took up to 1.42 times their weights on
-# the slowest runner, and a job's checkout, install and first build took up to 4.5 minutes.
+# the slowest runner. SETUP, a job's checkout, install, first build and the tests on the unmutated tree, measured in
+# merge-queue run 53286038125 (2027-01-02, all 130 shards): 4.6 to 8.0 minutes, 6.3 at the median. It was 4.5 from
+# 2026-12-23. A refresh of the weights records the longest it saw ("setup_min"), and the test fails if SETUP is below it.
 SLOW = 1.42
-SETUP = 4.5
+SETUP = 8.0
 ALARM = 0.70    # of the job's timeout-minutes: the test node_mutant_shards fails above it
 TARGET = 0.50   # of it: the shard count --plan proposes, so that added mutants do not reach ALARM at once
 

@@ -11,11 +11,10 @@ on:
   # The merge queue: every required check runs on the queue's merge commit,
   # heavy tier included.
   merge_group:
-  # Nightly, heavy tier, on main. (nightly.yml, which started the same run on
-  # integration-slice1 and composite-p6a, was removed on 2026-12-18: both are
-  # fully merged into main and were 1,100 to 1,600 commits behind it.)
-  schedule:
-    - cron: "23 2 * * *"
+  # Called by ci-nightly.yml for main at night, heavy tier included (the event
+  # is still "schedule" here), unless the merge queue's run already ran every
+  # check on the same commit; until 2027-01-02 the schedule stood here. Its
+  # checks are named "checks / <job>".
   # Called by ci-label.yml when full-ci or signer-boundary-growth is added
   # to a pull request: the checks run again with the label in the event.
   # Its checks are named "label / <job>", so they never stand in for, or
@@ -1656,6 +1655,9 @@ jobs:
   # 130 since the host's saved plan and the first payments are joined, the same
   # day: 2,717 mutants, 36.4 minutes at worst (61 %), the payments' mutants
   # measured; 120 would be at 39.0 (65 %).
+  # Kept at 130 on 2027-01-02: run 53286038125 (#462) measured every mutant, 2,980
+  # minutes in all, and a setup of up to 8.0 minutes, not 4.5: 40.7 at worst
+  # (68 %). Its longest shard took 41.9. --plan names the count for half the limit.
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04

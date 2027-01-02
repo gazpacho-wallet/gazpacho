@@ -1,0 +1,92 @@
+name: CI (nightly)
+# main, checked again at night: ci.yml, every check and the heavy tier, as the
+# merge queue runs it. It was ci.yml's own schedule until 2027-01-02; it is a
+# file of its own, as ci-label.yml is, because the first job must read the
+# merge queue's runs (actions: read), and a ci.yml job asking for more than
+# ci-label.yml grants would make GitHub reject every full-ci run at startup.
+# The checks' names here are "checks / <job>"; no required check is named here,
+# and ci.yml's jobs and conditions are the ones the merge queue uses. Inside
+# the called ci.yml the event is still "schedule".
+#
+# nightly turn (tools/ci-night.py): if the merge queue's run of this same
+# commit ran and passed every check, none runs again, and the run says so and
+# names that run. Else it waits while the merge queue has a run open, 4 hours
+# at most, on this one machine; then the checks run. If the job dies, they run.
+#
+# compiler caches: what a night's checks also leave behind. Only a scheduled
+# run on main saves ccache (.github/actions/gz-build; docs/notes/ci.md,
+# "Caches"), and the merge queue's run saves none, so on a night with no checks
+# each configuration is built once, one after the other on one machine, for its
+# cache alone.
+#
+# docs/notes/ci.md, "Nightly"; nightly-alarm.yml reads each run.
+on:
+  schedule:
+    - cron: "23 2 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-nightly
+  cancel-in-progress: false
+
+# Every third-party action is pinned to a full commit SHA; the comment names
+# the release. Update both together (docs/notes/ci.md).
+jobs:
+  turn:
+    name: nightly turn
+    runs-on: ubuntu-24.04
+    # the wait's 240 minutes and the lookups; GitHub's own limit is 360
+    timeout-minutes: 270
+    # actions: read, for the merge queue's runs and their jobs; contents: read, for the checkout
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.turn.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Did the merge queue check this commit whole? If not, let it go first
+        id: turn
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/ci-night.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
+
+  checks:
+    name: checks
+    needs: turn
+    # Only a plain "false" skips them: a turn that failed or said nothing runs them.
+    if: ${{ !cancelled() && needs.turn.outputs.run != 'false' }}
+    # What ci-label.yml grants: signer boundary and no addresses ask for it.
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
+    uses: ./.github/workflows/ci.yml
+
+  caches:
+    name: compiler caches (${{ matrix.config }})
+    needs: turn
+    if: ${{ !cancelled() && needs.turn.outputs.run == 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50   # as the jobs of ci.yml that build and test the same configurations
+    strategy:
+      fail-fast: false
+      max-parallel: 1   # one machine: the caches only save time
+      matrix:
+        config: [gcc-off, gcc-on, clang-plain, clang-asan, msan, valgrind, debug, fuzz, interface]
+        include:
+          - config: interface
+            targets: gz-api-fake gazpacho-test   # what ci.yml's "interface in a browser" builds
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build, and save the compiler cache
+        uses: ./.github/actions/gz-build
+        with:
+          config: ${{ matrix.config }}
+          targets: ${{ matrix.targets }}

@@ -140,6 +140,166 @@ core/signing/sign_tx.c:85 return 0;->return 1;
 - 185 of the 185 survivors seen only on 2026-12-18 (older code) have not been rerun on main yet; until then they are listed above as survivors.
 - Both lists go to GitHub's runners with `tools/signing-mutants.py mutants --names FILE` (D-sigsurv-6).
 
+## The nights of 2026-12-27 and 12-29: 153 survivors with no row yet
+
+Written 2027-01-01 (job nightly). The signing shards of runs 52104295757 (commit 95134a9d) and 52532446155 (9156f5ed), the stopped ones' logs included, print 288 survivors. Mapped by the line's text, 100 have a row in the table below. The other 188 are new here ("Still to run" below counts the mutants no earlier night had run). They are 153 different mutants on main d9a4f6e0, named below as the tool names them there, and 3 on lines main has changed since (`signing.c:1229` `<` to `<=` and `signing.c:999` `==` to `!=`, as on 95134a9d, and `signing.c:2489` `delete`, as on be9a983a). **None of them is triaged, and none has been run again since**: each needs a test or a proof, as the table's rows have, in a pull request of its own. Until then a nightly run is red whenever one of their shards runs. To run them: put the block in FILE, then `tools/signing-mutants.py mutants ... --names FILE`.
+
+```
+core/signing/round_msg.c:20 (?<![<>=!-])<(?![<=])-><=
+core/signing/round_msg.c:58 return 0;->return 1;
+core/signing/round_msg.c:71 <=-><
+core/signing/round_msg.c:72 <=-><
+core/signing/round_msg.c:212 \|\|->&&
+core/signing/round_msg.c:296 (?<![<>=!-])<(?![<=])-><=
+core/signing/round_msg.c:296 (?<![<>=-])>(?![>=])->>=
+core/signing/round_msg.c:302 (?<![<>=-])>(?![>=])->>=
+core/signing/round_msg.c:380 delete
+core/signing/round_msg.c:385 (?<![<>=!-])<(?![<=])-><=
+core/signing/round_msg.c:404 delete
+core/signing/round_msg.c:456 delete
+core/signing/sign_tx.c:231 (?<![<>=!-])<(?![<=])-><=
+core/signing/sign_tx.c:238 \|\|->&&
+core/signing/sign_tx.c:241 (?<![<>=!-])<(?![<=])-><=
+core/signing/sign_tx.c:301 (?<![<>=!-])<(?![<=])-><=
+core/signing/sign_tx.c:314 (?<![<>=!-])<(?![<=])-><=
+core/signing/sign_tx.c:334 delete
+core/signing/signing.c:183 &&->||
+core/signing/signing.c:185 delete
+core/signing/signing.c:213 return 1;->return 0;
+core/signing/signing.c:214 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:249 ==->!=
+core/signing/signing.c:249 return 0;->return 1;
+core/signing/signing.c:324 delete
+core/signing/signing.c:771 delete
+core/signing/signing.c:887 delete
+core/signing/signing.c:888 delete
+core/signing/signing.c:889 delete
+core/signing/signing.c:1279 \|\|->&&
+core/signing/signing.c:1318 (?<![<>=-])>(?![>=])->>=
+core/signing/signing.c:1326 delete
+core/signing/signing.c:1346 delete
+core/signing/signing.c:1373 return 0;->return 1;
+core/signing/signing.c:1394 delete
+core/signing/signing.c:1403 <=-><
+core/signing/signing.c:1458 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:1458 (?<![<>=-])>(?![>=])->>=
+core/signing/signing.c:1458 >=->>
+core/signing/signing.c:1475 >=->>
+core/signing/signing.c:1479 return 0;->return 1;
+core/signing/signing.c:1501 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:1502 >=->>
+core/signing/signing.c:1553 (?<![<>=-])>(?![>=])->>=
+core/signing/signing.c:1553 \|\|->&&
+core/signing/signing.c:1561 <=-><
+core/signing/signing.c:1562 &&->||
+core/signing/signing.c:1660 delete
+core/signing/signing.c:1661 ==->!=
+core/signing/signing.c:1662 delete
+core/signing/signing.c:1667 delete
+core/signing/signing.c:1678 delete
+core/signing/signing.c:1725 delete
+core/signing/signing.c:1726 delete
+core/signing/signing.c:1734 delete
+core/signing/signing.c:1808 delete
+core/signing/signing.c:1838 delete
+core/signing/signing.c:1839 delete
+core/signing/signing.c:1848 delete
+core/signing/signing.c:1877 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:1878 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:1930 \|\|->&&
+core/signing/signing.c:1934 delete
+core/signing/signing.c:1977 delete
+core/signing/signing.c:1994 delete
+core/signing/signing.c:2000 delete
+core/signing/signing.c:2004 delete
+core/signing/signing.c:2014 delete
+core/signing/signing.c:2018 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:2020 delete
+core/signing/signing.c:2080 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:2081 >=->>
+core/signing/signing.c:2099 >=->>
+core/signing/signing.c:2148 delete
+core/signing/signing.c:2221 >=->>
+core/signing/signing.c:2241 delete
+core/signing/signing.c:2390 delete
+core/signing/signing.c:2540 ==->!=
+core/signing/signing.c:2574 >=->>
+core/signing/signing.c:2626 return 0;->return 1;
+core/signing/signing.c:2718 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:2803 delete
+core/signing/signing.c:2854 &&->||
+core/signing/signing.c:2854 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:2854 \+ 1\b->- 1
+core/signing/signing.c:2870 delete
+core/signing/signing.c:2871 \+ 1\b->- 1
+core/signing/signing.c:2871 delete
+core/signing/signing.c:2917 (?<![<>=-])>(?![>=])->>=
+core/signing/signing.c:2917 \|\|->&&
+core/signing/signing.c:2918 >=->>
+core/signing/signing.c:2940 delete
+core/signing/signing.c:2944 delete
+core/signing/signing.c:2961 delete
+core/signing/signing.c:2964 ==->!=
+core/signing/signing.c:2978 delete
+core/signing/signing.c:2984 delete
+core/signing/signing.c:3019 delete
+core/signing/signing.c:3021 ==->!=
+core/signing/signing.c:3042 return 1;->return 0;
+core/signing/signing.c:3079 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:3126 delete
+core/signing/signing.c:3127 delete
+core/signing/signing.c:3128 delete
+core/signing/signing.c:3130 delete
+core/signing/signing.c:3145 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:3146 delete
+core/signing/signing.c:3148 delete
+core/signing/signing.c:3219 delete
+core/signing/signing.c:3227 return 0;->return 1;
+core/signing/signing.c:3239 return 0;->return 1;
+core/signing/signing.c:3266 (?<![<>=-])>(?![>=])->>=
+core/signing/signing.c:3266 >=->>
+core/signing/signing.c:3266 \|\|->&&
+core/signing/signing.c:3279 >=->>
+core/signing/signing.c:3284 return 0;->return 1;
+core/signing/signing.c:3294 return 0;->return 1;
+core/signing/signing.c:3323 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:3323 return 0;->return 1;
+core/signing/signing.c:3337 \|\|->&&
+core/signing/signing.c:3337 return 0;->return 1;
+core/signing/signing.c:3346 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:3363 return 0;->return 1;
+core/signing/signing.c:3489 !=->==
+core/signing/signing.c:3525 \|\|->&&
+core/signing/signing.c:3526 \|\|->&&
+core/signing/signing.c:3537 delete
+core/signing/signing.c:3567 \|\|->&&
+core/signing/signing.c:3577 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:3579 \|\|->&&
+core/signing/signing.c:3624 delete
+core/signing/signing.c:3641 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:3668 delete
+core/signing/signing.c:3703 delete
+core/signing/signing.c:3705 delete
+core/signing/signing.c:3734 \|\|->&&
+core/signing/signing.c:3752 delete
+core/signing/signing.c:3764 \|\|->&&
+core/signing/signing.c:3777 delete
+core/signing/signing.c:3787 \|\|->&&
+core/signing/signing.c:3789 \|\|->&&
+core/signing/signing.c:3852 delete
+core/signing/signing.c:3853 delete
+core/signing/signing.c:3859 \|\|->&&
+core/signing/signing.c:3880 \|\|->&&
+core/signing/signing.c:3881 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:3886 delete
+core/signing/signing.c:3961 \|\|->&&
+core/signing/signing.c:4013 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:4016 \|\|->&&
+core/signing/signing.c:4047 (?<![<>=-])>(?![>=])->>=
+core/signing/signing.c:4053 (?<![<>=!-])<(?![<=])-><=
+core/signing/signing.c:4054 delete
+```
+
 ## One-past reads inside the same struct (D-sigsurv-8 (d)): every site
 
 A loop one entry past its count, where the entry past it is still inside the engine's struct, so no sanitizer sees it. Each is tested by making the bytes past the count read as a matching entry (with a control that counts it), so the wrong read changes the outcome:

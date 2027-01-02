@@ -23,7 +23,8 @@ Checked:
   2. a row's status is green, partial, red or owed; green and partial rows name ctests
      (in backticks) that are registered (add_test, or the hostile foreach), each a
      hostile_* ctest or one listed for that case in OUTSIDE, never this check or
-     ci_changes, and none with WILL_FAIL or DISABLED; every case heading of 5.2 has the
+     ci_changes, and none with WILL_FAIL or DISABLED; the row of a case in REQUIRED is
+     green and names each ctest required there, which the manifest holds with its command; every case heading of 5.2 has the
      form "**HH-n. ";
   3. a red row's ctest is registered, listed in tests/hostile/expected-red.txt under the
      same case, runs a script of tests/hostile/, and passes only on its "EXPECTED-RED HH-n: "
@@ -95,7 +96,11 @@ OUTSIDE = {"HH-16": ("test_payment_extpay", "test_payment_forward"), "HH-23": ("
                      "program_chain_real_two-slow", "program_chain_real_crowd1", "program_chain_real_crowd2",
                      "program_chain_real_crowd3", "program_chain_real_rows", "program_chain_real_backlog"),
            "HH-31": ("chain_guard", "program_chain_real_bytes", "program_chain_real_tip"),
-           "HH-48": ("node_planfirst", "node_planfirst_release")}
+           "HH-42": ("node_solo_gate_walk",), "HH-48": ("node_planfirst", "node_planfirst_release")}
+# Ctests a case's row must name, whatever else it names, in the manifest with the command that row means: the one test
+# that sees the good case pass, where every other test of the case is content with a refusal. node_solo_gate_walk is the
+# only test of the zero-balance gate that sees a solo tree's member credited (over the library that loads a solo tree).
+REQUIRED = {"HH-42": {"node_solo_gate_walk": ["${BUILD}/test_node_solo", "solo-gate"]}}
 NEVER = ("ci_changes", "hostile_cases_listed")
 OWN = "hostile_cases_listed"
 # The one command each red ctest may run (re-check 2, R2-M1 and M-R4), keyed by ctest: its script, which must
@@ -973,6 +978,13 @@ def check(root, build=None, consume=True, run_red_cases=False):
                     "no pass expression, no other label), not %s" % (OWN, ";".join(OWN_LABELS), own_named))
     man, merrs = load_manifest(root)
     errs += merrs if man is None else manifest_errors(man, red, rows)
+    for c, want in sorted(REQUIRED.items()):
+        status, names, _m = rows.get(c, ("", [], ""))
+        for n, cmd in sorted(want.items()):
+            if status != "green" or n not in names:
+                errs.append("%s: its row must be green and name %s (REQUIRED)" % (c, n))
+            if man is not None and man.get(n, {}).get("command") != cmd:
+                errs.append("%s: %s must run %s in the manifest (REQUIRED)" % (c, n, " ".join(cmd)))
     if build:
         errs += build_errors(build, red, root)
         errs += effective_errors(build, root)
@@ -997,6 +1009,15 @@ def append(text):
 SOURCE_FAULTS = [
     (RED, lambda t: "\n".join(l for l in t.splitlines() if not l.startswith("HH-12 ")) + "\n",
      "a red case dropped from expected-red.txt", "expected-red.txt"),
+    (TM, lambda t: t.replace("`hostile_solo_gate`, `node_solo_gate_walk`", "`hostile_solo_gate`", 1),
+     "the gate's row without the one test that sees a credit given", "must be green and name node_solo_gate_walk"),
+    (TM, lambda t: re.sub(r"^(\| HH-42 \| )green", r"\1partial", t, count=1, flags=re.M),
+     "the gate's row no longer green", "must be green and name node_solo_gate_walk"),
+    ("CMakeLists.txt", lambda t: t.replace("add_test(NAME node_solo_gate_walk COMMAND test_node_solo solo-gate)\n", "", 1),
+     "the one test that sees a credit given no longer registered", "node_solo_gate_walk is not registered"),
+    (MANIFEST, lambda t: re.sub(r'("node_solo_gate_walk": \{\s*"command": \[\s*"\$\{BUILD\}/)test_node_solo"',
+                                r'\1test_node_lobby"', t, count=1),
+     "that test run over the library that credits nobody", "node_solo_gate_walk must run"),
     (TM, lambda t: re.sub(r"^\| HH-15 \|.*\n", "", t, count=1, flags=re.M), "a case with no map row", "no row"),
     (TM, lambda t: re.sub(r"^(\| HH-13 \| )owed", r"\1green", t, count=1, flags=re.M),
      "a green row naming no registered ctest", "names no ctest"),

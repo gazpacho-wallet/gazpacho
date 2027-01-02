@@ -318,7 +318,10 @@ add_test(NAME node_solo_locked COMMAND test_node_lobby solo)
 # The zero-balance gate's last question (safety-rule.md 3a; tests/node/solo_gate.h sgn_walk): a credit only while the exit
 # engine holds the plan and the payouts of this funding. The same cases as hostile_solo_gate, over the library that can
 # make such a plan; over the one every program links, hostile_solo_gate finds no credit at all.
+# The one test of the gate that sees a credit given, so the hostile list requires it (HH-42; REQUIRED in
+# tools/check-hostile-cases.py): a gate that refused everybody would pass every other.
 add_test(NAME node_solo_gate_walk COMMAND test_node_solo solo-gate)
+set_tests_properties(node_solo_gate_walk PROPERTIES LABELS hostile)
 # Its member's end date in the whole node (exit.md 6.4a; tests/node/solo_walk.h): paid once at E over kills, a lying
 # source, a reorganisation, a full journal, a locked wallet and a second attempt; and that the library every program
 # links holds no payouts and no plan for a solo tree.
@@ -847,8 +850,8 @@ if(Python3_FOUND)
   # tools/check-mutant-lists.py (CI's "mutant lists apply"): entries that do not apply, orphaned or unread triage
   # notes, and new mutants with no test of their runner are refused, by file and line; on throwaway trees, then this tree
   add_test(NAME check_mutant_lists COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_mutant_lists.py)
-  # The deep-checks queue (tools/deep-checks.py queue): the nightly run never waits, no two runs wait for each
-  # other, a re-run queues by its new start; a dry run against a stand-in gh (GitHub is not called)
+  # No deep-checks run holds a runner while it waits (GitHub's own line, "queue: max"), and no night is lost in silence
+  # (tools/deep-checks.py tonight: put off, carried, shown); against a stand-in gh (GitHub is not called)
   add_test(NAME deep_checks_queue COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_queue.py)
   # A mutation runner that runs no mutant (its baseline or preparation failed) is a "broken" shard, named first in the
   # summary, which then fails; the storage runner builds the sources and fuzz targets the storage CMake file lists
@@ -856,6 +859,10 @@ if(Python3_FOUND)
   # The deep checks' summary fails when any job that was due failed, was cancelled, timed out or did not start, and names
   # it; a suite not due that night is listed as such: on recorded runs (2026-12-27: 16 red signing shards), nothing built
   add_test(NAME deep_checks_summary COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_summary.py)
+  # The nightly deep checks' turn (tools/deep-checks.py nightly): each suite every second night, the mutation shards
+  # finished longest ago first, none starved with the recorded waits for runners and random losses, no mutant losing its shard; the summary is
+  # red for anything not run, under its own heading; planted nights and a stand-in gh, nothing built
+  add_test(NAME deep_checks_nightly COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_nightly.py)
   # The deep checks' regtest selection (tools/deep-checks.py regtest-tests): a test needs a node when its script, or a
   # module it imports from its folder, reads GZ_BITCOIN_BIN (tower_regtest_late); never an opt-in live test
   add_test(NAME deep_checks_regtest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_regtest.py)
@@ -912,6 +919,9 @@ if(Python3_FOUND)
            ${CMAKE_CURRENT_SOURCE_DIR})
   add_test(NAME ci_first_configure_selftest
            COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-first-configure.py --self-test)
+  # The nightly run of CI (tools/ci-night.py, ci-nightly.yml): not run again on a commit whose merge run ran every check,
+  # else it waits for the merge queue up to its limit; what cannot be read counts for running; a stand-in gh, nothing built
+  add_test(NAME ci_night COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_night.py)
   # CI's shared third-party sources (.github/actions/ci-sources): a wrong commit, a missing object, a changed
   # file or tarball are refused, a missing copy is fetched, a download that fails twice works on the third try,
   # and every job that configures the project takes its sources that way; stand-in repositories, nothing built
@@ -921,7 +931,7 @@ if(Python3_FOUND)
   # ci-change-reviewed bound to the head commit (an older commit's, a fast-forward, a force-push back and forth),
   # pull request and merge group events against a stand-in GitHub API, and its step in ci.yml; nothing built
   add_test(NAME ci_change_label COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_ci_change_label.py)
-  # Cancelling superseded pull-request runs (ci.yml, deep-checks.yml: pull_request only, one pull request's group)
+  # Cancelling superseded pull-request runs (ci.yml, deep-checks-smoke.yml: pull_request only, one pull request's group)
   # and the red-nightly alarm (nightly-alarm.yml, tools/nightly-alarm.py): ci.yml asks for nothing beyond what
   # ci-label.yml grants, the issue job runs only when NIGHTLY_ALARM_ISSUE is 'true', and the tool against a stand-in
   # gh; nothing built

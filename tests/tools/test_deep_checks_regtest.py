@@ -14,10 +14,20 @@ regtest-tests, the regtest job's "every test that needs a node" step in
 2. On this source tree: tower_regtest_late's script (which reads the
    variable only through regtest_tower) and program_recover_api's are
    selected, program_slice1_signet's (opt-in, live) is not.
+3. The two parts (tools/regtest-weights.json): each test in exactly one, the
+   same split in both jobs, and no part planned above 70 % of the tests'
+   budget, whatever order ctest takes. The one job there was until 2027-01-02
+   is above it: 87 % measured.
+4. The workflow: each part runs its own tests with the budget planned for; the
+   tree and the hostile-host suite run once each; a failed part does not stop
+   the other; the helper's files are checked out.
 Standard library only; nothing is built.
 """
 import importlib.util
+import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 
@@ -42,6 +52,62 @@ def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         f.write(text)
+
+
+with open(os.path.join(ROOT, "tools", "regtest-weights.json")) as f:
+    WEIGHTS = json.load(f)
+with open(os.path.join(ROOT, ".github", "workflows", "deep-checks.yml")) as f:
+    text = f.read()
+JOB = text[text.index("\n  regtest:\n"):text.index("\n  diag-overhead:\n")]
+PARTS = [int(x) for x in re.search(r"(?m)^        part: \[(.*)\]$", JOB).group(1).split(",")]
+BUDGET = int(re.search(r"(?m)^          b=(\d+); d=.*\n.*regtest tests, part", JOB).group(1))
+
+
+def parts():
+    names = sorted(WEIGHTS["tests"])
+    got = dc.regtest_parts(names, len(PARTS))
+    check(sorted(n for p, _ in got for n in p) == names and len(got) == len(PARTS) == 2, "each of the %d tests is in exactly one of the parts" % len(names))
+    worst = lambda of, ns=names: max(m for _, m in dc.regtest_parts(ns, of))
+    limit = dc.REGTEST_SHARE * BUDGET
+    check(worst(len(PARTS)) <= limit, "no part is planned above 70 %% of its %d minutes: %.0f" % (BUDGET, worst(len(PARTS))))
+    check(worst(1) > limit, "the one job there was is: %.0f minutes" % worst(1))
+    check(worst(len(PARTS), names + ["new_%d" % i for i in range(3)]) <= limit, "nor with three new tests nobody has timed")
+    check(set(WEIGHTS["estimated"]) <= set(names) and all(w > 0 for w in WEIGHTS["tests"].values()), "every weight is a time, every estimate one of them")
+    # the command itself: a stand-in ctest lists a made-up tree's tests
+    with tempfile.TemporaryDirectory() as tmp:
+        src, listed = os.path.join(tmp, "src"), []
+        write(os.path.join(src, "needs.py"), "GZ_BITCOIN_BIN = 1\n")
+        for n in ["alpha", "beta", "gamma", "delta", "epsilon"] + ["t%d" % i for i in range(60)]:
+            listed.append({"name": n, "command": ["python3", os.path.join(src, "needs.py")]})
+        listed.append({"name": "other", "command": ["true"]})
+        write(os.path.join(tmp, "ctest"), "#!/bin/sh\ncat '%s'\n" % os.path.join(tmp, "list.json"))
+        write(os.path.join(tmp, "list.json"), json.dumps({"tests": listed}))
+        os.chmod(os.path.join(tmp, "ctest"), 0o755)
+        env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"])
+
+        def ask(*more):
+            p = subprocess.run([sys.executable, "-I", TOOL, "regtest-tests", tmp, src, *more], env=env, capture_output=True, text=True)
+            return p.returncode, re.findall(r"[^|()^$\\]+", p.stdout.strip()), p.stderr
+        whole = ask()[1]
+        got = [ask(str(i), "2", "--budget", "110") for i in PARTS]
+        check(len(whole) == 65 and sorted(got[0][1] + got[1][1]) == sorted(whole) and "other" not in whole,
+              "the command: the two parts together are the whole selection, each test once")
+        check("::warning title=regtest part 1 of 2::planned" in got[0][2] and "::warning" not in ask("1", "9", "--budget", "110")[2],
+              "a part planned above 70 % of its budget is told on the run's page")
+        check(ask("3", "2")[0] != 0, "there is no third part of two")
+
+
+def workflow():
+    check("    name: regtest (${{ matrix.part }} of 2, Bitcoin Core 29.2)\n" in JOB and PARTS == [1, 2], "two parts, named so")
+    check('regtest-tests build src "$PART" "$PARTS" --budget %d)' % BUDGET in JOB and "          PART: ${{ matrix.part }}\n" in JOB
+          and "          PARTS: ${{ strategy.job-total }}\n" in JOB, "each runs its own part, planned against the budget it has")
+    check("      fail-fast: false\n      max-parallel: 1 " in JOB, "a failed part does not stop the other; one runner at a time")
+    for step, part in (("A T1 tree on regtest", 1), ("The hostile-host suite", 2)):
+        check(re.search(r"      - name: %s.*\n        if: steps\.has\.outputs\.run == 'true' && matrix\.part == %d\n" % (step, part), JOB) is not None,
+              "%s runs once, in part %d" % (step, part))
+    check("          name: deep-regtest-${{ matrix.part }}\n" in JOB, "each part keeps its own results")
+    check(all("            %s\n" % f in JOB for f in ("tools/deep-checks.py", "tools/time_shards.py", "tools/regtest-weights.json")),
+          "the files the split needs are checked out")
 
 
 def main():
@@ -76,6 +142,8 @@ def main():
     check(dc.needs_node(p("tests", "program", "recover_api.py"), src) == 1, "program_recover_api's script needs a node")
     check(dc.needs_node(p("tests", "program", "slice1_signet.py"), src) == 0,
           "program_slice1_signet's (opt-in, live signet) is not a regtest test")
+    parts()
+    workflow()
     if failures:
         print("FAIL: %d check(s)" % len(failures))
         return 1

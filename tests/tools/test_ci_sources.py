@@ -292,7 +292,7 @@ for name in ("ci-sources", "gz-build"):
           name + ": a download with a wrong digest fails its step, not the job")
     drop, use = text.find('[ "$SHARED" = success ] || rm -rf "$RUNNER_TEMP/ci-sources"'), text.find('sources.sh" use ')
     check("SHARED: ${{ steps.shared.outcome }}" in text and 0 < drop < use, name + ": what a failed download left is deleted before sources.sh, which warns")
-for name in ("deep-checks.yml", "regtest-helpers.yml", "regtest-mass-exit.yml"):
+for name in ("deep-checks-smoke.yml", "regtest-helpers.yml", "regtest-mass-exit.yml"):
     paths = re.search(r"\n    paths:\n((?:      - .*\n)+)", code(read(".github", "workflows", name)))
     check(paths and "      - .github/actions/ci-sources/**\n" in paths.group(1), name + ": a change to the shared sources runs it")
 scope = re.search(r"grep -Eq '([^']+)' <<< \"\$changed\"", read(".github", "workflows", "wallet-break-checks.yml"))

@@ -36,7 +36,8 @@ file with no timeout-minutes fails the check (GitHub's default is 6 hours),
 whether or not it ran. A job of the run that matches no job of the workflow
 file is listed and not judged. --markdown prints the table for a pull
 request. nightly-alarm.yml runs it after every merge-queue run and every
-nightly run of ci.yml, so a job that nears its limit turns that check red while
+nightly run of ci.yml (not judged, and no failure: a night whose checks were not
+run again, "nightly turn" passed and "checks" skipped, tools/ci-night.py), so a job that nears its limit turns that check red while
 its run is still green. Standard library only (and the gh command for RUN_ID).
 """
 import argparse
@@ -161,6 +162,12 @@ def table(runs, jobs):
     return rows, others, [job for job, _, limit in jobs if limit is None]
 
 
+def stood_down(api_jobs):
+    """Is this a night whose checks the merge queue had already run on the same commit (tools/ci-night.py)?"""
+    ends = {j.get("name"): j.get("conclusion") for j in api_jobs}
+    return ends.get("nightly turn") == "success" and ends.get("checks") == "skipped"
+
+
 def verdict(share):
     return "FAIL" if share > FAIL_SHARE else "WATCH" if share > WATCH_SHARE else "ok"
 
@@ -208,6 +215,9 @@ def main(argv):
             sys.exit("gh api failed for run %s: %s" % (run, r.stderr.strip()))
         runs.append(("run %s" % run, parse_jobs(r.stdout)))
     rows, unmatched, unlimited = table(runs, jobs)
+    if not rows and not unlimited and all(stood_down(api_jobs) for _, api_jobs in runs):
+        print("PASS: nothing to judge: the checks did not run again that night, the merge queue had run them on the same commit")
+        return 0
     if not rows:
         print("FAIL: no job of %s ran to an end in what was given" % os.path.basename(a.workflow))
         return 1

@@ -18,6 +18,10 @@ a tenth of a second: runners differ by about a fifth in speed from run to
 run, and the median of several runs follows the mutant, not the runner. With
 --signer it is the slowest of them: medians of fast runners put signer shards
 over their limit (2026-12-29).
+The longest setup in the logs (from a job's first line to its "unmutated tree
+built ..." line: checkout, packages, first build, the tests on the unmutated
+tree) is written as "setup_min", in minutes: the SETUP of tools/mutate-node.py
+may not be below it (tests/tools/test_node_mutant_shards.py).
 Mutants seen in no log keep their old weight; --prune drops those (a mutant
 no longer listed). --signer reads the jobs "signer mutants (shard ...)" and
 writes tools/signer-mutant-weights.json. tools/mutate-node.py --shard (and
@@ -69,6 +73,18 @@ def times(text, seen):
             prev = t
 
 
+def setup(text):
+    """The minutes from a job log's first line to its "unmutated tree built" line, or None."""
+    first = None
+    for line in text.splitlines():
+        m = STAMP.match(line.lstrip("\ufeff"))
+        if m:
+            first = stamp(m.group(1)) if first is None else first
+            if START.match(m.group(2)):
+                return (stamp(m.group(1)) - first) / 60
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("logs", nargs="*")
@@ -83,13 +99,16 @@ def main():
     if a.weights is None:
         a.weights = SIGNER_WEIGHTS if a.signer else WEIGHTS
     jobname = "signer mutants (shard" if a.signer else "node mutants (shard"
-    seen = {}
+    seen, setups = {}, []
     for path in a.logs:
         with open(path, errors="replace") as f:
-            times(f.read(), seen)
+            text = f.read()
+        times(text, seen)
+        setups.append(setup(text))
     for run in a.run:
         for text in ci_job_logs.run_logs(run, (jobname,)):
             times(text, seen)
+            setups.append(setup(text))
     if not seen:
         print("FAIL: no timed mutant result lines found")
         return 1
@@ -100,11 +119,15 @@ def main():
     for name, secs in seen.items():
         new[name] = round(max(secs) if a.signer else statistics.median(secs), 1)
     data["tests"] = dict(sorted(new.items()))
+    setups = [s for s in setups if s is not None]
+    if setups:
+        data["setup_min"] = round(max(setups), 1)
     with open(a.weights, "w") as f:
         json.dump(data, f, indent=1)
         f.write("\n")
     changed = sum(1 for n in seen if old.get(n) != new[n])
-    print("%d mutants timed, %d weights changed, %d mutants in the file" % (len(seen), changed, len(new)))
+    print("%d mutants timed, %d weights changed, %d mutants in the file; the longest setup %s minutes" % (
+        len(seen), changed, len(new), data.get("setup_min", "?")))
     return 0
 
 

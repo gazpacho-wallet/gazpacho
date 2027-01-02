@@ -53,7 +53,9 @@ The guarded paths (PROTECTED below):
     file tools/mutant-scope.json, tools/mutant_lists.py (which it reads),
     tools/ci-mutant-scope.py (the scope file's check) and
     tests/tools/test_ci_changes.py; and the red-nightly alarm
-    (tools/nightly-alarm.py, tests/tools/test_ci_cancel_alarm.py);
+    (tools/nightly-alarm.py, tests/tools/test_ci_cancel_alarm.py); and
+    whether main is checked again tonight (tools/ci-night.py,
+    tests/tools/test_ci_night.py);
   - the test of the shared third-party sources every build is made from
     (.github/actions/ci-sources): tests/tools/test_ci_sources.py;
   - the handbook's gate and its refresh: tools/check-handbook.py (what the
@@ -68,7 +70,7 @@ The guarded paths (PROTECTED below):
     tools/valgrind-weights.json, tools/mutate-node.py,
     tools/node-mutant-weights.json, tools/mutate-signer.py,
     tools/signer-mutant-weights.json; which deep checks and mutants a run
-    picks: tools/deep-checks.py; how long and on what the fuzzers run:
+    picks: tools/deep-checks.py, tools/regtest-weights.json; how long and on what the fuzzers run:
     tools/run-fuzz.sh; the node version every regtest run needs:
     tools/core-floor.py; and the tests of these tools (test_ctest_shards,
     test_msan_shards, test_memcheck_shards, test_node_mutant_shards,
@@ -132,8 +134,8 @@ PROTECTED = (
     # scope file and the code it reads, the check of that file, and the red-nightly alarm (review C of
     # #402, M2): a change to them is a change to CI.
     (re.compile(r"^(tools/(ci-changes\.py|mutant-scope\.json|mutant_lists\.py|ci-mutant-scope\.py"
-                r"|nightly-alarm\.py)|tests/tools/(test_ci_changes|test_ci_cancel_alarm|test_ci_sources)\.py)$"),
-     "what decides which checks run (tools/ci-changes.py, its scope file and their tests) or the nightly alarm"),
+                r"|nightly-alarm\.py|ci-night\.py)|tests/tools/(test_ci_changes|test_ci_cancel_alarm|test_ci_sources|test_ci_night)\.py)$"),
+     "what decides which checks run (tools/ci-changes.py, its scope file, tools/ci-night.py and their tests) or the nightly alarm"),
     # The handbook's gate and its refresh (#405): the check decides, by event, what the required job
     # "handbook up to date" fails on and who may change the committed page; the refresh script is what the
     # one workflow job with a token that may push runs. The generator they both run
@@ -147,7 +149,7 @@ PROTECTED = (
     # guarded here, runs or reads a file under tools/ (or a .json or .txt data file) that is neither
     # guarded nor named there as one that decides nothing about what runs.
     (re.compile(r"^(tools/(ctest-shard\.py|time_shards\.py|ctest-weights-[\w-]+\.json|msan-shard\.py"
-                r"|msan-weights\.json|ci-valgrind\.py|valgrind-tests\.py|valgrind-weights\.json|deep-checks\.py"
+                r"|msan-weights\.json|ci-valgrind\.py|valgrind-tests\.py|valgrind-weights\.json|deep-checks\.py|regtest-weights\.json"
                 r"|mutate-node\.py|mutate-signer\.py|node-mutant-weights\.json|signer-mutant-weights\.json"
                 r"|run-fuzz\.sh|core-floor\.py)"
                 r"|tests/tools/(test_ctest_shards|test_msan_shards|test_memcheck_shards|test_node_mutant_shards"
