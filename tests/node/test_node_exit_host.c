@@ -682,7 +682,7 @@ static void test_check_before_funding(void)
     r = put_round(0);
     /* a signature the test did not make: refused, no slot taken */
     r->final_sig[0][5] ^= 1;
-    CHECK(is(check_saving(r), "exit-plan-refused-signature"));
+    CHECK(is(check_saving(r), "exit-plan-refused-signature"));   /* an INTERIM tree is not asked of the recovery: kills planfirst-asked-for-all */
     CHECK(gz_xs_find(node(), SCOPE) == NULL);
     r->final_sig[0][5] ^= 1;
     /* a transaction that is not the tree the lobby's terms give */

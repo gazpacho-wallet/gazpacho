@@ -47,12 +47,26 @@ gz_status_t gz_rec_load(gz_node_t *c, const gz_record_t *rec)
     return GZ_ERR_VERSION;                                                              /* RULE-NODE:REC_OLD_PROGRAM */
 }
 
+/* A solo tree's funding in a release: refused, always. There is no recovery here to get the host's money back. */
+const char *gz_rec_check(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, const gz_tree_proposal_t *p,
+                         gz_action_list_t *out, gz_status_t *st)
+{
+    (void)c;
+    (void)scope;
+    (void)r;
+    (void)p;
+    (void)out;
+    *st = GZ_OK;
+    return "exit-plan-refused-no-recovery";                                             /* RULE-NODE:REC_CHECK_NOT_RELEASED */
+}
+
 #else
 
 #define REC_TICK_MS 240000u              /* T_dl is to be asked every wake_s / 2 at least (exit_tdl.h) */
 #define REC_SOON_MS 1000u                /* more to do than one step holds */
 #define REC_RESEND_MS 600000u            /* the clock's own rounds: what was sent is sent again this often */
 #define REC_INPUTS_MAX (512u + 67u * GZ_REC_MAX_MEMBERS + 64u * GZ_REC_MAX_NODES)
+#define REC_WAIT_MS 3600000u             /* an acked attempt waits this long for the chain view, then it fails (D-planfirst-3) */
 /* What one act may add: a package with its child, or a record; a step that has less room goes on in the next. */
 #define REC_ACT_BYTES (GZ_XHR_MAX_COMMIT + 1024u)
 #define REC_ACT_ACTIONS 4u
@@ -86,6 +100,14 @@ typedef struct {
     gz_xhr_plan_t plan;
 } rec_t;
 
+/* An acked attempt whose plan waits for the chain view (gz_rec_check): what its outcome is given from again. */
+typedef struct {
+    int on;
+    uint8_t scope[32], round[32], check[32];
+    uint16_t attempt;
+    uint64_t since;                      /* the monotonic time it began to wait, this run */
+} rec_wait_t;
+
 struct rec_mem {
     int started, have_rules, timer_soon;
     uint32_t tip;                        /* the counted tip, last given */
@@ -114,6 +136,9 @@ struct rec_mem {
     uint8_t scripts[GZ_REC_MAX_MEMBERS][34], sigs[GZ_REC_MAX_NODES][64], keys[GZ_REC_MAX_MEMBERS][33], levels[GZ_TREE_MAX_DEPTH];
     rec_t f[GZ_REC_MAX];
     rec_t was;                           /* the plan a new one takes the place of, until that is saved */
+    rec_wait_t wait[GZ_REC_MAX];         /* only an attempt that is to take an earlier plan's place waits; one more is refused */
+    size_t wait_at;
+    int follow, gave_way;                /* a plan saved by the check in this event: its watches are to be set; `was` gave way to it */
     gz_payouts_t ps;
     gz_tree_t tree;
 };
@@ -255,7 +280,7 @@ static int verify(void *ctx, const uint8_t *tx, size_t len, uint64_t amount, con
  * tree fee rate, 16 a channel's capacity, 18 the payouts' fee rate (u64); 20 the tree's levels (bytes); 22 how many of
  * them are fixed (u8); 24 the host's key (33); 26 the members' keys (33 each); 28 their payout scripts (34 each); 30 the
  * tree's signatures (64 each); 32 the spare delay the tree was built with (u32); 34, only in a plan that takes the place
- * of the lobby's earlier one: that one's funding txid and output (36). One record says both, so a kill leaves the one plan
+ * of an earlier one, the lobby's own or a dead lobby's: that one's funding txid and output (36). One record says both, so a kill leaves the one plan
  * or the other, never none and never two. */
 static void old_name(const rec_t *old, uint8_t v[36])
 {
@@ -415,9 +440,14 @@ gz_status_t gz_rec_load(gz_node_t *c, const gz_record_t *rec)
     if (!gz_rec_valid(r) || !fix(r, 0, 32, &v)) return GZ_ERR_CORRUPT;
     f = find(c, v.data);
     if (rec->type == GZ_REC_INPUTS) {
-        /* one plan a factory: a later one names the plan whose place it takes, and is of no use without it */
+        /* one plan a factory: a later one names the plan whose place it takes, and is of no use without it. With none of
+         * its own lobby held, the one it names is a dead lobby's */
         int has = gz_rec_find(r, 34, &v);
         uint8_t old[36] = { 0 };
+        for (size_t i = 0; i < GZ_REC_MAX && !f && has == 1 && v.len == 36; i++) {
+            old_name(&c->rec->f[i], old);
+            if (c->rec->f[i].used && memcmp(v.data, old, 36) == 0) f = &c->rec->f[i];   /* RULE-NODE:REC_REPLACES_DEAD */
+        }
         if (f) old_name(f, old);
         if (has != (f != NULL) || (f && (v.len != 36 || memcmp(v.data, old, 36) != 0))) return GZ_ERR_CORRUPT;   /* RULE-NODE:REC_REPLACES_NAMED */
         for (size_t i = 0; i < GZ_REC_MAX && !f; i++)
@@ -924,8 +954,8 @@ gz_status_t gz_rec_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *o
         return run(c, 0, 1, out);
     }
     if (e->kind == GZ_CHAIN_TIP_SYNCED) {
-        c->rec->synced = e->height == c->rec->tip && same(e->block_hash, c->rec->tip_hash);   /* not a block replaced at that
-                                                                * height (funding.c G-2) */  /* RULE-NODE:REC_SYNCED_THIS_BLOCK */
+        /* not a block replaced at that height (funding.c G-2) */
+        c->rec->synced = e->height == c->rec->tip && same(e->block_hash, c->rec->tip_hash);   /* RULE-NODE:REC_SYNCED_THIS_BLOCK */
         return run(c, 1, 0, out);
     }
     st = GZ_OK;
@@ -961,23 +991,51 @@ gz_status_t gz_rec_start(gz_node_t *c, gz_action_list_t *out)
     return st == GZ_OK ? timer(c, REC_SOON_MS, out) : st;
 }
 
-/* May the plan of `d` take the place of the lobby's earlier one (SOLO-SWITCHES.md row 15)? Only while the earlier one
- * can never be needed: no funding of this lobby was ever saved as signed or sent, the one planned now is d's own, and
- * nothing of the earlier plan was seen on chain, by a view that has answered for this tip, or begun. After a restore the
- * journal may be older than a sending: never, and the key epoch says so at every later start too. */
-static int may_replace(const gz_node_t *c, const rec_t *old, const gz_rec_def_t *d)
+/* Nothing of this plan was seen on chain, or begun, and its journal is this program's own. After a restore the journal
+ * may be older than a sending: never, and the key epoch says so at every later start too. */
+static int untouched(const gz_node_t *c, const rec_t *old)
 {
-    gz_outpoint_t op;
     if (old->epoch != epoch_now(c) || c->restored) return 0;                          /* RULE-NODE:REC_REPLACE_RESTORED */
-    if (!c->rec->synced || old->w_fund != W_ANSWERED) return 0;   /* not asked yet is not "not there" */  /* RULE-NODE:REC_REPLACE_ANSWERED */
     if (old->fund_height) return 0;                                                   /* RULE-NODE:REC_REPLACE_SEEN */
     for (uint32_t i = 0; i < old->plan.n_nodes; i++)
         if (old->in[i].height) return 0;
     for (uint32_t i = 0; i < old->plan.n; i++)
         if (old->x.m[i].noticed_at || old->x.m[i].started_at || old->x.m[i].loss_at) return 0;   /* RULE-NODE:REC_REPLACE_BEGUN */
+    return 1;
+}
+
+/* May the plan of `d` take the place of this earlier one (SOLO-SWITCHES.md rows 15 and 47)? Only while the earlier one
+ * can never be needed. Its own lobby's: no funding of the lobby was ever saved as signed or sent, and the one planned now
+ * is d's own. Another lobby's: every attempt of that lobby is over, none of them signed. And only once the chain view has
+ * answered (answered()). */
+static int may_replace(const gz_node_t *c, const rec_t *old, const gz_rec_def_t *d)
+{
+    gz_outpoint_t op;
+    if (!untouched(c, old)) return 0;
+    if (!same(old->plan.scope, d->scope)) return gz_fd_host_over(c, old->plan.scope);  /* RULE-NODE:REC_PLACE_OF_THE_DEAD */
     memcpy(op.txid, d->in->funding_txid, 32);
     op.vout = d->in->funding_vout;
     return gz_fd_host_never_sent(c, d->scope, &op);                                   /* RULE-NODE:REC_REPLACE_UNSENT */
+}
+
+/* The view has answered for this tip, the earlier funding among its questions: not asked yet is not "not there". */
+static int answered(const gz_node_t *c, const rec_t *old)
+{
+    return c->rec->synced && old->w_fund == W_ANSWERED;                               /* RULE-NODE:REC_REPLACE_ANSWERED */
+}
+
+/* The place a plan of this lobby takes: its own earlier plan's, a free one, or else a dead lobby's (one the view has
+ * answered about before one it has not). *old: the plan that gives way, or NULL. NULL: every place is held. */
+static rec_t *place_for(gz_node_t *c, const uint8_t scope[32], rec_t **old)
+{
+    struct rec_mem *m = c->rec;
+    rec_t *f = *old = find(c, scope);
+    for (size_t i = 0; i < GZ_REC_MAX && !f; i++)
+        if (!m->f[i].used) f = &m->f[i];
+    if (f) return f;
+    for (size_t i = 0; i < GZ_REC_MAX; i++)
+        if (untouched(c, &m->f[i]) && gz_fd_host_over(c, m->f[i].plan.scope) && (!f || !answered(c, f))) f = &m->f[i];
+    return *old = f;
 }
 
 /* The watches of a plan whose place was taken, given back. */
@@ -1001,46 +1059,324 @@ static gz_status_t unwatch(const rec_t *f, gz_action_list_t *out)
 
 /* ---- before funding (exit.md 6.8) ------------------------------------------------------------ */
 
-gz_status_t gz_rec_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+static const char WHY_LATER[] = "not_answered";
+
+/* The plan of `d`, made and saved: one save in `out`, and nothing else. NULL, or why not, and then nothing is changed.
+ * WHY_LATER: only the chain view's answer is missing. *replaced: m->was gave way to it. */
+static const char *plan_saved(gz_node_t *c, const gz_rec_def_t *d, int *replaced, gz_action_list_t *out, gz_status_t *st)
 {
     struct rec_mem *m = c->rec;
-    const gz_rec_def_t *d;
-    rec_t *f = NULL, *old;
+    rec_t *old, *f = place_for(c, d->scope, &old);
     const char *why;
     gz_bytes_t r;
-    gz_status_t st;
     size_t n;
-    if (!m) return np_command_result(out, cmd, 503, "recovery_unavailable");
-    d = m->armed;
-    m->armed = NULL;
-    if (!d) return np_command_result(out, cmd, 409, "not_armed");
-    old = find(c, d->scope);
-    if (old && !may_replace(c, old, d)) return np_command_result(out, cmd, 409, "already_planned");
-    f = old;
-    for (size_t i = 0; i < GZ_REC_MAX && !f; i++)
-        if (!m->f[i].used) f = &m->f[i];
-    if (!f) return np_command_result(out, cmd, 409, "recovery_full");
+    *st = GZ_OK;
+    if (m->follow && m->gave_way) return WHY_LATER;           /* the plan before this one still has watches to give back */   /* RULE-NODE:REC_ONE_GIVES_WAY */
+    *replaced = 0;
+    if (old && !may_replace(c, old, d)) return "already_planned";
+    if (old && !answered(c, old)) return WHY_LATER;
+    if (!f) return "recovery_full";
     if (d->in->n_members > GZ_REC_MAX_MEMBERS || d->n_nodes > GZ_REC_MAX_NODES || d->n_nodes == 0 || d->in->n_members == 0)
-        return np_command_result(out, cmd, 409, "too_large");
-    if ((n = inputs_encode(d, epoch_now(c), old, m->rec, sizeof m->rec)) == 0) return np_command_result(out, cmd, 409, "too_large");
+        return "too_large";
+    if ((n = inputs_encode(d, epoch_now(c), old, m->rec, sizeof m->rec)) == 0) return "too_large";
     r.data = m->rec;
     r.len = n;
     if (old) m->was = *old;
     if ((why = rebuild(c, r, f)) != NULL || (why = terms_differ(c, f)) != NULL) {   /* RULE-NODE:REC_PLAN_BEFORE_FUNDING */
         if (old) *f = m->was;                                 /* the earlier plan stands */
         else memset(f, 0, sizeof *f);
-        return np_command_result(out, cmd, 409, why);
+        return why;
     }
-    st = save(out, GZ_REC_INPUTS, m->rec, n);
-    if (st != GZ_OK) {                                        /* no record: no plan in memory either, or the earlier one */
+    *st = save(out, GZ_REC_INPUTS, m->rec, n);
+    if (*st != GZ_OK) {                                       /* no record: no plan in memory either, or the earlier one */
         if (old) *f = m->was;
         else memset(f, 0, sizeof *f);
-        return st;
+        return "not_saved";
     }
     f->used = 1;
-    if (old && (st = unwatch(&m->was, out)) != GZ_OK) return st;                      /* RULE-NODE:REC_REPLACE_UNWATCH */
-    if ((st = run(c, 1, 0, out)) != GZ_OK) return st;
+    *replaced = old != NULL;
+    return NULL;
+}
+
+/* A plan just saved: the watches of the one it replaced given back, its own set, and its first round. */
+static gz_status_t plan_follow(gz_node_t *c, int replaced, gz_action_list_t *out)
+{
+    gz_status_t st = GZ_OK;
+    if (replaced) st = unwatch(&c->rec->was, out);                                    /* RULE-NODE:REC_REPLACE_UNWATCH */
+    return st == GZ_OK ? run(c, 1, 0, out) : st;
+}
+
+gz_status_t gz_rec_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    struct rec_mem *m = c->rec;
+    const gz_rec_def_t *d;
+    const char *why;
+    gz_status_t st;
+    int replaced;
+    if (!m) return np_command_result(out, cmd, 503, "recovery_unavailable");
+    d = m->armed;
+    m->armed = NULL;
+    if (!d) return np_command_result(out, cmd, 409, "not_armed");
+    why = plan_saved(c, d, &replaced, out, &st);
+    if (st != GZ_OK) return st;
+    if (why) return np_command_result(out, cmd, 409, why == WHY_LATER ? "already_planned" : why);
+    if ((st = plan_follow(c, replaced, out)) != GZ_OK) return st;
     return np_command_result(out, cmd, 200, NULL);
+}
+
+/* ---- the creation round (SOLO-SWITCHES.md rows 13 and 14) --------------------------------------
+ *
+ * NO FUNDING IS SIGNED WITHOUT A SAVED PLAN. The check before funding (exitslot.c gz_xs_check) asks here for a solo tree:
+ * the plan is made from the round alone, and its one save stands in the list before the lobby's Funding, and so before
+ * the funding's signature. Its watches follow in the same event, in a bracket of the exit area (gz_rec_after). */
+
+static const char WAITS[] = "exit-plan-waits";
+
+static rec_wait_t *wait_of(gz_node_t *c, const uint8_t scope[32])
+{
+    for (size_t i = 0; i < GZ_REC_MAX; i++)
+        if (c->rec->wait[i].on && same(c->rec->wait[i].scope, scope)) return &c->rec->wait[i];
+    return NULL;
+}
+
+static int wait_on(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r)
+{
+    rec_wait_t *w = NULL;
+    for (size_t i = 0; i < GZ_REC_MAX && !w; i++)
+        if (!c->rec->wait[i].on) w = &c->rec->wait[i];
+    if (!w) return 0;
+    memset(w, 0, sizeof *w);
+    w->on = 1;
+    memcpy(w->scope, scope, 32);
+    memcpy(w->round, r->id, 32);
+    memcpy(w->check, r->check_id, 32);
+    w->attempt = r->attempt;
+    w->since = mono(c);
+    return 1;
+}
+
+static int wait_over(const gz_node_t *c, const rec_wait_t *w) { return mono(c) - w->since >= REC_WAIT_MS; }   /* RULE-NODE:REC_WAIT_ENDS */
+
+/* The name a refusal of plan_saved has in the lobby's line. plan_of_round and round_whole have answered every other cause
+ * by then, by a name of their own; one that came here all the same is refused by the last name. */
+static const char *refusal(const char *why)
+{
+    static const struct { const char *why, *name; } T[] = {
+        { "already_planned", "exit-plan-refused-planned" },   { "recovery_full", "exit-plan-refused-recovery-full" },
+        { "signature", "exit-plan-refused-signature" },       { "dates", "exit-plan-refused-dates" },
+    };
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+        size_t n = 0;
+        while (T[i].why[n] && T[i].why[n] == why[n]) n++;
+        if (T[i].why[n] == why[n]) return T[i].name;
+    }
+    return "exit-plan-refused-recovery";
+}
+
+/* One final signature over the digest of what it signs, by the key of the output spent. */
+static int signed_by(const gz_node_t *c, const uint8_t script[34], const uint8_t msg[32], const uint8_t sig[64])
+{
+    secp256k1_xonly_pubkey pk;
+    return script[0] == 0x51 && script[1] == 0x20 && secp256k1_xonly_pubkey_parse(c->cfg.secp, &pk, script + 2) &&
+           secp256k1_schnorrsig_verify(c->cfg.secp, sig, msg, 32, &pk);
+}
+
+static int item_is(const gz_sign_round_t *r, size_t k, const uint8_t *tx, size_t len)
+{
+    return r->def.items[k].tx_len == len && memcmp(gz_sign_item_tx(&r->def, (uint16_t)k), tx, len) == 0;
+}
+
+/* The round against the tree its own proposal gives (m->tree) and that tree's payouts (m->ps): every item is one of them,
+ * byte for byte and in order, and has its final signature. The tree's are checked again where the plan is made. */
+static const char *round_whole(gz_node_t *c, const gz_sign_round_t *r, const gz_tree_proposal_t *p)
+{
+    struct rec_mem *m = c->rec;
+    const size_t nn = m->tree.n_nodes;
+    uint8_t fund[32];
+    /* the funding whose signature comes next is the one this tree spends: the proposal's own bytes (H1 compares them) */
+    if (!p->funding_tx || !p->funding_tx_len) return "exit-plan-refused-funding";
+    gz_tx_txid(p->funding_tx, p->funding_tx_len, fund);
+    if (!same(fund, p->funding_txid) || !same(r->def.funding_txid, fund) || r->def.funding_vout != p->funding_vout)
+        return "exit-plan-refused-funding";                                           /* RULE-NODE:REC_ROUND_FUNDING */
+    if (r->def.n_items != nn + m->ps.n) return "exit-plan-refused-tree";              /* RULE-NODE:REC_ROUND_COUNT */
+    for (size_t k = 0; k < r->def.n_items; k++)
+        if (!r->have_final[k]) return "exit-plan-refused-unsigned";                   /* RULE-NODE:REC_ROUND_SIGNED */
+    for (size_t k = 0; k < nn; k++)
+        if (!item_is(r, k, m->tree.node[k].tx, m->tree.node[k].tx_len)) return "exit-plan-refused-tree";   /* RULE-NODE:REC_ROUND_TREE */
+    for (size_t j = 0; j < m->ps.n; j++) {
+        uint8_t txid[32], msg[32];
+        size_t len = 0;
+        if (gz_payout_tx(&m->ps, &m->ps.p[j], p->payout_scripts, m->payout, sizeof m->payout, &len, txid, msg) != GZ_PAYOUT_OK ||
+            !item_is(r, nn + j, m->payout, len))
+            return "exit-plan-refused-payouts";                                       /* RULE-NODE:REC_ROUND_PAYOUTS */
+        if (!signed_by(c, m->ps.p[j].spent_script, msg, r->final_sig[nn + j])) return "exit-plan-refused-signature";   /* RULE-NODE:REC_ROUND_PAYOUT_SIG */
+    }
+    return NULL;
+}
+
+/* The definition, from the round and its lobby's terms; then the plan. */
+static const char *plan_of_round(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, const gz_tree_proposal_t *p,
+                                 gz_action_list_t *out, gz_status_t *st)
+{
+    struct rec_mem *m = c->rec;
+    gz_tree_params_t prm;
+    gz_tree_build_in_t in;
+    gz_rec_def_t d;
+    const char *why;
+    uint32_t n, x;
+    int i = gz_route_slot_by_scope(c, scope);
+    if (i < 0 || c->slots[i].kind != SLOT_KIND_LOBBY || !c->slots[i].host) return "exit-plan-refused-no-lobby";
+    if (!same(r->def.outer_digest, scope) || p->n_participants < 2 || p->n_participants != r->def.n_participants || !p->payout_scripts ||
+        p->n_payout_scripts != p->n_participants - 1u || p->end_height != r->def.end_height || gz_tree_solo_records(p) != GZ_CHK_OK)
+        return "exit-plan-refused-proposal";                                          /* RULE-NODE:REC_ROUND_PROPOSAL */
+    n = (uint32_t)p->n_participants - 1u;
+    if (n > GZ_REC_MAX_MEMBERS) return "exit-plan-refused-too-large";                 /* RULE-NODE:REC_ROUND_SIZE */
+    if (gz_ct_solo_terms(&c->slots[i].lobby.h.terms, n, p->tree_feerate, p->fixed_levels, p->funding_amount, &prm) != GZ_CT_TERMS_SAME)
+        return "exit-plan-refused-terms";                                             /* RULE-NODE:REC_ROUND_TERMS */
+    for (uint32_t k = 0; k < n; k++) memcpy(m->keys[k], p->participants[k + 1u].factory_key, 33);
+    memset(&in, 0, sizeof in);
+    in.profile = GZ_TREE_PROFILE_D2;
+    in.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    in.spare_rule = GZ_TREE_SPARE_RULE_0;
+    in.capacity = prm.capacity;
+    in.levels = prm.levels;
+    in.n_levels = prm.n_levels;
+    in.fixed_levels = p->fixed_levels;
+    in.n_members = n;
+    in.host_key = p->participants[0].factory_key;
+    in.member_keys = (const uint8_t(*)[33])m->keys;
+    in.end_height = p->end_height;
+    in.tree_feerate = p->tree_feerate;
+    in.lstock_csv = p->lstock_delay;
+    memcpy(in.funding_txid, p->funding_txid, 32);
+    in.funding_vout = p->funding_vout;
+    in.funding_amount = p->funding_amount;
+    if (gz_tree_build(&in, c->cfg.tree_crypto, &m->tree) != GZ_TREE_B_OK) return "exit-plan-refused-tree";
+    if (m->tree.n_nodes > GZ_REC_MAX_NODES) return "exit-plan-refused-too-large";
+    if (gz_tree_payouts(&m->tree, p->end_height, p->tree_feerate, &m->ps) != GZ_PAYOUT_OK) return "exit-plan-refused-payouts";
+    if ((why = round_whole(c, r, p)) != NULL) return why;
+    for (size_t k = 0; k < m->tree.n_nodes; k++) memcpy(m->sigs[k], r->final_sig[k], 64);
+    memset(&d, 0, sizeof d);
+    d.scope = scope;
+    d.in = &in;
+    d.sigs = (const uint8_t(*)[64])m->sigs;
+    d.n_nodes = m->tree.n_nodes;
+    d.scripts = p->payout_scripts;
+    d.payout_rate = p->tree_feerate;
+    d.end_height = p->end_height;
+    gz_xf_consts_signet(&d.k, 0);
+    /* E_wd is in no record of the round: E less the solo placement's distance, which the host put between them
+     * (exit.md 4.4a; D-planfirst-2) */
+    x = (d.k.B - 1u) + ((uint32_t)p->fixed_levels + 1u) * d.k.A + d.k.M_host;         /* RULE-NODE:REC_ROUND_WIND_DOWN */
+    if (d.end_height <= x) return "exit-plan-refused-dates";
+    d.wind_down = d.end_height - x;
+    why = plan_saved(c, &d, &m->gave_way, out, st);
+    return !why ? NULL : why == WHY_LATER ? WAITS : refusal(why);
+}
+
+const char *gz_rec_check(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, const gz_tree_proposal_t *p,
+                         gz_action_list_t *out, gz_status_t *st)
+{
+    const char *why;
+    rec_wait_t *w;
+    *st = GZ_OK;
+    if (!c->rec) return "exit-plan-refused-no-recovery";                              /* RULE-NODE:REC_NEEDED */
+    why = plan_of_round(c, scope, r, p, out, st);
+    w = wait_of(c, scope);
+    if (why == WAITS) {
+        if (w ? !wait_over(c, w) : wait_on(c, scope, r)) return WAITS;
+        why = w ? "exit-plan-refused-chain-silent" : "exit-plan-refused-recovery-full";
+    }
+    if (w) w->on = 0;
+    if (!why) c->rec->follow = 1;
+    return why;
+}
+
+int gz_rec_waits(const char *why) { return why == WAITS; }
+
+/* A start hands the lobby's saved start over again. Its attempt is acked by all, and the lobby is not in Funding: the plan
+ * was waiting for the chain view when the program ended. It waits again; no new round and no new funding is begun. */
+int gz_rec_wait_resume(gz_node_t *c, const uint8_t scope[32], const uint8_t check[32], uint32_t attempt)
+{
+    if (!c->rec || !c->sign_on || c->restored) return 0;                              /* RULE-NODE:REC_WAIT_NOT_RESTORED (H13) */
+    for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
+        const gz_sign_round_t *r = &c->sign->rounds[i];
+        unsigned k = 1;
+        if (r->state != GZ_SIGN_ROUND_DONE && r->state != GZ_SIGN_ROUND_COMPLETE) continue;
+        if (!same(r->def.outer_digest, scope) || !same(r->check_id, check) || r->attempt != attempt || !gz_xs_solo_round(c, r, NULL)) continue;
+        while (k < r->def.n_participants && gz_pset_has(&r->acked, k)) k++;
+        if (k == r->def.n_participants) return wait_of(c, scope) != NULL || wait_on(c, scope, r);
+    }
+    return 0;
+}
+
+/* The factory that went live is the one the recovery has a plan for. */
+int gz_rec_planned(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding)
+{
+    const rec_t *f = find(c, scope);
+    return f && same(f->fund_txid, funding->txid) && f->fund_vout == funding->vout;    /* RULE-NODE:REC_LIVE_PLANNED */
+}
+
+/* The lobby of this scope is this host's own, still in Signing: an attempt of it may wait. */
+static int still_signing(const gz_node_t *c, const uint8_t scope[32])
+{
+    int i = gz_route_slot_by_scope(c, scope);
+    return i >= 0 && c->slots[i].kind == SLOT_KIND_LOBBY && c->slots[i].host && c->slots[i].lobby.h.state == GZ_LOBBY_SIGNING;   /* RULE-NODE:REC_WAIT_LOBBY */
+}
+
+/* A waiting attempt: over with its lobby (the person ended it), and its funding's plan released; else its outcome again. */
+static gz_status_t wait_step(gz_node_t *c, int eng, gz_action_list_t *out)
+{
+    rec_wait_t *w = &c->rec->wait[c->rec->wait_at];
+    gz_sign_outcome_t o;
+    (void)eng;
+    if (!still_signing(c, w->scope)) {
+        w->on = 0;
+        return gz_fd_host_drop(c, w->scope, out);
+    }
+    memset(&o, 0, sizeof o);
+    o.kind = GZ_SIGN_OUTCOME_FUNDING;
+    o.scope = w->scope;
+    o.check_id = w->check;
+    o.round_id = w->round;
+    o.attempt = w->attempt;
+    o.released = 1;
+    return gz_sg_outcome(c, &o, out);
+}
+
+static gz_status_t follow_step(gz_node_t *c, int eng, gz_action_list_t *out)
+{
+    (void)eng;
+    c->rec->follow = 0;
+    return plan_follow(c, c->rec->gave_way, out);
+}
+
+/* One more step fits beside what the event already holds; else it is taken at the next event (the saves' own
+ * confirmations are events). */
+static int after_room(const gz_action_list_t *out)
+{
+    return out->n_slots - out->count >= GZ_REC_MAX * XS_STEP_ACTIONS + LS_MAX_STEP_ACTIONS &&
+           out->n_bytes - out->used >= GZ_REC_MAX * XS_STEP_BYTES + LS_MAX_STEP_BYTES;
+}
+
+/* The end of every event: the attempts that wait, once the view has answered for its tip, or the time is over, or their
+ * lobby is; then the watches of a plan saved in this event. */
+gz_status_t gz_rec_after(gz_node_t *c, gz_action_list_t *out)
+{
+    struct rec_mem *m = c->rec;
+    gz_status_t st = GZ_OK;
+    if (!m) return GZ_OK;
+    for (size_t j = 0; j < GZ_REC_MAX && st == GZ_OK; j++) {
+        const rec_wait_t *w = &m->wait[j];
+        rec_t *old;
+        if (!w->on || m->follow || !after_room(out)) continue;
+        (void)place_for(c, w->scope, &old);                   /* the plan it waits about */
+        if (still_signing(c, w->scope) && old && !answered(c, old) && !wait_over(c, w)) continue;
+        m->wait_at = j;
+        st = gz_c_own_bracket(c, ENG_SIGN, wait_step, out);
+    }
+    if (st == GZ_OK && m->follow && after_room(out)) st = gz_c_own_bracket(c, ENG_EXIT, follow_step, out);   /* RULE-NODE:REC_PLAN_WATCHED */
+    return st;
 }
 
 void gz_node_rec_arm(gz_node_t *c, const gz_rec_def_t *d) { if (c && c->rec) c->rec->armed = d; }

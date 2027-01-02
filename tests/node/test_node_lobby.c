@@ -4491,7 +4491,7 @@ static void test_api_conditions_d2(void)
     uint8_t fr = GZ_TT_FEERATE, ec = GZ_TT_FIT_EXIT_COST, b[COND_MAX];
     char q[600], p[600], id1[GZ_LOCAL_ID_MAX + 1], id2[GZ_LOCAL_ID_MAX + 1];
     size_t bl, nl;
-    uint8_t l[8 + GZ_TERMS_MAX_ADJ];
+    uint8_t l[COND_L_MAX];
     gz_bytes_t v;
     wview_t *w;
     memset(&floor101, 0, sizeof floor101);
@@ -4520,6 +4520,38 @@ static void test_api_conditions_d2(void)
     nl = gz_api_loosens(&floor100, &back, l); CHECK(nl == 0);
     back.limits.min_tree_feerate = 0; back.limits.max_tree_feerate = 0;
     nl = gz_api_loosens(&floor101, &back, l); CHECK(nl == 1 && l[0] == GZ_TT_FEERATE);   /* floor 101 to none */
+    {   /* the opt-in host reserve (terms.md 4.2a): one byte at the end, 1, only when it is on */
+        gz_lobby_conditions_t on = cost, off = cost;
+        uint8_t b2[COND_MAX];
+        size_t n0, n1;
+        off.max_channel_feerate = on.max_channel_feerate = 5000;
+        on.require_host_reserve = 1;
+        n0 = gz_ls_cond_encode(&off, b, sizeof b);
+        n1 = gz_ls_cond_encode(&on, b2, sizeof b2);
+        CHECK(n0 == COND_HEAD + COND_TAIL + COND_TAIL_D2 && n1 == n0 + 1 && !memcmp(b, b2, n0) && b2[n0] == 1);
+        CHECK(gz_ls_cond_decode(b2, n1, &back) && back.require_host_reserve == 1 && back.max_channel_feerate == 5000 &&
+              back.limits.max_exit_cost == 10625);
+        CHECK(gz_ls_cond_decode(b, n0, &back) && back.require_host_reserve == 0);
+        b2[n0] = 0;
+        CHECK(!gz_ls_cond_decode(b2, n1, &back));                           /* Kills hostres-cond-two-forms */
+        b2[n0] = 2;
+        CHECK(!gz_ls_cond_decode(b2, n1, &back));
+        CHECK(gz_ls_cond_encode(&on, b2, n1 - 1) == 0);
+        memset(&on, 0, sizeof on);
+        on.require_host_reserve = 1;
+        CHECK(gz_ls_cond_encode(&on, b2, sizeof b2) == COND_HEAD + 1 && gz_ls_cond_decode(b2, COND_HEAD + 1, &back) &&
+              back.require_host_reserve == 1);
+        /* dropping it loosens, named by its own code; a lower planning rate under it does, asking for it does not */
+        off = on;
+        off.require_host_reserve = 0;
+        nl = gz_api_loosens(&on, &off, l); CHECK(nl == 1 && l[0] == GZ_TT_FIT_HOST_RESERVE);   /* Kills hostres-off-silent */
+        nl = gz_api_loosens(&off, &on, l); CHECK(nl == 0);
+        back = on; back.limits.planning_feerate = 9999;
+        nl = gz_api_loosens(&on, &back, l); CHECK(nl == 1 && l[0] == GZ_TT_FIT_EXIT_COST);   /* Kills hostres-rate-silent */
+        nl = gz_api_loosens(&back, &on, l); CHECK(nl == 0);
+        back.require_host_reserve = 0;
+        nl = gz_api_loosens(&off, &back, l); CHECK(nl == 0);                 /* the rate alone, nothing required */
+    }
 
     w_world(2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
     make_terms(&t, 4, 3, 1950);
@@ -4570,7 +4602,7 @@ static void test_api_conditions_d2(void)
 static void test_cond_channel_feerate(void)
 {
     gz_lobby_conditions_t a, b;
-    uint8_t buf[COND_MAX], l[8 + GZ_TERMS_MAX_ADJ];
+    uint8_t buf[COND_MAX], l[COND_L_MAX];
     size_t n, k;
     int found;
     memset(&a, 0, sizeof a);
@@ -6409,6 +6441,7 @@ typedef struct {
     const uint8_t (*scripts)[34];
 } ct_world_t;
 static void (*CT_BODY)(const ct_world_t *w);
+static void (*CT_BEFORE_JOIN)(void);   /* what member 1's person sets before the lobby is joined */
 
 /* The solo tree (terms.md 4.2b; channel.md CN-1a), for chan_solo.h: the same world with the round's proposal a
  * solo-tree one, built by hand from the tree library's solo builder as signer/tests/test_signer_hold.c does (no host
@@ -6512,6 +6545,7 @@ static void zd_gate_at(uint32_t seat)
     make_terms(&t, 3, 3, 4300 + seat);
     W_TREE_DESIGN = 0;
     CHECK(host_open(&t, 0) == 200);
+    if (CT_BODY && CT_BEFORE_JOIN) CT_BEFORE_JOIN();
     for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
     w_run(4000, 100);
     CHECK(host_ready(&t) == 3);
@@ -6525,6 +6559,18 @@ static void zd_gate_at(uint32_t seat)
      * Every byte set (B9b: the proposal handed to the hold port is compared byte for byte, under valgrind too) */
     memset(parts, 0, sizeof parts);
     for (uint32_t i = 0; i < 4; i++) CHECK(d2s_pub(TCTX, i, parts[i].factory_key));
+    {   /* each member's contribution key, by which a round's participant is its lobby seat (chanterms.c) */
+        lt_key_t hk;
+        int other = 2;
+        whost(&hk);
+        memcpy(parts[0].contribution_key, hk.pub, 33);
+        for (uint32_t i = 1; i <= 3; i++) {
+            const int n = i == seat ? 1 : other++;
+            const slot_t *o = slot(n, &t);
+            CHECK(o != NULL);
+            if (o) memcpy(parts[i].contribution_key, o->lobby.m.ckey, 33);
+        }
+    }
     for (uint32_t m = 0; m < 3; m++) {
         if (m == seat - 1) { memcpy(scripts[m], s->lobby.m.payout_script, 34); continue; }
         if (ZD_TWO && m == 2) { memcpy(scripts[m], slot(3, &t)->lobby.m.payout_script, 34); continue; }
@@ -10170,7 +10216,7 @@ static void test_chan_open_terms(void)
         BAD("why=penalty_terms", 0, 0, gz_put_u32(t->ladder + 13, 100000));      /* a lower top rung */
         BAD("why=penalty_terms", 0, 1, gz_put_u32(t->ladder + 1, 20000));   /* the host's: equal to its own */
         BAD("why=fwd_delta", 1, 0, t->fwd = (uint16_t)(fwd - 1));
-        BAD("why=reserve", 0, 0, t->reserve = 1);
+        BAD("why=reserve", 1, 0, t->reserve = 1);   /* the host keeps another value as evidence (chan_terms.h) */
         BAD("why=K", 0, 1, t->K_off = 1);
 #undef BAD
         ix_node(&h, host, 16);

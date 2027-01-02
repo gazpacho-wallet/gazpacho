@@ -198,6 +198,29 @@ typedef struct {
     uint8_t own_id[32], other_id[32], prev_id[32];
 } sg_ch_life_t;
 
+/* Purpose 0x0612 (chan_sweep.c; OFF: no function of the shipped library
+ * writes it): the signer's own record of a channel's sweeps, by its funding
+ * outpoint. Made by the first sweep signed for the channel and kept until
+ * the signer ends, through an unbind, a slot drop and a later bind: the
+ * receive index pinned for the channel, the own commitment swept, how many
+ * sweeps were signed and the highest fee among them.
+ * [MILESTONE-ONLY] MT-85, The signer takes a channel's last states from the
+ * program's journal at a restart. Here: these records are in memory, so a
+ * restart forgets the pin and the commitment swept. Real 1.0: piece A4
+ * seals them in signer.gzs with the channel's own records. */
+/* A record is never freed in a life: once SG_MSWEEP_MAX channels were swept, no further channel's sweep is
+ * signed (GZ_SG_E_SLOT) until the signer starts again. */
+#define SG_MSWEEP_MAX SG_LIFE_MAX
+typedef struct {
+    int used;
+    uint8_t funding_txid[32];
+    uint32_t funding_vout;
+    uint64_t n;                          /* the own commitment swept */
+    uint32_t pin;                        /* the receive index every sweep of the channel pays */
+    uint32_t count;                      /* sweeps signed (saturates) */
+    uint64_t fee;                        /* the highest fee signed, sat */
+} sg_msweep_t;
+
 /* A channel index recorded for a scope (gz_sg_ch_index, d2-open.md 4.1):
  * this signer's epoch and role, so (scope, c) is the whole key. */
 typedef struct {
@@ -225,6 +248,7 @@ struct gz_signer {
     sg_ch_t chans[GZ_SG_CH_MAX];
     sg_ch_index_t ch_index[GZ_SG_CH_INDEX_MAX];   /* gz_sg_ch_index's register (B9-4) */
     sg_ch_life_t ch_life[SG_LIFE_MAX];            /* the channels bound in this life (A5) */
+    sg_msweep_t msweep[SG_MSWEEP_MAX];            /* purpose 0x0612's records (chan_sweep.c; OFF) */
     gzt_tx ch_tx[2];                     /* gz_sg_ch_bind's parses, zero between calls */
     gz_ch_commit_t ch_commit;            /* chan_sign.c's builds, zero between calls */
     gz_ch_htlc_tx_t ch_htlc[GZ_CH_MAX_HTLC];
@@ -331,6 +355,15 @@ void sg_bal_took(sg_ch_t *ch, int own, const gz_ch_state_t *st);
 gz_sg_err_t sg_bal_bind(gz_signer_t *sg, sg_ch_t *ch, const gz_sg_ch_bind_t *b);
 /* chan_sign.c's: unbind every channel of the scope */
 void sg_ch_forget(gz_signer_t *sg, const uint8_t scope[32]);
+
+#ifdef GZ_SWEEP_TEST_HOOK
+/* chan_sweep.c's, TEST BUILDS ONLY (never in the shipped library; ctest signer_msweep_off_guard): purpose
+ * 0x0612's operation behind the shipped entry's refusal, and the signer's own receive mark. `why` (may be
+ * NULL) receives the gzs_why_t of a refusal. */
+uint32_t gzst_sg_recv_mark(const gz_signer_t *sg);
+gz_sg_err_t gzst_sg_ch_sweep(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, const uint8_t *raw, size_t len,
+                             uint32_t wallet_index, gz_sg_ch_sweep_t *out, int *why);
+#endif
 
 /* ---- rounds (round.c, rebuild.c, decode.c; signer-process.md 5.4, 5.10, 5.11) ---- */
 

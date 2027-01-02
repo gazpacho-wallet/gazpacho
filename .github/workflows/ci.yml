@@ -915,9 +915,9 @@ jobs:
         # The shards' lists (checked in "clang (plain)") show it ran in one.
         if: matrix.shard == 1
         run: |
-          # six parts since 2026-12-25 (core/exit/CMakeLists.txt, GZ_EXIT_MUTANT_PARTS)
-          ctest --test-dir build -N -R '^exit_mutants_[0-9]+$' | grep -q 'Total Tests: 6$' ||
-            { echo "::error::exit_mutants_1 to _6 missing from the clang plain build"; exit 1; }
+          # fourteen parts since 2027-01-01, six before (core/exit/CMakeLists.txt, GZ_EXIT_MUTANT_PARTS)
+          ctest --test-dir build -N -R '^exit_mutants_[0-9]+$' | grep -q 'Total Tests: 14$' ||
+            { echo "::error::exit_mutants_1 to _14 missing from the clang plain build"; exit 1; }
       - name: Keep this shard's test list
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1133,7 +1133,7 @@ jobs:
         with:
           config: msan
       - name: This shard's tests
-        # exit_mutants (its parts exit_mutants_1 to _6) is not defined in this build (core/exit/CMakeLists.txt):
+        # exit_mutants (its parts exit_mutants_1 to _14) is not defined in this build (core/exit/CMakeLists.txt):
         # under MSan it took 939, 943 and 649 s on the last three green
         # merge-queue runs and timed out at its 1200 s limit in run
         # 49192855795. It runs un-instrumented in "build (OFF)" and
@@ -1645,9 +1645,10 @@ jobs:
   # and the host recovery's (29.9 minutes at worst, 50 %; 54 shards would be at
   # 80 %, over the alarm). With the host's payments and the penalties sent
   # again it is 2,329 mutants, 32.5 minutes at worst (54 %): 92 is kept. With a
-  # member's invoices paid once 2,453, 34.7 minutes at worst (58 %): kept.
-  # 96 shards with the first payments on a solo channel: about 2,590 mutants,
-  # 36 minutes at worst (60 %).
+  # member's invoices paid once 2,453, 34.7 minutes at worst (58 %): kept. With
+  # the solo switch's preparation 2,513, 35.9 minutes (60 %): kept.
+  # With the first payments on a solo channel as well 2,712, 39.6 minutes at
+  # worst by the weights (66 %), 86 of them not measured yet: kept.
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
@@ -1665,7 +1666,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

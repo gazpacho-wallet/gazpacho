@@ -105,6 +105,7 @@ TESTS = ["node_leave",   # Slice 3, piece S3-4: the member's close request and w
          "core/channel/channel_ce2",   # CE-2: the rung message, its check, a covered release (chan_cover.c, chan_engine.c)
          "core/channel/channel_hostpub",   # HOST-RECOVERY.md: the host's own commitment read back (chan_hostpub.c)
          "node_hostrec",   # HOST-RECOVERY.md part 2: the recovery run by the composite (recslot.c)
+         "node_planfirst_release", "node_planfirst",   # SOLO-SWITCHES.md rows 13 and 14: no funding signed without the recovery's saved plan
          "node_j1_ax_drop2",   # safety-rule.md 3b: the release_ladder's replay with the register compiled without AX-2
          # rules 39 and 40: the host's floor on the commitments still to come (channel.md 7.1). Last: with its random
          # histories the slowest of the engine's tests, and no other test's mutant should wait for it
@@ -124,8 +125,11 @@ MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"],
 
 # Mutants whose own tests come late in TESTS: these runs go first for them, and only the order changes: one they let
 # through still meets every run of TESTS.
-FIRST = {"rec-own-s": [("node_solo", ["solo"]), ("node_hostrec", [])],   # rows 15 and 16 on the node's own channels
+FIRST = {"rec-own-seat": [("node_solo", ["solo"])], "rec-own-stop": [("node_solo", ["solo"])],   # row 16, the node's own channels
          "rec-notice-tree": [("node_solo", ["solo"])],
+         "planfirst-released": [("node_planfirst_release", [])],
+         "planfirst-asked": [("node_exit_host", [])],
+         "planfirst-": [("node_planfirst", [])],
          "rec-": [("node_release", []), ("node_lobby", ["terms"]), ("node_hostrec", [])],   # HOST-RECOVERY.md part 2
          "payon-release-": [("node_release", [])],   # the release build's half of the gate
          "ch-cap-": [("core/channel/channel_limits", [])],   # the cap's own number, at the engine alone

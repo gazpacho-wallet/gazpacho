@@ -496,6 +496,10 @@ typedef struct {
     uint8_t opening;                /* O1 sent or taken, and not both commitments 0 stored */
     uint8_t unsaved;                /* host: O1 sent and channel_open not saved: its member's keys are not known */
     uint32_t k_index;               /* member: K's index in the receive chain, its seat's payout index (field 34) */
+    /* The host: accept_channel's record 34 when it was not the seat's join record 10 (channel_reserve, terms.md
+     * 4.2a), and whether it is still to be saved */
+    uint64_t said_reserve;
+    uint8_t said_have, said_unsaved;
     /* d2-open.md 3.2 R9: its own funding was Live here (channel_live, saved), with its payment address, alias(ch) of
      * payment.md 1: the host's random word, which the member has from the first channel_ready it takes (0: not yet).
      * due, this run's: it is to be re-established, which says channel_ready, once its funding stands (op_live_go) */
@@ -809,7 +813,9 @@ typedef struct {
 #define COND_HEAD 27u
 #define COND_TAIL 4u        /* the optional max_channel_feerate (u32) after the list (C463) */
 #define COND_TAIL_D2 16u    /* design 2, after it: min_tree_feerate u32, planning_feerate u32, max_exit_cost u64 */
-#define COND_MAX (COND_HEAD + 9u * GZ_TERMS_MAX_ADJ + COND_TAIL + COND_TAIL_D2)
+#define COND_TAIL_RES 1u   /* the last: require_host_reserve (u8 1), only when it is on (terms.md 4.2a) */
+#define COND_MAX (COND_HEAD + 9u * GZ_TERMS_MAX_ADJ + COND_TAIL + COND_TAIL_D2 + COND_TAIL_RES)
+#define COND_L_MAX (10u + GZ_TERMS_MAX_ADJ)   /* the codes a change can loosen (gz_api_loosens) */
 #define API_MAX_PRESET 16
 #define API_MAX_IDS (GZ_NODE_MAX_SLOTS + GZ_NODE_MAX_TOMBSTONES + 256)
 #define API_MAX_METHOD 16
@@ -1986,8 +1992,12 @@ int gz_xs_void_pending(const gz_node_t *c, const uint8_t scope[32]);      /* an 
 /* 1 if lobby `scope` has a creation in progress the funding engine's table does not show: never dropped for room. */
 int gz_fd_scope_busy(void *ctx, const uint8_t scope[32]);
 int gz_fd_host_funding(const gz_node_t *c, const uint8_t scope[32], const uint8_t txid[32]);
+#ifdef GZ_TEST_KINDS
 /* 1 if `op` is the lobby's funding planned now and no funding of the lobby was ever signed or sent, all of it shown. */
 int gz_fd_host_never_sent(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *op);
+/* 1 if every attempt of the lobby is over and none was ever saved as signed, all of it shown. */
+int gz_fd_host_over(const gz_node_t *c, const uint8_t scope[32]);
+#endif
 /* 1 if the signing engine still holds a round or an exposure entry of lobby `scope`: its drop stays in the cache. */
 int gz_fd_drop_needed(void *ctx, const uint8_t scope[32]);
 /* After a signing or funding call: the signing engine archives the Abandoned attempts of each lobby the call dropped
@@ -2143,7 +2153,18 @@ int gz_cl_scope_keys(const gz_node_t *c, const uint8_t scope[32], int *host, uin
 int gz_rec_owns(uint32_t type);
 gz_status_t gz_rec_init(gz_node_t *c);
 gz_status_t gz_rec_load(gz_node_t *c, const gz_record_t *rec);
+/* The check before funding of a solo tree (gz_xs_check's answer): NULL, the recovery's plan of round r, made from its
+ * proposal p and its final signatures, is appended to out as one save; else the refusal's name. In a release: refused. */
+const char *gz_rec_check(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, const gz_tree_proposal_t *p,
+                         gz_action_list_t *out, gz_status_t *st);
+/* exitslot.c: 1 if round r's own saved proposal names a solo tree; p (may be NULL): that proposal. */
+int gz_xs_solo_round(gz_node_t *c, const gz_sign_round_t *r, const gz_tree_proposal_t **p);
 #ifdef GZ_TEST_KINDS
+int gz_rec_waits(const char *why);       /* gz_rec_check's other answer: the chain view has not answered yet; asked again */
+int gz_rec_wait_resume(gz_node_t *c, const uint8_t scope[32], const uint8_t check[32], uint32_t attempt);
+int gz_rec_planned(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding);
+gz_status_t gz_rec_after(gz_node_t *c, gz_action_list_t *out);
+gz_status_t gz_sg_outcome(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out);   /* signslot.c: the engine's outcome, again */
 int gz_rec_on(const gz_node_t *c);
 gz_status_t gz_rec_start(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_rec_chain(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out);
@@ -2153,6 +2174,10 @@ gz_status_t gz_rec_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
 gz_status_t gz_rec_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out);
 #else
 #define gz_rec_on(c) 0
+#define gz_rec_waits(why) 0
+#define gz_rec_wait_resume(c, scope, check, attempt) 0
+#define gz_rec_planned(c, scope, funding) 0
+#define gz_rec_after(c, out) GZ_OK
 #endif
 /* A member holds a signed close of the factory, not yet buried or Dead (close.md 8, A-L5): 1, or 0. */
 int gz_cl_holds_open(const gz_node_t *c, const uint8_t scope[32]);

@@ -1075,6 +1075,50 @@ static void sw_told_before(void)
     sw_end();
 }
 
+/* A channel that came with a backup counts as all its output holds (row 46, D-fix464-1). At E nothing else spends the channel
+ * output: the payout goes with the wallet's own child, restored or not. `race` 0: and is mined. `race` 1: it is not, and a
+ * commitment of the host's takes its place in the mempools. Not restored, the child signed before the race goes into it, and
+ * the person may choose a higher fee; restored, the payout is pushed with its anchor-only child and the person is refused,
+ * whatever the saved balance says: the cost D-fix464-1 names. */
+static void sw_restored(int race, int restored)
+{
+    gz_xso_preview_t pv;
+    uint64_t got;
+    size_t n;
+    int c;
+    sw_begin(1, 0, SW_E - 6);
+    SW.owed = 41000;
+    N[SCRATCH].restored = restored;
+    sw_restart();
+    N[SCRATCH].restored = 0;
+    sw_hear();
+    sw_path(0);
+    sw_until(SW_E - 1);
+    CHECK(SW.n_push == 0 && sw_x()->owed_known);
+    CHECK(sw_x()->owed_sat == (restored ? sw_x()->plan.node[sw_x()->plan.n_nodes - 1].chan_amount : 41000u));
+    if (race) SW.least = UINT64_MAX;
+    sw_next();
+    CHECK(SW.n_push == 1 && SW.push[0].own && !memcmp(SW.push[0].par, sw_pay(GZ_PAYOUT_CHANNEL)->txid, 32));
+    if (race) {
+        for (size_t i = 0; i < SWT_N; i++) if (SWT[i].live && !SWT[i].height) SWT[i].live = 0;
+        CHECK((c = sw_commitment(0, 41000, 20000)) >= 0);
+        SWT[c].lock = SW.tip;                           /* as the payout: no miner takes it, and the race goes on */
+        for (int i = 0; i < 4; i++) {
+            n = SW.n_push;
+            sw_next();
+            CHECK(SWT[c].live && !SWT[c].height && SW.n_push > n);
+            for (; n < SW.n_push; n++) CHECK(SW.push[n].own == !restored);                       /* kills node-owed-restored */
+            CHECK(gz_xe_solo_preview(sw_x(), &pv) == GZ_XSO_OK && pv.has_y && pv.y <= pv.limit);
+            CHECK(pv.possible == !restored);                                                     /* kills node-owed-restored */
+        }
+    } else {
+        sw_until(SW_E + 1 + sw_x()->plan.c.B);
+        got = sw_paid(GZ_PAYOUT_CHANNEL, GZ_XE_END_PAID_AT_END_DATE);
+        CHECK(got + SW.push[SW.n_push - 1].fee == SW_SAT);
+    }
+    sw_end();
+}
+
 /* A channel whose record cannot be read counts as the whole output, never as unknown or more; both sides' states and
  * what is in flight count, the higher. */
 static void sw_owed_number(void)
@@ -1323,6 +1367,7 @@ static void sw_body(const ct_world_t *w)
     sw_told_first();
     sw_race_unbound();
     sw_told_before();
+    for (int i = 1; i < 4; i++) sw_restored(i >> 1, i & 1);
     for (int i = 0; i < 4; i++) sw_breach(i & 1 ? 90000 : 41000, i >> 1);
     sw_no_leave();
     sw_dead_attempt();
