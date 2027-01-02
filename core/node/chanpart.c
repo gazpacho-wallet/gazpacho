@@ -682,6 +682,15 @@ int gz_chp_leaf_over(const gz_node_t *c, const uint8_t txid[32], uint32_t vout)
     return x && x->state == 3u;
 }
 
+#ifdef GZ_TEST_KINDS
+int gz_node_payout_held(const gz_node_t *c)
+{
+    for (uint32_t i = 0; c && c->chp_on && !c->cfg.host && i < CHP_IDX_MAX; i++)
+        if (c->chp->idx[i].used && c->chp->idx[i].role == 2u && c->chp->idx[i].state == 2u) return 1;   /* RULE-NODE:PAYOUT_HELD */
+    return 0;
+}
+#endif
+
 static chp_idx_t *idx_by_c(chp_t *p, uint32_t epoch, uint32_t ci)
 {
     for (uint32_t i = 0; i < CHP_IDX_MAX; i++)
@@ -4503,6 +4512,9 @@ int gz_chp_owed(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t
         if (op && (k->chan_vout != op->vout || memcmp(k->chan_txid, op->txid, 32) != 0)) continue;   /* RULE-NODE:OWED_OWN_OUTPUT */
         n++;
         if (!k->active && !k->have_snap) { *sat = UINT64_MAX; continue; }                   /* RULE-NODE:OWED_UNREADABLE */
+        /* the walk's own question, of a channel that came with a backup: its state may be an old one, and a later one may pay
+         * the member more. Nothing is bid against a commitment of the host's on the word of it */
+        if (op && k->from_backup) { *sat = UINT64_MAX; continue; }                          /* RULE-NODE:OWED_RESTORED */
         /* the most of the three that can reach the chain: too high only bids less, too low bids the member's own */
         most = state_owed(&s->own_state);
         if ((v = state_owed(&s->other_state)) > most) most = v;                             /* RULE-NODE:OWED_THE_MOST */
@@ -4558,22 +4570,28 @@ int gz_chp_close_held(gz_node_t *c, const uint8_t scope[32], uint64_t *sat)
 #ifdef GZ_TEST_KINDS
 /* ---- the host's recovery (recslot.c; HOST-RECOVERY.md part 2) ---- */
 
-static chp_chan_t *rec_chan(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33])
+/* The host's channel in factory `scope` with the member whose FACTORY key is `key`, on the output `op`, the plan's own.
+ * The plan and the tree have the factory key; the link and peer.key have the contribution key, and the lobby lets no
+ * member join with one key for both. A lobby whose attempt failed can still have that attempt's channel with the same
+ * member beside the funded one's (d2-open.md 6.4): without the output the recovery would read, and stop, whichever
+ * comes first. */
+static chp_chan_t *rec_chan(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op)
 {
     if (!c->chp_on || !c->cfg.host) return NULL;
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
         chp_chan_t *k = &P(c)->ch[i];
         if (k->used && k->active && k->role == GZ_CH_SIDE_HOST && memcmp(k->scope, scope, 32) == 0 &&
-            memcmp(k->peer.key, key, 33) == 0)
+            memcmp(k->other_factory, key, 33) == 0 && k->chan_vout == op->vout &&                 /* RULE-NODE:REC_FACTORY_KEY */
+            memcmp(k->chan_txid, op->txid, 32) == 0)                                              /* RULE-NODE:REC_OWN_OUTPUT */
             return k;
     }
     return NULL;
 }
 
-int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const uint8_t script[34],
+int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op, const uint8_t script[34],
                     gz_chhp_t *h, gz_chhp_scratch_t *sc, gz_xhr_chan_t *out, uint8_t *tx, size_t cap)
 {
-    chp_chan_t *k = rec_chan(c, scope, key);
+    chp_chan_t *k = rec_chan(c, scope, key, op);
     if (!k) return 0;
     /* no copy of the guard is kept here (H22): after a restore the payment engine blocks every channel */
     (void)gz_chhp_read(&k->e, script, GZ_CHE_NONE, h, sc);
@@ -4607,13 +4625,22 @@ int gz_chp_rec_read(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33]
     return 1;
 }
 
-gz_status_t gz_chp_rec_stop(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], gz_action_list_t *out)
+gz_status_t gz_chp_rec_stop(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op,
+                            gz_action_list_t *out)
 {
-    chp_chan_t *k = rec_chan(c, scope, key);
+    chp_chan_t *k = rec_chan(c, scope, key, op);
     gz_status_t st;
     if (!k || k->e.p.stopped || gz_che_host_stop(&k->e) != GZ_CHE_OK) return GZ_OK;
     if ((st = save_batch(c, k, 0, &k->e.p, NULL, out)) != GZ_OK) return st;                        /* RULE-NODE:REC_STOP_SAVED */
     return log_line(out, "chan-stopped", k, "what=recovery");
+}
+
+int gz_chp_rec_link_key(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op, uint8_t out[33])
+{
+    const chp_chan_t *k = rec_chan(c, scope, key, op);
+    if (!k) return 0;
+    memcpy(out, k->peer.key, 33);
+    return 1;
 }
 
 int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t *link)

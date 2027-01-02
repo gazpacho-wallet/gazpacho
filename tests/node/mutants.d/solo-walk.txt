@@ -29,6 +29,13 @@ node-hold-at-host	core/node/exitslot.c	        if (gz_xs_host_on(c)) return GZ_E
 node-sign-tip-kept	core/exit/exit_solo.c	    if (st->sign_tip > obs->tip) st->sign_tip = obs->tip;                               /* RULE:SOLO_SIGN_TIP_GONE */	    (void)0;
 node-solo-state-kept	core/exit/exit_engine.c	    memset(s, 0, sizeof *s);\n    s->params = params;	    s->params = params;
 node-solo-owed-kept	core/exit/exit_engine.c	    x->owed_known = 0;                                                          /* RULE-EXIT:SOLO_OWED_ONE_CHANNEL */	    (void)0;
+# SOLO-SWITCHES.md row 33, the node's half: every rebuild of a solo tree asks gz_ct_solo_terms (core/node/chanterms.c).
+# Killed by test_node_solo solo-walk (tests/node/solo_walk.h sw_terms); the host's caller by node_hostrec. The three
+# comparisons' own mutants are zb-solo-terms-rate, -levels and -funding (solo-gate.txt), which end here too.
+solo-terms-rate-any	core/node/chanterms.c	    if (same == GZ_CT_TERMS_DIFFER) return GZ_CT_HELD_TERMS;                              /* RULE-NODE:CT_SOLO_TERMS */\n    if (same != GZ_CT_TERMS_SAME) return 0;	    if (same == GZ_CT_TERMS_NONE) return 0;
+solo-terms-held-unnamed	core/node/signslot.c	 == GZ_CT_HELD_TERMS && c->sg_out && c->sg_line_st == GZ_OK)	 == GZ_CT_HELD_TERMS && 0)
+solo-terms-exit-unnamed	core/node/signslot.c	 == GZ_CT_HELD_TERMS) return GZ_SG_EXIT_TERMS; 	 == GZ_CT_HELD_TERMS) return GZ_SG_EXIT_TREE; 
+solo-terms-chan-unnamed	core/node/chanterms.c	        if (got == GZ_CT_HELD_TERMS) *why = "terms";\n	
 # rev460a, rev460b: b from the snapshot of a channel not bound, and of the host's commitment before its latest while it is
 # not revoked; the payout's own bytes; the person's setting; b told first. And no begin near E but by the person's confirm
 # (exit.md 6.3 step 0), each caller of the node: the gate, and the exit moved to another attempt (chan_exit_choice.h ea_near_end).
@@ -65,3 +72,4 @@ node-may-begin-no-tip	core/exit/exit_engine.c	    if (x->started && (!x->tip_kno
 node-owed-any-role	core/node/chanpart.c	        if (!k->used || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;\n        if (op &&	        if (!k->used || memcmp(k->scope, scope, 32) != 0) continue;\n        if (op &&
 # equivalent node-may-begin-no-tip: gz_xe_begin refuses the same begin with the same answer (already_exiting) while no tip is known
 # equivalent node-owed-prev-first: GZ_CHE_NONE is the largest 64-bit number, so one more than it is 0, below every other_n that gets there; the words stay for the reader
+node-owed-restored	core/node/chanpart.c	        if (op && k->from_backup) { *sat = UINT64_MAX; continue; }	        (void)0;

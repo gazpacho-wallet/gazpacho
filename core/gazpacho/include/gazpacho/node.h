@@ -659,6 +659,13 @@ int gz_node_version_older(const gz_node_t *node);
  * read whole. */
 int gz_node_chan_fields_known(const gz_record_t *rec, uint64_t *unknown);
 
+/* Test builds only (GZ_TEST_KINDS; a release's node library holds no such function), as its one caller is (SOLO-SWITCHES.md
+ * row 35). Member: 1 while the journal names a design-2 channel of its own that was opened and whose round was not given up
+ * (a channel_index reservation in state "used"): a factory that may pay it at its end date by the script its
+ * payout_index record promised, also after that factory has ended. Known once the start has read the journal. A host, or a
+ * member of INTERIM factories only: 0. */
+int gz_node_payout_held(const gz_node_t *node);
+
 /* test_layout_skew (test builds only): the build a test pretends to be. */
 #define GZ_TEST_SKEW_TAG 1u           /* the layout tag with its lowest bit flipped */
 #define GZ_TEST_SKEW_SMALLER 2u       /* the struct 8 bytes smaller */
