@@ -10,9 +10,10 @@ started, and one real gap would have hidden among them.
 
 1. The turn: two halves, one a night in turn, so the sanitizers, valgrind,
    msan, the fuzz targets and regtest run every second night; the mutation
-   shard finished longest ago first, within a night's time. 60 nights, with
-   nothing lost, with runners and whole nights lost at random, and with parts
-   that never finish: how old anything gets.
+   shard finished longest ago first, within a night's time. 120 nights, with
+   the waits for a runner that the real nights show (data/deep-waits.json),
+   with nothing lost, with runners and whole nights lost at random, and with
+   parts that hang: how old anything gets, and how often the deadline cuts.
 2. What a night's record says: a job refused, cut short or broken did not
    finish; survivors and failures did; each job of a suite has its own age; a
    changed number of shards; a mutant keeps its shard when the list changes.
@@ -65,6 +66,10 @@ NAMES = {"sanitizers": ["sanitizers (%s %d)" % (c, i) for c in ("gcc", "clang") 
          "msan": ["msan (OpenSSL)"] + ["msan (%d)" % i for i in range(5)],
          "fuzz": ["fuzz (build)"] + ["fuzz (fuzz_%d)" % i for i in range(31)] + ["onion differential"],
          "regtest": ["regtest (Bitcoin Core 29.2)"]}
+# The minutes each matrix job waited for a runner in the 18 nightly runs from 2026-12-16 to 2027-01-01 (waits_of, from
+# GitHub's own records)
+with open(os.path.join(HERE, "data", "deep-waits.json")) as f:
+    WAITS = [n["waits"] for n in json.load(f)]
 FIRST, SECOND = {"sanitizers", "fuzz", "regtest"}, {"valgrind", "msan"}
 
 
@@ -81,6 +86,10 @@ TOOK_MUTATION = {"api": 25, "net": 12, "storage": 14, "keys": 14, "s5s6": 35, "e
                  "lobby": 20, "onion": 3, "lock": 1, "discovery": 2, "tower-chan": 2, "signer": 38, "tree": 35, "signing-rules": 37,
                  "lock-program": 74, "node": 45, "journal": 49, "signing": 70}
 check(set(TOOK) == set(dc.SUITES) and set(TOOK_MUTATION) == set(dc.TOOLS), "the simulation knows a time for every suite and tool")
+
+
+with open(os.path.join(ROOT, ".github", "workflows", "deep-checks.yml")) as f:
+    FUZZ_LIMIT = int(re.search(r"b=(\d+)   # nightly: a target takes about 10 minutes", f.read()).group(1))
 
 
 def start(age=lambda i, u: 1):
@@ -126,51 +135,86 @@ check(dc.too_long(["valgrind", "msan"], start()) == [] and len(dc.too_long(["val
 record = lambda m, **more: dict({"tried": True, "finished": True, "ok": True, "red": False, "minutes": m}, **more)
 
 
-def nights(n=60, seed=0, lost_nights=0.0, lost_jobs=0.0, hang=(), covered=CI, vary=0.0, age=lambda i, u: 1 + i % 27 if " " in u else 1, settle=0, told=None):
-    """N nights of turns, through the real pick, add_night and tries_of: the greatest age of a suite and of a mutation
-    shard, those of HANG left out, after SETTLE nights. A night is lost whole (GitHub starts none), or a runner is lost and
-    its job finishes nothing; the shards take their time VARY more or less, and the deadline refuses and cuts as the
-    workflow's does. TOLD is given each night and the units that finished in it."""
-    rnd, last, hist, worst = random.Random(seed), start(age), [], {True: 0, False: 0}
+def nights(n=60, seed=0, lost_nights=0.0, lost_jobs=0.0, hang=(), covered=CI, vary=0.0, age=lambda i, u: 1 + i % 27 if " " in u else 1,
+           settle=0, told=None, waits=WAITS, blind=False):
+    """N nights of turns, through the real pick, expected_wait, add_night and tries_of, and every job through a wait for a
+    runner drawn from one real night's: (the greatest age of a suite, and of a mutation shard, those of HANG left out, after
+    SETTLE nights; the nights with mutation, and those of them in which the deadline kept a job from its end). A night is lost
+    whole (GitHub starts none), or a runner is lost and its job finishes nothing; a job that hangs holds its runner to its
+    limit; the shards take their time VARY more or less, and the deadline refuses and cuts as the workflow's does. TOLD is
+    given each night and the units that finished in it. BLIND: the turn counts no wait, as until 2027-01-02."""
+    rnd, last, hist, worst, short = random.Random(seed), start(age), [], {True: 0, False: 0}, [0, 0]
     for night in range(100, 100 + n):
         if rnd.random() >= lost_nights:
-            done, free = {}, [0] * dc.RUNNERS["par_long"]
-            p = dc.pick(last, dc.tries_of(hist), covered, night)
+            done, seen, late, real = {}, [], [], rnd.choice(waits)
+            p = dc.pick(last, dc.tries_of(hist), covered, night, 0 if blind else dc.expected_wait(hist))
+            def job(free, name, minutes, limit=390):
+                """NAME on the next free runner of FREE: did it start, and end by itself?"""
+                seen.append(rnd.choice(real))
+                at, m = heapq.heappop(free) + seen[-1], limit if name in hang else minutes
+                heapq.heappush(free, at if at > 360 else min(390, at + m))
+                if at > 360 or (at + m > 390 and name not in hang):
+                    late.append(name)
+                return at <= 360, name not in hang and at + m <= 390 and rnd.random() >= lost_jobs
             for u in p:
-                ends = lambda m, at=0: rnd.random() >= lost_jobs and u not in hang and at + m <= 390
                 if u in TOOK:
-                    parts = {j: record(m, finished=ends(m)) for j, m in zip(NAMES[u], TOOK[u])}
+                    jobs, parts = dict(zip(NAMES[u], TOOK[u])), {}
+                    free = [0] * {"fuzz": dc.RUNNERS["par_long"], "regtest": 1}.get(u) if u in ("fuzz", "regtest") else [0] * dc.RUNNERS["par_" + u]
+                    for j, m in jobs.items():
+                        if dc.job_id(j) in dc.MATRICES:
+                            parts[j] = record(m, finished=job(free, j, m, FUZZ_LIMIT if u == "fuzz" else 390)[1])
+                        else:
+                            parts[j] = record(m, finished=rnd.random() >= lost_jobs)
+                            if j in ("fuzz (build)", "msan (OpenSSL)"):
+                                free = [m + rnd.choice(real)] * len(free)
                     done[u] = record(sum(TOOK[u]), parts=parts, whole=True, finished=all(x["finished"] for x in parts.values()))
                     if u == "fuzz":
-                        free = dc.lane(TOOK[u][1:-1], len(free), TOOK[u][0])
+                        lane = free
+                        job(lane, "mutation (lists 0)", 1)
                     continue
-                at, m = heapq.heappop(free), TOOK_MUTATION[dc.suite_of(u)] * (1 + rnd.uniform(-vary, vary))
-                done[u] = record(m, finished=ends(m, at)) if at <= 360 else record(0, tried=False, finished=False)
-                heapq.heappush(free, min(390, at + m))
-            hist.insert(0, {"night": night, "run": night, "units": done})
+                tried, ended = job(lane, u, TOOK_MUTATION[dc.suite_of(u)] * (1 + rnd.uniform(-vary, vary)))
+                done[u] = record(TOOK_MUTATION[dc.suite_of(u)] if tried else 0, tried=tried, finished=ended)
+            if "fuzz" in p:
+                short = [short[0] + 1, short[1] + bool(late)]
+            hist.insert(0, {"night": night, "run": night, "units": done, "waits": seen})
             if told:
                 told(night, [u for u, x in done.items() if x["finished"]])
             last = dc.add_night(last, done, night, night)
         for u in UNITS:
-            if dc.suite_of(u) not in covered and u not in hang and night >= 100 + settle:
+            if dc.suite_of(u) not in covered and u not in hang and not any(j in hang for j in NAMES.get(u, [])) and night >= 100 + settle:
                 worst[u in TOOK] = max(worst[u in TOOK], night - (dc.finished_in(last, u) or 0))
-    return worst[True], worst[False]
+    return worst[True], worst[False], short[0], short[1]
 
 
-s_, m_ = nights(120, settle=60)
-check(s_ == 1 and m_ < 30, "nothing lost: every suite every second night, every mutation shard within %d nights" % (m_ + 1))
-s_, m_ = nights(160, covered={}, settle=80)
-check(s_ == 1 and m_ < 42, "node and signer never covered by the merge queue: the suites the same, a shard within %d nights" % (m_ + 1))
-for what, args, s_most, m_most in (
-        ("1 job in 100 lost", dict(lost_jobs=0.01), 5, 40), ("1 night in 10 lost", dict(lost_nights=0.1), 5, 40),
-        ("1 job in 50 and 1 night in 20 lost", dict(lost_jobs=0.02, lost_nights=0.05), 7, 60)):   # past STALE_NIGHTS: told as stale
-    got = [nights(60, seed, vary=0.2, **args) for seed in range(6)]
-    s_, m_ = max(g[0] for g in got), max(g[1] for g in got)
-    check(s_ <= s_most and m_ <= m_most, "60 nights, %s, 6 times over: no suite older than %d nights, no mutation shard than %d"
-          % (what, s_, m_))
-for hang in (("valgrind",), ("fuzz",), ("signing 3/32",), ("valgrind", "fuzz", "signing 3/32", "tree 1/6", "journal 0/1")):
-    s_, m_ = nights(90, hang=hang)
-    check(s_ <= 1 and m_ <= 32, "%s never finish: no other suite older than %d nights, no shard than %d" % (", ".join(hang), s_, m_))
+NONE = [[0]]
+s_, m_, _, late = nights(120, settle=60, waits=NONE)
+check(s_ == 1 and m_ <= 15 and not late, "no wait for a runner, nothing lost: every suite every second night, every mutation shard within %d nights" % (m_ + 1))
+for what, args, s_most, m_most in (   # past STALE_NIGHTS: told as stale
+        ("nothing lost", {}, 1, 40), ("node and signer never covered by the merge queue", dict(covered={}), 1, 66),
+        ("1 job in 100 lost", dict(lost_jobs=0.01), 5, 54), ("1 night in 10 lost", dict(lost_nights=0.1), 5, 56),
+        ("1 job in 50 and 1 night in 20 lost", dict(lost_jobs=0.02, lost_nights=0.05), 7, 56)):
+    got = [nights(120, seed, vary=0.2, settle=30, **args) for seed in range(6)]
+    s_, m_, late = max(g[0] for g in got), max(g[1] for g in got), sum(g[3] for g in got) / sum(g[2] for g in got)
+    check(s_ <= s_most and m_ <= m_most and late <= 0.2, "the real nights' waits, %s, 120 nights 6 times over: no suite older than %d nights, "
+          "no mutation shard than %d; the deadline cut %d%% of the nights with mutation" % (what, s_, m_, 100 * late))
+got = [nights(120, seed, vary=0.2, blind=True) for seed in range(6)]
+blind = sum(g[3] for g in got) / sum(g[2] for g in got)
+check(blind > 0.4, "a turn that counts no wait, as until 2027-01-02: the deadline cuts %d%% of them" % (100 * blind))
+for hang in (("valgrind (2)",), ("fuzz (fuzz_3)",), ("signing 3/32",), ("valgrind (2)", "fuzz (fuzz_3)", "signing 3/32", "tree 1/6", "journal 0/1")):
+    s_, m_, _, _ = nights(120, hang=hang)
+    check(s_ <= 1 and m_ <= 45, "%s hang to their limits every time: no other suite older than %d nights, no shard than %d" % (", ".join(hang), s_, m_))
+# the wait itself, as GitHub's list of jobs shows it
+clock = lambda m: "2026-12-31T%02d:%02d:00Z" % (10 + m // 60, m % 60)
+lane_ = lambda *jobs: [dict(name="valgrind (%d)" % i, conclusion="success", created_at=clock(0), started_at=clock(a), completed_at=clock(b)) for i, (a, b) in enumerate(jobs)]
+check(dc.waits_of(lane_((2, 20), (5, 30), (24, 40), (30, 50)) + [dict(lane_((9, 9))[0], name="plan")]) == [2, 5, 4, 0],
+      "a job waits from when GitHub made it, or from when the place it took came free")
+night_ = lambda *w: {"waits": list(w)}
+check(dc.expected_wait([night_(1, 3), night_(), night_(9), night_(4), night_(0), night_(0), night_(0), night_(50)]) == 4,
+      "the turn counts the second worst mean of the last %d nights that show any" % dc.WAIT_NIGHTS)
+check(dc.expected_wait([]) == dc.expected_wait([night_(2)]) == dc.WAIT_ELSE, "and %d minutes while there are too few" % dc.WAIT_ELSE)
+count = lambda w: len(dc.pick(start(), second, {}, 101, w))
+check(count(0) > count(5) > count(11) >= 4, "the longer the waits, the fewer shards: %d, %d, %d units" % (count(0), count(5), count(11)))
+check(dc.too_long(["valgrind"], start(), 0) == [] and dc.too_long(["valgrind"], start(), 40), "a suite that no longer fits with its waits is told")
 
 
 # --- 2. one night's record -------------------------------------------------------------
@@ -213,7 +257,7 @@ check(not n["valgrind"]["finished"], "a suite with a job missing did not finish"
 js = jobs_of("valgrind")
 js[4] = job("valgrind (4)", "failure", ["This shard's tests"])
 rest = [x for x in results("valgrind") if x["artifact"] != "deep-valgrind-4"]
-for status, want in (("failed", True), ("timeout", False), ("broken", False)):
+for status, want in (("failed", True), ("timeout", False), ("broken", False), ("crashed", False)):
     n = dc.read_night(js, rest + [res("deep-valgrind-4", status)])
     check(n["valgrind"]["finished"] == want and not n["valgrind"]["ok"], "a shard that %s: finished %s, not ok" % (status, want))
 check(not dc.read_night(js, [])["valgrind"]["finished"], "a failed job with no result did not finish")
@@ -227,12 +271,14 @@ check(n["finished"] and n["red"] and not n["ok"], "a race TSan found is a finish
 with open(os.path.join(ROOT, ".github", "workflows", "deep-checks.yml")) as f:
     check("      - name: %s" % dc.TSAN_STEP in f.read(), "the workflow has that step")
 n = dc.read_night(jobs_of("tree 0/6", "failure", [DEADLINE]), results("tree 1/6"))
-check(n["tree 0/6"] == {"tried": False, "finished": False, "ok": False, "red": False, "minutes": 10}, "a refused job was not even tried")
+check(n["tree 0/6"] == {"tried": False, "finished": False, "ok": False, "red": False, "minutes": 10, "known_by": None}, "a refused job was not even tried")
 for more, want in ((dict(cut=True, found=False), False), (dict(cut=True, found=True), True), (dict(cut=False, found=False), True), ({}, False)):
     n = dc.read_night(jobs_of("tree 0/6", "failure", ["Run the shard"]), results("tree 0/6", "timeout", **more))
     check(n["tree 0/6"]["red"] == want, "a shard that timed out %s: judged red %s" % (more, want))
 n = dc.read_night(jobs_of("tree 0/6", "failure", ["Run the shard"]), results("tree 0/6", "survivors"))
 check(n["tree 0/6"]["finished"] and not n["tree 0/6"]["ok"], "a shard with survivors ran to its end")
+n = dc.read_night(jobs_of("tree 0/6", "failure", ["Run the shard"]), results("tree 0/6", "crashed"))["tree 0/6"]
+check(n["tried"] and n["red"] and not n["finished"], "one that crashed half way did not, and it is red")
 n = dc.read_night(jobs_of("node 0/1"), results("node 0/1", partial=True))
 check(n == {}, "the node mutants a signing rule brought are not the node suite")
 check(not dc.read_night(jobs_of("node 0/16"), [])["node 0/16p"]["finished"], "one shard with no result: of how many is unknown")
@@ -243,6 +289,11 @@ check(not dc.read_night(jobs_of("regtest", "failure", ["Every test"]), [res("dee
 
 n = dc.read_night(jobs_of("tree 0/6"), results("tree 0/6", kept=False))
 check(set(n) == {"tree 0/6p"}, "a shard cut by place in the list (until 2027-01-01) is not today's shard of that number")
+
+js = [j for j in jobs_of("valgrind") if j["name"] != "valgrind (3)"] + [job("valgrind (extra)")]
+check(dc.short_of("valgrind", js) == [("valgrind", ["valgrind (3)"], 6)], "a stranger with the right prefix does not stand in for a missing job")
+js = [job(j["name"], failed=[DEADLINE] if j["name"] == "msan (2)" else []) for j in jobs_of("msan")]
+check(not dc.read_night(js, [])["msan"]["finished"], "no result could be read, and a step of a job shown green failed: it did not finish")
 
 # each job of a suite has its own age: one lost runner does not take the suite's night away
 gone = lambda u, *lost: {u: record(9, whole=True, finished=not lost, parts={j: record(3, finished=j not in lost) for j in NAMES[u]})}
@@ -342,7 +393,8 @@ if a[:2] == ["run", "download"]:
     if "deep-nightly" in a:
         if a[2] not in d["turns"]: sys.exit(1)
         json.dump(d["turns"][a[2]], open(os.path.join(t, "nightly.json"), "w")); sys.exit(0)
-    if rs is None or ("summary" in a) == d.get("no_summary", False): sys.exit(1)
+    if "results of " + a[2] in d.get("down", []): sys.exit("HTTP 502")
+    if rs is None or ("summary" in a) == d.get("no_summary", False): sys.exit("no artifact matches any of the names or patterns provided")
     if "summary" in a: json.dump(rs, open(os.path.join(t, "results.json"), "w")); sys.exit(0)
     for r in rs:
         os.makedirs(os.path.join(t, r["artifact"]))
@@ -430,6 +482,52 @@ for key, what in (("deep-checks.yml/runs", "the run list"), ("runs/8/jobs", "a f
     check(rc == 0 and any("GitHub names none" in p for p in t["problems"]), "%s comes back empty: told, not believed" % what)
 rc, out, t = nightly(api(), {"8": night8}, no_summary=True)
 check(t["last"]["tree 0/6"]["run"] == 8, "a run whose summary is gone: its jobs' own results are read")
+check(t["problems"] == [], "nothing to tell then: %s" % t["problems"])
+rc, out, t = nightly(api())
+check(any("run 8 has no results left" in p for p in t["problems"]), "a run with no results left at all: told")
+rc, out, t = nightly(api(), {"8": night8}, down=["results of 8"])
+check(any("the results of run 8 could not be read" in p for p in t["problems"]), "results that are there and cannot be read: told")
+
+# "Re-run failed jobs": GitHub lists every job under the new attempt, those it did not run again with their old times
+plan_ = lambda when: dict(job("plan"), started_at=when, completed_at=when)
+timed = lambda js, when: [dict(j, started_at=when, completed_at=when) for j in js]
+def again(jobs, status="completed"):
+    a = api()
+    a["deep-checks.yml/runs"].append({"id": 7, "created_at": "2026-12-10T13:00:00Z", "run_started_at": "2027-01-01T13:00:00Z",
+                                      "run_attempt": 2, "status": status})
+    a["runs/7/jobs"] = jobs
+    return a
+first = timed(jobs_of("valgrind") + jobs_of("tree 1/6"), "2026-12-10T14:00:00Z")
+late = timed(jobs_of("tree 2/6"), "2027-01-01T13:30:00Z")
+theirs = results("valgrind") + results("tree 1/6") + results("tree 2/6")
+old_night, new_night = dc.night_of("2026-12-10T13:00:00Z"), dc.night_of("2027-01-01T13:00:00Z")
+rc, out, t = nightly(again([plan_("2026-12-10T13:00:00Z")] + first + late), {"8": night8, "7": theirs})
+check(t["last"]["valgrind"]["night"] == old_night == t["last"]["tree 1/6"]["night"],
+      "the failed jobs of an old night run again: what was not run again keeps its night")
+check(t["last"]["tree 2/6"]["night"] == new_night == night, "and what was counts for the night it ran in")
+check(set(t["picked"]) == SECOND, "the old night's half does not count as started again")
+rc, out, t = nightly(again([plan_("2027-01-01T13:00:00Z")] + timed(jobs_of("valgrind"), "2027-01-01T14:00:00Z")), {"8": night8, "7": theirs})
+check(t["last"]["valgrind"]["night"] == new_night and FIRST <= set(t["picked"]), "all jobs run again, the plan too: the new night, and its half had its turn")
+rc, out, t = nightly(again([plan_("2026-12-10T13:00:00Z")] + first, "in_progress"), {"8": night8}, turns={"7": {"picked": ["fuzz"], "last": {}}})
+check(set(t["picked"]) == SECOND, "the same while the jobs still run")
+a = api()
+a["deep-checks.yml/runs"].append({"id": 7, "created_at": "2026-12-30T13:00:00Z", "status": "completed"})
+for run_, wait_ in ((8, 24), (7, 12)):   # one runner: each job after the first waits that long once the one before has ended
+    a["runs/%d/jobs" % run_] = lane_(*[(i * (30 + wait_), i * (30 + wait_) + 30) for i in range(4)])
+rc, out, t = nightly(a)
+check(t["wait"] == 9 and "created_at" in dc.JOB_FIELDS and "wait for a runner: 9.0 minutes" in out,
+      "the turn counts the waits GitHub's lists of jobs show: %s" % t["wait"])
+a["runs/9"][0]["created_at"] = "2027-01-03T04:00:00Z"   # the night after: the first half's turn
+rc, out, t = nightly(a)
+b_ = dict(a, **{"runs/%d/jobs" % r: [dict(j, created_at=j["started_at"]) for j in a["runs/%d/jobs" % r]] for r in (7, 8)})
+calm = nightly(b_)[2]
+check(calm["wait"] == 0 and FIRST <= set(t["picked"]) and len(calm["picked"]) > len(t["picked"]),
+      "and picks fewer shards for them: %d units, %d with no wait" % (len(t["picked"]), len(calm["picked"])))
+nights_ = [{"night": n_, "run": n_, "units": {"api 0/3": record(5, **more)}} for n_, more in ((20, {}), (10, {"night": 30}))]
+check(dc.last_finished(nights_)["api 0/3"]["night"] == 30, "the newest finish wins, whichever run it is in")
+crossing = [plan_("2026-12-14T22:50:00Z")] + timed(jobs_of("tree 1/6"), "2026-12-15T05:30:00Z")
+check("night" not in dc.read_night(crossing, results("tree 1/6"))["tree 1/6"], "a night that runs past 05:17 is still one night")
+
 rc, out, t = nightly(api(OLD))
 check(t["covered"] == {} and t["last"]["node 3/16"]["night"] == dc.night_of("2026-12-31T20:00:00Z"),
       "an earlier commit of main: its age counts, and the suite is not set aside tonight")
@@ -457,7 +555,7 @@ def summary(turn, jobs, results=(), needs_red=(), targets=2):
         ids = {dc.job_id(j["name"]) for j in jobs}
         # continue-on-error: a timed job shows success to the summary whatever it did
         needs = {j: {"result": "failure" if j in needs_red else "success" if j in ids or k in (None, "report") else "skipped",
-                     "outputs": on if j == "plan" else {"count": str(targets)} if j == "fuzz-build" else {}} for j, _, k in dc.SUMMARY_JOBS}
+                     "outputs": on if j == "plan" else {"targets": json.dumps(["fuzz_%d" % i for i in range(targets)])} if j == "fuzz-build" else {}} for j, _, k in dc.SUMMARY_JOBS}
         with open(os.path.join(t, "needs.json"), "w") as f:
             json.dump(needs, f)
         with open(os.path.join(t, "jobs.jsonl"), "w") as f:
@@ -567,13 +665,52 @@ check(rc == 1 and "- mutation (lists 0): failed" in md, "a mutant list that no l
 old = dict(turn_of(last, p), red={waiting: {"night": 96, "run": 55}, shard: {"night": 90, "run": 44}, "signing 3/16p": {"night": 80, "run": 33}})
 rc, out, md = summary(old, fine, fine_r)
 known = md.split("**KNOWN RED: ")[1].split("## ")[0] if "KNOWN RED" in md else ""
-check(known.startswith("1 suites") and "- %s: 1 of its parts, last in run 55, 5 nights ago" % dc.suite_of(waiting) in known and "::warning title=" in out,
+check(known.startswith("1 suites") and "- %s: 1 of its parts: %s in run 55, 5 nights ago" % tuple(waiting.split(" ")) in known and "::warning title=" in out,
       "a suite still red from an earlier night is named at the top, with its run: %s" % known[:160])
 check("run 44" not in known and rc == 0, "one that ran again tonight and passed is not (exit %d)" % rc)
 check("run 33" not in known, "nor a shard cut another way, once every shard of today's has finished since")
 check("| red |" in row(md, dc.suite_of(waiting)), "and its last verdict in the table is red")
+three = [u for u in UNITS if u.startswith("signing ") and u not in p][:3]
+told = summary(dict(old, red={u: {"night": n_, "run": r_} for u, n_, r_ in zip(three, (99, 98, 98), (503, 502, 502))}), fine, fine_r)[2]
+check("- signing: 3 of its parts: %s in run 503, 2 nights ago; %s %s in run 502, 3 nights ago" % tuple(u.split(" ")[1] for u in three) in told,
+      "parts red in several runs: each run is named, with its parts")
 old["last"] = {u: f for u, f in last.items() if u != "signing 9/32"}
 check("run 33" in summary(old, fine, fine_r)[2].split("## Each suite")[0], "but it is while one of them has not")
+
+
+# a new survivor in a shard that was red already
+def compared(before, now, status="survivors", unit=shard, **more):
+    """The summary of a fine night but for UNIT, red with the survivors NOW ({name: identity}), BEFORE the identities of its last finish."""
+    name = jobs_of(unit)[0]["name"]
+    js = [j for j in fine if j["name"] != name] + jobs_of(unit, "failure", ["Run the shard"])
+    rs = [r for r in fine_r if r["artifact"] != results(unit)[0]["artifact"]] + results(unit, status, survivors=len(now), known_by=now, **more)
+    was = {} if before is None else {"survivors": before}
+    return summary(turn_of(dict(last, **{unit: dict(fin(90, ok=False, run=44), **was)}), p), js, rs)
+
+
+rc, out, md = compared(["a", "b"], {"m:1": "a", "m:2": "b", "m:9": "c"})
+top = md.split("shards: ")[0]
+check(rc == 1 and "**NEW: 1 survivors" in top and ", new since run 44: m:9" in top and "m:1" not in top and "::error title=1 new survivors::" in out,
+      "a new survivor beside two known ones is named at the top, and it alone: %s" % top[:200])
+rc, out, md = compared(["a", "b"], {"m:5": "a", "m:6": "b"})
+check(rc == 1 and "NEW" not in md, "the known ones under new line numbers are no news (still red)")
+rc, out, md = compared(["a"], {"m:5": "a", "m:6": "a"})
+check("**NEW: 2 survivors" in md, "one more on the same identity than before: all of it is named")
+rc, out, md = compared([], {"m:5": "a"})
+check("**NEW: 1 survivors" in md, "the first survivor of a shard that was green")
+rc, out, md = compared(None, {"m:5": "a"})
+check("**NEW" not in md and "Survivors not compared with the time before, which left no list: deep-mutation" in md, "a shard whose last finish left no list: that is said")
+for tool, want in (("tree", False), ("node", True)):
+    u = next(u for u in UNITS if u.startswith(tool + " "))
+    got, _ = dc.new_survivors(turn_of({u: dict(fin(90), survivors=[])}, [u]), results(u, "timeout", cut=True, known_by={"m": "a"}))
+    check(bool(got) == want, "%s cut short after a survivor: called new %s (may be a triaged one: %s)" % (tool, want, not want))
+red_ = lambda **more: dc.read_night(jobs_of("tree 0/6", "failure", ["Run the shard"]), results("tree 0/6", "survivors", **more))
+f = dc.add_night({}, red_(known_by={"m:2": "b", "m:1": "a"}), 5, 5)
+check(f["tree 0/6"]["survivors"] == ["a", "b"], "the turn keeps a shard's survivors with its finish")
+check(dc.add_night({}, red_(), 5, 5)["tree 0/6"]["survivors"] is None, "or that it does not know them")
+check(dc.add_night(f, dc.read_night(jobs_of("tree 0/6"), results("tree 0/6")), 7, 7)["tree 0/6"]["survivors"] == [], "a green finish: none")
+f = {"api %d/2" % i: dict(fin(5 + i), survivors=["s%d" % i]) for i in range(2)}
+check(dc.last_finished([], f)["api 2/3"]["survivors"] == ["s0", "s1"], "another number of shards: each new one knows the survivors of all the old ones")
 
 
 # --- 6. cut short at the deadline ------------------------------------------------------------
@@ -596,6 +733,11 @@ rc, r = run_cut("exec sleep 30", time.time() + 7200)
 check(r["status"] == "timeout" and not r["cut"], "stopped by its own limit, hours before the deadline: not cut short")
 rc, r = run_cut("exit 1", time.time() + 5, "1")
 check(r["status"] == "failed" and not r["cut"], "a failure near the deadline is a failure")
+
+rc, r = run_cut("kill -9 $$", time.time() + 7200, "1")
+check(r["status"] == "crashed" and not r["found"], "a check killed from outside with nothing printed: crashed, so not finished")
+rc, r = run_cut("echo 'x.c:3:4: runtime error: shift'; kill -9 $$", time.time() + 7200, "1")
+check(r["status"] == "failed" and r["found"], "one that died after it printed a failure: failed")
 
 for left in (5, 7200):
     with tempfile.TemporaryDirectory() as t:   # no source there: the preparation fails
@@ -659,7 +801,7 @@ names = ["m%d" % i for i in range(40)]
 for tool in ("tree", "node"):
     for nightly_ in (True, False):
         cmd = []
-        r, _ = stopped(tool, "", end=0, names=names, shard="2", of="6", ran=cmd,
+        r, _ = stopped(tool, "40 mutants: 40 killed\n", end=0, names=names, shard="2", of="6", ran=cmd,
                        selection={"mode": "all", "tools": {tool: names}, "nightly": nightly_})
         want = dc.kept_shard(ROOT, tool, names, 2, 6) if nightly_ else ["2/6"] if tool == "node" else dc.shard_of(names, 2, 6)
         check(cmd[-len(want):] == want and not any(n in cmd[:-len(want)] for n in names) and r["kept"] == nightly_,
@@ -710,6 +852,48 @@ for tool, (code, values, name) in LIVE.items():
     ok = line.replace("SURVIVED", "killed").replace("survived", "killed")
     r, names = stopped(tool, ok + "\n")
     check(r["cut"] and not r["found"] and not r["unknown"] and names == [], "%s stopped after %r: nothing printed so far" % (tool, ok.rstrip()))
+# A tool that died half way did not finish its shard, whatever it had printed. Its last line, as its source has it:
+END = {
+    "signing-rules": ('print("SUMMARY %s: %s in %.0f s" %', "SUMMARY rules: {'killed': 9} in 3 s"),
+    "tree": ('print(f"\\n{len(mutants)} mutants: {len(killed)} killed,', "9 mutants: 9 killed, 0 survived"),
+    "node": ('print("mutants %d: killed %d, survived %d', "mutants 9: killed 9, survived 0"),
+    "api": ('print("\\n%d mutants: %d killed,', "9 mutants: 9 killed, 0 survived"),
+    "chain-watch": ('print("%d mutants: %d caught,', "9 mutants: 9 caught, 0 survived"),
+    "net": ('print("RESULT: %d mutants, %d killed', "RESULT: 9 mutants, 9 killed"),
+    "storage": ('print("\\n%d mutants: %d killed,', "9 mutants: 9 killed, 0 survived"),
+    "keys": ('print("mutants: %d killed, %d survived', "mutants: 9 killed, 0 survived untriaged []"),
+    "s5s6": ('print("%d mutants, %d survived: %s" %', "9 mutants, 0 survived: "),
+    "exit": ('print("mutants: %d; %s" %', "mutants: 9; killed 9"),
+    "signer": ('print("%d mutants: %d killed,', "9 mutants: 9 killed, 0 survived untriaged"),
+    "tower-chan": ('print("total %d: %s" %', "total 9: killed 9"),
+    "lobby": ('summary = (f"total {len(jobs)}: killed', "total 9: killed 9, survived 0"),
+    "journal": ('print("mutants: %d; %s" %', "mutants: 9; {'killed': 9}"),
+}
+END.update({"funding": END["exit"], "lock": END["exit"], "lock-program": END["s5s6"], "tower": END["chain-watch"], "onion": END["node"],
+            "discovery": END["node"], "signing": (END["signing-rules"][0], "SUMMARY mutants: {'killed': 9} in 3 s")})
+check(set(END) == set(dc.TOOLS), "every tool has its last line here")
+TRACE = "Traceback (most recent call last):\n  File x\nMemoryError\n"
+for tool, (code, line) in END.items():
+    with open(os.path.join(ROOT, dc.TOOLS[tool]["script"])) as f:
+        check(code in f.read(), "%s still ends with %s" % (tool, code))
+    whole = [not dc.crashed(rc, "some-mutant killed\n" + text) for rc, text in (
+        (0, line + "\n"), (1, line + "\nFAIL: 1 triage line\n"), (1, TRACE), (1, ""), (-9, ""), (-9, line + "\n"), (1, line + "\n" + TRACE))]
+    check(whole == [True, True, False, False, False, False, False], "%s: whole only with its last line, and nothing dying after it: %s" % (tool, whole))
+check(dc.crashed(1, "mutants: 324\nbaseline: every test passes\n"), "lobby's first line is not its last")
+for end, printed in ((-9, "killed    some-mutant (by t)\n"), (1, "killed    some-mutant (by t)\n" + TRACE), (-9, "SURVIVED  some-mutant\n")):
+    r, names = stopped("tree", printed, end=end, left=7200)
+    n = dc.read_night(jobs_of("tree 0/1", "failure", ["Run the shard"]), [dict(r, artifact="deep-mutation-tree-0")])["tree 0/1"]
+    check(r["status"] == "crashed" and not n["finished"] and n["tried"] and n["red"] and len(names) == printed.count("SURVIVED"),
+          "the real mutate, a tool that ends with %d after one mutant: %s, finished %s, %d survivors kept" % (end, r["status"], n["finished"], len(names)))
+with tempfile.TemporaryDirectory() as t:
+    os.makedirs(os.path.join(t, "ports", "storage"))
+    same = []
+    for text, name in (("a = b;\n", "0012 line 1: a = c;"), ("\n\na = b;\n", "0019 line 3: a = c;")):
+        with open(os.path.join(t, "ports", "storage", "journal.c"), "w") as f:
+            f.write(text)
+        same.append(dc.identities(t, "journal", [name])[name])
+check(same[0] == same[1], "a journal mutant is the same one when its number and line move")
+
 for tool, line in (("node", "SURVIVED some-mutant (triaged: why)"), ("exit", "%-40s survived (triaged)" % "some-mutant"),
                    ("keys", "%-40s TRIAGED (harmless: why)" % "some-mutant"), ("net", "TRIAGED     %-28s harmless: why" % "some-mutant")):
     r, names = stopped(tool, line + "\n")
@@ -789,11 +973,10 @@ for suite, (_, _, jids) in dc.SUITES.items():   # how many jobs each makes, as t
     for jid, n in jids.items():
         b = next(b for b in body if b.startswith("  %s:\n" % jid))
         m = re.search(r"^      matrix:\n((?:        .*\n)+)", b, re.M)
-        lists = [len(x.split(",")) for x in re.findall(r"^        \w+: \[(.*)\]$", m.group(1), re.M)] if m else []
-        size = 1
-        for x in lists:
-            size *= x
-        check(n is None and "fromJSON(needs.fuzz-build.outputs.targets)" in b or n == size, "%s makes %s jobs" % (jid, n))
+        made = [re.search(r"^    name: (.*)$", b, re.M).group(1)]
+        for key, values in re.findall(r"^        (\w+): \[(.*)\]$", m.group(1), re.M) if m else []:
+            made = [x.replace("${{ matrix.%s }}" % key, v.strip()) for x in made for v in values.split(",")]
+        check(n is None and "fromJSON(needs.fuzz-build.outputs.targets)" in b or sorted(n or []) == sorted(made), "%s makes the jobs %s" % (jid, n))
 b = next(b for b in body if b.startswith("  openssl-msan:\n"))
 check("    needs: [plan, sanitizers, tsan]" in b, "msan does not wait for valgrind")
 check(wf.count("retention-days: 90   #") == 2, "the turn and the summary are kept as long as the turn may look back")

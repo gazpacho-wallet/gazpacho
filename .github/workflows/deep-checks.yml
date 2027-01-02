@@ -35,7 +35,7 @@ name: Deep checks
 # number of runners of its own (the plan's pars, parv, parm and parz); tsan,
 # the constant-time job, the two diagnostic reports, the onion differential and
 # regtest take one more each while they run.
-#   nightly, first half:  sanitizers 1, fuzz then mutation 2 (and regtest)
+#   nightly, first half:  sanitizers 2, fuzz then mutation 3 (and regtest)
 #   nightly, second half: valgrind 3, msan 1
 #   dispatched, one suite: 2 in all; suite=all: 1 for each of the four
 #   a pull request's smoke set: 1, and up to 3 once fuzz is done (onion
@@ -48,9 +48,10 @@ name: Deep checks
 # them, never a fixed calendar: the two halves above, one a night in turn, so
 # every suite of them runs every second night; and behind the fuzz targets as
 # many mutation shards, the one finished longest ago first, as fit in 5 h 30 min
-# by their last measured times. A shard comes round in about 30 nights, 42 if
-# the merge queue never ran the node and signer mutants: those
-# are not run again when it (or CI's nightly run) ran them whole on the same commit.
+# by their last measured times and the last nights' waits for a runner. A shard
+# comes round in about 20 nights, the last ones in up to 40 (27 and 64 if the
+# merge queue never ran the node and signer mutants: those are not run again
+# when it, or CI's nightly run, ran them whole on the same commit).
 # It first waits, up to an hour, while merge-queue runs wait for a runner.
 # Every job of it stops 6 h 30 min after the plan. A job with under 30 minutes
 # left does not start, and a check cut short there with nothing printed did not
@@ -58,7 +59,7 @@ name: Deep checks
 # keep their age. The timed jobs have continue-on-error in the nightly run, so
 # the summary job alone makes it red: for a real failure, for anything not run,
 # and for a suite not finished for too long (STALE_NIGHTS: 5 nights, a mutation
-# tool 40).
+# tool 50).
 on:
   workflow_dispatch:
     inputs:
@@ -226,7 +227,7 @@ jobs:
         with:
           name: deep-nightly
           path: ${{ runner.temp }}/nightly
-          retention-days: 90   # a mutation shard comes round in about 30 nights: the turn reads at most 60 back
+          retention-days: 90   # a mutation shard comes round in about 20 nights, some in 40: the turn reads at most 60 back
           if-no-files-found: error
       - name: Check the inputs
         id: inputs
@@ -247,7 +248,7 @@ jobs:
           DEADLINE=
           if [ "$EVENT" = pull_request ]; then SUITE=smoke; TOOLS=exit; SHARDS=2; FUZZ_SECONDS=30; SELECT=all; NAMES=; PAR=1
           elif [ "$EVENT" = schedule ]; then
-            # The nightly run: 3 runners (4 beside msan or regtest), 6 h 30 min at most from here (the plan's waits
+            # The nightly run: 3 to 5 runners (and regtest's or msan's), 6 h 30 min at most from here (the plan's waits
             # take none of it), on what the turn chose (deep-checks.py nightly); the suites' run_ outputs and the
             # runners of each matrix are the turn's own (RUNNERS there).
             SHARDS=0; FUZZ_SECONDS=600; SELECT=all; NAMES=; SUITE=nightly
@@ -493,7 +494,9 @@ jobs:
           if [ -d "fuzz/corpus/$name" ]; then cp -R "fuzz/corpus/$name/." "$corpus/"; fi
           [ -x /usr/lib/llvm-18/bin/llvm-symbolizer ] && export ASAN_SYMBOLIZER_PATH=/usr/lib/llvm-18/bin/llvm-symbolizer
           cd "$RUNNER_TEMP"
-          b=320; d=${GZ_DEADLINE:-}; [ -z "$d" ] || { l=$(( (d - $(date -u +%s)) / 60 )); [ "$l" -ge "$b" ] || b=$(( l > 1 ? l : 1 )); }   # the nightly deadline
+          b=320; d=${GZ_DEADLINE:-}
+          [ -z "$d" ] || b=30   # nightly: a target takes about 10 minutes, and one that hangs must not hold mutation's runner
+          [ -z "$d" ] || { l=$(( (d - $(date -u +%s)) / 60 )); [ "$l" -ge "$b" ] || b=$(( l > 1 ? l : 1 )); }   # the nightly deadline
           python3 -I "$GITHUB_WORKSPACE/.deep-ci/tools/deep-checks.py" run "$TARGET" "$out" --budget "$b" -- \
             "$GITHUB_WORKSPACE/$bin" -max_total_time="$SECONDS_EACH" -timeout=10 -rss_limit_mb=2048 \
             -print_final_stats=1 -artifact_prefix="$out/" "$corpus"

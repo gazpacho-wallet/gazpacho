@@ -16,7 +16,7 @@ the summary job stayed green, so no storage mutant ran for a week unnoticed.
    "survivors" (exit 3); a mutant that does not apply gives "failed", not
    "broken"; a clean run gives "ok". A tool whose list cannot be read, or
    that crashes before naming any mutant, gives "broken" too (nothing ran);
-   a crash after a mutant ran gives "failed".
+   a crash after a mutant ran gives "crashed".
 3. summary: a broken shard is named at the top, as a GitHub error
    annotation, and the summary exits 1; without one it exits 0.
 4. tools/mutate-storage.py takes the library's sources and fuzz targets from
@@ -127,9 +127,11 @@ if mode == "crash-after":
     sys.exit(1)
 if mode == "invalid":
     print("INVALID  %s OLD occurs 0 times" % names[0])
+    print("2 mutants: 1 killed, 0 survived, 0 did not compile, 1 invalid")
     sys.exit(1)
 for n in names:
     print(("SURVIVED %s" if mode == "survive" and n == "m2" else "KILLED   %s") % n)
+print("2 mutants: done")
 sys.exit(0)
 '''
 
@@ -186,7 +188,7 @@ try:
     check(r["status"] == "broken" and "crashed before any mutant: subprocess.CalledProcessError" in r.get("note", ""),
           "a crash before any mutant: broken (got %s, %r)" % (r["status"], r.get("note", "")[:70]))
     rc, r, _ = run_mutate(src, tmp, "crash-after")
-    check(r["status"] == "failed" and rc == 1, "a crash after a mutant ran: failed, not broken (got %s)" % r["status"])
+    check(r["status"] == "crashed" and rc == 1, "a crash after a mutant ran: crashed, not broken (got %s)" % r["status"])
     rc, r, out_ok = run_mutate(src, tmp, "ok")
     check(r["status"] == "ok" and rc == 0 and r["mutants"] == 2, "a clean run: ok, both mutants (got %s)" %
           r["status"])
