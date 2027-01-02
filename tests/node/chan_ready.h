@@ -1215,9 +1215,11 @@ static void rd_exit_over(int n, const ct_world_t *w, const char *kind)
     c->xs_used[0] = 1;
     x = (gz_xe_t *)c->xs_mem;
     memcpy(x->scope, w->scope, 32);
+    ct_chan(n)->hint.shown = 1;                                    /* the host's notice was shown (hostrec_chan.h) */
     for (int over = 0; over <= 1; over++) {
         x->ended = over;
         w_tip(n, 1005);
+        CHECK(ct_chan(n)->hint.shown == !over);                    /* kills hint-after-exit */
         CHECK(gz_xs_find(c, w->scope) == x && (rd_notice(n, kind, &why) == 0) == over);   /* kills op2-notice-after-exit */
     }
     c->xs_used[0] = 0;

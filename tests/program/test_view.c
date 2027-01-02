@@ -148,6 +148,12 @@ static const char *jstr(const gz_json *o, const char *k)
     return v && v->type == GZ_JSON_STR ? v->s : NULL;
 }
 
+static int64_t jnum(const gz_json *o, const char *k)
+{
+    const gz_json *v = o ? gz_json_get(o, k) : NULL;
+    return v && v->type == GZ_JSON_INT ? (int64_t)v->i : -1;
+}
+
 /* Re-reviews of #137, round 6, ruling 50: more items than the list holds (64 standing lobby_left_out, older) and a newer
  * funding_unwatched: the newer one is shown and the oldest of the same tier left out (list_full); the list stays by tier,
  * then oldest first. Before, the newest was cut. And watch_dropped's one item shows its count and its newest lobbies. */
@@ -295,6 +301,49 @@ static void test_channel_items(void)
     gzp_view_clear(&V);
 }
 
+/* forcing_announced (11.4; messages.md 15.1): the two blocks the host named and why, the factory's id, no due; an item
+ * without one of them, or with a reason the message has not, is left out. */
+static void test_forcing_item(void)
+{
+    static const char *const WHY[] = {"end_of_life", "channel_failed"};
+    static gzp_attention_t a;
+    gz_json_doc d;
+    const gz_json *list, *x, *p;
+    for (int miss = -1; miss < 7; miss++) {   /* -1: whole; 0 to 2: without that record; 3 to 5: it is a byte long or short; 6: why 2 */
+        for (uint8_t why = 0; why < 2; why++) {
+            uint8_t b[256], v[8], code = GZ_ATT_FORCING_ANNOUNCED, y[2] = {miss == 6 ? 2 : why, 0};
+            size_t at = 0;
+            char out[GZP_VIEW_ID_MAX + 1];
+            gzp_view_clear(&V);
+            gz_rec_put(b, sizeof b, &at, GZ_VIEW_REC_ID, (const uint8_t *)"att_fn_00000000000000c1", 23);
+            gz_rec_put(b, sizeof b, &at, GZ_VAT_CODE, &code, 1);
+            gz_put_u64(v, 7);
+            gz_rec_put(b, sizeof b, &at, GZ_VAT_SINCE, v, 8);
+            if (miss != 0) gz_rec_put(b, sizeof b, &at, GZ_VAT_WHY, y, miss == 3 ? 2 : 1);
+            gz_rec_put(b, sizeof b, &at, GZ_VAT_FACTORY_ID, (const uint8_t *)"fac_00000000000000c1", 20);
+            gz_put_u32(v, 330000);
+            if (miss != 1) gz_rec_put(b, sizeof b, &at, GZ_VAT_FORCE_FROM, v, miss == 4 ? 3 : 4);
+            gz_put_u32(v, 330144);
+            if (miss != 2) gz_rec_put(b, sizeof b, &at, GZ_VAT_FORCE_BY, v, miss == 5 ? 3 : 4);
+            CHECK(gzp_view_apply(&V, GZ_VIEW_ATTENTION, b, at, out) == 1);
+            if (miss >= 0) {
+                gzp_view_attention(&V, &a);
+                CHECK(a.n == 0 && a.skipped == 1 && !strcmp(a.dropped[0], "att_fn_00000000000000c1 no_heights"));
+                continue;
+            }
+            CHECK(status_attention(&d, &list) == 0 && list && list->len == 1);
+            x = att_by_id(list, "att_fn_00000000000000c1");
+            p = x ? gz_json_get(x, "params") : NULL;
+            CHECK(x && jstr(x, "code") && !strcmp(jstr(x, "code"), "forcing_announced") && jstr(x, "tier") && !strcmp(jstr(x, "tier"), "important"));
+            CHECK(x && (!gz_json_get(x, "due") || gz_json_get(x, "due")->type == GZ_JSON_NULL));
+            CHECK(p && jstr(p, "why") && !strcmp(jstr(p, "why"), WHY[why]) && jstr(p, "factory_id") && !strcmp(jstr(p, "factory_id"), "fac_00000000000000c1"));
+            CHECK(p && jnum(p, "host_says_from_height") == 330000 && jnum(p, "host_says_by_height") == 330144);
+            gz_json_free(&d);
+        }
+    }
+    gzp_view_clear(&V);
+}
+
 #include "api_lobby.h"
 
 /* you.outcome (local-api.md 14.1), the whole object for each code (reviews of #139, A M5). */
@@ -382,6 +431,7 @@ int main(void)
     test_attention_order();
     test_status_round4();
     test_channel_items();
+    test_forcing_item();
     if (failures) fprintf(stderr, "%d failures\n", failures);
     else printf("program_view: ok\n");
     return failures != 0;

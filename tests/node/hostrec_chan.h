@@ -4,10 +4,20 @@
 #include "gazpacho/exit_force.h"
 
 /* One call of a part on node n outside its run: its actions done, its save confirmed. */
+/* The notices of that list to what the person is shown, as a turn of the world gives them (w_exec). */
+static void ct_rec_views(int n)
+{
+    const gz_action_list_t *l = &N[n].list;
+    for (size_t i = 0; i < l->count; i++)
+        if (l->slots[i].kind == GZ_ACTION_NOTIFY && (l->slots[i].u.notify.code >> 16) == 1)
+            view_keep(n, (uint16_t)(l->slots[i].u.notify.code & 0xffff), l->slots[i].u.notify.bytes);
+}
+
 #define CT_REC_DO(n, call) do { \
     gz_action_list_reset(&N[n].list); \
     CHECK((call) == GZ_OK); \
     h_execute(&N[n], &N[n].list); \
+    ct_rec_views(n); \
     h_confirm_all(&N[n]); } while (0)
 
 /* The stand-in signer neither signs nor names the transactions: the txid of the member's commitment as built. */
@@ -257,7 +267,37 @@ static void ct_rec_host(const ct_world_t *w)
     ct_replay_end();
 }
 
-/* The member: a line for the notice of its own channel's host, over that link and in that factory; else dropped. */
+/* The member's item forcing_announced (local-api.md 11.4): in *v its version, or 0 when none is shown. */
+static const wview_t *ct_rec_item(uint64_t *v)
+{
+    char id[40];
+    const uint64_t name = gz_ct_alias(&ct_chan(1)->ct, ct_chan(1)->channel_id);   /* the channel's name (chp_name) */
+    const wview_t *w;
+    size_t at = (size_t)snprintf(id, sizeof id, "att_fn_");
+    for (int i = 0; i < 8; i++) at += (size_t)snprintf(id + at, sizeof id - at, "%02x", (unsigned)(name >> (56 - 8 * i)) & 0xff);
+    w = view_of(1, GZ_VIEW_ATTENTION, id);
+    *v = w && !w->gone ? w->version : 0;
+    return *v ? w : NULL;
+}
+
+/* It says just these, and the program makes of it what GET /status shows. */
+static void ct_rec_shown(uint32_t from, uint32_t by, uint8_t why)
+{
+    uint64_t v;
+    gz_bytes_t f, b;
+    char want[200];
+    const wview_t *w = ct_rec_item(&v);
+    const gz_api_attention *a = w ? pv_att(w->id) : NULL;
+    CHECK(w && vf8(w, GZ_VAT_CODE) == GZ_ATT_FORCING_ANNOUNCED && vf8(w, GZ_VAT_WHY) == why);
+    CHECK(vf(w, GZ_VAT_FORCE_FROM, &f) && f.len == 4 && gz_get_u32(f.data) == from);
+    CHECK(vf(w, GZ_VAT_FORCE_BY, &b) && b.len == 4 && gz_get_u32(b.data) == by);
+    snprintf(want, sizeof want, "\"why\":\"%s\",\"host_says_from_height\":%u,\"host_says_by_height\":%u}",
+             why ? "channel_failed" : "end_of_life", from, by);
+    CHECK(a && a->code && !strcmp(a->code, "forcing_announced") && !a->due_json && a->params_json && strstr(a->params_json, want));
+}
+
+/* The member: a line for the notice of its own channel's host, over that link and in that factory, and the person is
+ * shown what it said; else dropped. */
 static void ct_rec_member(const ct_world_t *w)
 {
     uint8_t b[GZ_XF_NOTICE_MSG_LEN];
@@ -276,6 +316,22 @@ static void ct_rec_member(const ct_world_t *w)
     at = N[1].n_log;
     CT_REC_DO(1, gz_rec_message(c, &ev, &N[1].list));
     CHECK(h_said(&N[1], at, "from=1500 by=2954 why=channel_failed") && !h_said(&N[1], at, "rec-notice-dropped"));
+    ct_rec_shown(1500, 2954, 1);                                                                              /* kills hint-not-shown */
+    {   /* said again: one item, not a new one; said anew: the item says the new words */
+        uint64_t v0, v1;
+        CHECK(ct_rec_item(&v0) != NULL);
+        CT_REC_DO(1, gz_rec_message(c, &ev, &N[1].list));
+        CHECK(ct_rec_item(&v1) != NULL && v1 == v0);                                                                       /* kills hint-said-twice */
+        CHECK(gz_xf_notice_msg_encode(1500, 2955, GZ_XF_WHY_CHANNEL_FAILED, b, sizeof b) == sizeof b);
+        CT_REC_DO(1, gz_rec_message(c, &ev, &N[1].list));
+        ct_rec_shown(1500, 2955, 1);                                                                          /* kills hint-by-stale */
+        CHECK(gz_xf_notice_msg_encode(1501, 2955, GZ_XF_WHY_CHANNEL_FAILED, b, sizeof b) == sizeof b);
+        CT_REC_DO(1, gz_rec_message(c, &ev, &N[1].list));
+        ct_rec_shown(1501, 2955, 1);                                                                          /* kills hint-from-stale */
+        CHECK(gz_xf_notice_msg_encode(1501, 2955, GZ_XF_WHY_END_OF_LIFE, b, sizeof b) == sizeof b);
+        CT_REC_DO(1, gz_rec_message(c, &ev, &N[1].list));
+        ct_rec_shown(1501, 2955, 0);                                                                          /* kills hint-why-stale */
+    }
     at = N[1].n_log;
     ev.u.message.link.remote.key[7] ^= 1;                    /* another host */
     CT_REC_DO(1, gz_rec_message(c, &ev, &N[1].list));
@@ -295,6 +351,21 @@ static void ct_rec_member(const ct_world_t *w)
     ev.u.message.records.len++;
     CT_REC_DO(0, gz_rec_message(N[0].n, &ev, &N[0].list));
     CHECK(h_said(&N[0], at, "rec-notice-dropped"));
+    {   /* the channel's output is spent: nothing is left of what was announced, and the host saying it again shows nothing */
+        chp_chan_t *k = ct_chan(1);
+        uint64_t v;
+        CHECK(!k->on_chain && ct_rec_item(&v) != NULL);
+        w_tip(1, 1000);
+        CHECK(ct_rec_item(&v) != NULL);                      /* a block alone ends nothing */
+        k->on_chain = 1;
+        w_tip(1, 1000);
+        CHECK(ct_rec_item(&v) == NULL);                                                                       /* kills hint-stays */
+        CT_REC_DO(1, gz_rec_message(c, &ev, &N[1].list));
+        CHECK(ct_rec_item(&v) == NULL);                                                                       /* kills hint-after-end */
+        k->on_chain = 0;
+        CT_REC_DO(1, gz_rec_message(c, &ev, &N[1].list));
+        CHECK(ct_rec_item(&v) != NULL);                      /* withdrawn, so the same words are shown again; kills hint-forgets-not */
+    }
     CHECK(N[1].n_batches == b0 && NSENT == s0 && !ct_chan(1)->e.p.stopped);   /* a hint: nothing saved, sent or stopped */
 }
 

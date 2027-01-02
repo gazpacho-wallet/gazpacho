@@ -127,6 +127,7 @@ static const char *att_code(uint8_t code)
     case GZ_ATT_EXIT_NOT_STARTED: return "exit_not_started";
     case GZ_ATT_RESTORED_CHANNEL_AT_RISK: return "restored_channel_at_risk";
     case GZ_ATT_CHANNEL_NOT_USABLE: return "channel_not_usable";
+    case GZ_ATT_FORCING_ANNOUNCED: return "forcing_announced";
 
     case GZ_ATT_FUNDING_REORGANISED: return "funding_reorganised";
     case GZ_ATT_FUNDING_DOUBLE_SPENT: return "funding_double_spent";
@@ -143,7 +144,7 @@ static int att_lobby_optional(uint8_t code)
     return code == GZ_ATT_FUNDING_UNWATCHED || code == GZ_ATT_WATCH_DROPPED || code == GZ_ATT_FUNDED_NOT_LIVE ||
            code == GZ_ATT_FUNDING_REORGANISED || code == GZ_ATT_FUNDING_DOUBLE_SPENT || code == GZ_ATT_FUNDING_UNGUARDED ||
            code == GZ_ATT_GATE_FAILED || code == GZ_ATT_EXIT_NOT_STARTED || code == GZ_ATT_HOST_RECOVERY_UNSWEPT ||
-           code == GZ_ATT_RESTORED_CHANNEL_AT_RISK || code == GZ_ATT_CHANNEL_NOT_USABLE;
+           code == GZ_ATT_RESTORED_CHANNEL_AT_RISK || code == GZ_ATT_CHANNEL_NOT_USABLE || code == GZ_ATT_FORCING_ANNOUNCED;
 }
 
 /* The lobby's role: its own view says it (kind 2 joined, kind 3 hosted);
@@ -257,7 +258,8 @@ static int att_build(const gzp_view_t *v, const gzp_view_obj_t *o, gzp_attention
     }
     /* gate_failed (11.4): the factory's id when the core kept one */
     if ((code == GZ_ATT_GATE_FAILED || code == GZ_ATT_EXIT_NOT_STARTED || code == GZ_ATT_RESTORED_CHANNEL_AT_RISK ||
-         code == GZ_ATT_CHANNEL_NOT_USABLE) && gz_rec_find(all, GZ_VAT_FACTORY_ID, &f) == 1 && printable_id(f.data, f.len))
+         code == GZ_ATT_CHANNEL_NOT_USABLE || code == GZ_ATT_FORCING_ANNOUNCED) &&
+        gz_rec_find(all, GZ_VAT_FACTORY_ID, &f) == 1 && printable_id(f.data, f.len))
         ap(params, cap, &w, "%s\"factory_id\":\"%.*s\"", w > 1 ? "," : "", (int)f.len, (const char *)f.data);
     /* channel_not_usable (11.4): and why; an item without its reason is left out */
     if (code == GZ_ATT_CHANNEL_NOT_USABLE) {
@@ -267,6 +269,17 @@ static int att_build(const gzp_view_t *v, const gzp_view_obj_t *o, gzp_attention
             return 0;
         }
         ap(params, cap, &w, "%s\"why\":\"%s\"", w > 1 ? "," : "", whys[f.data[0]]);
+    }
+    /* forcing_announced (11.4): the two blocks the host named and why; an item without them is left out */
+    if (code == GZ_ATT_FORCING_ANNOUNCED) {
+        gz_bytes_t x, y;
+        if (gz_rec_find(all, GZ_VAT_WHY, &f) != 1 || f.len != 1 || f.data[0] > 1 || gz_rec_find(all, GZ_VAT_FORCE_FROM, &x) != 1 ||
+            x.len != 4 || gz_rec_find(all, GZ_VAT_FORCE_BY, &y) != 1 || y.len != 4) {
+            *why = "no_heights";
+            return 0;
+        }
+        ap(params, cap, &w, "%s\"why\":\"%s\",\"host_says_from_height\":%lu,\"host_says_by_height\":%lu", w > 1 ? "," : "",
+           f.data[0] ? "channel_failed" : "end_of_life", (unsigned long)gz_get_u32(x.data), (unsigned long)gz_get_u32(y.data));
     }
 
     /* funding_reorganised, funding_double_spent and host_recovery_unswept (11.4): the funding txid (display order), and

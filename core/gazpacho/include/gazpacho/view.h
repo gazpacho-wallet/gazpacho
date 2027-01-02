@@ -270,6 +270,12 @@
  * and nothing moves to its wallet yet. */
 #define GZ_ATT_HOST_RECOVERY_UNSWEPT 13
 #define GZ_VAT_AMOUNT              38  /* u64: host_recovery_unswept, amount_sat */
+/* forcing_announced (local-api.md 11.4; messages.md 15.1): a member's node's own item ("att_fn_" and 16 hex digits of
+ * the channel's name): its host said it will close the channel itself. The host's word, shown and nothing else. With
+ * the factory's view id (GZ_VAT_FACTORY_ID) when one is kept, and GZ_VAT_WHY, the message's `why` (0 or 1). */
+#define GZ_ATT_FORCING_ANNOUNCED   18  /* 17 is taken on an open branch */
+#define GZ_VAT_FORCE_FROM          40  /* u32: forcing_announced, the first block the host says it may start at */
+#define GZ_VAT_FORCE_BY            42  /* u32: ... and the last */
 #define GZ_WHICH_ALL               1   /* no place to follow another factory (local-api.md 11.4 `all`) */
 #define GZ_WHICH_ABANDONED         2   /* an earlier attempt of the lobby is Abandoned (`abandoned`) */
 

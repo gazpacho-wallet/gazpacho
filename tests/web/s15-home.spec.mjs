@@ -66,6 +66,7 @@ const WORDS = [
   ['host_sweep_below_floor', 'Important', 'Every chain server refused to relay the take-back of some outputs at their fee. They are held. Release them at a higher rate.'],
   ['host_recovery_held', 'Important', 'Some outputs of a factory you host are not taken back, because a member below them is owed.'],
   ['host_recovery_unplanned', 'At risk', 'A factory you host went live without a recovery plan. Gazpacho cannot take back its coins by itself. Ask for help before the end date.'],
+  ['forcing_announced', 'Important', 'says it will close your channel there itself, on the chain. This is only what the host says.'],
 ];
 test('the attention items the audit found without words, each in its tier with plain words', async ({ page }, info) => {
   await start(page, info, ['s15', ...WORDS.map((w) => 'attention ' + w[0])]);
