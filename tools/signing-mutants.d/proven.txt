@@ -27,6 +27,8 @@
 # proven signing.c/drop_exposure/698d60c4bc715ee7: signing.c:773: gz_tree_exposure_t (32+4+32, no padding) is rewritten whole by add_exposure when the place is reused, and every reader (also gz_sign_exposures, which hands out the count) stays below n_exposures.
 # signing.c, < to <=: if (!k || c->seq < k->seq) k = c;
 # proven signing.c/keep_round/2d4cacc72d283bef: signing.c:796: kept seqs are copies of distinct round seqs (a round is kept at most once; next_seq resets only in reset_rounds, which clears kept[] too).
+# signing.c, < to <=: if (!kept || r->seq < kept->seq) kept = r;
+# proven signing.c/take_slot/bf54c7690d21065c: signing.c:825 as #462 left it: the seqs compared are those of slot rounds, which are distinct (the next proof), so < and <= pick the same round.
 # signing.c, < to <=: if (!running || r->seq < running->seq) running = r;
 # proven signing.c/take_slot/28fc30239d004189: signing.c:825: slot rounds have distinct seqs (load_round's ++next_seq, zeroed only by reset_rounds with every slot), so < and <= pick the same round.
 # signing.c, < to <=: if (!best || settled(r) > settled(best) || (settled(r) == settled(best) && r->seq < best->seq)) best = r;
@@ -162,7 +164,7 @@
 # signing.c, deleted: e->no_key = 0;
 # proven signing.c/host_tick_resend/e7631d67ec5c519c: signing.c:3085: earlier work in the same tick leaves no_key 0 (host_combine's sends clear it; host_fail_as ends with host_aborts, which clears before each build at 2426; host_send_results clears per build); the tick starts after 3670.
 # signing.c, return 0; to return 1;: if (!(r = adopt(e, 1))) return 0;
-# proven signing.c/replay/4826502f24af3018: signing.c:3227: adopt(e, 1) gives NULL only when take_slot does, and while it replays take_slot takes the oldest running round if no other slot is free: some slot always is taken, so the return is never reached.
+# proven signing.c/replay/4826502f24af3018: signing.c:3227: adopt(e, 1) gives NULL only when take_slot does, and while it replays take_slot takes, if no slot is free and no round may go, the oldest running round, or the oldest kept one where the embedding keeps them all (cfg.keep): a slot that is not free is one of the three, so some slot always is taken and the return is never reached.
 # signing.c, >= to >: if (t >= r->def.n_tiers || be32(g[1].v + 32) != r->def.funding_vout || !same(g[1].v, r->def.funding_txid, 32)) return 0;
 # proven signing.c/replay/907199a13cc5956c: signing.c:3237: only t == n_tiers differs; count_items(r, me, n_tiers) is 0 (check_def keeps tiers below n_tiers) while T_STARTED's list has >= 1 entry, so 3239 returns 0 with nothing written between.
 # signing.c, > to >=: (void)add_exposure(e, g[2].v, be32(g[2].v + 32), g[4].v, g[0].v, (const uint8_t (*)[36])fin, k > 0 ? (uint8_t)k : 0,

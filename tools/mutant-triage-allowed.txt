@@ -86,6 +86,7 @@ signing        signing.c/filter_positions/7800522d6951b097  7800522d6951b097  fr
 signing        signing.c/known_exactly/33c0f7504ab7e210  33c0f7504ab7e210  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; both reviews of this row pending
 signing        signing.c/drop_exposure/698d60c4bc715ee7  698d60c4bc715ee7  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; both reviews of this row pending
 signing        signing.c/keep_round/2d4cacc72d283bef  2d4cacc72d283bef  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; both reviews of this row pending
+signing        signing.c/take_slot/bf54c7690d21065c  bf54c7690d21065c  job sigsurv, 2027-01-02 (the line is #462's); both reviews of this row pending
 signing        signing.c/take_slot/28fc30239d004189  28fc30239d004189  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; both reviews of this row pending
 signing        signing.c/take_slot/6d312a4897d4f62d  6d312a4897d4f62d  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; both reviews of this row pending
 signing        signing.c/adopt/556662be847991fe  556662be847991fe  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; both reviews of this row pending
