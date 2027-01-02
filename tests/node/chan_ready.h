@@ -20,12 +20,13 @@ static void rd_fund_end(int n)
     N[n].n->fund_on = 0;
 }
 
+static int RD_GUARD_AT;   /* the guard's place: a second factory of the same nodes has its own */
 /* Node n's funding engine: the factory funded by `tag` in state g (GZ_FUND_G_*; 0: no longer under the guard). */
 static void rd_guard(int n, const ct_world_t *w, uint8_t tag, uint8_t g)
 {
     gz_fund_guard_t *q;
     rd_fund(n);
-    q = &N[n].n->fund->guard[0];
+    q = &N[n].n->fund->guard[RD_GUARD_AT];
     memset(q, 0, sizeof *q);
     if (!g) return;
     q->used = 1;
@@ -1641,6 +1642,17 @@ static void rd_let_host(int n)   /* rd_let, the host's side */
     ct_chan(n)->e.cfg.gate = ct_gate;
 }
 
+/* Node n's payment engine, the switch of every payment on for its channel: what the gate's yes writes for a solo tree
+ * (chanpart.c pay_chan). Written here because nothing opens this world's leaf-pair factory: neither the gate's answer
+ * (D-payon-1) nor --test-pay-live, which speaks of a stand-in channel alone (D-fix462-2). */
+static void rd_switch(int n)
+{
+    chp_t *p = N[n].n->chp;
+    const chp_chan_t *k = ct_chan(n);
+    CHECK(k && !k->pay_open && p->pay_ready && p->pay.cfg.ch[k - p->ch].e == &k->e);
+    p->pcfg.ch[k - p->ch].design2 = p->pay.cfg.ch[k - p->ch].design2 = 1;
+}
+
 /* The host pays its member's invoice over a channel that has just opened: not before both said channel_ready, and only an
  * invoice that names the address the host drew (never the one anybody can work out). Then the channel stops with a second
  * payment on its way. RD_MODE 0: the member came back from a backup and says close_request; 1: the host itself came back
@@ -1655,16 +1667,17 @@ static void rd_first_balance(const ct_world_t *w)
     size_t s0;
     RD_MSAT = 600000;
     rd_open(w);
-    N[0].n->cfg.test_pay_live = N[1].n->cfg.test_pay_live = 1;    /* the switch of every payment, on (a factory past the gate) */
     memset(hash, 0x61, 32);
     memset(sec, 0x62, 32);
     rd_bill(b, hash, sec, 18, 0);
     rd_let_host(0);
     CHECK(rd_hostpay(b, "not_live"));                              /* not Live: no address, and none is 0 */
     rd_live(0, w, 0x3d);
+    rd_switch(0);
     rd_bill(b, hash, sec, 18, ct_chan(0)->live.alias);
     CHECK(rd_hostpay(b, "host_offline"));                          /* Live here, and the member has not said so */
     rd_live(1, w, 0x3d);
+    rd_switch(1);
     rd_pump();
     rd_let(1);
     ct_chan(1)->e.cfg.host_stop_credit = gz_ct_stop(&ct_chan(1)->ct, 1);   /* the second lock (MT-58), lifted as the tests of the dates do */

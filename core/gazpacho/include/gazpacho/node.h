@@ -504,10 +504,12 @@ typedef struct {
     uint32_t test_layout_skew;         /* test builds only (GZ_TEST_KINDS): GZ_TEST_SKEW_*: snapshots written and
                                         * expected as another build's would be, so a test makes the journal an
                                         * older or newer program left (T1.6) */
-    uint32_t test_pay_live;            /* test builds only (GZ_TEST_KINDS): every channel is taken as a design-2
-                                        * factory's past the gate, with stop dates, the package and copy checks
-                                        * passed, so a payment runs end to end (rev206b M-2); a CHP_CMD_OPEN
-                                        * field 28 gives the member an opening balance. Never in a release. */
+    uint32_t test_pay_live;            /* test builds only (GZ_TEST_KINDS): every stand-in channel (over no
+                                        * factory) is taken as a design-2 factory's past the gate, with stop
+                                        * dates, the package and copy checks passed, so a payment runs end to end
+                                        * (rev206b M-2); a CHP_CMD_OPEN field 28 gives the member an opening
+                                        * balance. A real factory's channel is never paid with it set
+                                        * (D-fix462-2). Never in a release. */
     uint32_t test_watch_hand;          /* test builds only (GZ_TEST_KINDS), with test_pay_live: the stand-in
                                         * channel's funding watch is answered by the test's own chain lines, as
                                         * a release build's is by the chain view; without it a stand-in channel
@@ -705,8 +707,8 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
 #define GZ_NODE_EXIT_ENGINE_WATCHES \
     (GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES > GZ_NODE_EXIT_WATCHES ? GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES \
                                                                           : GZ_NODE_EXIT_WATCHES)
-/* The channel part's budget, a member's only (a host's channel part watches
- * nothing; its budget is 0): four channels, each its funding output, the 17
+/* The channel part's budget, a member's only (a release host's channel part
+ * watches nothing; its budget is 0; a test build's host, core/node/watches.c): four channels, each its funding output, the 17
  * inputs of a revoked state's penalties (the to_local, 8 payment outputs, 8
  * second-stage outputs; a ladder's rungs share one; SL2-E1b, rev2nd200 M-1,
  * SL2-B6c) for each of the five revoked commitments answered in full at once

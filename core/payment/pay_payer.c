@@ -309,14 +309,14 @@ void pay_payer_step(gz_pay_t *p, gz_pay_out_t *out)
      * so that none takes a re-added one's id for its own */
     for (i = 0; GZ_PAY_RULE(GZ_PAY_RULE_FWD_ID) && i < GZ_PAY_MAX_OUTP; i++) {
         gz_pay_outp_t *o = &p->p.outp[i];
-        if (o->used && o->state == GZ_PAY_OUT_PENDING && o->ch < p->cfg.n_ch && !o->committed && !present(p, o, &info))
+        if (o->used && o->state == GZ_PAY_OUT_PENDING && pay_ch_known(p, o->ch) && !o->committed && !present(p, o, &info))
             o->id = GZ_CHE_NONE;
     }
     for (i = 0; i < GZ_PAY_MAX_OUTP; i++) {
         gz_pay_outp_t *o = &p->p.outp[i];
         gz_che_err_t ce = GZ_CHE_OK;
         uint8_t w;
-        if (!o->used || o->state != GZ_PAY_OUT_PENDING || o->ch >= p->cfg.n_ch) continue;
+        if (!o->used || o->state != GZ_PAY_OUT_PENDING || !pay_ch_known(p, o->ch)) continue;   /* D-fix462c-3 */
         if (present(p, o, &info)) {
             if (info.other_signed) o->committed = 1;
             continue;

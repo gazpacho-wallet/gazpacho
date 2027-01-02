@@ -829,7 +829,7 @@ jobs:
   # merge-queue run 51446791675, tests 40.6 of it), plain up to 36.9 (pull
   # request) and 34.5 (queue). tools/ctest-shard.py --plan: about 15 minutes of
   # tests a shard for ASan+UBSan (22.5 planned for a slow runner, plus a build
-  # of up to 9.5) and 16 for plain (exit_mutants alone was 15.4, six parts since 2026-12-25; 24 planned,
+  # of up to 9.5) and 16 for plain (exit_mutants alone was 15.4, six parts since 2026-12-25, fourteen since 2027-01-01; 24 planned,
   # plus up to 3.9 of build): about 32 and 28 minutes a job. Limit unchanged.
   # Plain in four since 2027-01-01: two took up to 35.9 minutes (72 % of 50,
   # merge-queue run 53083356464); the split counted each exit_mutants part as
@@ -1645,8 +1645,17 @@ jobs:
   # and the host recovery's (29.9 minutes at worst, 50 %; 54 shards would be at
   # 80 %, over the alarm). With the host's payments and the penalties sent
   # again it is 2,329 mutants, 32.5 minutes at worst (54 %): 92 is kept. With a
-  # member's invoices paid once 2,453, 34.7 minutes at worst (58 %): kept. With
-  # the solo switch's preparation 2,513, 35.9 minutes (60 %): kept.
+  # member's invoices paid once 2,453, 34.7 minutes at worst (58 %), and with
+  # the host reserve and the sweeps 2,509, 35.8 minutes (60 %): kept.
+  # 120 shards since 2027-01-02. Merge-queue run 53204515162 took up to 47.4
+  # minutes in a shard: the weights were far too low. Measured again from that
+  # run, 2,511 mutants are 44.6 minutes at worst in 92 shards (74 %, over the
+  # alarm) and 35.3 in 120 (59 %), which leaves the longest under 40 minutes
+  # with the branches then waiting. --plan names 145 for half the limit. No
+  # factor, alarm or limit is changed.
+  # 130 since the host's saved plan and the first payments are joined, the same
+  # day: 2,717 mutants, 36.4 minutes at worst (61 %), the payments' mutants
+  # measured; 120 would be at 39.0 (65 %).
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
@@ -1664,7 +1673,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
