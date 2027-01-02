@@ -94,7 +94,7 @@ Line numbers are those of this branch.
 | One member makes 16 payments; the next is refused, `records_full` (read at dcc0e957), and nothing moves. It stays so until a paid invoice has expired **and** its expiry block has passed: move the clock and mine past both. Then the next is paid, and the first invoice given again is refused by name, and nothing moves | after `pay_steps.py:302` |
 | `forged()` invoices pass in the decoded form only. Give at least one payment as its string | `pay_steps.py:319` |
 | Invoices of 7 days sit just under its bound of 7 days and one hour: no change | `solo_payments_regtest.py:180` |
-| If it renumbers the channel records or grows the saved state, `own_commit.py` refuses to read it, by name | `own_commit.py:27` |
+| If it renumbers the channel records or grows the saved state, `own_commit.py` refuses to read it, by name | `own_commit.py:55` |
 
 **#464, the preparation: merged into this branch**
 

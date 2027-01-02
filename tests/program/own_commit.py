@@ -20,7 +20,35 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import channel_ref as R  # noqa: E402
 from lobby import parse_tlv  # noqa: E402
 
-R.pmul = functools.lru_cache(maxsize=None)(R.pmul)     # the run builds the same channel's commitments again and again
+# The run builds and checks the same channel's commitments again and again: each product, each key's point and each
+# signature's check is worked out once. The generator's own products come from a table of j * 16^i * G, filled by the
+# reference's own addition; pay_ledger_test.py holds them to its own multiplication, kept here as plain_pmul.
+plain_pmul = R.pmul
+
+
+@functools.lru_cache(maxsize=None)
+def _g_row(i):
+    """j * 16^i * G for j from 0 to 15, in Jacobian coordinates."""
+    row, step = [None], (R.G[0], R.G[1], 1) if i == 0 else R._jdbl(_g_row(i - 1)[8])
+    for _ in range(15):
+        row.append(R._jadd(row[-1], step))
+    return row
+
+
+@functools.lru_cache(maxsize=None)
+def _pmul(p, k):
+    k %= R.N
+    if p != R.G or k == 0:
+        return plain_pmul(p, k)
+    r, i = None, 0
+    while k >> 4 * i:
+        r, i = R._jadd(r, _g_row(i)[k >> 4 * i & 15]), i + 1
+    zi = pow(r[2], R.P - 2, R.P)
+    return (r[0] * zi * zi % R.P, r[1] * zi * zi * zi % R.P)
+
+
+R.pmul = _pmul
+R.parse, R.schnorr_verify = (functools.lru_cache(maxsize=None)(x) for x in (R.parse, R.schnorr_verify))
 
 HOST, MEMBER = 0, 1
 SEQ = {(HOST, False): 1, (HOST, True): 1, (MEMBER, False): 0xFFFFFFFE, (MEMBER, True): 1}   # (side, solo tree): CN-1b
