@@ -171,7 +171,9 @@ PROGRAM = {"lv-glue-": ("program_close_request", "gazpacho-test", "tests/program
            # hostpay-glue-: the host's local command for its own payment (core/node/chanpart.c cmd_hostpay)
            "hostpay-glue-": ("program_hostpay", "gazpacho-test", "tests/program/hostpay.py"),
            # payapi-: the payment calls of the local API (program/api_pay.c)
-           "payapi-": ("program_pay_api", "gazpacho-test", "tests/program/pay_api.py")}
+           "payapi-": ("program_pay_api", "gazpacho-test", "tests/program/pay_api.py"),
+           # paystate-: the same file's answer for each state of a channel, a payment and an invoice
+           "paystate-": ("program_pay_states", "test_pay_states", "tests/program/pay_states.py")}
 PROGRAM_TIMEOUT = 900   # seconds, one run of a program test (about 2.5 minutes when it passes)
 
 

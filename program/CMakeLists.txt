@@ -831,6 +831,13 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_pay_api
     COMMAND ${GZP_PY} ${GZP_T}/pay_api.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_api)
   set_tests_properties(program_pay_api PROPERTIES TIMEOUT 600)
+  # Every state of a channel, a payment and an invoice has its words, in the page and in docs/ux/PAYMENT-STATES.md; the
+  # payment calls' code is the test's own copy, its commands going to the test.
+  add_executable(test_pay_states ${CMAKE_SOURCE_DIR}/tests/program/test_pay_states.c)
+  target_link_libraries(test_pay_states PRIVATE gazpacho_program_test)
+  target_compile_options(test_pay_states PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME program_pay_states COMMAND ${GZP_PY} ${GZP_T}/pay_states.py $<TARGET_FILE:test_pay_states>)
+  set_tests_properties(program_pay_states PROPERTIES TIMEOUT 120)
   # HH-51: a page, an invoice or a request sent again that would have the wallet pay without its person.
   add_test(NAME hostile_pay_api
     COMMAND ${GZP_PY} ${GZP_T}/pay_api.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/hostile_pay_api hostile)
