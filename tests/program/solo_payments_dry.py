@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hostpay as HP  # noqa: E402
 import pay_ledger as L  # noqa: E402
 import pay_ledger_test as T  # noqa: E402
+import pay_steps as P  # noqa: E402
 import pay_wallet as PW  # noqa: E402
 import run_dates as RD  # noqa: E402
 import solo_factory_regtest as S  # noqa: E402
@@ -296,12 +297,81 @@ def first_steps():
         check(N.at_node(r) == want and (not refused or len(asked) == 2), "the funding asked of the node, %s: %s" % (what, "taken" if want else "an end, and nothing taken"))
 
 
+class Cut(P.Steps):
+    """The run's own pay() over programs that end each payment as told: ends, [(state, failure code, sat m2 keeps or loses)]."""
+
+    def __init__(self, ends):
+        self.ends, self.bad, self.asked, self.fail_codes = list(ends), [], 0, {}
+        self.book, self.true = T.book(), {"m1": 9000, "m2": 9000, "m3": 0}
+        self.book.bal, self.book.given = dict(self.true), 18000
+        self.host = SimpleNamespace(name="host", proc=None)
+        self.members = {n: SimpleNamespace(name=n, proc=SimpleNamespace(send=lambda _: None)) for n in S.MEMBERS}
+        self.check = lambda cond, what: bool(cond) or self.bad.append(what) or False
+
+    def block(self):
+        pass
+
+    def stop(self, party):
+        pass
+
+    def again(self, name, extra=()):
+        pass
+
+    def linked(self, timeout=60):
+        pass
+
+    def killed(self, step, kill):
+        pass
+
+    def invoice(self, payee, sat, **_):
+        self.asked += 1
+        return self.asked.to_bytes(8, "big")
+
+    def _call(self, proc, code, *args):
+        return 0, (202, None), None
+
+    def ended(self, payer, inv, timeout=60):
+        state, code, off = self.ends.pop(0)
+        self.fail_codes[inv[:8].hex()] = code
+        if state == "done":
+            self.true[payer], self.true["m3"] = self.true[payer] - self.book.cost(2600), self.true["m3"] + 2600
+        self.true["m2"] += off
+        return state
+
+    def check_money(self, step):
+        return self.check(self.true == self.book.bal, "%s: the money %s, ledger %s" % (step, self.true, self.book.bal))
+
+
+def cut_payment():
+    """A payment the host's own restart cut may come back (payment.md PM-10 step 3): in that one place, with that one code,
+    with nothing moved, and the same amount asked anew is then done. Anywhere else a payment that is not done fails the run."""
+    temp, done = P.F_TEMPORARY, ("done", None, 0)
+    payer, host, payee = (k[3:] for k in P.KILLED)
+    check((host[:2], payer[:2], payee[:2]) == (("host", "revoke"), ("m1", "add"), ("m1", "fulfill")), "the run kills the host, the payer and the payee")
+    for what, kill, ends, asked in (("done", host, [done], 1), ("back with the code, then done", host, [("failed", temp, 0), done], 2)):
+        f = Cut(ends)
+        check(f.pay("m2", "m3", 2600, kill) and not f.bad and f.asked == asked and not f.ends and f.true["m3"] == 2600,
+              "the host killed in between, the payment %s: taken, paid once (%s)" % (what, f.bad))
+    for what, kill, ends in (("the host killed, back with another code", host, [("failed", 0x2002, 0), done]),
+                             ("the host killed, back with no code", host, [("failed", None, 0), done]),
+                             ("the host killed, back, and a satoshi gone", host, [("failed", temp, -1), done]),
+                             ("the host killed, back, and back again when asked anew", host, [("failed", temp, 0), ("failed", temp, 0), done]),
+                             ("the host killed, and it stays pending", host, [("pending", temp, 0), done]),
+                             ("the host killed after another message", ("host", "add", "x"), [("failed", temp, 0), done]),
+                             ("the payer killed, back with the code", payer, [("failed", temp, 0), done]),
+                             ("the payee killed, back with the code", payee, [("failed", temp, 0), done]),
+                             ("nobody killed, back with the code", None, [("failed", temp, 0), done])):
+        f = Cut(ends)
+        check(not f.pay("m2", "m3", 2600, kill) and f.bad and len(f.ends) == 1, "planted, %s: the run fails for it (%s)" % (what, [b[:110] for b in f.bad[:1]]))
+
+
 def main():
     work = os.path.abspath(sys.argv[1])
     os.makedirs(work, exist_ok=True)
     N.time = SimpleNamespace(time=lambda at=[0.0]: at.__setitem__(0, at[0] + 1) or at[0], sleep=lambda _: None)     # no wait is real here
     one, two = N.run_1_end, N.run_2_end
     first_steps()
+    cut_payment()
     check(RD.steps(E, {"m1": 1, "m2": 2, "m3": 2}), "the run has a timetable")
     for label, end, wrong in (("1 right", one, {}), ("1 two steps a block late, with their anchors' children", one, {"late": 1}),
                               ("1 the host as late as it may be told to start", one, {"start": 28, "begins": 28}),
