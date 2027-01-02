@@ -707,6 +707,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_release_build
     COMMAND ${GZP_PY} ${GZP_T}/release_build.py $<TARGET_FILE:gazpacho> $<TARGET_FILE:gazpacho-test>
             ${CMAKE_CURRENT_BINARY_DIR}/release_build $<TARGET_FILE:test_signer_vectors>)
+  # Payments are opened in a test build alone (docs/notes/d2-open.md 10): the release program refuses in every layer.
+  add_test(NAME program_release_payments
+    COMMAND ${GZP_PY} ${GZP_T}/release_payments.py $<TARGET_FILE:gazpacho> $<TARGET_FILE:gazpacho-test>
+            ${CMAKE_SOURCE_DIR} ${CMAKE_C_COMPILER} "$<TARGET_PROPERTY:gazpacho_node,INTERFACE_INCLUDE_DIRECTORIES>")
+  set_tests_properties(program_release_payments PROPERTIES TIMEOUT 300)
   # Signer purpose 0x0612 is off (MT-84): no product source names the member's sweep and neither program holds a
   # symbol of it, so no exit of theirs can ask for one; the two tests that do use it show that the look would see it.
   add_test(NAME sweep_unreachable
@@ -1206,12 +1211,25 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_solo_payments_rehearsal
     COMMAND ${GZP_PY} ${GZP_T}/solo_payments_rehearsal.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_rehearsal)
   set_tests_properties(program_solo_payments_rehearsal PROPERTIES TIMEOUT 600)
+  # The two long ones in three tests each: their cases are many, and a slow machine took most of the limit for them.
   add_test(NAME program_pay_ledger
-    COMMAND ${GZP_PY} ${GZP_T}/pay_ledger_test.py ${CMAKE_CURRENT_BINARY_DIR}/pay_ledger)
+    COMMAND ${GZP_PY} ${GZP_T}/pay_ledger_test.py ${CMAKE_CURRENT_BINARY_DIR}/pay_ledger --part=payments)
   set_tests_properties(program_pay_ledger PROPERTIES TIMEOUT 120)
+  add_test(NAME program_pay_ledger_keys
+    COMMAND ${GZP_PY} ${GZP_T}/pay_ledger_test.py ${CMAKE_CURRENT_BINARY_DIR}/pay_ledger_keys --part=keys)
+  set_tests_properties(program_pay_ledger_keys PROPERTIES TIMEOUT 120)
+  add_test(NAME program_pay_ledger_chain
+    COMMAND ${GZP_PY} ${GZP_T}/pay_ledger_test.py ${CMAKE_CURRENT_BINARY_DIR}/pay_ledger_chain --part=chain)
+  set_tests_properties(program_pay_ledger_chain PROPERTIES TIMEOUT 120)
   add_test(NAME program_solo_payments_dry
-    COMMAND ${GZP_PY} ${GZP_T}/solo_payments_dry.py ${CMAKE_CURRENT_BINARY_DIR}/solo_dry)
+    COMMAND ${GZP_PY} ${GZP_T}/solo_payments_dry.py ${CMAKE_CURRENT_BINARY_DIR}/solo_dry --part=steps)
   set_tests_properties(program_solo_payments_dry PROPERTIES TIMEOUT 120)
+  add_test(NAME program_solo_payments_dry_stays
+    COMMAND ${GZP_PY} ${GZP_T}/solo_payments_dry.py ${CMAKE_CURRENT_BINARY_DIR}/solo_dry_stays --part=stays)
+  set_tests_properties(program_solo_payments_dry_stays PROPERTIES TIMEOUT 120)
+  add_test(NAME program_solo_payments_dry_gone
+    COMMAND ${GZP_PY} ${GZP_T}/solo_payments_dry.py ${CMAKE_CURRENT_BINARY_DIR}/solo_dry_gone --part=gone)
+  set_tests_properties(program_solo_payments_dry_gone PROPERTIES TIMEOUT 120)
   add_test(NAME program_run_dates COMMAND ${GZP_PY} ${GZP_T}/run_dates.py ${CMAKE_SOURCE_DIR})
   set_tests_properties(program_run_dates PROPERTIES TIMEOUT 60)
   # The driver of that run on signet (tools/signet_pay.py; docs/runbooks/signet-payment-run.md), on a regtest chain it does

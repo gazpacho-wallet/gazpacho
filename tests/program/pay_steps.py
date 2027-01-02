@@ -35,6 +35,7 @@ KILLED = (("m1", "m2", 2400, "m1", "add", "the payer, after its update_add_htlc 
           ("m2", "m3", 2600, "host", "revoke", "the host, with the payer's payment taken and before it offers the payee's"),
           ("m3", "m1", 2350, "m1", "fulfill", "the payee, after its update_fulfill_htlc went"))
 LAST = ("m2", "m3", 2300)
+ROOM, SPARE = 200, 300    # a member with less room than ROOM below the cap pays SPARE before the dates: each then asks for 100, and m1 is paid twice
 
 
 class Steps(H.Factory):
@@ -52,7 +53,14 @@ class Steps(H.Factory):
         """Each channel's output, as the host's first commitment names it, and by it the channel's id (the calls and the
         journals take it) and its name in the lines. Every later commitment is held to that output."""
         for n, m in self.members.items():
-            t = L.CL.parse_tx(bytes.fromhex(self.raw(n)))
+            end, raw = time.time() + 60, self.raw(n)
+            while raw is None and time.time() < end:       # it is said a moment after the channel is open
+                time.sleep(0.2)
+                raw = self.raw(n)
+            if raw is None:
+                self.check(False, "the host signed no commitment of %s's channel that it said within a minute" % n)
+                continue
+            t = L.CL.parse_tx(bytes.fromhex(raw))
             at = self.book.funding[n] = (t["inputs"][0]["prev_txid"], t["inputs"][0]["prev_vout"])
             m.id = OC.channel_id(*at)
             self.check(m.chan == OC.name(*at, self.real), "%s's channel is named by its own output (%s)" % (n, m.chan))
@@ -75,6 +83,20 @@ class Steps(H.Factory):
         """Every program that should run does: a clock or a wait passes over one that ended with status 0."""
         dead = [p.name for p in self.parties() if p.name not in self.gone and not self.up(p.name)]
         return self.check(not dead, "%s: every program that should run does%s" % (step, " (ended: %s)" % dead if dead else ""))
+
+    def unlocked(self, step):
+        """No program that should run has locked its wallet. One that did answers no command and says nothing of its channel,
+        with no error and its process alive: said by name here, or the run would report a wrong channel instead."""
+        shut = []
+        for p in self.parties():
+            if p.name in self.gone or p.proc is None:
+                continue
+            with p.proc.cv:
+                said = [x for x in p.proc.lines if "idle-lock start" in x or "idle-lock dropped" in x]
+            if said and "dropped" in said[-1]:
+                shut.append("%s's wallet is locked (%s)" % (p.name, said[-1].split("how=")[1].split()[0]))
+        return not shut or self.check(False, "%s: %s: nobody used it for as long as its idle lock waits; it takes part in nothing "
+                                             "until it is unlocked, so nothing of its channel is compared" % (step, ", ".join(shut)))
 
     def again(self, name, extra=()):
         """A program that has ended, started again on its folder; every channel resumed, every member connected."""
@@ -104,6 +126,8 @@ class Steps(H.Factory):
             _, hwhy = HP.host_send(self, left[0], self.probe)
             if said is not None and mwhy not in WAIT and hwhy == "already_paid":
                 left.pop(0)
+            elif not self.unlocked("waiting for %s's channel" % left[0]):
+                return
             else:
                 time.sleep(0.3)
         self.check(not left, "every channel takes payments again on both ends (waiting: %s)" % left)
@@ -117,9 +141,7 @@ class Steps(H.Factory):
                 for line in reversed(p.lines):
                     if "chan-own-raw channel=%s " % self.members[n].chan in line:
                         return line.rsplit("hex=", 1)[1]
-        # none yet: the host prints it just after the chan-own line by which a channel's opening is known
-        m = self.hosts[-1].wait_for(r"chan-own-raw channel=%s .*hex=(\w+)" % self.members[n].chan, timeout=30) if self.hosts else None
-        return m.group(1) if m else None
+        return None
 
     def view(self):
         live, txids = {}, {}
@@ -141,6 +163,8 @@ class Steps(H.Factory):
         end = time.time() + 90
         while True:
             v = self.view()
+            if not self.unlocked(step):
+                return False
             bad = self.book.problems(v)
             if not bad or time.time() > end:
                 break
@@ -166,6 +190,8 @@ class Steps(H.Factory):
             if why not in WAIT or time.time() > end:
                 break
             time.sleep(0.5)
+        if r is None and not self.unlocked("%s is asked for an invoice of %d" % (payee, sat)):
+            return None
         if refused:
             self.check(self.said == (409, refused), "%s issues no invoice of %d: %s %s" % ((payee, sat) + self.said))
             return None
@@ -194,6 +220,12 @@ class Steps(H.Factory):
                 break
             time.sleep(0.3)
         return state
+
+    def signed_numbers(self, n):
+        """(own, other): the numbers of the newest commitments of n's channel in the host's journal, its own and the one it
+        signed for n; None when the journal does not say. An offer to n is a commitment signed for it, saved before it goes."""
+        s = OC.newest(self.dump(self.host), self.members[n].id)
+        return s and (s.own_n, s.other_n)
 
     # ---- steps -----------------------------------------------------------
 
@@ -230,6 +262,8 @@ class Steps(H.Factory):
         inv = self.invoice(payee, sat)
         if inv is None:
             return False
+        cut = kill and kill[:2] == ("host", "revoke")
+        before = self.signed_numbers(payee) if cut else None
         code, *args = self.order(payer, inv, sat)
         if kill and kill[0] == payer:
             self.members[payer].proc.send(cmd(code, *args))     # it may end before it answers
@@ -240,11 +274,15 @@ class Steps(H.Factory):
         if kill:
             self.killed(step, kill)
         state = self.ended(payer, inv)
-        if state == "failed" and kill and kill[:2] == ("host", "revoke") and self.fail_codes.get(inv[:8].hex()) == F_TEMPORARY:
+        if cut and state == "failed" and self.fail_codes.get(inv[:8].hex()) == F_TEMPORARY:
             # D-ledg1-1: the host, started again before it has the payee back, offers it nothing and returns the payment
-            # (payment.md PM-10 step 3). Taken in this one place: nothing may have moved, and asked anew it must be done.
-            self.book.failed(payer, payee, sat, inv[:8].hex())
-            return self.check_money("%s: returned, temporary_channel_failure" % step) and self.pay(payer, payee, sat)
+            # (payment.md PM-10 step 3). Taken in this one place, and only as that: a payment offered and then refused comes
+            # back with the same code (D-ledg2-1). Nothing may have moved, and asked anew it must be done.
+            now = self.signed_numbers(payee)
+            if self.check(now is not None and now == before, "%s: returned, temporary_channel_failure, not yet offered: the host signed "
+                          "nothing on %s's channel since before it was sent (numbers %s, then %s)" % (step, payee, before, now)):
+                self.book.failed(payer, payee, sat, inv[:8].hex())
+                return self.check_money("%s: returned, temporary_channel_failure" % step) and self.pay(payer, payee, sat)
         self.check(state == "done", "%s: done in the payer's journal (%s)" % (step, state))
         if state == "done":
             self.book.paid(payer, payee, sat, inv[:8].hex())
@@ -286,6 +324,14 @@ class Steps(H.Factory):
         r, why = HP.host_send(self, payee, inv)
         self.check(r is not None and r[0] == 409 and why == reason, "%s: refused, 409 %s (%s, %s)" % (what, reason, r, why))
         self.check_money(what)
+
+    def make_room(self):
+        """Before the last payments: a member the refusals left at the cap may ask for no invoice (above_receivable, and
+        rightly), so it pays the member that holds least once."""
+        for n in [n for n, b in self.book.bal.items() if self.book.cap - b < ROOM]:
+            if not self.pay(n, min(self.book.bal, key=self.book.bal.get), SPARE):
+                return False
+        return True
 
     # ---- the table of plan 2.2 -------------------------------------------
 

@@ -2,7 +2,9 @@
 """program_pay_ledger: the stage 1 run's expected ledger (pay_ledger.py) against made-up programs and a made-up chain,
 each planted error of which must make it fail. No program and no node runs.
 
-    python3 -I pay_ledger_test.py WORK_DIR
+    python3 -I pay_ledger_test.py WORK_DIR [--part=payments | --part=keys | --part=chain]
+
+With no part, all of it. As three tests: program_pay_ledger, program_pay_ledger_keys and program_pay_ledger_chain.
 
 The programs here (Fake) do the run's own payments with their own arithmetic and answer as the real ones do: balances,
 commitments, journals; a commitment in a journal is a saved state of the engine, built and read by the run's own code
@@ -358,6 +360,8 @@ def product_checks():
     ks = [0, 1, 2, 15, 16, 17, 255, 1 << 255, OC.R.N - 1, OC.R.N, OC.R.N + 5, HOST_SECRET] + \
          [int.from_bytes(hashlib.sha256(b"product %d" % i).digest(), "big") for i in range(12)]
     check(all(OC.R.pmul(OC.R.G, x) == OC.plain_pmul(OC.R.G, x) for x in ks), "%d products of the generator are the reference's own" % len(ks))
+    q = OC.plain_pmul(OC.R.G, HOST_SECRET)
+    check(all(OC.R.pmul(q, x) == OC.plain_pmul(q, x) for x in ks) and OC.R.pmul(None, 5) is None, "and %d of another key" % len(ks))
 
 
 def wallet_answers():
@@ -387,10 +391,7 @@ def wallet_answers():
           "and a wallet that is not open, or says 0 with no state, is not taken for an empty one either")
 
 
-def main():
-    work = os.path.abspath(sys.argv[1])
-    os.makedirs(work, exist_ok=True)
-    k, f = run()
+def payment_checks(k, f):
     bad = k.problems(f.view())
     check(bad == [], "the run's payments, done right, agree (%s)" % bad)
     check(k.bal == {"m1": 6619, "m2": 2309, "m3": 6042} and k.given == 15000 and k.earned == 30,
@@ -441,9 +442,9 @@ def main():
         n += 1
         check(k.problems(w), "planted, %s: refused" % what)
     check(n == 72 + 60, "%d alterations tried" % n)
-    product_checks()
-    key_checks()
-    wallet_answers()
+
+
+def view_checks(k, f):
     for what, seq, drop in (("a relative lock on the host's commitment", 2, 0), ("no anchor on the host's commitment", 1, 1)):
         v = f.view()
         t = L.CL.parse_tx(bytes.fromhex(v.raw["m1"]))
@@ -471,9 +472,9 @@ def main():
     v.txids["m2"] = ((txid(v.raw["m2"]),) * 2, v.txids["m2"][1])
     check(any("channel output" in p for p in k.problems(v)), "planted, m2's commitment over m3's output: refused")
 
-    broadcast_checks(f)
 
-    # the chain at the end
+def chain_checks(k, f, work):
+    """The chain at the end of run 1, and the funding it starts from."""
     for what, fee, to, right in (("16 sat, its change the host's", 16, CHANGE, True), ("15 sat", 15, CHANGE, False), ("17 sat", 17, CHANGE, False),
                                  ("31 sat", 31, CHANGE, False), ("16 sat, its change a stranger's", 16, STRANGER, False),
                                  ("16 sat, its change at a receive address", 16, PW.scripts("host")[1], False)):
@@ -530,7 +531,31 @@ def main():
     k2.funding = place
     ok, err = chain(k2, f, work, "tree", root=root, node=node)
     check(not ok and err.count("the fee of") == 2, "planted on the chain, a satoshi of fee moved between the two tree transactions: refused (%s)" % err[:120])
-    return check.result("program_pay_ledger", work)
+
+
+PARTS = {"payments": "program_pay_ledger", "keys": "program_pay_ledger_keys", "chain": "program_pay_ledger_chain"}
+
+
+def main():
+    part = sys.argv[2][7:] if len(sys.argv) == 3 and sys.argv[2].startswith("--part=") else None
+    if len(sys.argv) > 2 and part not in PARTS:
+        print("usage: pay_ledger_test.py WORK_DIR [--part=%s]" % " | --part=".join(PARTS))
+        return 2
+    work = os.path.abspath(sys.argv[1])
+    os.makedirs(work, exist_ok=True)
+    k, f = run()
+    if part in (None, "payments"):
+        payment_checks(k, f)
+    if part in (None, "keys"):
+        product_checks()
+        key_checks()
+        wallet_answers()
+    if part in (None, "payments"):
+        view_checks(k, f)
+        broadcast_checks(f)
+    if part in (None, "chain"):
+        chain_checks(k, f, work)
+    return check.result(PARTS[part or "payments"], work)
 
 
 if __name__ == "__main__":

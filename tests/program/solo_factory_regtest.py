@@ -55,6 +55,7 @@ import pay_ledger as L  # noqa: E402
 import pay_wallet as PW  # noqa: E402
 from d2_open_regtest import P2A, lines, parse_tx  # noqa: E402
 from lobby import conditions, parse_tlv, started, state, tlv  # noqa: E402
+from mine_blocks import mine_blocks  # noqa: E402
 from regtest_kit import RunClock  # noqa: E402
 from slice1 import ACTIVE, TOOLS, Regtest, Terms, bury, chain_tx, funding_txid, has  # noqa: E402
 
@@ -88,7 +89,7 @@ class OneNode:
         self.rt, self.nodes = rt, [rt.node]
 
     def mine(self, n, address=None):
-        return self.rt.cli("generatetoaddress", str(n), address or self.rt.miner)
+        return mine_blocks(lambda m, k, to: self.rt.cli(m, str(k), to), n, address or self.rt.miner)
 
     def tip(self):
         return self.rt.cli("getblockcount")

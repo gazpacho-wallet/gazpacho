@@ -26,6 +26,7 @@ int pay_ct_eq(const uint8_t *a, const uint8_t *b, size_t n);
 gz_pay_in_t *pay_in_find(gz_pay_t *p, uint32_t ch, uint64_t id);
 /* A channel engine that may take an update now */
 int pay_ch_live(const gz_pay_t *p, uint32_t ch);
+int pay_ch_known(const gz_pay_t *p, uint32_t ch);
 /* update_fail_htlc of the other side's payment `id` on `ch` with `code` */
 int pay_fail_back(gz_pay_t *p, uint32_t ch, uint64_t id, uint16_t code, gz_pay_out_t *out);
 

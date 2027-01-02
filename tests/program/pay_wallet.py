@@ -28,6 +28,7 @@ from lobby import free_port  # noqa: E402
 from slice1 import ChainWorld  # noqa: E402
 
 KR.mul = lambda k, pt=KR.G: channel_ref.pmul(pt, k)      # the other reference's multiplication: the same points, sooner
+IDLE_LOCK = "wallet_lock_after_idle_s"     # the setting of a wallet's own idle lock (local-api.md 4.10 IL-2)
 LOOK = 40                       # indexes looked at on each chain: a run takes a handful
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
@@ -223,6 +224,21 @@ class Api:
         """(status, code) of POST /wallet/address: a member's is refused, 501 not_in_this_release (local-api.md 18)."""
         s, j = self.call("POST", "/wallet/address", {})
         return s, (j or {}).get("code")
+
+
+def lock_after(port):
+    """After how many idle seconds the wallet behind `port` locks itself: None for never, False when it does not say."""
+    api = Api(port)
+    s, j = api.call("GET", "/settings/application") if api.session else (None, None)
+    return j.get(IDLE_LOCK, False) if s == 200 and isinstance(j, dict) else False
+
+
+def no_idle_lock(port):
+    """The wallet behind `port` told never to lock itself, as its owner would: signed in just now, the new value said twice
+    (local-api.md 4.10 IL-2). Only a test network takes it. It is saved: a later start keeps it. (It is so, what it said)."""
+    api = Api(port)
+    said = api.call("PATCH", "/settings/application", {IDLE_LOCK: None, "confirm_" + IDLE_LOCK: None}) if api.session else "no sign-in"
+    return said == (200, {IDLE_LOCK: None}) and lock_after(port) is None, said
 
 
 def says(wallet, status, coins, member):

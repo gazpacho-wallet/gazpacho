@@ -90,6 +90,8 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
 
 P2A = "51024e73"
 ANCHOR_SAT = 240
@@ -390,7 +392,7 @@ class Chain:
 
     def mine(self, k, addr, watch):
         """Mine k blocks; record the heights of the watched txids they hold."""
-        hashes = self.node.rpc("generatetoaddress", k, addr)
+        hashes = mine_blocks(self.node.rpc, k, addr)
         for h in hashes:
             blk = self.node.rpc("getblock", h, 1)
             for txid in blk["tx"]:
@@ -458,7 +460,7 @@ def main():
     try:
         node.rpc("createwallet", WALLET)
         addr = node.w("getnewaddress")
-        node.rpc("generatetoaddress", 200, addr)
+        mine_blocks(node.rpc, 200, addr)
         coins = Coins(node)
 
         # The funding, and the test coins for the children and the filler.

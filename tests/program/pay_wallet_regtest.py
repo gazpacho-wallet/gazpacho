@@ -7,15 +7,20 @@ on real programs, before a real factory exists.
   1. Every party's words give scripts of its own, and the address each program shows first is one of them.
   2. A host's wallet, started, killed and started again: its API shows the coin it was paid and the amount. Asked for a
      satoshi more, for another coin, or for no coin, the same question says no.
-  3. Bitcoin Core spends that coin from the host's words alone, and a member's coin from the member's; from another
+  3. A member told by its own API never to lock itself keeps that after a kill and a start, and stays open with every idle
+     time 300 times shorter; one that is not told locks itself, and the run's steps say so by name (pay_steps.py).
+  4. Bitcoin Core spends that coin from the host's words alone, and a member's coin from the member's; from another
      party's words it cannot. The host's wallet then shows nothing.
 A member's own API: asked as the run asks it, the same question says no, since no round has opened the wallet here (today it
 answers 0 and no coin whatever it owns; with branch member-wallet-shown, not_open), and POST /wallet/address is refused by
 name, with no index taken. The run's own check for it fails until that branch is in. Exits 77 (skipped) without bitcoind. Test builds only."""
 import os
 import sys
+import time
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pay_steps as P  # noqa: E402
 import pay_wallet as PW  # noqa: E402
 from gzp_harness import Checks, kill_all  # noqa: E402
 from lobby import started  # noqa: E402
@@ -34,6 +39,22 @@ def pay(rt, addr, sat):
     txid, script = rt.pay(addr, sat), script_of(rt, addr)
     outs = rt.cli("getrawtransaction", txid, "1")["vout"]
     return txid, next(o["n"] for o in outs if o["scriptPubKey"]["hex"] == script)
+
+
+def idle_lock(w, m):
+    check(PW.lock_after(w.ports["m1"]) == 900, "a member's wallet locks itself after 900 s, its API says")
+    ok, said = PW.no_idle_lock(w.ports["m1"])
+    check(ok, "told never to, it takes it (%s)" % (said,))
+    m.p.kill()
+    m.exit_code(timeout=10)
+    ms = {n: w.member(n, "--test-idle-lock-div", "300", *PW.entropy(n)) for n in ("m1", "m2")}
+    check(all(started(p) for p in ms.values()) and PW.lock_after(w.ports["m1"]) is None, "killed and started again, it still never locks itself")
+    check(ms["m2"].wait_for(r"idle-lock dropped how=idle", timeout=60) is not None, "m2, never told, locks itself")
+    time.sleep(6)                                   # twice what the 900 s are here
+    bad = []
+    f = SimpleNamespace(gone=set(), parties=lambda: [SimpleNamespace(name=n, proc=p) for n, p in ms.items()], check=lambda _, what: bad.append(what))
+    P.Steps.unlocked(f, "a step")
+    check(len(bad) == 1 and "m2's wallet is locked (idle)" in bad[0] and "m1" not in bad[0], "the run's steps say that m2 did, and m1 did not (%s)" % bad)
 
 
 def run(exe, work, rt):
@@ -74,6 +95,7 @@ def run(exe, work, rt):
             check(ok, "%s's words alone spend its coin, mined and confirmed (%s)" % (who, why))
         ok, said = PW.shows(w.ports["host"], {})
         check(ok, "and the host's wallet shows nothing any more (%s)" % (said,))
+        idle_lock(w, m)
     finally:
         w.stop()
         kill_all(w.procs)

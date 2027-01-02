@@ -83,6 +83,9 @@ import subprocess
 import sys
 import time
 
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
+
 WALLET = "gz-exit"
 RATE = 100   # sat/kvB: the owner's 0.1 sat/vB
 N = 4
@@ -563,7 +566,7 @@ def main():
     try:
         node.rpc("createwallet", WALLET)
         addr = node.rpc("getnewaddress", wallet=WALLET)
-        node.rpc("generatetoaddress", 101, addr)
+        mine_blocks(node.rpc, 101, addr)
         EXITED = 0x0007000c
 
         print("RD2-1: the host gone, nothing published; member 1's engine")

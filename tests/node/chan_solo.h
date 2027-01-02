@@ -323,14 +323,14 @@ static void sc_hostile_saved(int n, uint32_t vout)
         size_t after, len = open->bytes.len;
         for (size_t i = 0; i < N[n].n_batches; i++)
             if (rec > N[n].batches[i].recs && rec < N[n].batches[i].recs + N[n].batches[i].n) bt = &N[n].batches[i];
-        CHECK(bt && open->bytes.data[len - 38] == 30 && open->bytes.data[len - 37] == 36);
+        CHECK(bt != NULL);
         if (!bt) return;
         {   /* a kickoff field with no bytes in it: not the absence a solo channel's record has */
             static uint8_t e[4096];
             gz_bytes_t f = {NULL, 0};
             size_t at = 0;
             CHECK(len + 8 < sizeof e);
-            for (uint64_t t = 1; t <= 34; t++) {
+            for (uint64_t t = 1; t <= 35; t++) {
                 if (t == 26) CHECK(gz_rec_find(open->bytes, 26, &f) == 0 && gz_rec_put(e, sizeof e, &at, 26, e, 0) == GZ_OK);
                 else if (gz_rec_find(open->bytes, t, &f) == 1) CHECK(gz_rec_put(e, sizeof e, &at, t, f.data, f.len) == GZ_OK);
             }
@@ -344,10 +344,14 @@ static void sc_hostile_saved(int n, uint32_t vout)
         ct_replay_end();
         CHECK(ct_replay(n, N[n].n_batches, &k) == GZ_ERR_CORRUPT);
         ct_replay_end();
-        open->bytes.len = len - 38;
+        static uint8_t no[4096];
+        const gz_bytes_t whole = open->bytes;
+        open->bytes.len = ct_without(open, 30, no, sizeof no);
+        open->bytes.data = no;
+        CHECK(len == open->bytes.len + 38);
         CHECK(ct_replay(n, ob + 1, &k) == GZ_ERR_CORRUPT);                   /* kills solo-open-no-factory */
         ct_replay_end();
-        open->bytes.len = len;
+        open->bytes = whole;
         memmove(rec + 1, rec, after * sizeof *rec);
         *rec = gone;
         bt->n++;

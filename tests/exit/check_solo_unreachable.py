@@ -36,14 +36,16 @@ counts as opened when
 The option's name may stand in no other build file and no other script, and the three commands are known whole
 (UNTIL_TESTS): a fourth use, or one word more in any of them, fails until this file is changed. Once the switch is open the
 payment run may have --until-payments in the option's place, or nothing; while it is shut, neither. That word too may stand
-in no other build file or script. The self-test opens the switch by each route, in copies of the real files. A change of a function in BODIES that leaves its lock shut
-gives the check the new digest, which the finding prints; the change that opens the switch takes the entry out.
+in no other build file or script. The self-test opens the switch by each route, in copies of the real files. A change of a
+function in BODIES that leaves its lock shut gives the check the new digest, which the finding prints; the change that
+opens the switch takes the entry out.
 What it cannot see: what the two scripts of UNTIL_SCRIPTS do themselves, since they may name the options (one that takes
-today's refusal as its end without being given the option passes); a test that a property switches off; a name put together
-from parts in a build file; a lock whose function stands while its caller is cut away or goes to a new function of another name; a header put in front of a locked file's own, or any file a build file
-gives the compiler by an option (-include); a second definition with its parameters declared after the brackets, or with a
-word between them and the body; the value of a constant a locked function names in capitals, if no line of LOCKS has it.
-The outcome test's run on that head is asked for those.
+today's refusal as its end without being given the option passes); a test that a property switches off; a name put
+together from parts in a build file; a lock whose function stands while its caller is cut away or goes to a new function
+of another name; a header put in front of a locked file's own, or any file a build file gives the compiler by an option
+(-include); a second definition with its parameters declared after the brackets, or with a word between them and the body;
+the value of a constant a locked function names in capitals, if no line of LOCKS has it. The outcome test's run on that
+head is asked for those.
 """
 import functools
 import hashlib

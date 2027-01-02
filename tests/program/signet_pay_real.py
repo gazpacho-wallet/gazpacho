@@ -199,6 +199,7 @@ def payments(exe, work, _):
         run.keep(hkey=f.hkey, port=f.port, E=100000)
         channels = {}
         for n, m in f.members.items():
+            f.host.proc.wait_for("chan-own-raw channel=%s " % m.chan, timeout=60)      # said a moment after the channel is open
             tx = SP.L.CL.parse_tx(bytes.fromhex(P.Steps.raw(SimpleNamespace(hosts=[f.host.proc], members=f.members), n)))["inputs"][0]
             at = [tx["prev_txid"], tx["prev_vout"]]
             m.id = SP.OC.channel_id(*at)
