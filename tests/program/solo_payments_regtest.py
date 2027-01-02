@@ -18,11 +18,16 @@ Both runs:
     fulfil, each once in the middle of a payment; then all four, and one more payment;
   - refused, nothing moved: one satoshi over a balance, one over the cap (at the payee, at the host that pays, at the
     host that forwards), an invoice paid already; then m1 filled exactly to the cap, and one satoshi more refused.
-  1 (stays) the host stays. Every pair of payer and payee pays once at the last height its dates allow and is refused
-    at the next (run_dates.py). The host gave notice, and publishes each member's latest state before the end date E:
-    each member gets exactly its balance.
+  1 (stays) the host stays. m1, at the cap, first pays another member once. Every pair of payer and payee pays once at the
+    last height its dates allow and is refused at the next (run_dates.py). The host gave notice, and publishes each
+    member's latest state before the end date E: each member gets exactly its balance.
   2 (gone) the host is gone after the last payment. m2's wallet is locked before E. Each of the three, the locked one
     too, sends the distribution by itself; each member gets a third of the funding, its whole channel and more.
+THE MEMBERS' WALLETS STAY OPEN FOR THE WHOLE RUN. Nobody uses them, and a wallet left alone for 15 minutes locks itself; a
+locked member cannot be paid until somebody unlocks it. So each is told once, at its first start and by its own API, never
+to lock itself; only test networks take that. A member found locked all the same fails the run by name. For the signet run,
+which lasts days, this means that the members' keys are in the memory of running programs from the first day to the last:
+test coins and words made for that run alone, and the setting put back (900) or the wallets deleted after it.
 At the end of both, each member's OWN wallet, after a restart: its API shows the amount and the coin, its words give the
 coin's script, and Bitcoin Core spends the coin from those words alone (pay_wallet.py).
 
@@ -64,7 +69,12 @@ UNTIL_PAYMENTS = False
 
 
 class Run(S.Run):
-    """solo_factory_regtest's run, its members with a key store (a locked wallet needs one) and options at a restart."""
+    """solo_factory_regtest's run, its members with a key store (a locked wallet needs one) and options at a restart, and
+    told at their first start never to lock themselves."""
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.never = set()
 
     def start_host(self, *extra):
         self.h = self.clock.add(self.w.host("--test-host-recovery", *S.TICK, *self.clock.args(), *extra))
@@ -75,6 +85,10 @@ class Run(S.Run):
         os.makedirs(store, exist_ok=True)
         words = () if D.WORDS[n][0] else PW.entropy(n)      # D.member gives m1 and m2 theirs; here every member has some
         self.ms[n] = self.clock.add(D.member(self.w, n, S.TICK + tuple(self.clock.args()) + ("--test-key-store", store) + words + extra))
+        if n not in self.never:
+            self.never.add(n)
+            ok, said = PW.no_idle_lock(self.w.ports[n])
+            check(ok, "%s's wallet is told by its own API never to lock itself, and saves it (%s)" % (n, said))
         return self.ms[n]
 
 
@@ -138,6 +152,14 @@ class Factory(P.Steps):
                 self.check(all(said), "%s's channel has its terms and its channel_ready at %s (%s)" % (n, who, said))
 
 
+def stay_open(r):
+    """Each member, killed and started again, still never locks itself. Nobody uses these wallets for the hours the blocks
+    take; one that locked itself could not be paid, would answer nothing, and the run would end there."""
+    for n in S.MEMBERS:
+        after = PW.lock_after(r.w.ports[n])
+        check(after is None, "%s's wallet, started again, still stays open until its program ends (%s)" % (n, after))
+
+
 def end_date(r, f):
     """In both runs, before anything is paid: E is the host's word, so every other party is asked for its own. Each saved
     it in its proposal, and each running program counts a channel to it by that channel's terms: a member that is
@@ -172,6 +194,8 @@ def the_dates(r, f):
             start, by = (int(x) for x in notes[-1].groups())
             check(by == force_by, "%s: the last start it names is %d (%s)" % (n, force_by, by))
             first = min(first, start)
+    if not f.make_room():
+        return None
     plan = RD.steps(r.E, f.depth)
     bad = RD.problems(plan, r.E, f.depth, first) + RD.recovery_problems(r.E, f.depth, first)
     if not check(not bad and r.clock.net.tip() < plan[0][0], "every last payment comes before E - %d, the first start the notices name, and "
@@ -353,6 +377,7 @@ def case(exe, work, rt, name, folder, host_stays):
             return
         if not S.restart_all(r):
             return
+        stay_open(r)
         f = Factory(r)
         end_date(r, f)
         ok, said = PW.shows(r.w.ports["host"], {(r.funding, 1): r.change[1]})
@@ -385,6 +410,7 @@ def main():
     known = {"--until-the-switch", "--until-payments", "--ending=stays", "--ending=gone"}
     if set(words) - known or len(words) != len(set(words)) or len(a) not in (2, 3) or len(runs) != 1 or S.UNTIL and UNTIL_PAYMENTS:
         print("usage: GAZPACHO_TEST WORK_DIR [BITCOIN_BIN_DIR], one --ending=stays or --ending=gone, at most one of --until-the-switch, --until-payments")
+        print("the members' wallets stay open (no idle lock) for the whole run: see the head of this file")
         return 2
     exe, work, bindir = os.path.abspath(a[0]), os.path.abspath(a[1]), a[2] if len(a) > 2 else os.environ.get("GZ_BITCOIN_BIN", "")
     if not bindir or not os.path.exists(os.path.join(bindir, "bitcoind")):

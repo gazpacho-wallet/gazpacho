@@ -53,6 +53,9 @@ class World:
     def __init__(self, work, label, **wrong):
         self.wrong, self.tip, self.E, self.name = wrong, E - 100, E, label
         self.book, self.fake = T.run()
+        room = self.book.cap - self.book.bal["m1"]  # the refusals before the dates leave m1 exactly at the cap
+        self.book.paid("m3", "m1", room, "f" * 16)
+        self.fake.move("m3", "m1", room, "f" * 16)
         for e in wrong.get("alien", ()):           # m1's own money at a stranger's key, from the start, as both programs say
             self.fake.plants[e] = {"keys": {"member.delayed": T.point("stranger")}}
         if wrong.get("unsigned"):
@@ -210,6 +213,8 @@ class Dry(N.Factory):
         if refused:
             self.check("host" in self.gone and refused == "host_offline", "%s issues no invoice" % payee)
             return None
+        if self.book.bal[payee] + sat > self.book.cap:
+            return self.check(False, "%s issues an invoice of %d (409, above_receivable)" % (payee, sat)) or None
         self.n += 1
         return self.n.to_bytes(8, "big") + bytes(57) + (sat * 1000).to_bytes(8, "big") + ASKS[payee].to_bytes(4, "big") + bytes(94)
 
@@ -298,9 +303,11 @@ def first_steps():
 
 
 class Cut(P.Steps):
-    """The run's own pay() over programs that end each payment as told: ends, [(state, failure code, sat m2 keeps or loses)]."""
+    """The run's own pay() over programs that end each payment as told: ends, [(state, failure code, sat m2 keeps or loses,
+    the commitments the host signed for the payee meanwhile)]; number, the last one it had signed before."""
 
-    def __init__(self, ends):
+    def __init__(self, ends, number=6):
+        self.number = number
         self.ends, self.bad, self.asked, self.fail_codes = list(ends), [], 0, {}
         self.book, self.true = T.book(), {"m1": 9000, "m2": 9000, "m3": 0}
         self.book.bal, self.book.given = dict(self.true), 18000
@@ -331,12 +338,16 @@ class Cut(P.Steps):
         return 0, (202, None), None
 
     def ended(self, payer, inv, timeout=60):
-        state, code, off = self.ends.pop(0)
+        state, code, off, *offers = self.ends.pop(0)
+        self.number = self.number and self.number + sum(offers)
         self.fail_codes[inv[:8].hex()] = code
         if state == "done":
             self.true[payer], self.true["m3"] = self.true[payer] - self.book.cost(2600), self.true["m3"] + 2600
         self.true["m2"] += off
         return state
+
+    def signed_numbers(self, n):
+        return n == "m3" and self.number and (self.number, self.number)
 
     def check_money(self, step):
         return self.check(self.true == self.book.bal, "%s: the money %s, ledger %s" % (step, self.true, self.book.bal))
@@ -344,7 +355,7 @@ class Cut(P.Steps):
 
 def cut_payment():
     """A payment the host's own restart cut may come back (payment.md PM-10 step 3): in that one place, with that one code,
-    with nothing moved, and the same amount asked anew is then done. Anywhere else a payment that is not done fails the run."""
+    with nothing moved and nothing signed for the payee since, and the same amount asked anew is then done. Anywhere else a payment that is not done fails the run."""
     temp, done = P.F_TEMPORARY, ("done", None, 0)
     payer, host, payee = (k[3:] for k in P.KILLED)
     check((host[:2], payer[:2], payee[:2]) == (("host", "revoke"), ("m1", "add"), ("m1", "fulfill")), "the run kills the host, the payer and the payee")
@@ -352,6 +363,10 @@ def cut_payment():
         f = Cut(ends)
         check(f.pay("m2", "m3", 2600, kill) and not f.bad and f.asked == asked and not f.ends and f.true["m3"] == 2600,
               "the host killed in between, the payment %s: taken, paid once (%s)" % (what, f.bad))
+    for what, number, offers in (("offered, then refused by the payee", 6, 2), ("offered, and lost with no answer", 6, 1), ("no number of the payee's channel", None, 0)):
+        f = Cut([("failed", temp, 0, offers), done], number)
+        check(not f.pay("m2", "m3", 2600, host) and any("not yet offered" in b for b in f.bad) and len(f.ends) == 1,
+              "planted, the host killed, back with the code, %s: the run fails for it (%s)" % (what, [b[:110] for b in f.bad[:1]]))
     for what, kill, ends in (("the host killed, back with another code", host, [("failed", 0x2002, 0), done]),
                              ("the host killed, back with no code", host, [("failed", None, 0), done]),
                              ("the host killed, back, and a satoshi gone", host, [("failed", temp, -1), done]),
@@ -365,6 +380,82 @@ def cut_payment():
         check(not f.pay("m2", "m3", 2600, kill) and f.bad and len(f.ends) == 1, "planted, %s: the run fails for it (%s)" % (what, [b[:110] for b in f.bad[:1]]))
 
 
+class Shut(P.Steps):
+    """The run's own invoice(), linked() and check_money() over programs of which some locked themselves: such a one answers
+    no command, says nothing of its channel, and runs on."""
+
+    def __init__(self, *shut):
+        self.bad, self.gone, self.fail_codes, self.probe, self.hkey = [], set(), {}, b"", ""
+        self.book, self.fake = T.run()
+        lines = lambda n: ["%s idle-lock start after_s=900 div=1" % n] + ["%s idle-lock dropped how=idle late_ms=12" % n] * (n in shut)   # noqa: E731
+        self.host = SimpleNamespace(name="host", proc=Said("host-1", lines("host")))
+        self.members = {n: SimpleNamespace(name=n, chan="aa" * 8, proc=Said(n + "-1", lines(n))) for n in S.MEMBERS}
+        self.shut, self.check = shut, lambda cond, what: bool(cond) or self.bad.append(what) or False
+
+    def _call(self, proc, code, *args):
+        return 0, None, None
+
+    def view(self):
+        v = self.fake.view()
+        v.live.update({n: (None, v.live[n][1]) for n in self.shut if n in v.live})
+        return v
+
+
+def idle_lock():
+    """Nobody touches the members' wallets, and a wallet left alone locks itself after 15 minutes (local-api.md 4.10)."""
+    f = Shut()
+    check(f.check_money("nobody locked") and not f.bad, "no wallet locked itself: the money is compared (%s)" % f.bad)
+    f.members["m2"].proc.lines += ["m2 idle-lock dropped how=idle late_ms=1", "m2 idle-lock start after_s=900 div=1"]
+    check(f.check_money("m2 unlocked again") and not f.bad, "nor is one that was unlocked again taken for locked (%s)" % f.bad)
+    clock, P.time = P.time, N.time
+    try:
+        for what, ask in (("its invoice asked for", lambda f: f.invoice("m2", 100)), ("the money compared", lambda f: f.check_money("x")),
+                          ("its channel waited for", lambda f: f.linked())):
+            f = Shut("m2")
+            check(not ask(f) and len(f.bad) == 1 and "m2's wallet is locked (idle)" in f.bad[0],
+                  "planted, m2 locked itself, %s: the run says so, and nothing of a channel (%s)" % (what, [b[:110] for b in f.bad[:2]]))
+    finally:
+        P.time = clock
+
+    asked, real = [], (PW.Api, N.D.member, getattr(PW, "no_idle_lock", None))
+
+    def api(patch, get, session="s"):
+        def call(method, path, body=None):
+            asked.append((method, path, body))
+            return patch if method == "PATCH" else get
+        return lambda port: SimpleNamespace(session=session, call=call)
+    never, still = {"wallet_lock_after_idle_s": None}, {"wallet_lock_after_idle_s": 900}
+    try:
+        for what, patch, get, session, want in (("taken and saved", (200, never), (200, never), "s", True), ("refused", (403, {"code": "x"}), (200, still), "s", False),
+                                                ("said and not saved", (200, never), (200, still), "s", False), ("no answer", (200, None), (200, None), "s", False),
+                                                ("no sign-in", (200, never), (200, never), None, False)):
+            del asked[:]
+            PW.Api = api(patch, get, session)
+            check(PW.no_idle_lock(1)[0] is want, "the lock set to never, %s: %s" % (what, "taken" if want else "not taken"))
+            if want:
+                check(asked[0] == ("PATCH", "/settings/application", dict(never, confirm_wallet_lock_after_idle_s=None)),
+                      "it is asked with its echo (%s)" % asked[:1])
+        for good in (True, False):
+            bad, given = [], []
+            N.check = lambda cond, what: bool(cond) or bad.append(what) or False
+            PW.no_idle_lock = lambda port: given.append(port) or (good, "made up")
+            N.D.member = lambda w, n, args: Said(n)
+            w = SimpleNamespace(work=os.path.abspath(sys.argv[1]), ports={n: "port-" + n for n in S.MEMBERS})
+            r = N.Run.__new__(N.Run)
+            r.w, r.ms, r.never, r.clock = w, {}, set(), SimpleNamespace(add=lambda p: p, args=lambda: ())
+            for n in S.MEMBERS + S.MEMBERS:
+                r.start_member(n)
+            check(given == ["port-" + n for n in S.MEMBERS] and len(bad) == (0 if good else 3),
+                  "every member is told once, at its first start, never to lock itself%s (%s)" % ("" if good else "; planted, it does not take it: the run fails for it", bad[:1]))
+        for what, get, want in (("never", (200, never), 0), ("15 minutes", (200, still), 3), ("nothing", (500, None), 3)):
+            del bad[:]
+            PW.Api = api(None, get)
+            N.stay_open(SimpleNamespace(w=w))
+            check(len(bad) == want, "after the restart each member's own API says %s: %s" % (what, "taken" if not want else "the run fails for it, once a member"))
+    finally:
+        PW.Api, N.D.member, PW.no_idle_lock = real
+
+
 def main():
     work = os.path.abspath(sys.argv[1])
     os.makedirs(work, exist_ok=True)
@@ -372,6 +463,7 @@ def main():
     one, two = N.run_1_end, N.run_2_end
     first_steps()
     cut_payment()
+    idle_lock()
     check(RD.steps(E, {"m1": 1, "m2": 2, "m3": 2}), "the run has a timetable")
     for label, end, wrong in (("1 right", one, {}), ("1 two steps a block late, with their anchors' children", one, {"late": 1}),
                               ("1 the host as late as it may be told to start", one, {"start": 28, "begins": 28}),

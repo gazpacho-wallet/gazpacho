@@ -1,6 +1,6 @@
 # The stage 1 run: what its script checks, what it cannot see, what it waits for
 
-2026-12-31, job payrun (piece P9, first half); 2027-01-01, job fix461: the cures of its first review (M1 to M6, the lows); job fix461b: those of its second (M-1, M-2, L-1 to L-6); job fix461c: those of its third (L-1, N-1 to N-3). Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. FAST lane: tests and test tools only. The cures of the third review are not yet reviewed.
+2026-12-31, job payrun (piece P9, first half); 2027-01-01, job fix461: the cures of its first review (M1 to M6, the lows); job fix461b: those of its second (M-1, M-2, L-1 to L-6); job fix461c: those of its third (L-1, N-1 to N-3). Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. FAST lane: tests and test tools only. 2027-01-02, job ledg2: the cures of its fourth (M-1, N-1) and of two faults of the trial over a real factory (F-7, F-8), not yet reviewed.
 
 | File in `tests/program/` | What it is | Has it run |
 |---|---|---|
@@ -13,6 +13,8 @@
 | `pay_wallet.py` | What the words this test gave each party say (`Words`): its channel keys, per-commitment points, node keys and payout scripts, worked out by the reference code. The questions to each party's own wallet: its API, and Bitcoin Core with its words | The keys on real journals, by the rehearsal; the wallet on a node with real programs, by `pay_wallet_regtest.py` |
 
 The script takes one of two options while a lock is shut. `--until-the-switch` (today): it passes only at `exit-plan-refused-tree` at the host. `--until-payments` (for P5b to put in its place): it passes only when the factory lives at zero, every channel has its terms and its `channel_ready` at both ends, and the first invoice is refused, `not_live`. P6 takes the option out.
+
+**The members' wallets stay open for the whole run.** A wallet nobody uses for 15 minutes locks itself (`spec/local-api.md` 4.10), and a locked member cannot be paid, pays nobody and signs nothing until its owner unlocks it: the host fails a payment to it back. Nobody uses these wallets during the run, so each member is told once, at its first start, through its own API, never to lock itself. Only test networks take that setting. It is saved, and asked again after the restart of all four. The host needs none: a factory it hosts holds its lock. A member that is locked all the same ends the step by name, `m2's wallet is locked (idle)`, and nothing of its channel is compared. For the signet run see section 4.
 
 **Without an option the run cannot pass yet even on a good factory: it ends with three failed checks named `MEMBER-WALLET-API`, one a member** (request 4). That is meant. They are not to be taken out to make the run pass.
 
@@ -41,9 +43,9 @@ A payment stops long before the stop dates (E - 28 to E - 40), because its expir
 | Start | A coin in a wrong place: funding to the satoshi, three outputs, two of one transaction. **The change**: a script the host's own words give, and the one coin in its wallet. **The funding's fee**: 0.1 sat/vB rounded up, to the satoshi. **The host's key** in the terms, and the address its coin is paid to: by its words. **E**: within what the terms give at the height of the proposal; in both runs the same in the proposal each of the four saved, and in the terms by which each member, and the host for each member, counts its channel | The members' depth, and which member has which seat, are read from the channels' outputs, not from the terms: a round that swaps m1 and m2 passes. The key of the funding output itself is not worked out. E may be wrong by up to 48 blocks inside those bounds. The bounds come from the same specification as the programs |
 | First balances | A host that pays twice, or an invoice paid already. Dust: a balance of 200 sat is an output of 330 on both commitments | That the record was saved before the send: `program_hostpay` has that. Dust at the end: nobody ends the run below 330 |
 | Payments | A fee other than the terms'. A payment nobody ordered. An invoice whose payee is no node key of the payee's words, or that goes by another host | A payment offered twice and taken back once before the comparison. That the payee kept the preimage, and the payer the proof. The payment hash is the program's. Time: a step may take a minute and a half |
-| Kills | A payment lost, paid twice, or credited at one end only, at three moments, each after a send | Every other moment: section 3 |
+| Kills | A payment lost, paid twice, or credited at one end only, at three moments, each after a send. **A payment that comes back after the host's own kill**, unless the host's journal shows that it signed nothing on the payee's channel since before the payment was sent: one that was offered and then refused or lost comes back with the same code, and fails the run | Every other moment: section 3. That the payee was still away when the host gave the payment back: no line of the host says so. A host that wrongly gives it back for another reason of the same code (a limit of the channel), before any offer, passes once; asked anew it must pay |
 | Refusals | A refusal that saves a record or moves a satoshi. The cap exactly: m1 is filled to 10,000, paid and forwarded, and one satoshi more is refused at the host that pays and at the host that forwards | Something saved elsewhere than in the payment records. The forward's refusal is the general code `0x1007`: that the cap was the reason follows from the payment before it alone. An invoice above what the payee can take, given as its string |
-| The last payments | A stop that comes a block early or a block late, for six pairs of payer and payee. The dates the programs print against those worked out here. The `c` of each invoice | In every pair the payer refuses first, so the host's refusal to forward and the payee's refusal to take are never reached: the unit tests have them. New invoices are still issued after the last payment: nothing in the run judges that. The three pairs of members the other way round |
+| The last payments | The refusals leave m1 exactly at the cap, where it may ask for no invoice: it pays another member 300 once before the dates (`make_room()`). A stop that comes a block early or a block late, for six pairs of payer and payee. The dates the programs print against those worked out here. The `c` of each invoice | In every pair the payer refuses first, so the host's refusal to forward and the payee's refusal to take are never reached: the unit tests have them. New invoices are still issued after the last payment: nothing in the run judges that. The three pairs of members the other way round |
 | Run 1, the end | An older state published, or sent and never mined, **alone or in a package**; a log that says nothing. A start before the date in the notice (that first date is the host's word; the last one is worked out here). A commitment too late to be buried by E. Another coin that pays a child's fee, the host's or a member's; each transaction's own fee. A child may burn the anchor of its own parent and nothing else | How many steps were a block late: each moves 240 sat from an anchor to fees, and the run takes either (D-fix461-3). That the host can sweep its outputs, which are to keys of its words: 144 blocks later, after the run |
 | Run 2, the end | A wallet that does nothing while another's transaction pays it: each of the three, the locked one too, must have sent the distribution, and nothing else but its anchor's child. A host that had sent an older commitment, or anything but the funding, before it went | What a wallet says it sent is its own log; the chain server does not name its callers |
 | A member's own wallet, both runs | An output to a script its words do not give; a coin its words cannot spend; a wallet that, started again, does not open, does not find the coin in its scan, or does not show the amount and that coin alone. An address handed to a member by `POST /wallet/address`, which is a host's alone: it must be 501, `not_in_this_release` | That the **program** can spend it: no build has a send call (`spec/local-api.md` 18, 1.0.0), so Bitcoin Core does it from the words. How the member's walk says it ended (section 4, #460) |
@@ -73,27 +75,27 @@ Line numbers are those of this branch.
 
 | Change | Line |
 |---|---|
-| Say by name what each member may send in run 1. Today: the tree's steps and their children, and it may be nothing | `solo_payments_regtest.py:272` |
-| Assert by name how each member's walk ended, in both runs | after `solo_payments_regtest.py:251` and `solo_payments_regtest.py:313` |
-| Kill a member before, at and after E (section 3, item 3) | `solo_payments_regtest.py:292` |
+| Say by name what each member may send in run 1. Today: the tree's steps and their children, and it may be nothing | `solo_payments_regtest.py:296` |
+| Assert by name how each member's walk ended, in both runs | after `solo_payments_regtest.py:275` and `solo_payments_regtest.py:337` |
+| Kill a member before, at and after E (section 3, item 3) | `solo_payments_regtest.py:316` |
 
 **#462, payments on**
 
 | Change | Line |
 |---|---|
 | Take `--until-payments` out | `program/CMakeLists.txt`, the two commands `program_solo_payments_stays_regtest` and `program_solo_payments_gone_regtest` |
-| Nothing for requests 1, 2 and 3: it answers them (read at 0d726e24), the `decoded=` line in every test build, the terms' fee, and S-B and S-C opened together in test builds (`pay_opens`). If the fee is not charged the run fails at m1's first payment | `pay_steps.py:176` |
-| A ninth signing round: nine rounds, a start, then a payment (the review of #462, L2). Not written: it needs a lobby that fails eight times | `solo_payments_regtest.py:341` |
-| A channel whose output is spent is stopped: expect `not_live` from then on, and ask for it once the root is in a block | `solo_payments_regtest.py:249` |
-| The watch the host puts off holds a member's payments: if that shows as a refusal here, `linked()` must wait for it | `pay_steps.py:98` |
+| Nothing for requests 1, 2 and 3: it answers them (read at 0d726e24), the `decoded=` line in every test build, the terms' fee, and S-B and S-C opened together in test builds (`pay_opens`). If the fee is not charged the run fails at m1's first payment | `pay_steps.py:195` |
+| A ninth signing round: nine rounds, a start, then a payment (the review of #462, L2). Not written: it needs a lobby that fails eight times | `solo_payments_regtest.py:365` |
+| A channel whose output is spent is stopped: expect `not_live` from then on, and ask for it once the root is in a block | `solo_payments_regtest.py:281` |
+| The watch the host puts off holds a member's payments: if that shows as a refusal here, `linked()` must wait for it | `pay_steps.py:111` |
 
 **#463, a member pays once**
 
 | Change | Line |
 |---|---|
-| One member makes 16 payments; the next is refused, `records_full` (read at dcc0e957), and nothing moves. It stays so until a paid invoice has expired **and** its expiry block has passed: move the clock and mine past both. Then the next is paid, and the first invoice given again is refused by name, and nothing moves | after `pay_steps.py:307` |
-| `forged()` invoices pass in the decoded form only. Give at least one payment as its string | `pay_steps.py:324` |
-| Invoices of 7 days sit just under its bound of 7 days and one hour: no change | `solo_payments_regtest.py:180` |
+| One member makes 16 payments; the next is refused, `records_full` (read at dcc0e957), and nothing moves. It stays so until a paid invoice has expired **and** its expiry block has passed: move the clock and mine past both. Then the next is paid, and the first invoice given again is refused by name, and nothing moves | after `pay_steps.py:346` |
+| `forged()` invoices pass in the decoded form only. Give at least one payment as its string | `pay_steps.py:363` |
+| Invoices of 7 days sit just under its bound of 7 days and one hour: no change | `solo_payments_regtest.py:204` |
 | If it renumbers the channel records or grows the saved state, `own_commit.py` refuses to read it, by name | `own_commit.py:55` |
 
 **#464, the preparation: merged into this branch**
@@ -103,13 +105,13 @@ Line numbers are those of this branch.
 | `exit_solo_unreachable` (`tests/exit/check_solo_unreachable.py`) knew one command and one script with `--until-the-switch`, and this run's turned it red | Done: it holds a table of the three commands, each word for word, and of the two scripts. Any other command, script, word or place still fails it, and so does a command that lost the option while a lock is shut. `--until-payments` passes in the two payment commands only, and only with the switch open; in any other build file, command or script it fails too. What the two scripts do themselves it does not read, nor whether a property switches a test off |
 | `test-broadcast-package` is read, parent and child | Done, `pay_ledger.py:50` |
 | Its figures for run 2: no anchor left, 261 of fees | Done, `solo_factory_regtest.py:316` |
-| Its section 10 for each member, after a restart | Done but for the address asked from the API before the round (501 today) and the API's amount (request 4), `solo_payments_regtest.py:210` |
+| Its section 10 for each member, after a restart | Done but for the address asked from the API before the round (501 today) and the API's amount (request 4), `solo_payments_regtest.py:234` |
 
 **Branch member-wallet-shown (#466; read at 46286680 and 1943998d, not merged)** answers request 4, and the run's expectation is set to it.
 
 | What it does | What the run asks |
 |---|---|
-| A member's `GET /wallet` shows its own payout wallet by a pointer of its own, which can only show; figures not known are null, and `state` says how far the scan is | `state` is `complete`, the coin alone, its amount free, and `GET /status` the same: `pay_wallet.py:228` |
+| A member's `GET /wallet` shows its own payout wallet by a pointer of its own, which can only show; figures not known are null, and `state` says how far the scan is | `state` is `complete`, the coin alone, its amount free, and `GET /status` the same: `pay_wallet.py:244` |
 | `POST /wallet/address` stays a member's 501 | 501, `not_in_this_release`. Request 6 waits for the specification |
 | The host's answer gets `state` too | `complete`, or no such field until that branch is in |
 
@@ -117,14 +119,16 @@ Line numbers are those of this branch.
 
 **The later signet run** is another script over the same steps.
 
+**What the idle lock means for it.** The run lasts days, and nobody uses the members' wallets meanwhile. With the setting as it comes, each would lock itself after 15 minutes, and the next payment to it would fail. So each member's wallet must be told once, before the round, never to lock itself (`no_idle_lock()` in `pay_wallet.py`), and **stays open for the whole length of the run, its keys in the memory of a running program.** Whoever can use that machine can use those wallets. That is acceptable for test coins alone, with words made for this run and used nowhere else. The setting outlives the run: set it back to 900 afterwards, or delete the wallets. After a restart a program is locked as always, and somebody must unlock it. It is no answer for real money: no other network takes the setting, and there a member nobody touches for 15 minutes cannot be paid until it is unlocked.
+
 | Change | Line |
 |---|---|
-| No mining and no moved clock: `block()`, `to()`, `bury()` and `RunClock` need a form that waits for real blocks. 288 blocks are two days: the script must go on after its own restart | `solo_payments_regtest.py:109`, `solo_payments_regtest.py:352` |
+| No mining and no moved clock: `block()`, `to()`, `bury()` and `RunClock` need a form that waits for real blocks. 288 blocks are two days: the script must go on after its own restart | `solo_payments_regtest.py:123`, `solo_payments_regtest.py:376` |
 | Two servers, without `--one-server`; reorganisations | `solo_factory_regtest.py:280` |
 | Real fees: fees for each transaction, not fixed totals; strangers take anchors, which `chain_end()` refuses today | `pay_ledger.py:301`, `solo_factory_regtest.py:70` |
 | The coin is not 10,000,000 sat: amount and change from the wallet | `solo_factory_regtest.py:74` |
-| Invoices expire in real time | `solo_payments_regtest.py:180` |
-| The words here are BIP 39's public test phrases: anybody can take a coin paid to them. New ones, kept private, as are the logs, which hold signed commitments | `pay_wallet.py:35` |
+| Invoices expire in real time | `solo_payments_regtest.py:204` |
+| The words here are BIP 39's public test phrases: anybody can take a coin paid to them. New ones, kept private, as are the logs, which hold signed commitments | `pay_wallet.py:36` |
 | All four programs are run by the tester | - |
 
 ## 5. Time
@@ -169,3 +173,6 @@ Waits lengthened for a loaded runner: 30 s for the decoded invoice (5), 10 s for
 - `D-fix461c-1 [OPTIONS] Where each party's end date is read, in both runs — options: (a) the proposal each saved; (b) the terms each running program prints for its channels; (c) both — choice: (c): the saved one is what a restart goes by, the printed one what the program counts by, and a member may be wrong in either alone. It costs no block and no wait — revisit if the line chan-terms changes.`
 - `D-fix461c-2 [OPTIONS] The word --until-payments outside the two payment commands — options: (a) say in the document that only program/CMakeLists.txt is looked at; (b) count it everywhere, as --until-the-switch — choice: (b): it tightens the pin and costs two lines.`
 - `D-ledg1-1 [OPTIONS] A payment the host's own restart cuts (narrows D-payrun-3 for one kill) — the host killed with the payer's payment taken and the payee's not yet offered may come back before the payee does; payment.md PM-10 step 3 then has it return the payment, temporary_channel_failure; seen in 1 of 3 runs — options: (a) ask for done, a race; (b) take that one failure, with that code alone, after that kill alone, hold both ends to the ledger, and ask for the same amount anew, which must be done; (c) the host waits for a payee that was connected before the restart: a change of PM-10 step 3 — choice: (b): it is what the specification says, and every other kill still asks for done. (c) is the owner's — revisit if PM-10 step 3 changes.`
+- `D-ledg2-1 [OPTIONS] How the run knows that the payment the host's restart cut was not yet offered (closes D-ledg1-1's gap) — options: (a) the numbers of the payee's channel in the host's journal, before the payment is sent and when it has come back, must be equal; (b) no line chan-signed-other for that channel in the host's log since its restart; (c) also that the payee was not connected — choice: (a): every offer is a commitment signed for the payee and saved before it goes, so an offer moves the number, and the journal also has what the host signed before it was killed. (c) is left out: the log says when a connection is made, not when the channel over it is taken up again, which is what PM-10 step 3 asks — revisit if the host logs why it gives a payment back.`
+- `D-ledg2-2 [OPTIONS] A member at the cap before the last payments — options: (a) it asks for its invoice after its own last payment; (b) it pays another member once before the dates; (c) a smaller filling, so that nobody is at the cap — choice: (b): (c) gives up the cap's own check, and (a) fails when m2 is alone on the root, where m1 is paid before it pays.`
+- `D-ledg2-3 [OPTIONS] The members' idle lock in a run nobody touches — options: (a) never, set through each member's own API; (b) a test option that divides or stops the lock; (c) the run uses each wallet every few minutes, as a person would; (d) it unlocks a member that locked itself — choice: (a): the specification allows it on test networks, it is the product's own way, and a later start keeps it. (c) and (d) hide from the reader that somebody has to be there — revisit if a locked member can be paid one day.`
