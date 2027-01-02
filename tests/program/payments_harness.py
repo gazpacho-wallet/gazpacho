@@ -191,7 +191,8 @@ class Factory:
         mark = p.mark()
         p.send(cmd(code, *args))
         r = C.wait_results(p, mark, 1)
-        why = p.wait_for(r"node-log pay-refused reason=(\w+)", start=mark, timeout=1)
+        # a refusal (409) says its name, on a loaded machine late; any other answer has none to wait for
+        why = p.wait_for(r"node-log pay-refused reason=(\w+)", start=mark, timeout=10 if r and r[0] == 409 else 1)
         return mark, (r[0] if r else None), (why.group(1) if why else None)
 
     def _keys(self, p, role, c):
@@ -278,11 +279,11 @@ class Factory:
                            capture_output=True, text=True, timeout=120)
         return r.stdout.splitlines() if r.returncode == 0 else None
 
-    def journal_money(self, party):
+    def journal_money(self, party, lines=None):
         """What the party's journal says now: ({channel id prefix: the
         member_balance of its latest record}, {payment hash prefix: its state
-        in the latest payment record})."""
-        lines = self.dump(party)
+        in the latest payment record}). lines: a dump() the caller holds."""
+        lines = self.dump(party) if lines is None else lines
         chans, pays = {}, {}
         if lines is None:
             return None, None

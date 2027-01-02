@@ -29,6 +29,9 @@
    set in full (a name ARGS does not list, such as signing_golden_explained)
    that section's tiny set, and leaves alone the tests ARGS names, sections
    without a tiny set, other programs and commands with more arguments.
+6. A test of the signer that ARGS gives a shorter case has a twin on the test builds' copy (solocopy_NAME,
+   signer/CMakeLists.txt gz_sg_twin; tree's NAME_solocopy): ARGS gives the twin the same case, so that it runs what its
+   weight, its original's, was measured for.
 Standard library only; nothing is built.
 """
 import importlib.util
@@ -255,10 +258,16 @@ def test_end_to_end():
         check("script_test" in outs[0] and "script_test" not in m["selection"], "script tests stay out of the selection")
 
 
-def test_tiny_specs():
+def ci_valgrind():
+    """tools/ci-valgrind.py as a module."""
     spec_ = importlib.util.spec_from_file_location("ci_valgrind", CI_VALGRIND)
     cv = importlib.util.module_from_spec(spec_)
     spec_.loader.exec_module(cv)
+    return cv
+
+
+def test_tiny_specs():
+    cv = ci_valgrind()
     b = "/b/"
     cmds = {
         "signing_golden": [b + "test_signing", "golden"],                     # named in ARGS: its own args
@@ -288,12 +297,40 @@ def test_tiny_specs():
           "no ARGS entry names a whole section that is registered as halves")
 
 
+def twins_without(args, twins):
+    """The twins ({twin: its original}) that do not get the case `args` gives their original; a twin's own entry with none."""
+    given = dict(a.split("=", 1) for a in args)
+    return sorted(t for t, name in twins.items() if given.get(t) != given.get(name))
+
+
+def test_twins():
+    """A shorter case under memcheck goes to a test and its twin alike."""
+    cv = ci_valgrind()
+    with open(os.path.join(ROOT, "signer", "CMakeLists.txt"), encoding="utf-8") as f:
+        named = re.findall(r"^\s*gz_sg_twin\(NAME (\w+) ", f.read(), re.M)
+    weighed, _ = vt.load_weights(WEIGHTS)
+    twins = {"solocopy_" + n: n for n in named}
+    twins.update({t: t[len("solocopy_"):] for t in weighed if t.startswith("solocopy_")})
+    twins.update({t: t[:-len("_solocopy")] for t in weighed if t.endswith("_solocopy")})
+    # a twin registered in a loop has no whole name there, and a new one no weight yet: every test of the signer in ARGS has one
+    twins.update({"solocopy_" + n: n for n in (a.split("=", 1)[0] for a in cv.ARGS) if re.match(r"(?:test_|hostile_)?signer", n)})
+    check(len(named) >= 15 and len(twins) >= 30, "the twins are read (%d named, %d in all)" % (len(named), len(twins)))
+    got = twins_without(cv.ARGS, twins)
+    check(got == [], "ci-valgrind gives every twin the case of its original (without: %s)" % got)
+    check(twins_without(["a=1 2", "solocopy_a=1 2"], {"solocopy_a": "a", "solocopy_b": "b"}) == [] and
+          twins_without(["a=1 2"], {"solocopy_a": "a"}) == ["solocopy_a"] and
+          twins_without(["a=1 2", "solocopy_a=1 3"], {"solocopy_a": "a"}) == ["solocopy_a"] and
+          twins_without(["solocopy_a=1"], {"solocopy_a": "a"}) == ["solocopy_a"],
+          "a twin with no entry, another's case or one its original has not is found")
+
+
 def main():
     test_split()
     test_committed_balance()
     test_manifests()
     test_end_to_end()
     test_tiny_specs()
+    test_twins()
     if failures:
         print("FAIL: %d checks failed" % len(failures))
         return 1

@@ -117,6 +117,9 @@ static const rule_t R_ACK[] = {FIX(2, 32, 1), FIX(4, 32, 1), SIG};
 static const rule_t R_ABORT[] = {FIX(2, 32, 1), FIX(4, 2, 1), RANGE(7, 1, 256, 0, CHK_ASCII), FIX(9, 1, 0),
                                  LIST(11, 4, 1, 256, 0), SIG};
 static const rule_t R_ROUND_ID[] = {FIX(2, 32, 1)};
+#ifdef GZ_TEST_KINDS
+static const rule_t R_FORCE_NOTICE[] = {FIX(2, 4, 1), FIX(4, 4, 1), FIX(6, 1, 1)};   /* messages.md 15.1 */
+#endif
 /* Channel messages (messages.md 14; SL2-E1a): the composite node's encoding
  * (core/node chanpart.c). Record 2 the channel id in every one. The opening
  * (14.2; SL2-B9 B9-5): open_channel's and accept_channel's terms, records 20
@@ -194,6 +197,7 @@ static const kind_t KINDS[] = {
     K(GZ_ENV_KIND_CH_CLOSE, DIR_EITHER, R_CH_ID),
 #ifdef GZ_TEST_KINDS
     {GZ_ENV_KIND_TEST, DIR_EITHER, NULL, 0},
+    K(GZ_ENV_KIND_FORCE_NOTICE, DIR_H2M, R_FORCE_NOTICE),
 #endif
 };
 
