@@ -1,0 +1,76 @@
+# Job planfirst: no funding is signed without a saved plan to get the host's money back (docs/design-2026-12/
+# SOLO-SWITCHES.md rows 13 and 14; HH-48). The check's branch for a solo tree (core/node/exitslot.c), the plan made from
+# the round and the attempt that waits (recslot.c), and the outcome (signslot.c). Each is killed by test_node_planfirst,
+# which names it beside the assertion that ends it, but planfirst-asked-for-all (test_node_exit_host: an INTERIM tree)
+# and planfirst-released (test_node_planfirst_release). Format: tests/node/mutants.txt.
+planfirst-never-asked	core/node/exitslot.c	    if (gz_xs_solo_round(c, r, &p)) {  	    if (0 && gz_xs_solo_round(c, r, &p)) {  
+planfirst-asked-for-all	core/node/exitslot.c	    if (gz_xs_solo_round(c, r, &p)) {  	    if (gz_xs_solo_round(c, r, &p) || 1) {  
+planfirst-form-any-d2	core/node/exitslot.c	&form, &version) && form == GZ_TREE_FORM_SOLO;	&form, &version);
+planfirst-no-basis	core/node/exitslot.c	return why || *st != GZ_OK ? why : xs_basis(c, scope, r, out, st);	return why;
+planfirst-live-unplanned	core/node/exitslot.c	    if (gz_rec_planned(c, scope, funding)) return GZ_OK;	    (void)0;
+planfirst-live-any-funding	core/node/recslot.c	return f && same(f->fund_txid, funding->txid) && f->fund_vout == funding->vout;	return f && funding;
+planfirst-wait-fails	core/node/signslot.c	        if (gz_rec_waits(why)) return sg_line	        if (0) return sg_line
+planfirst-released	core/node/recslot.c	    return "exit-plan-refused-no-recovery";                                             /* RULE	    return NULL;                                             /* RULE
+planfirst-engine-unasked	core/node/recslot.c	    if (!c->rec) return "exit-plan-refused-no-recovery";	    if (!c->rec) return NULL;
+planfirst-funding	core/node/recslot.c	    if (!same(fund, p->funding_txid) || !same(r->def.funding_txid, fund) || r->def.funding_vout != p->funding_vout)	    if (!same(fund, p->funding_txid) || r->def.funding_vout != p->funding_vout)
+planfirst-count	core/node/recslot.c	    if (r->def.n_items != nn + m->ps.n) return "exit-plan-refused-tree";	    ;
+planfirst-signed	core/node/recslot.c	        if (!r->have_final[k]) return "exit-plan-refused-unsigned";                   /* RULE-NODE:REC_ROUND_SIGNED */	        (void)k;
+planfirst-tree	core/node/recslot.c	        if (!item_is(r, k, m->tree.node[k].tx, m->tree.node[k].tx_len)) return "exit-plan-refused-tree";	        (void)k;
+planfirst-payouts	core/node/recslot.c	            !item_is(r, nn + j, m->payout, len))	            0)
+planfirst-payout-sig	core/node/recslot.c	        if (!signed_by(c, m->ps.p[j].spent_script, msg, r->final_sig[nn + j])) return "exit-plan-refused-signature";	        (void)signed_by;
+planfirst-terms	core/node/recslot.c	&prm) != GZ_CT_TERMS_SAME)\n        return "exit-plan-refused-terms";	&prm) == GZ_CT_TERMS_NONE)\n        return "exit-plan-refused-terms";
+planfirst-e-wd	core/node/recslot.c	((uint32_t)p->fixed_levels + 1u) * d.k.A	((uint32_t)p->fixed_levels + 2u) * d.k.A
+planfirst-wait-ever	core/node/recslot.c	return mono(c) - w->since >= REC_WAIT_MS;	return 0 && mono(c) - w->since >= REC_WAIT_MS;
+planfirst-wait-short	core/node/recslot.c	return mono(c) - w->since >= REC_WAIT_MS;	return mono(c) - w->since >= REC_WAIT_MS / 2u;
+planfirst-never-again	core/node/recslot.c	old && !answered(c, old) && !wait_over(c, w)) continue;	old && !wait_over(c, w)) continue;
+planfirst-wait-lobby	core/node/recslot.c	 && c->slots[i].host && c->slots[i].lobby.h.state == GZ_LOBBY_SIGNING;	 && c->slots[i].host;
+planfirst-wait-keeps-coins	core/node/recslot.c	        return gz_fd_host_drop(c, w->scope, out);	        return GZ_OK;
+planfirst-resume	core/node/signslot.c	    if (h->resume && gz_rec_wait_resume(c, h->scope, h->check_id, h->attempt)) return GZ_OK;	    ;
+planfirst-resume-unacked	core/node/recslot.c	        if (k == r->def.n_participants) return wait_of	        return wait_of
+planfirst-unwatched	core/node/recslot.c	    if (!why) c->rec->follow = 1;	    ;
+# The fix round of 2027-01-01 (rev467a, rev467b): each comparison alone.
+planfirst-funding-vout	core/node/recslot.c	!same(r->def.funding_txid, fund) || r->def.funding_vout != p->funding_vout)	!same(r->def.funding_txid, fund))
+planfirst-funding-bytes	core/node/recslot.c	    if (!same(fund, p->funding_txid) || !same(r->def.funding_txid, fund)	    if (!same(r->def.funding_txid, p->funding_txid)
+planfirst-proposal	core/node/recslot.c	 || p->end_height != r->def.end_height	/**/
+planfirst-scope	core/node/recslot.c	    if (!same(r->def.outer_digest, scope) || p->n_participants < 2	    if (p->n_participants < 2
+planfirst-proposal-alone	core/node/recslot.c	 || p->n_participants < 2 || p->n_participants != r->def	 || p->n_participants != r->def
+planfirst-proposal-members	core/node/recslot.c	 || p->n_participants != r->def.n_participants || !p->payout_scripts	 || !p->payout_scripts
+planfirst-proposal-no-scripts	core/node/recslot.c	 || !p->payout_scripts ||	 ||
+planfirst-proposal-scripts	core/node/recslot.c	        p->n_payout_scripts != p->n_participants - 1u || p->end_height	        p->end_height
+planfirst-proposal-records	core/node/recslot.c	 || gz_tree_solo_records(p) != GZ_CHK_OK)\n        return "exit-plan-refused-proposal"	)\n        return "exit-plan-refused-proposal"
+planfirst-no-lobby	core/node/recslot.c	!c->slots[i].host) return "exit-plan-refused-no-lobby";	0) return "exit-plan-refused-no-lobby";
+planfirst-too-large	core/node/recslot.c	    if (n > GZ_REC_MAX_MEMBERS) return "exit-plan-refused-too-large";	    if (n > GZ_REC_MAX_MEMBERS + 1u) return "exit-plan-refused-too-large";
+planfirst-dates	core/node/recslot.c	    if (d.end_height <= x) return "exit-plan-refused-dates";	    (void)0;
+# equivalent planfirst-dates: with E at x or before it the wind-down is 0 or wraps past every last start, and gz_xhr_plan refuses
+# both as dates, by the same name; the check is there so that no number wraps.
+planfirst-dates-name	core/node/recslot.c	{ "dates", "exit-plan-refused-dates" }	{ "dates", "exit-plan-refused-recovery" }
+planfirst-resume-check	core/node/recslot.c	 || !same(r->check_id, check)	/**/
+planfirst-resume-attempt	core/node/recslot.c	 || r->attempt != attempt || !gz_xs	 || !gz_xs
+planfirst-resume-scope	core/node/recslot.c	        if (!same(r->def.outer_digest, scope) || !same(r->check_id	        if (!same(r->check_id
+planfirst-resume-state	core/node/recslot.c	        if (r->state != GZ_SIGN_ROUND_DONE && r->state != GZ_SIGN_ROUND_COMPLETE) continue;	        if (r->state == GZ_SIGN_ROUND_FREE) continue;
+planfirst-resume-form	core/node/recslot.c	 || !gz_xs_solo_round(c, r, NULL)) continue;	) continue;
+planfirst-resume-restored	core/node/recslot.c	!c->sign_on || c->restored) return 0;	!c->sign_on) return 0;
+planfirst-wait-kind	core/node/recslot.c	    return i >= 0 && c->slots[i].kind == SLOT_KIND_LOBBY && c->slots[i].host	    return i >= 0 && c->slots[i].host
+# not listed planfirst-nodes: a solo tree has at most 2n - 1 transactions, 15 for the 8 members the check before it allows, so
+# plan_of_round's refusal above GZ_REC_MAX_NODES (16) is not reached; GZ_REC_MAX_NODES is also the bound of the arrays.
+# not listed planfirst-last-name: refusal()'s last name is for a cause plan_of_round and round_whole have answered before.
+# not listed planfirst-place-again: may_replace's line REC_PLACE_OF_THE_DEAD made to say yes: place_for, in the same call, hands on
+# another lobby's plan only when gz_fd_host_over has said yes of it, so the second asking changes nothing (planfirst-dead-open is the first).
+# not listed planfirst-second-tests: the slot's kind in plan_of_round and the host flag in still_signing (as rec-own-any-slot), the
+# engine and host test in gz_fd_host_over (as rec-own-fund-off), sign_on in gz_rec_wait_resume (no round without the signing
+# engine), in gz_rec_load's search for a dead plan the length (the line after it refuses the record as corrupt) and used (only a
+# name of 36 zero bytes would tell, which nothing writes), and gave_way in REC_ONE_GIVES_WAY (without it the second attempt waits one event more): each is asked a second time or changes no outcome.
+# Row 47: a dead lobby's plan gives its place to another lobby's (recslot.c place_for, may_replace; fundslot.c
+# gz_fd_host_over). Killed by test_node_planfirst (test_dead_places, test_dead_unanswered).
+planfirst-dead-place	core/node/recslot.c	    return *old = f;	    return NULL;
+planfirst-dead-seen	core/node/recslot.c	        if (untouched(c, &m->f[i]) && gz_fd_host_over	        if (gz_fd_host_over
+planfirst-dead-answered-first	core/node/recslot.c	 && (!f || !answered(c, f))) f = &m->f[i];	 && !f) f = &m->f[i];
+planfirst-dead-open	core/node/recslot.c	        if (untouched(c, &m->f[i]) && gz_fd_host_over(c, m->f[i].plan.scope) &&	        if (untouched(c, &m->f[i]) &&
+planfirst-dead-wait	core/node/recslot.c	        (void)place_for(c, w->scope, &old);	        old = find(c, w->scope);
+planfirst-one-gives-way	core/node/recslot.c	    if (m->follow && m->gave_way) return WHY_LATER;	    (void)0;
+planfirst-load-dead-place	core/node/recslot.c	if (c->rec->f[i].used && memcmp(v.data, old, 36) == 0) f = &c->rec->f[i];	(void)0;
+planfirst-dead-over-open	core/node/fundslot.c	        if (x->state != GZ_FUND_ST_ABANDONED) return 0;	        ;
+planfirst-dead-over-signed	core/node/fundslot.c	        if (x->signed_len) return 0;  	        ;  
+planfirst-dead-over-unconfirmed	core/node/fundslot.c	        if (x->state != GZ_FUND_ST_ABANDONED) return 0;	        return 0;
+planfirst-dead-over-sent	core/node/fundslot.c	        if (f->ended[k].sent) return 0;	        ;
+planfirst-dead-over-unshown	core/node/fundslot.c	    return over;	    return 1 | over;

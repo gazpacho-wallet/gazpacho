@@ -610,6 +610,8 @@ gz_status_t gz_node_handle(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
     if (st == GZ_OK && c->n_sq) st = gz_sg_drain(c, out);
     /* The first channels opened inside their creation round (B9b), and what they came to. */
     if (st == GZ_OK) st = gz_op_drain(c, out);
+    /* The host's recovery: an attempt waiting for the chain view, and the watches of a plan just saved (test builds). */
+    if (st == GZ_OK) st = gz_rec_after(c, out);
 #if GZ_NODE_CHECKS
     /* DG-2's test-build invariants over the step's explanations, when the
      * side list is set (docs/notes/diag-explain.md 6.3). */

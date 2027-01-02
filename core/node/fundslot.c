@@ -296,6 +296,30 @@ int gz_fd_host_never_sent(const gz_node_t *c, const uint8_t scope[32], const gz_
         if (memcmp(f->ended[k].scope, scope, 32) == 0 && f->ended[k].state != GZ_FUND_ST_FAILED) return 0;   /* RULE-NODE:UNSENT_NO_END */
     return planned;
 }
+
+/* Host: 1 if every attempt of this lobby is over and none was signed, so no funding of it can reach the chain: it has an
+ * end, no funding of it was ever saved as signed, and the only entry it may still have is one the person never confirmed,
+ * given up at its deadline (that one is never signed after: command()). A funding still planned, or waiting for the person,
+ * is not over. An end the full list has dropped is not known, and a lobby with no end known is not over. */
+int gz_fd_host_over(const gz_node_t *c, const uint8_t scope[32])
+{
+    const gz_fund_t *f = c->fund;
+    int over = 0;
+    if (!c->fund_on || !f || !c->cfg.host) return 0;
+    for (size_t i = 0; i < GZ_FUND_MAX_FACTORIES; i++) {
+        const gz_fund_factory_t *x = &f->fac[i];
+        if (!x->used || memcmp(x->scope, scope, 32) != 0) continue;
+        if (x->state != GZ_FUND_ST_ABANDONED) return 0;                                    /* RULE-NODE:OVER_NOT_OPEN */
+        if (x->signed_len) return 0;                                                       /* RULE-NODE:OVER_NOT_SIGNED */
+        over = 1;
+    }
+    for (size_t k = 0; k < f->n_ended; k++) {
+        if (memcmp(f->ended[k].scope, scope, 32) != 0) continue;
+        if (f->ended[k].sent) return 0;                                                    /* RULE-NODE:OVER_NEVER_SENT */
+        over = 1;
+    }
+    return over;                                                                           /* RULE-NODE:OVER_SHOWN */
+}
 #endif
 
 /* ---- the member's Complete outcome --------------------------------------------- */
