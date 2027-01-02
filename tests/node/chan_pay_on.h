@@ -895,6 +895,17 @@ static int po_second(void)
     CHECK(slot(PO_A, &t)->key_epoch == N[PO_A].n->np.epoch);       /* a seat of the restored wallet's new keys */
     memset(parts, 0, sizeof parts);
     for (uint32_t i = 0; i < 4; i++) CHECK(d2s_pub(TCTX, i, parts[i].factory_key));
+    {   /* each seat's key as its member joined this lobby with it: a channel opens for no other (terms.md 4.2a) */
+        static const int at[4] = {PO_H, 2, PO_A, PO_B};
+        lt_key_t hk;
+        whost(&hk);
+        memcpy(parts[0].contribution_key, hk.pub, 33);
+        for (int j = 1; j < 4; j++) {
+            CHECK(slot(at[j], &t) != NULL);
+            if (!slot(at[j], &t)) return 0;
+            memcpy(parts[j].contribution_key, slot(at[j], &t)->lobby.m.ckey, 33);
+        }
+    }
     scripts[0][0] = 0x51; scripts[0][1] = 0x20;
     memcpy(scripts[0] + 2, parts[1].factory_key + 1, 32);
     memcpy(scripts[1], slot(PO_A, &t)->lobby.m.payout_script, 34);
