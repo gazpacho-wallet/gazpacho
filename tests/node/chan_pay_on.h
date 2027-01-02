@@ -13,7 +13,7 @@
  * (the real one holds no solo tree: GZ_SG_SOLO_HOLD). The onion and its keys are real. Each member's payouts and exit
  * plan are saved at its ack by the node's own code (po_ack), and a start reads them back from its journal.
  *
- * test_node_solo runs it ("pay-on", the ctest hostile_payments_on). In the library every program links a solo-tree
+ * test_node_solo runs it ("pay-on", the ctests hostile_payments_on and hostile_payments_on_lost). In the library every program links a solo-tree
  * factory gives a channel no terms, so none of this world exists there (node_solo_locked). */
 
 enum { PO_H = 0, PO_A = 1, PO_B = 3 };
@@ -883,6 +883,18 @@ static int po_second(void)
     CHECK(slot(PO_A, &t)->key_epoch == N[PO_A].n->np.epoch);       /* a seat of the restored wallet's new keys */
     memset(parts, 0, sizeof parts);
     for (uint32_t i = 0; i < 4; i++) CHECK(d2s_pub(TCTX, i, parts[i].factory_key));
+    {   /* as in zd_gate_at: a participant is the lobby seat of its contribution key (terms.md 4.2a; chanterms.c) */
+        static const int AT[4] = {PO_H, 2, PO_A, PO_B};
+        lt_key_t hk;
+        whost(&hk);
+        memcpy(parts[0].contribution_key, hk.pub, 33);
+        for (int i = 1; i < 4; i++) {
+            const slot_t *o = slot(AT[i], &t);
+            CHECK(o != NULL);
+            if (!o) return 0;
+            memcpy(parts[i].contribution_key, o->lobby.m.ckey, 33);
+        }
+    }
     scripts[0][0] = 0x51; scripts[0][1] = 0x20;
     memcpy(scripts[0] + 2, parts[1].factory_key + 1, 32);
     memcpy(scripts[1], slot(PO_A, &t)->lobby.m.payout_script, 34);
@@ -1762,7 +1774,7 @@ static void po_host_watch(const ct_world_t *w)
     CHECK(po_asked(mark) == 2);                                    /* kills payon-watch-at-live */
     po_turns();
     CHECK(po_give(PO_A, 10, "a"));
-    mark = 0;                                                      /* a new node's log begins at its start */
+    mark = h_mark(&N[PO_H]);                                       /* the log goes on over a start */
     CHECK(po_restart(PO_H, N[PO_H].n_batches));
     CHECK(po_asked(mark) == 2);                                    /* kills payon-watch-at-start */
     /* an attempt that is over gives its channels' watches back, or later ones would find no room */
@@ -2261,6 +2273,12 @@ static void test_pay_on(void)
     PO_UNBOUND = 0;
     for (PO_SPENT = 0; PO_SPENT < 2; PO_SPENT++) po_run(po_cheats_host_down);
     for (PO_SPENT = 0; PO_SPENT < 2; PO_SPENT++) po_run(po_watch_lost);
+}
+
+/* The second half of the same, a ctest of its own (under memcheck the two together outlast every other test): a side that
+ * loses its watch at every place, then the flags, the rounds, the small channel, and each side stopped or killed. */
+static void test_pay_on_lost(void)
+{
     for (int i = 1; i < 3; i++) {
         PO_WHO_LOST = PO_NODE[i];
         PO_ENDED = PO_LOST_PAID = PO_LOST_BACK = 0;

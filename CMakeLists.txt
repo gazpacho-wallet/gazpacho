@@ -195,6 +195,17 @@ target_link_libraries(test_node_exit PRIVATE gazpacho_tree_import)
 target_include_directories(test_node_exit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 target_compile_definitions(test_node_exit PRIVATE GZ_TEST_KINDS)
 target_link_libraries(test_node_exit PRIVATE secp256k1)
+# HH-48 (docs/design-2026-12/SOLO-SWITCHES.md rows 13 and 14): no funding is signed without a saved plan to get the host's
+# money back, over a whole host node and a solo tree's real round.
+gz_add_test(node_planfirst tests/node/test_node_planfirst.c gazpacho_node_test)
+target_include_directories(test_node_planfirst PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node ${secp256k1-zkp_SOURCE_DIR}/include)
+target_compile_definitions(test_node_planfirst PRIVATE GZ_TEST_KINDS)
+target_link_libraries(test_node_planfirst PRIVATE secp256k1 gazpacho_tree_import)
+# The same round over the library a release links: refused, always, and every other form as before.
+gz_add_test(node_planfirst_release tests/node/test_node_planfirst.c gazpacho_node)
+target_include_directories(test_node_planfirst_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node ${secp256k1-zkp_SOURCE_DIR}/include)
+target_link_libraries(test_node_planfirst_release PRIVATE secp256k1 gazpacho_tree_import)
+set_tests_properties(node_planfirst node_planfirst_release PROPERTIES LABELS hostile)
 # The release node: no test engine, and kind 32767 is just an unknown kind.
 gz_add_test(node_release tests/node/test_node_release.c gazpacho_node)
 # The lobby in the composite (P4.2): whole nodes, a host and its members with
@@ -285,18 +296,24 @@ add_test(NAME node_exit_choice COMMAND test_node_lobby exit-choice)
 # solo tree, each member's channel on its own output of its last tree transaction. hostile_solo_channel (HH-44) runs over the
 # test library with the solo rebuild switched on (gazpacho_node_test_solo); node_solo_locked over the library every
 # program links, where a solo-tree factory gives a channel no terms (the order rule, SOLO-TREE.md 6).
-add_executable(test_node_solo tests/node/test_node_lobby.c program/view.c)
+add_executable(test_node_solo tests/node/test_node_lobby.c tests/node/test_node_planfirst.c program/view.c)
 target_link_libraries(test_node_solo PRIVATE gazpacho_node_test_solo secp256k1 gazpacho_tree_import gazpacho_api)
 target_include_directories(test_node_solo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node ${secp256k1-zkp_SOURCE_DIR}/include
                            ${CMAKE_CURRENT_SOURCE_DIR}/ports/api/include)
 target_compile_options(test_node_solo PRIVATE ${GZ_NEW_CODE_WARNINGS})
 target_compile_definitions(test_node_solo PRIVATE GZ_TEST_KINDS GZ_CT_SOLO=1)
+target_compile_definitions(test_node_solo PRIVATE PLAN_AND_WALK)
 add_test(NAME hostile_solo_channel COMMAND test_node_solo solo)
 set_tests_properties(hostile_solo_channel PROPERTIES LABELS hostile)
 # Payments on, opened by the zero-balance gate alone (docs/notes/d2-open.md 10; tests/node/chan_pay_on.h; HH-47): the same
 # library, two members' channels of one transaction, killed at every record of a payment.
-add_test(NAME hostile_payments_on COMMAND test_node_solo pay-on)
-set_tests_properties(hostile_payments_on PROPERTIES LABELS hostile)
+# In two halves, each well under the longest test's time in memcheck.
+add_test(NAME hostile_payments_on COMMAND test_node_solo pay-on 1)
+add_test(NAME hostile_payments_on_lost COMMAND test_node_solo pay-on 2)
+set_tests_properties(hostile_payments_on hostile_payments_on_lost PROPERTIES LABELS hostile)
+# The host's plan and the member's end-date walk, each asked once and in this order, on the two sides of one round
+# (tests/node/test_node_planfirst.c, built into the program that loads a solo tree).
+add_test(NAME node_plan_and_walk COMMAND test_node_solo plan-and-walk)
 add_test(NAME node_solo_locked COMMAND test_node_lobby solo)
 # The zero-balance gate's last question (safety-rule.md 3a; tests/node/solo_gate.h sgn_walk): a credit only while the exit
 # engine holds the plan and the payouts of this funding. The same cases as hostile_solo_gate, over the library that can
@@ -818,6 +835,10 @@ if(Python3_FOUND)
   add_test(NAME slice1_run_idle COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_slice1_run.py)
   # tools/core-floor.py: a node below Bitcoin Core 29.2 (CVE-2025-62861) fails every regtest run; on stand-in bitcoinds
   add_test(NAME core_floor COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_core_floor.py)
+  # tests/program/mine_blocks.py: no regtest script asks a node for more than 100 blocks in one call (no node is started)
+  add_test(NAME mine_blocks COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_mine_blocks.py)
+  # program_big_factory (nightly) says why it did not run and shows its tool's last lines (no node is started)
+  add_test(NAME big_factory_says COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_big_factory_says.py)
   # tools/presign/model.py: the pre-signing map's model self-checks, and PRESIGN-MAP.md's section 3 tables are its output
   add_test(NAME presign_model COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_presign.py)
   # The mutant lists' per-feature folders (LIST.d/*.txt after LIST.txt): every tool's loader, close-rules.py and

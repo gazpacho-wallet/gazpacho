@@ -38,6 +38,9 @@ import subprocess
 import sys
 import time
 
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
+
 WALLET = "gz-payout"
 RATE = 100   # sat/kvB: the owner's 0.1 sat/vB
 N = 4
@@ -111,7 +114,7 @@ def sats(v):
 def mine_to(node, addr, height):
     tip = node.rpc("getblockcount")
     if tip < height:
-        node.rpc("generatetoaddress", height - tip, addr)
+        mine_blocks(node.rpc, height - tip, addr)
     assert node.rpc("getblockcount") == height
 
 
@@ -145,7 +148,7 @@ def main():
     try:
         node.rpc("createwallet", WALLET)
         addr = node.rpc("getnewaddress", wallet=WALLET)
-        node.rpc("generatetoaddress", 101, addr)
+        mine_blocks(node.rpc, 101, addr)
         w = run([tool, "params", str(N), str(RATE)]).split()
         amount, script = int(w[w.index("funding") + 1]), w[w.index("script") + 1]
         assert amount == 804835, amount

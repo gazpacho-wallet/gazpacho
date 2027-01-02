@@ -36,6 +36,7 @@ import time
 
 import composite as C
 from gzp_harness import Proc, cmd, copy_running, peer_id, unlock_args
+from mine_blocks import mine_blocks
 
 u64 = lambda v: struct.pack(">Q", v)  # noqa: E731
 SCOPE = bytes([0x31]) * 32      # the factory every channel is in (pay_live.py's)
@@ -64,7 +65,7 @@ class Regtest:
         self.mine(101)
 
     def mine(self, n):
-        return self.node.cli("generatetoaddress", str(n), self.miner)
+        return mine_blocks(lambda m, k, to: self.node.cli(m, str(k), to), n, self.miner)
 
     def tip(self):
         return int(self.node.cli("getblockcount"))

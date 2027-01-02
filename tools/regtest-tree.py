@@ -34,6 +34,9 @@ import subprocess
 import sys
 import time
 
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
+
 RATE = 100            # T1's tree fee rate, sat/kvB
 WALLET = "gz-regtest"
 
@@ -157,7 +160,7 @@ def factory(node, tool, n, addr, label, alone_must_fail):
     assert int(leaf["cltv"]) == L
     tip = node.rpc("getblockcount")
     if tip < L - 1:
-        node.rpc("generatetoaddress", L - 1 - tip, addr)
+        mine_blocks(node.rpc, L - 1 - tip, addr)
     early = node.rpc("testmempoolaccept", [timeout["tx"]])[0]
     print(f"  member 1's leaf at depth {d}: H_leaf = E - 10 d = {L}; at tip {node.rpc('getblockcount')} the host's timeout "
           f"spend is {'accepted' if early['allowed'] else 'refused (' + str(early.get('reject-reason')) + ')'}")
@@ -200,7 +203,7 @@ def main():
             if not total:
                 node.rpc("createwallet", WALLET)
                 addr = node.rpc("getnewaddress", wallet=WALLET)
-                node.rpc("generatetoaddress", 101, addr)
+                mine_blocks(node.rpc, 101, addr)
             else:
                 node.rpc("loadwallet", WALLET)
                 addr = node.rpc("getnewaddress", wallet=WALLET)

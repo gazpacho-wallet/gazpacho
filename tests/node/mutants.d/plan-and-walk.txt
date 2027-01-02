@@ -1,0 +1,6 @@
+# Job landc: the two questions about a way out of a solo factory, each asked once and in this order (docs/design-2026-12/
+# SOLO-SWITCHES.md rows 13, 14 and 37; D-landc-1): the host's saved plan before its funding is signed, the member's
+# end-date walk last in its own gate. Killed by test_node_solo plan-and-walk, which names each beside its assertion, as it
+# names the older ones of either question it also ends. Format: tests/node/mutants.txt.
+both-plan-at-gate	core/node/zbgate.c	    if (r && !r->def.design2) r = NULL;	    if (r && (!r->def.design2 || (live && !gz_rec_planned(c, scope, funding)))) r = NULL;
+both-walk-before-live	core/node/zbgate.c	            } else if (!live) {	            } else if (!live && (!walk || gz_xs_solo_walk_held(c, scope, funding))) {
