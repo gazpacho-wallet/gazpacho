@@ -379,7 +379,9 @@ target_include_directories(test_signer_hold_solo PRIVATE ${GZ_SIGNER_DIR} ${GZ_S
 target_link_libraries(test_signer_hold_solo PRIVATE gazpacho_wallet_sweep gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
                       gazpacho_tree_import gazpacho_channel gazpacho_onion gazpacho_superscalar gazpacho_lobby secp256k1)
 target_compile_options(test_signer_hold_solo PRIVATE ${GZ_NEW_CODE_WARNINGS})
-target_compile_definitions(test_signer_hold_solo PRIVATE GZ_SG_SOLO_HOLD=1 GZ_SWEEP_TEST_HOOK=1)
+# The switch on a line of its own, which tests/exit/check_solo_unreachable.py knows whole.
+target_compile_definitions(test_signer_hold_solo PRIVATE GZ_SG_SOLO_HOLD=1)
+target_compile_definitions(test_signer_hold_solo PRIVATE GZ_SWEEP_TEST_HOOK=1)
 add_test(NAME signer_hold_solo COMMAND test_signer_hold_solo)
 
 # The round operations and the creation checks in the signer (S1-A piece
