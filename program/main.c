@@ -236,6 +236,7 @@ static gzp_wport_t *payout_wport_get(void *ctx)
         else gzp_wport_invent_receive(&wport);
         gzp_log("member-payout-wallet opened");
         pw.state = 1;
+        api.payout_wport = &wport;   /* GET /wallet and the status show it from here on (local-api.md 18); never api.wport */
     }
     return pw.state == 1 ? &wport : NULL;
 }
