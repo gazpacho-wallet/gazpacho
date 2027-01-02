@@ -6,6 +6,7 @@ Standard library only. Each test script puts this folder on sys.path itself
 import hashlib
 import os
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -201,6 +202,22 @@ def unlock_args(args):
         if "--data-dir" in args and "--test-passphrase-file" not in args:
             args += ["--test-passphrase-file", passphrase_file(), "--test-kdf-floor"]
     return args
+
+
+def copy_running(src, dst, symlinks=False, leave_out=()):
+    """A copy of the folder of a program that may be running. The diagnostics writer makes each file of diag/ under
+    a name ending in .tmp and renames it, so one can be listed and then gone: those, and only those, are left out.
+    Anything else that vanishes during the copy (a file of the journal above all) fails it (shutil.Error).
+    leave_out: names left out in every folder, as patterns."""
+    diag = os.path.join(src, "diag")
+    everywhere = shutil.ignore_patterns(*leave_out)
+
+    def left_out(folder, names):
+        out = set(everywhere(folder, names))
+        if folder == diag:
+            out.update(n for n in names if n.endswith(".tmp"))
+        return out
+    return shutil.copytree(src, dst, symlinks=symlinks, ignore=left_out)
 
 
 def dump_journal(folder, exe=None):

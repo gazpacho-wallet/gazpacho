@@ -602,6 +602,7 @@ static void test_restore_batch_alone(void)
     CHECK(r[0].type == GZ_RECORD_KEY_EPOCH && r[1].type == GZ_RECORD_RESTORED && r[2].type == GZ_RECORD_GUARD);
     CHECK(gz_rec_find(r[1].bytes, 4, &v) == 1 && v.len == 8 && gz_get_u64(v.data) == 3);
     CHECK(gz_rec_find(r[1].bytes, 2, &v) == 1 && v.len == 8 && gz_get_u64(v.data) == h.clock);
+    CHECK(h.n->np.restored_ms == h.clock);   /* payment.md PM-4a. Kills payonce-restore-now */
     h_execute(&h, &h.list);
     h_confirm_all(&h);
     /* The next step: the view, not in the restore batch's list. */
@@ -611,6 +612,13 @@ static void test_restore_batch_alone(void)
           h.list.slots[0].u.notify.code == GZ_NOTIFY_VIEW(GZ_VIEW_STATUS)); /* the status object (rule 7, P6a) */
     h_execute(&h, &h.list);
     CHECK(start_step(&h, &more) == GZ_OK && more == 0);
+    /* A later start, not a restore, still knows when the restore was. Kills payonce-restore-load */
+    {
+        uint64_t was = h.clock;
+        h.restored = 0;
+        h.clock += 5000u;
+        CHECK(h_restart(&h) == GZ_OK && h.n->np.restored_ms == was);
+    }
     /* An empty journal restored: the newest batch's incarnation is 0. */
     CHECK_NO_NODE_ERROR(&h);
     h_free(&h);
@@ -619,6 +627,137 @@ static void test_restore_batch_alone(void)
     CHECK(start_step(&h, &more) == GZ_OK && h.list.count == 1);
     r = h.list.slots[0].u.save.records;
     CHECK(gz_rec_find(r[1].bytes, 4, &v) == 1 && v.len == 8 && gz_get_u64(v.data) == 0);
+    h_free(&h);
+}
+
+/* A new tip whose header says `time`, the chain having shown a channel made since the restore (chan_terms.h
+ * ct_restore_since); how many restore_dated records it saved. */
+static size_t dated_by(h_t *h, uint32_t time)
+{
+    size_t was = h_records_of(h, GZ_RECORD_RESTORE_DATED);
+    gz_action_list_reset(&h->list);
+    CHECK(np_restore_tip(h->n, time, 1, &h->list) == GZ_OK);
+    h_execute(h, &h->list);
+    h_confirm_all(h);
+    return h_records_of(h, GZ_RECORD_RESTORE_DATED) - was;
+}
+
+/* The same tip as an event, on a node with no channel: nothing shows that the chain is past the restore. */
+static size_t tip_by(h_t *h, uint32_t time)
+{
+    size_t was = h_records_of(h, GZ_RECORD_RESTORE_DATED);
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = 77;
+    ev.u.chain.block_time = time;
+    CHECK(h_event(h, &ev) == GZ_OK);
+    return h_records_of(h, GZ_RECORD_RESTORE_DATED) - was;
+}
+
+/* A member's node restored from its journal with the clock at `s` seconds. */
+static void restored_at(h_t *h, uint64_t s)
+{
+    h_init(h, 0, 1);
+    h_start(h);
+    h->clock = s * 1000u;
+    h->restored = 1;
+    CHECK(h_restart(h) == GZ_OK && np_restored_at(h->n) == UINT64_MAX);   /* Kills payonce-dated-open, payonce-dated-batch */
+    h->restored = 0;
+}
+
+/* When a restore was: by the clock and the chain together, on record, and until then not known (payment.md PM-4a,
+ * D-fix463-1; rev463a M1) */
+static void test_restore_dated(void)
+{
+    enum { T = 1800000000u };
+    h_t h;
+    gz_bytes_t v;
+    uint8_t rec[10], zero[8] = {0};
+    size_t at = 0;
+    /* never restored: nothing to date */
+    h_init(&h, 0, 1);
+    h_start(&h);
+    CHECK(np_restored_at(h.n) == 0 && dated_by(&h, (uint32_t)(h.clock / 1000u)) == 0);
+    h_free(&h);
+    /* the clock right: the first tip with a time dates it, once, at the latest of the three times; a start before
+     * that tip does not know it either. Kills payonce-dated-load-open, payonce-dated-load */
+    restored_at(&h, T);
+    CHECK(dated_by(&h, 0) == 0 && np_restored_at(h.n) == UINT64_MAX);          /* a tip with no time says nothing */
+    CHECK(h_restart(&h) == GZ_OK && np_restored_at(h.n) == UINT64_MAX);
+    CHECK(tip_by(&h, T) == 0 && np_restored_at(h.n) == UINT64_MAX);            /* no channel made since: no proof */
+    h.clock += 5500u;
+    /* the clock now, rounded up. Kills payonce-dated-now, payonce-dated-round */
+    CHECK(dated_by(&h, T - 600u) == 1 && np_restored_at(h.n) == T + 6u);
+    {
+        const h_batch_t *b = &h.batches[h.n_batches - 1];
+        CHECK(b->n == 1 && b->recs[0].type == GZ_RECORD_RESTORE_DATED && gz_rec_find(b->recs[0].bytes, 2, &v) == 1 &&
+              v.len == 8 && gz_get_u64(v.data) == T * 1000ull + 5500u);
+    }
+    h.clock += 900000u;
+    CHECK(dated_by(&h, T + 900u) == 0 && np_restored_at(h.n) == T + 6u);        /* once. Kills payonce-dated-once */
+    /* Kills payonce-dated-load-moment */
+    CHECK(h_restart(&h) == GZ_OK && np_restored_at(h.n) == T + 6u && dated_by(&h, T + 900u) == 0);
+    /* restored again: not known again, whatever the first one's record says */
+    h.restored = 1;
+    CHECK(h_restart(&h) == GZ_OK && np_restored_at(h.n) == UINT64_MAX);
+    h.restored = 0;
+    CHECK(h_restart(&h) == GZ_OK && np_restored_at(h.n) == UINT64_MAX);
+    CHECK(dated_by(&h, T + 1500u) == 1 && np_restored_at(h.n) == T + 1500u);    /* the tip's. Kills payonce-dated-tip */
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+    /* the clock behind: a day, and one second more than the chain allows, is no agreement; right again, it is.
+     * Kills payonce-dated-behind */
+    restored_at(&h, T - 86400u);
+    CHECK(dated_by(&h, T) == 0);
+    h.clock = (T - 7201u) * 1000ull;
+    CHECK(dated_by(&h, T) == 0 && np_restored_at(h.n) == UINT64_MAX);
+    h.clock = (T - 7200u) * 1000ull;
+    CHECK(dated_by(&h, T) == 1 && np_restored_at(h.n) == T);
+    h_free(&h);
+    /* the chain behind, still catching up: a tip more than a day old proves nothing. Kills payonce-dated-old */
+    restored_at(&h, T);
+    CHECK(dated_by(&h, T - 86401u) == 0 && dated_by(&h, T / 2u) == 0 && np_restored_at(h.n) == UINT64_MAX);
+    CHECK(dated_by(&h, T - 86400u) == 1 && np_restored_at(h.n) == T);
+    h_free(&h);
+    /* a clock that says 0 is an error: never the date of a restore, at the restore or at the tip; over starts too.
+     * Kills payonce-dated-zero */
+    restored_at(&h, 0);
+    CHECK(dated_by(&h, 3600u) == 0 && np_restored_at(h.n) == UINT64_MAX);
+    h.clock = 1000000u;
+    CHECK(dated_by(&h, 0) == 0 && np_restored_at(h.n) == UINT64_MAX);           /* nor is no time a time. Kills payonce-dated-no-time */
+    h.clock = 0;
+    CHECK(h_restart(&h) == GZ_OK && np_restored_at(h.n) == UINT64_MAX && dated_by(&h, T) == 0);
+    h.clock = T * 1000ull;
+    CHECK(dated_by(&h, T) == 1 && np_restored_at(h.n) == T);
+    h_free(&h);
+    /* the clock at the restore ahead of both: it counts */
+    restored_at(&h, T + 5000u);
+    h.clock = T * 1000ull;
+    CHECK(dated_by(&h, T) == 1 && np_restored_at(h.n) == T + 5000u);
+    h_free(&h);
+    /* two restores, the second with the clock behind: the latest clock stands, in this run and at every start.
+     * Kills payonce-latest-load, payonce-latest-now (rev463b L-2) */
+    restored_at(&h, T + 5000u);
+    h.clock = T * 1000ull;
+    h.restored = 1;
+    CHECK(h_restart(&h) == GZ_OK && h.n->np.restored_ms == (T + 5000u) * 1000ull);
+    h.restored = 0;
+    CHECK(h_restart(&h) == GZ_OK && h.n->np.restored_ms == (T + 5000u) * 1000ull);
+    h_free(&h);
+    /* a host pays nothing after a restore (H22): nothing is saved for it. Kills payonce-dated-host */
+    h_init(&h, 1, 1);
+    h.clock = T * 1000ull;
+    h.restored = 1;
+    CHECK(h_start(&h) == GZ_OK && dated_by(&h, T) == 0);
+    h_free(&h);
+    /* a record that names no moment stops the start. Kills payonce-dated-corrupt */
+    CHECK(gz_rec_put(rec, sizeof rec, &at, 2, zero, 8) == GZ_OK);
+    h_init(&h, 0, 1);
+    h_add_batch(&h, 1, 1, GZ_RECORD_RESTORE_DATED, rec, at);
+    h_new_node(&h);
+    CHECK(h_start(&h) == GZ_ERR_CORRUPT);
     h_free(&h);
 }
 
@@ -1312,6 +1451,7 @@ int main(void)
     test_storage_that_is_not_a_journal();
     test_the_fence();
     test_restore_batch_alone();
+    test_restore_dated();
     test_address_rule();
     test_connect_bad_address();
     test_saved_bad_target_does_not_stop_a_start();

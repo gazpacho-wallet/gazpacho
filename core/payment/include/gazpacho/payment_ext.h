@@ -260,7 +260,8 @@ const gz_pay_ext_t *gz_pay_ext_find(const gz_pay_t *p, const uint8_t hash[32]);
  * update_add_htlc of amt_in with expiry h_in and a one-hop onion to the
  * host carrying the quote id. `confirmed_msat` the total the person
  * confirmed (PW-5), 0 when none yet. Idempotent by request_id; a hash paid
- * or pending is refused GZ_PAY_WHY_ALREADY_PAID. */
+ * or pending is refused GZ_PAY_WHY_ALREADY_PAID. No record free: as
+ * gz_pay_send (PM-4a). */
 gz_pay_err_t gz_pay_ext_send(gz_pay_t *p, uint32_t ch, const uint8_t request_id[GZ_PAY_REQ_LEN],
                              const gz_pay_invoice_t *inv, const gz_pw_quote_t *q, uint64_t routing_limit_msat,
                              uint64_t confirmed_msat, uint8_t *why, gz_pay_out_t *out);

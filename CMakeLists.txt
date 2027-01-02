@@ -728,6 +728,7 @@ gz_lobby_test(test_lobby_hostile tests/lobby/test_lobby_hostile.c)
 gz_lobby_test(lobby_model_driver tests/lobby/model_driver.c)
 gz_lobby_test(test_lobby_d2      tests/lobby/test_lobby_d2.c)
 gz_lobby_test(test_lobby_invite  tests/lobby/test_lobby_invite.c)
+gz_lobby_test(test_lobby_reserve tests/lobby/test_lobby_reserve.c)
 add_test(NAME lobby_vectors COMMAND test_lobby_vectors)
 add_test(NAME lobby COMMAND test_lobby)
 # DG-2 (docs/notes/diag-explain.md 6.4): the same tests with explanations on.
@@ -751,6 +752,9 @@ add_test(NAME lobby_d2 COMMAND test_lobby_d2)
 # Invitation-only lobbies (messages.md 6.3, 6.11): each refusal with its reason, a valid invitation seats as an
 # open join does, spent once (two joins back to back, restarts), the limits, an open lobby unchanged, damaged records.
 add_test(NAME lobby_invite COMMAND test_lobby_invite)
+# The opt-in host reserve (terms.md 4.2a; messages.md 6.3 record 10): the amount and its cap beside a model of their
+# own, the member's join on and off, the value kept for the seat, the host's refusal (reason 20).
+add_test(NAME lobby_reserve COMMAND test_lobby_reserve)
 # HH-17 (THREAT-MODEL-2 5.2): strangers without an invitation, or with a stolen spent, altered, foreign or expired
 # one, among invited members and restarts; no stranger takes a seat. Pinned in tests/hostile/ctest-manifest.json.
 add_test(NAME hostile_hh17_invite_seat COMMAND test_lobby_invite hostile 20000 1)
@@ -836,23 +840,26 @@ if(Python3_FOUND)
   add_test(NAME memcheck_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_memcheck_shards.py)
   # CI's MemorySanitizer shards by measured time (tools/msan-shard.py, tools/msan-weights.json): each test in
   # exactly one shard, a fixture's tests together, the manifests checked, the committed weights within 20 minutes
-  # of tests a shard at ci.yml's shard count, the required "clang MemorySanitizer" aggregating them; a stand-in
+  # of tests a shard at ci.yml's shard count and, with the setup, 70% of the job's limit, the required "clang
+  # MemorySanitizer" aggregating them; a stand-in
   # ctest, nothing built
   add_test(NAME msan_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_msan_shards.py)
   # CI's gcc and clang ctest shards (tools/ctest-shard.py, tools/ctest-weights-*.json): each test in exactly one
   # shard, a fixture's tests together, the old name-order split unchanged without weights, the split by time
   # within its greedy bound and spreading the program tests' port lock, each build's weights wired to ci.yml at
-  # its matrix's shard count and within 70% of the job's limit; a stand-in ctest, nothing built
+  # its matrix's shard count and within 70% of the job's limit, a PROCESSORS 2 test counted as two; the weights
+  # refreshed from a run's logs job by job; a stand-in ctest and gh, nothing built
   add_test(NAME ctest_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ctest_shards.py)
   # A test's time in a CI run against its own limit and its weight (tools/check-test-times.py, run by ci.yml
   # after every sharded ctest run): over 80 % fails, over 60 % or twice the weight warns, the exception file is
   # checked and empty; nothing built
   add_test(NAME check_test_times COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_test_times.py)
-  # A CI job's time in a run against its own timeout-minutes (tools/ci-job-headroom.py, run by hand on a run id,
-  # docs/notes/ci.md): over 80 % fails, over 60 % is listed, every job of ci.yml has a limit; made-up runs and a
+  # A CI job's time in a run against its own timeout-minutes (tools/ci-job-headroom.py, run by
+  # nightly-alarm.yml after each merge-queue and nightly run,
+  # docs/notes/ci.md): over 70 % fails, over 60 % is listed, every job of ci.yml has a limit; made-up runs and a
   # stand-in gh, nothing built
   add_test(NAME ci_job_headroom COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_job_headroom.py)
-  # The exit mutants' parts (tools/mutate-exit.py --part, exit_mutants_1 to _6): every mutant in exactly one part,
+  # The exit mutants' parts (tools/mutate-exit.py --part, exit_mutants_1 to _14): every mutant in exactly one part,
   # by its name alone; nothing built
   add_test(NAME exit_mutant_parts COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_exit_mutant_parts.py)
   # GZ_SIGNING_SECTIONS against test_signing's sections and parts: every section registered once, whole or as
@@ -949,6 +956,7 @@ if(GZ_VALGRIND AND NOT GZ_SANITIZE)
   add_test(NAME valgrind_lobby_v2 COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby_v2>)
   add_test(NAME valgrind_lobby_hostile COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby_hostile> 3000 2)
   add_test(NAME valgrind_lobby_invite COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby_invite>)
+  add_test(NAME valgrind_lobby_reserve COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:test_lobby_reserve>)
   if(NOT GZ_LIBFUZZER)
     add_test(NAME valgrind_lobby_fuzz COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:fuzz_lobby> 3000 2)
     add_test(NAME valgrind_lobby_fuzz_seq COMMAND ${GZ_MEMCHECK} $<TARGET_FILE:fuzz_lobby_seq> 300 2)

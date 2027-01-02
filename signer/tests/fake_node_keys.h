@@ -26,5 +26,9 @@ int gzst_fn_pub(const secp256k1_context *ctx, const uint8_t sec[32], uint8_t pub
 int gzst_fn_invoice(secp256k1_context *ctx, const uint8_t sec[32], const char *network, const uint8_t payment_hash[32],
                     uint64_t amt_msat, uint32_t c, uint64_t timestamp, uint64_t expiry_s,
                     const uint8_t *description_hash, char *out, size_t cap);
+/* The same with `meta_len` bytes (1 to 64) of payment metadata, no description hash. */
+int gzst_fn_invoice_meta(secp256k1_context *ctx, const uint8_t sec[32], const char *network,
+                         const uint8_t payment_hash[32], uint64_t amt_msat, uint32_t c, uint64_t timestamp,
+                         uint64_t expiry_s, size_t meta_len, char *out, size_t cap);
 
 #endif

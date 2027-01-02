@@ -81,6 +81,7 @@ static void test_constants(void)
         0x00010008, 0x0001000a, 0x0001000c, 0x0001000e, 0x00010010, 0x00010012, 0x00010014,
         0x00010016, 0x00020002, 0x00020004, 0x00020006, 0x00020008, 0x0002000a, 0x0002000c,
         0x0002000e, 0x00030002, 0x00030004, 0x00030006, 0x0004000c, 0x0004000e, 0x00010018,
+        0x00040012,   /* restore_dated (journal.md 9): a restored member's journal holds one */
         0x0001001c,   /* seat_key (K1, journal.md 9.1): a member's journal holds one after its first ready */
         0x00010020,   /* watch_dropped (journal.md 9.1; re-reviews of #137, round 4) */
         /* Exit and Watch (journal.md 9.1): the types the host's exit engines write (P5 step 4). */
@@ -1032,7 +1033,7 @@ static void test_anchored_table(void)
     static const uint32_t no[] = {0x00020002, 0x00020004, 0x0002000a, 0x00030002, 0x00030006, 0x00010012,
                                   0x00010016, 0x00070018, 0x0007001c, 0x0007000a, 0x00070010, 0x00070004,
                                   0x00070000, 0x00050000, 0x00050010, 0x00050012, 0x00050014, 0x0005001a,
-                                  0x0005001e, 0x00060000, 0x00060006, 0x0006000c, 0x00060012, 0x0006001e,
+                                  0x0005001e, 0x00050024, 0x00060000, 0x00060006, 0x0006000c, 0x00060012, 0x0006001e,
                                   0x7e570001, 0x00040008, 0x0004000c, 0};
     int bad = 0;
     for (size_t i = 0; i < sizeof yes / sizeof yes[0]; i++) {

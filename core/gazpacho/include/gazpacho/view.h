@@ -163,6 +163,8 @@
 #define GZ_VDQ_ENDED               14  /* u64 ms: answered or failed */
 #define GZ_VDQ_FAILED              16  /* ASCII: no_answer, unreachable */
 #define GZ_VDQ_LOBBIES             18  /* the lobbies' local ids, ASCII, comma-separated */
+#define GZ_VLB_HOST_RESERVE        46  /* u64 sat: the host reserve the seat's join declared (messages.md 6.3 record
+                                          10), or, not joined yet, the one it would; absent: none */
 #define GZ_VLB_SEEN                44  /* u64 ms: a lobby seen in a query (no slot), the query's last answer */
 
 /* ---- kind 4, factory: a member's factory, id its local id (16.1, 16.3) ---
@@ -338,11 +340,11 @@
  * 12). A refusal is 409 "refused" with params {"reason": local-api.md 17's}. */
 #define GZ_CMD_PAY_INVOICE         0x0601  /* POST /invoices: 12 amount_sat (u64), 14 expires_in_s (u64: 3600,
                                             * 86400 or 604800). 201, object the invoice's view id */
-#define GZ_CMD_PAY_SEND            0x0602  /* POST /payments, after the passphrase: 12 the decoded invoice
-                                            * (GZ_PAY_CMD_INVOICE_LEN), 14 routing_limit_msat (u64), 16 the
+#define GZ_CMD_PAY_SEND            0x0602  /* POST /payments, after the passphrase: 20 the invoice string as
+                                            * its payee signed it, 14 routing_limit_msat (u64), 16 the
                                             * amount confirmed (u64 sat), 18 the total confirmed (u64 sat).
                                             * 202, object the payment's view id */
-#define GZ_CMD_PAY_CHECK           0x0603  /* POST /payments/decode's can_pay: 12, 14 as above. 200 with
+#define GZ_CMD_PAY_CHECK           0x0603  /* POST /payments/decode's can_pay: 20, 14 as above. 200 with
                                             * params {"can_pay":true,"total_sat":N}, or a refusal; nothing saved */
 #define GZ_CMD_CHAN_CLOSE_REQUEST   0x0604  /* POST /channels/{id}/close-request (S3-R2; SLICE-3-PLAN 7.2): 12 the
                                             * channel id. 200 the request is saved (again: nothing changes); 202
@@ -350,9 +352,9 @@
                                             * saves it then by itself, see GZ_VCH_CLOSE_REQUEST); 409 with the
                                             * reason, nothing saved, nothing sent, the channel works again; 503
                                             * no tip or no exit plan yet */
-/* The decoded invoice the program hands over (BOLT 11 checked by the
- * program's codec, PM-4): hash 32, secret 32, has_secret 1, amount_msat 8,
- * c 4, expires_at 8, payee 33, host 33, scid 8, fee_base_msat 4, fee_ppm 4,
+/* The node reads the string and checks its signature itself (chan_port.h, read_invoice), so no caller can leave
+ * that out (payment.md PM-4). Test builds alone also take the invoice decoded, unsigned, as field 12: hash 32,
+ * secret 32, has_secret 1, amount_msat 8, c 4, expires_at 8, payee 33, host 33, scid 8, fee_base_msat 4, fee_ppm 4,
  * cltv_expiry_delta 4; integers big-endian. */
 #define GZ_PAY_CMD_INVOICE_LEN     171
 
@@ -387,7 +389,10 @@
 #define GZ_COND_L_CHANNEL_FEE      3   /* the channel's update_fee ceiling (max_channel_feerate, else
                                           max_tree_feerate) raised or removed (C463) */
 /* and GZ_TT_PROFILE (8), GZ_TT_MINIMUM (12), GZ_TT_LIFETIME (26, either bound),
- * GZ_TT_CHANNEL (30), GZ_TT_FEERATE (32), an adjustable type (64 and up). */
+ * GZ_TT_CHANNEL (30), GZ_TT_FEERATE (32), an adjustable type (64 and up),
+ * GZ_TT_FIT_EXIT_COST (the limit, or the planning rate under it or under a
+ * required host reserve) and GZ_TT_FIT_HOST_RESERVE (the reserve no longer
+ * required). */
 
 /* Records (journal.md 9.1; local-api.md 7.5). */
 #define GZ_RECORD_PAUSE            0x000d000cu /* 2 state (u8), 4 since ms (u64), 6 held scopes (n x 32),

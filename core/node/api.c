@@ -976,7 +976,7 @@ static uint32_t rate_of(const gz_terms_limits_t *l)
 }
 
 /* What `to` loosens against `from` (13.2 `loosens`): the codes of view.h's
- * GZ_COND_L_*, increasing, each once, into `l` (room for 8 + GZ_TERMS_MAX_ADJ).
+ * GZ_COND_L_*, increasing, each once, into `l` (room for COND_L_MAX).
  * A limit at its "no limit" value (terms.h) is the loosest it can be. */
 size_t gz_api_loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditions_t *to, uint8_t *l)
 {
@@ -1017,10 +1017,12 @@ size_t gz_api_loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditio
     for (int t = GZ_TT_FEERATE + 1; t < 256 && n < 8 + GZ_TERMS_MAX_ADJ; t++)
         if (adj[t]) l[n++] = (uint8_t)t;
     /* The worst-case exit cost (exit.md 5.10), after every record type: its
-     * limit raised or removed, or the planning rate lowered under a limit. */
-    if (a->max_exit_cost && n < 8 + GZ_TERMS_MAX_ADJ &&
-        (!b->max_exit_cost || b->max_exit_cost > a->max_exit_cost || rate_of(b) < rate_of(a)))
+     * limit raised or removed, or the planning rate lowered under a limit or
+     * under the opt-in host reserve, which it sizes (terms.md 4.2a). */
+    if ((a->max_exit_cost && (!b->max_exit_cost || b->max_exit_cost > a->max_exit_cost || rate_of(b) < rate_of(a))) ||
+        (from->require_host_reserve && to->require_host_reserve && rate_of(b) < rate_of(a)))
         l[n++] = GZ_TT_FIT_EXIT_COST;
+    if (from->require_host_reserve && !to->require_host_reserve) l[n++] = GZ_TT_FIT_HOST_RESERVE;
     return n;
 }
 
@@ -1060,7 +1062,7 @@ static gz_status_t cmd_conditions(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t
     static const gz_lobby_conditions_t NONE;
     gz_lobby_conditions_t nc;
     gz_bytes_t v, b, e, d, pr = {NULL, 0};
-    uint8_t *rec = c->api.rec, x[4], l[8 + GZ_TERMS_MAX_ADJ];
+    uint8_t *rec = c->api.rec, x[4], l[COND_L_MAX];
     size_t at = 0, nl, k = 0, from;
     char *p = c->api.params;
     unsigned blocked;

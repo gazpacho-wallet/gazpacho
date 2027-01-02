@@ -27,7 +27,7 @@
 
 static const struct { uint32_t type; const char *name; } NAMES[] = {
     {0x00040002, "key_epoch"}, {0x00040004, "key_index"}, {0x00040006, "restored"},
-    {0x0004000a, "guard"}, {0x00010002, "lobby_opened"}, {0x00010004, "terms_version"},
+    {0x0004000a, "guard"}, {0x00040012, "restore_dated"}, {0x00010002, "lobby_opened"}, {0x00010004, "terms_version"},
     {0x00010006, "seat"}, {0x00010008, "freeze"}, {0x0001000a, "lobby_ended"},
     {0x0001000c, "terms_received"}, {0x0001000e, "joined"}, {0x00010010, "ready_sent"},
     {0x00010012, "host_fault"}, {0x00010014, "start_sent"}, {0x00010016, "start_received"}, {0x00010020, "watch_dropped"},
