@@ -641,7 +641,7 @@ static void sc_breach(const uint8_t txid[32], const uint8_t id[32], uint32_t vou
     sc_breach_stands(k, txid, vout, &claimed);
 }
 
-/* HH-44i: the host's recovery (core/node/recslot.c) names a channel by its member's key and publishes the commitment it
+/* HH-44i: the host's recovery (core/node/recslot.c) names a channel by its member's key and its output, and publishes the commitment it
  * is given. One host node holds both channels of the transaction, the neighbour's put in by hand as a copy at the other
  * output under its own key: each member's seat gets its own channel's commitments, the one published spends that
  * member's own output, a seat's output is never paid out by the other's signature, and a stop stops that channel alone. */

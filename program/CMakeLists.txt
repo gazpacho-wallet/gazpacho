@@ -1218,6 +1218,32 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_host_reserve_regtest
     COMMAND ${GZP_PY} ${GZP_T}/host_reserve_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/host_reserve)
   set_tests_properties(program_host_reserve_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77 RESOURCE_LOCK gzp_free_port)
+  # The stage 1 run: payments over that factory, two ledgers (docs/design-2026-12/SOLO-PAYMENT-RUN.md), by
+  # gazpacho-test-solo. Each of its two endings is a test of its own. tests/exit/check_solo_unreachable.py knows both
+  # commands whole.
+  if(TARGET gazpacho_chain_curl)
+    add_test(NAME program_solo_payments_stays_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_payments_regtest.py $<TARGET_FILE:gazpacho-test-solo> ${CMAKE_CURRENT_BINARY_DIR}/solo_payments_stays --ending=stays)
+    set_tests_properties(program_solo_payments_stays_regtest PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77)
+    add_test(NAME program_solo_payments_gone_regtest COMMAND ${GZP_PY} ${GZP_T}/solo_payments_regtest.py $<TARGET_FILE:gazpacho-test-solo> ${CMAKE_CURRENT_BINARY_DIR}/solo_payments_gone --ending=gone)
+    set_tests_properties(program_solo_payments_gone_regtest PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77)
+    # What the run asks of each party's own wallet, on a node and real programs, before such a factory exists.
+    add_test(NAME program_pay_wallet_regtest
+      COMMAND ${GZP_PY} ${GZP_T}/pay_wallet_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_wallet)
+    set_tests_properties(program_pay_wallet_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  endif()
+  # What of it can run today: its payment steps over the stand-in factory, its ledger against planted errors, its
+  # two endings over a made-up factory, its dates.
+  add_test(NAME program_solo_payments_rehearsal
+    COMMAND ${GZP_PY} ${GZP_T}/solo_payments_rehearsal.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_rehearsal)
+  set_tests_properties(program_solo_payments_rehearsal PROPERTIES TIMEOUT 600)
+  add_test(NAME program_pay_ledger
+    COMMAND ${GZP_PY} ${GZP_T}/pay_ledger_test.py ${CMAKE_CURRENT_BINARY_DIR}/pay_ledger)
+  set_tests_properties(program_pay_ledger PROPERTIES TIMEOUT 120)
+  add_test(NAME program_solo_payments_dry
+    COMMAND ${GZP_PY} ${GZP_T}/solo_payments_dry.py ${CMAKE_CURRENT_BINARY_DIR}/solo_dry)
+  set_tests_properties(program_solo_payments_dry PROPERTIES TIMEOUT 120)
+  add_test(NAME program_run_dates COMMAND ${GZP_PY} ${GZP_T}/run_dates.py ${CMAKE_SOURCE_DIR})
+  set_tests_properties(program_run_dates PROPERTIES TIMEOUT 60)
   # Discovery's wiring (program/disc.h; spec/discovery.md design C): one honest host, five lying hosts
   # and two members over the real transport on the local test chain; the host's signatures through the
   # test program's hook only (D-disc1-1).
