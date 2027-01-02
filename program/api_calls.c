@@ -130,8 +130,9 @@ static size_t cond_encode(const gz_lobby_conditions_t *c, uint8_t *b, size_t cap
     size_t base = 27 + 9u * c->limits.n_max, n;
     int tail = c->limits.min_tree_feerate || c->limits.planning_feerate || c->limits.max_exit_cost;
     /* C463's tail, then the design-2 tail, each only when set (lobbyslot.c) */
-    n = base + (c->max_channel_feerate ? 4u : 0u) + (tail ? 16u : 0u);
+    n = base + (c->max_channel_feerate ? 4u : 0u) + (tail ? 16u : 0u) + (c->require_host_reserve ? 1u : 0u);
     if (n > cap) return 0;
+    if (c->require_host_reserve) b[n - 1] = 1;      /* the last byte, only when it is on (terms.md 4.2a) */
     if (c->max_channel_feerate) {
         gz_put_u32(b + base, c->max_channel_feerate);
         base += 4;
@@ -164,6 +165,11 @@ static int cond_decode(const uint8_t *p, size_t n, gz_lobby_conditions_t *c)
     if (n == 0) return 1;
     if (n < 27 || p[26] > GZ_TERMS_MAX_ADJ) return 0;
     base = 27 + 9u * p[26];
+    if (n > base && (n - base) % 4 == 1) {   /* as the node's decoder: require_host_reserve, never written off */
+        if (p[n - 1] != 1) return 0;
+        c->require_host_reserve = 1;
+        n--;
+    }
     if (n != base && n != base + 4 && n != base + 16 && n != base + 20) return 0;
     if (n == base + 4 || n == base + 20) {
         c->max_channel_feerate = gz_get_u32(p + base);
@@ -220,6 +226,13 @@ uint32_t gzp_api_planning_feerate(gzp_api_t *a)
     return c.limits.planning_feerate ? c.limits.planning_feerate : GZ_EXIT_PLANNING_DEFAULT;
 }
 
+int gzp_api_require_host_reserve(gzp_api_t *a)
+{
+    gz_lobby_conditions_t c;
+    (void)saved_conditions(a, &c, NULL, 0);
+    return c.require_host_reserve;
+}
+
 static uint64_t adj_max(const gz_lobby_conditions_t *c, uint8_t type)
 {
     for (uint8_t i = 0; i < c->limits.n_max; i++)
@@ -253,6 +266,7 @@ static void conditions_json(gz_jw *w, const gz_lobby_conditions_t *c)
     gz_jw_kint(w, "planning_feerate", c->limits.planning_feerate ? c->limits.planning_feerate : GZ_EXIT_PLANNING_DEFAULT);
     if (c->limits.max_exit_cost) gz_jw_kint(w, "max_exit_cost_sat", (int64_t)c->limits.max_exit_cost);
     else gz_jw_knull(w, "max_exit_cost_sat");
+    gz_jw_kbool(w, "require_host_reserve", c->require_host_reserve);   /* terms.md 4.2a; off by default */
     gz_jw_knull(w, "min_confirmations");
     gz_jw_kstr(w, "compare_with", c->current_only ? "current_value" : "whole_range");
     gz_jw_end_obj(w);
@@ -316,17 +330,25 @@ static int conditions_from(const gz_json *j, gz_lobby_conditions_t *c, const cha
         }
     }
     {
+        const gz_json *rq = gz_json_get(j, "require_host_reserve");
+        if (rq && rq->type != GZ_JSON_BOOL && rq->type != GZ_JSON_NULL) { *field = "/conditions/require_host_reserve"; return 0; }
+        c->require_host_reserve = (uint8_t)jbool(j, "require_host_reserve", 0);
+    }
+    {
         const char *cw = jstr(j, "compare_with");
         c->current_only = cw && strcmp(cw, "current_value") == 0;
     }
     return 1;
 }
 
-/* The exit-cost limit loosened: raised or removed, or r lowered under a limit (core api.c). */
-static int cost_looser(const gz_terms_limits_t *a, const gz_terms_limits_t *b)
+/* The exit-cost limit loosened: raised or removed, or r lowered under a limit or a required host reserve (core
+ * api.c). */
+static int cost_looser(const gz_lobby_conditions_t *from, const gz_lobby_conditions_t *to)
 {
+    const gz_terms_limits_t *a = &from->limits, *b = &to->limits;
     uint32_t ra = a->planning_feerate ? a->planning_feerate : GZ_EXIT_PLANNING_DEFAULT;
     uint32_t rb = b->planning_feerate ? b->planning_feerate : GZ_EXIT_PLANNING_DEFAULT;
+    if (from->require_host_reserve && to->require_host_reserve && rb < ra) return 1;
     if (!a->max_exit_cost) return 0;
     return !b->max_exit_cost || b->max_exit_cost > a->max_exit_cost || rb < ra;
 }
@@ -362,9 +384,13 @@ static size_t loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditio
         uint64_t am = adj_max(from, ADJ[i].type), bm = adj_max(to, ADJ[i].type);
         if (am && (!bm || bm > am)) { names[n] = ADJ[i].name; l[n++] = ADJ[i].type; }
     }
-    if (cost_looser(a, b)) { names[n] = a->max_exit_cost && (!b->max_exit_cost || b->max_exit_cost > a->max_exit_cost)
+    if (cost_looser(from, to)) { names[n] = a->max_exit_cost && (!b->max_exit_cost || b->max_exit_cost > a->max_exit_cost)
                                             ? "max_exit_cost_sat" : "planning_feerate";
                              l[n++] = GZ_TT_FIT_EXIT_COST; }
+    if (from->require_host_reserve && !to->require_host_reserve) {
+        names[n] = "require_host_reserve";
+        l[n++] = GZ_TT_FIT_HOST_RESERVE;
+    }
     return n;
 }
 
@@ -788,6 +814,7 @@ static const char *fit_condition(uint8_t term, uint64_t yours, uint64_t offered)
     case GZ_TT_FEERATE: return "min_tree_feerate";
     case GZ_TT_PROFILE: return "profiles";
     case GZ_TT_FIT_EXIT_COST: return "max_exit_cost_sat";
+    case GZ_TT_FIT_HOST_RESERVE: return "require_host_reserve";
     default: return NULL;
     }
 }

@@ -199,6 +199,30 @@ static int ls_may_answer(void *ctx, const uint8_t scope[32])
 
 static int ls_funds_ok(void *ctx);   /* the host lobby's funds hooks, below */
 
+/* The rate a planning rate stands for: 0 is the default (terms.md section 9). */
+static uint32_t ls_plan_rate(uint32_t r)
+{
+    return r ? r : GZ_EXIT_PLANNING_DEFAULT;
+}
+
+/* The opt-in host reserve of a join not sent yet (terms.md 4.2a): the lobby's own copy of the conditions, or, when
+ * the person saved others after it opened, those with the setting on. Nothing saved since loosens the copy (13.2's
+ * copying rule): a setting turned off does not reach it, and with the setting on in both, a lowered rate does not
+ * either: the higher of the two rates, so the larger amount, is declared (rev450a L1). */
+static int ls_reserve_now(void *ctx, uint32_t *rate)
+{
+    const slot_t *s = ctx;
+    const gz_node_t *c = s->node;
+    *rate = s->cond.limits.planning_feerate;
+    if (c->api.have_cond && c->api.cond_version > s->cond_seen && c->api.cond.require_host_reserve) {
+        const uint32_t now = c->api.cond.limits.planning_feerate;
+        if (!s->cond.require_host_reserve || ls_plan_rate(now) > ls_plan_rate(*rate))   /* RULE-NODE:RESERVE_NEVER_LOWER */
+            *rate = now;                                                /* RULE-NODE:RESERVE_AT_JOIN */
+        return 1;
+    }
+    return s->cond.require_host_reserve;
+}
+
 #ifdef GZ_TEST_KINDS
 static gz_status_t ss_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_list_t *out);
 static gz_status_t ss_cancel(void *ctx, const uint8_t scope[32], uint16_t reason, gz_action_list_t *out);
@@ -211,9 +235,12 @@ static gz_status_t ss_left(void *ctx, const uint8_t scope[32], const uint8_t cke
  * max_lifetime (u32), min_members (u16), profiles (u8), n (u8), n x (type u8,
  * max u64), then, only when it is set, max_channel_feerate (u32, non-zero;
  * C463), then, only when one of them is set (design 2, S3 2026-12-08),
- * min_tree_feerate (u32), planning_feerate (u32), max_exit_cost (u64). The
- * length after the list tells which are there (0, 4, 16 or 20 bytes), so
- * conditions saved before either keep their bytes. Empty: no limits.
+ * min_tree_feerate (u32), planning_feerate (u32), max_exit_cost (u64), then,
+ * only when it is on, require_host_reserve (u8 1; terms.md 4.2a). The length
+ * after the list tells which are there (0, 4, 16 or 20 bytes, each with or
+ * without the last one), so conditions saved before any of them keep their
+ * bytes, and an older build refuses a setting it cannot honour. Empty: no
+ * limits.
  * COND_HEAD, COND_TAIL and COND_MAX are in internal.h. */
 int gz_ls_cond_decode(const uint8_t *p, size_t n, gz_lobby_conditions_t *c)
 {
@@ -222,6 +249,11 @@ int gz_ls_cond_decode(const uint8_t *p, size_t n, gz_lobby_conditions_t *c)
     if (n == 0) return 1;
     if (n < COND_HEAD || p[0] > 1 || p[26] > GZ_TERMS_MAX_ADJ) return 0;
     base = COND_HEAD + 9u * p[26];
+    if (n > base && (n - base) % COND_TAIL == COND_TAIL_RES) {   /* the other tails are multiples of four */
+        if (p[n - 1] != 1) return 0;                 /* off is written by leaving it out: one encoding each */
+        c->require_host_reserve = 1;
+        n -= COND_TAIL_RES;
+    }
     if (n != base && n != base + COND_TAIL && n != base + COND_TAIL_D2 && n != base + COND_TAIL + COND_TAIL_D2) return 0;
     if (n == base + COND_TAIL || n == base + COND_TAIL + COND_TAIL_D2) {
         c->max_channel_feerate = gz_get_u32(p + base);
@@ -258,7 +290,9 @@ size_t gz_ls_cond_encode(const gz_lobby_conditions_t *c, uint8_t *p, size_t cap)
     int tail = c->limits.min_tree_feerate || c->limits.planning_feerate || c->limits.max_exit_cost;
     if (c->limits.n_max > GZ_TERMS_MAX_ADJ) return 0;
     base = COND_HEAD + 9u * c->limits.n_max;
-    if ((n = base + (c->max_channel_feerate ? COND_TAIL : 0u) + (tail ? COND_TAIL_D2 : 0u)) > cap) return 0;
+    if ((n = base + (c->max_channel_feerate ? COND_TAIL : 0u) + (tail ? COND_TAIL_D2 : 0u) +
+             (c->require_host_reserve ? COND_TAIL_RES : 0u)) > cap) return 0;
+    if (c->require_host_reserve) p[n - 1] = 1;
     if (c->max_channel_feerate) {
         gz_put_u32(p + base, c->max_channel_feerate);
         base += COND_TAIL;
@@ -368,6 +402,8 @@ int gz_ls_init(gz_node_t *c, int i)
     mc.accept_tree_design = 1;
 #endif
     mc.auto_join = s->auto_join;
+    mc.reserve_now = ls_reserve_now;                  /* terms.md 4.2a: the setting and rate when the join is built */
+    mc.reserve_ctx = s;
     mc.max_tree_nodes = c->sign_on ? GZ_NODE_MAX_TREE : 0;
     gate.may_answer = ls_may_answer;
     gate.ctx = s;
@@ -1952,7 +1988,7 @@ static gz_status_t cmd_join(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
         cond.len = c->api.cond_len;
         cd = c->api.cond;
     } else if (c->api.have_cond) {
-        uint8_t l[8 + GZ_TERMS_MAX_ADJ];
+        uint8_t l[COND_L_MAX];
         size_t nl = gz_api_loosens(&c->api.cond, &cd, l);
         gz_bytes_t e, d;
         if (nl && gz_rec_find(cmd, GZ_CMD_REC_DIGEST, &d) != 1)

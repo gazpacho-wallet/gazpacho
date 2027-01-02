@@ -76,7 +76,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gzp_harness import kill_all, passphrase_file  # noqa: E402
+from gzp_harness import copy_running, kill_all, passphrase_file  # noqa: E402
 import lobby  # noqa: E402
 import slice1  # noqa: E402
 from lobby import cmd, parse_tlv, started, tlv  # noqa: E402
@@ -523,7 +523,7 @@ def sweep_tool(w, height, *extra):
     src = os.path.join(w.work, "host")
     dst = os.path.join(w.work, "host-copy")
     shutil.rmtree(dst, ignore_errors=True)
-    shutil.copytree(src, dst, symlinks=True)
+    copy_running(src, dst, symlinks=True)          # the first call finds the host still running
     a = w.args("host", "host")
     a[a.index("--data-dir") + 1] = dst
     a += ["--test-sweep", str(height), "--test-passphrase-file", passphrase_file(), "--test-kdf-floor"] + list(extra)

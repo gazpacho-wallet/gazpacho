@@ -1494,10 +1494,11 @@ static void test_balance_held_before_signing(void)
  * factory with a balance of 700 sat, planted in the channel part's table. With the channel part's record alone
  * (the test channel state says nothing) the member answers not ready, reason 9; a channel of another factory,
  * the host's side of a channel, or an unused entry is not its balance in this factory and does not refuse.
- * Kills close-balance-ignores-chanpart, close-held-active-reads-snapshot and close-held-balance-dropped (form 0),
+ * Kills close-held-active-reads-snapshot and close-held-balance-dropped (form 0),
  * close-held-other-factory-counted (form 1), close-held-host-side-counted and node-owed-any-role (form 2) and
  * close-held-unused-counted (form 3). The gate goes by the larger of two sums (gz_chp_close_held, gz_chp_owed), so
- * one that is too low is hidden by the other: gz_chp_close_held is therefore also read by itself. */
+ * one that is too low is hidden by the other: gz_chp_close_held is therefore also read by itself, and that read
+ * alone kills close-held-balance-dropped: it is no repetition of the close's answer. */
 static void test_balance_held_channel_part(void)
 {
     for (int form = 0; form < 4; form++) {
@@ -1559,10 +1560,13 @@ static void test_balance_held_channel_part(void)
  * close-held-unreadable-unsaid; 2 close-held-why-unsaid, close-held-flight-unsaid, close-held-flight-dropped,
  * close-held-flight-other-only, close-held-own-htlc-quiet, close-held-flight-unnamed,
  * close-held-member-offered-only; 3 close-held-flight-own-only, close-held-other-htlc-quiet;
- * 4 close-held-update-quiet, close-held-update-zero; 9 close-held-flight-hides-unreadable;
+ * 4 close-balance-ignores-chanpart, close-held-update-quiet, close-held-update-zero; 9 close-held-flight-hides-unreadable;
  * 10 close-held-first-payment-only; 11 close-held-sum-wraps; 12 close-held-last-channel-only.
  * The close goes by the larger of two sums (recorded_balance, closeslot.c), so one that is too low is hidden by the
- * other: each form also reads each sum by itself (WANT, and what the channel part owes, OWED). */
+ * other: each form also reads each sum by itself (WANT, and what the channel part owes, OWED). Those reads are no
+ * repetition of the close's answer: by them alone die close-held-unreadable-zero (1), close-held-flight-dropped and
+ * close-held-flight-other-only (2), close-held-flight-own-only (3) and close-held-last-channel-only (12). Only in form 4
+ * do the two sums differ (1 against 0: gz_chp_owed counts no update), so only there does the answer need the first. */
 static void test_close_held_states(void)
 {
     static const struct { int why; uint64_t sat; } WANT[13] = {
