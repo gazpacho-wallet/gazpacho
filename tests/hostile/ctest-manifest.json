@@ -748,6 +748,28 @@
     "TIMEOUT": 1500.0,
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
+  },
+  "node_planfirst": {
+   "command": [
+    "${BUILD}/test_node_planfirst"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
+  },
+  "node_planfirst_release": {
+   "command": [
+    "${BUILD}/test_node_planfirst_release"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "WORKING_DIRECTORY": "${BUILD}"
+   }
   }
  }
 }
