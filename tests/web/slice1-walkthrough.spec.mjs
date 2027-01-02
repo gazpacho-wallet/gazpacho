@@ -387,7 +387,8 @@ test('Slice 1 through the interface: a host and three members form a factory; a 
     writeFileSync(join(host.dir, 'passphrase.recovery'), hostPass, { mode: 0o600 });
     // The fund-the-host screen: an address from the program, never one given before.
     await hp.goto(host.url + '#/host');
-    await expect(hp.locator('#host-coins')).toHaveAttribute('data-free-sat', '0');
+    // nothing free: 0, or empty while the wallet has not been read (the page then says so, never 0)
+    await expect(hp.locator('#host-coins')).toHaveAttribute('data-free-sat', /^0?$/);
     // node_busy until the receive chain has been read since the start: asked again until it answers
     for (const end = Date.now() + 300000; ;) {
       await hp.locator('#host-address-get').click();

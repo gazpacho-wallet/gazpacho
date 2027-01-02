@@ -4,6 +4,8 @@
 
 Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and the fixes of their round 2. Lane: SAFE (a threat document drives rules). It does not change a rule by itself: every rule it asks for goes through the specification it names.
 
+**Changes, 2027-01-02** (job walletow): new case HH-52, a chain server that shows, hides and shows a transaction again between two lookups of one read of the wallet, green in `program_wport`; its row in 5.5. HH-49 to HH-51 are taken by open branches, so this one is 52.
+
 **Changes, 2027-01-01** (job planfirst): new case HH-48, a host brought to fund a solo tree with no way to get its money back, green in `node_planfirst` and, over a release's library, `node_planfirst_release`; its row in 5.5. HH-46 and HH-47 are taken by open pull requests (#462, #463), so this one is 48. The fix round fix467a added HH-48g.
 
 **Changes, 2026-12-31** (job payon, piece P6): new case HH-47, a host that uses the first payments of a solo-tree factory against its members, green in `hostile_payments_on`; its row in 5.5. P6's fix round adds 47i, a dishonest member against its host, and 47j, a host that fills the member's round engine. Payments open in test builds only, by the zero-balance gate's answer. HH-46 is taken by an open pull request (one invoice handed out again), so this one is 47.
@@ -872,6 +874,12 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-48e, a reorganisation between the plan and the person's yes.** Assert: the plan stands and is the funding's.
 - **HH-48f, a release.** Assert: the same round is refused, and a tree of another form as before. Defence off: `planfirst-released`.
 - **HH-48g, two lobbies that died with their plans saved**, by a wallet that did not sign or a person who never answered. Assert: the next lobby is planned in a dead one's place and funded, with a stop at every action, and after a start. Never in the place of a funding that was signed, still waits for the person, was seen on chain, or is not known to have ended; never after a restore; not before the view has answered for this block. Defence off: `planfirst-dead-place`, `planfirst-dead-over-open`, `planfirst-dead-over-signed`, `planfirst-dead-over-sent`, `planfirst-dead-over-unshown`, `planfirst-dead-seen`.
+**HH-52. A transaction shown, hidden and shown again while the coins are read.** Before balances (`spec/local-api.md` 18; added 2027-01-02, job walletow). The wallet asks one address after another, so a server that changes its answer in between, by malice or because a block came, can have a coin and what was made of it counted both, or neither. A host would be told it owns more than it does, and plan with it. In `tests/program/test_wport.c`, `test_hh52_shown_and_hidden`.
+- **HH-52a, by a transaction the program does not know**, in the mempool, in a block found meanwhile, or in one that took another's place at the read's tip or the one before. Assert: a read that holds both sides is not shown, and the next one is right. Defence off: `str-shallow`, `str-not-found`, `str-seen-lost`, `own-stranger`.
+- **HH-52b, and its bytes refused, or others given.** Assert: never `complete`. Defence off: `str-unknown-unsaid`, `str-any-bytes`.
+- **HH-52c, by the wallet's own funding**: shown beside its coin, hidden with the coin gone, shown again. Assert: not shown, then `scanning`, then right. Defence off: `own-plan`, `own-neither`.
+- **HH-52d, twenty of them, and more outputs than are kept to compare.** Assert: at most 8 are asked for, and it is not `complete`. Defence off: `str-all-asked`, `str-seen-full`.
+- Not covered: a server that shows a coin unspent whose spend is B deep or deeper (D-walletow-4).
 
 ### 5.3 Harness
 
@@ -1088,6 +1096,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-46 | green | `hostile_hh46_paid_twice` | before balances | — (green from its first commit: the rule lands with it) |
 | HH-47 | green | `hostile_payments_on`, `hostile_payments_on_lost` | before balances | between separate programs over a real funding, once a solo factory can form (P5's second half) |
 | HH-48 | green | `node_planfirst`, `node_planfirst_release` | before balances | — (green from its first commit); between separate programs, with the switch (`program_solo_factory_regtest`) |
+| HH-52 | green | `program_wport` | before balances | — (green from its first commit); a spend B deep or deeper that is hidden (D-walletow-4) |
 
 ## 6. The unknowns, as experiments
 

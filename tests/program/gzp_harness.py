@@ -15,6 +15,7 @@ import threading
 import time
 
 TIMEOUT = 60.0
+STOP_DISK_MAX = 120.0  # the most a stop may wait for the disk, in all (Proc.stop)
 
 
 class Checks:
@@ -144,10 +145,39 @@ class Proc:
         self.reader.join(10)
         return code
 
-    def stop(self, timeout=10):
+    def in_disk_wait(self):
+        """Whether a thread of the process is in uninterruptible sleep (state D): it waits for the disk. False where
+        /proc does not say."""
+        base = "/proc/%d/task" % self.p.pid
+        try:
+            for t in os.listdir(base):
+                with open(os.path.join(base, t, "stat")) as f:
+                    if f.read().rsplit(")", 1)[1].split()[0] == "D":
+                        return True
+        except (OSError, IndexError):
+            pass
+        return False
+
+    def stop(self, timeout=10, disk_max=STOP_DISK_MAX):
+        """Asks the process to end, and its exit status; None if it did not: killed. It has `timeout` seconds of its
+        own. A stop ends with syncs (the last of them the diagnostics writer's, after the journal is closed), and how
+        long the disk takes for one is not the program's doing, so the time it waits for the disk is counted apart, up to
+        disk_max. A program that hangs, polls or spins is not waiting for the disk, and has `timeout` alone."""
         if self.p.poll() is None:
             self.p.terminate()
-        return self.exit_code(timeout)
+        own = disk = 0.0
+        last = time.monotonic()
+        while self.p.poll() is None and own < timeout and disk < disk_max:
+            waits = self.in_disk_wait()
+            time.sleep(0.02)
+            now = time.monotonic()
+            if waits:
+                disk += now - last
+            else:
+                own += now - last
+            last = now
+        self.stop_took = "%.1f s, and %.1f s waiting for the disk" % (own, disk)
+        return self.exit_code(0 if self.p.poll() is None else TIMEOUT)
 
 
 def run(exe, *args, timeout=30):

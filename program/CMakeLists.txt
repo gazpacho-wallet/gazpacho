@@ -874,6 +874,10 @@ if(Python3_Interpreter_FOUND)
   # harm, a file of the journal that vanishes still fails it. The order is forced; no program is run.
   add_test(NAME program_copy_running COMMAND ${GZP_PY} ${GZP_T}/copy_running.py ${CMAKE_CURRENT_BINARY_DIR}/copy_running)
   set_tests_properties(program_copy_running PROPERTIES TIMEOUT 60)
+  # How long the harness waits for a program to stop: the time it waits for the disk is counted apart, and a program that
+  # hangs or spins is killed as before. Stand-ins; no program is run.
+  add_test(NAME program_stop_wait COMMAND ${GZP_PY} ${GZP_T}/stop_wait.py ${CMAKE_CURRENT_BINARY_DIR}/stop_wait)
+  set_tests_properties(program_stop_wait PROPERTIES TIMEOUT 60)
   # Slice 3, piece S3-4 (docs/SLICE-3-PLAN.md 7.2, 7.3): the member's close request and watch duty through the
   # programs: S3-T9 and S3-T10 in-host, S3-T6, S3-T4b, S3-T7's kill points K-M1 to K-M3, S3-T4's two branches, and
   # the host's hostile answers. The regtest form (CI only: skipped without bitcoind) runs the first three on a chain.
@@ -1173,6 +1177,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_d2_open_regtest
     COMMAND ${GZP_PY} ${GZP_T}/d2_open_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_open)
   set_tests_properties(program_d2_open_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # spec/local-api.md 18 and 11.2: what a member's program shows of its own wallet, before its payout wallet is open, once
+  # it is, after a restart and over a reorganisation that takes the coin back.
+  # Needs the real transport: no chain is read without it.
+  if(TARGET gazpacho_chain_curl)
+    add_test(NAME program_member_wallet_regtest
+      COMMAND ${GZP_PY} ${GZP_T}/member_wallet_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/member_wallet)
+    set_tests_properties(program_member_wallet_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  endif()
   # The same, over two attempts of a lobby: the first fails with commitments 0 stored (an ack withheld; a member stopped
   # and killed), and the next is opened and acked by the others.
   add_test(NAME program_d2_attempts_regtest

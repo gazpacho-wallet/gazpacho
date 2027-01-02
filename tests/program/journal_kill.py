@@ -187,7 +187,9 @@ def main():
                         check(not restored, "%s K=%d: once answered, the next start is ordinary" % (life, k))
                     q.wait_for(r"connect-kept")
                     q.stop()
-                    check(q.exit_code() == 0, "%s K=%d start %d: stops cleanly" % (life, k, again + 1))
+                    code = q.exit_code()
+                    check(code == 0, "%s K=%d start %d: stops cleanly%s"
+                          % (life, k, again + 1, "" if code == 0 else " (exit %s after %s)" % (code, q.stop_took)))
                     if not ok:
                         break
                     entries = dump_journal(folder, exe)

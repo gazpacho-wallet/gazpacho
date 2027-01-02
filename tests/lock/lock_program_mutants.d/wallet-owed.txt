@@ -1,0 +1,23 @@
+# What a refused plan of the journal holds, and a transaction the program does not know that moves while the coins are read
+# (program/wport.c; spec/local-api.md 18, D-walletow-2 and -3; HH-52). Each is named in tests/program/test_wport.c,
+# test_refused_plan_keeps_its_coin, test_journal_plan_ended_early, test_hh52_shown_and_hidden and test_change_not_deep.
+# tests: ^program_wport$
+#
+pend-not-retried	program/wport.c	        if (w->pend[k].used)\n	        if (w->pend[k].used == 1)\n
+pend-not-held	program/wport.c	== GZT_OK)\n            hold_inputs_locked(	== GZT_OK && 0)\n            hold_inputs_locked(
+pend-late-free	program/wport.c	            rehold_locked(w);   /* refused	            (void)0;   /* refused
+pend-held-for-good	program/wport.c	        w->used[k] = 0;\n    }\n    rehold_locked(w);	        w->used[k] = 0;\n    }
+pend-takes-held	program/wport.c	if (w->held[j] && w->held[j] <= GZP_WPORT_PLANS) {	if (0) {
+pend-blocks-itself	program/wport.c	if (w->held[j] && w->held[j] <= GZP_WPORT_PLANS) {	if (w->held[j]) {
+str-shallow	program/wport.c	&& (above || shallow)) {	&& above) {
+str-deep-asked	program/wport.c	change == 1 && (above || shallow)) {	change == 1) {
+str-unknown-unsaid	program/wport.c	if (above || !learnt) stranger = 1;	if (above || (0 && !learnt)) stranger = 1;
+str-shallow-told	program/wport.c	if (above || !learnt) stranger = 1;	if (above || !learnt || 1) stranger = 1;
+str-all-asked	program/wport.c	asked++ < OWN_STRANGERS &&	asked++ < 4 * OWN_STRANGERS &&
+str-not-found	program/wport.c	    o->found = 1;	    (void)0;
+str-no-inputs	program/wport.c	        own_in(o, t.in[i].prev_txid, t.in[i].prev_vout);\n        for	        if (i) own_in(o, t.in[i].prev_txid, t.in[i].prev_vout);\n        for
+str-one-input	program/wport.c	t.in[i].prev_vout)) o->counted[i] = 1;	t.in[i].prev_vout)) o->counted[0] = i == 0;
+str-seen-lost	program/wport.c	t.in[i].prev_vout)) o->counted[i] = 1;	t.in[i].prev_vout)) o->counted[i] = 0;
+str-seen-none	program/wport.c	seen[n_seen++].vout = outs[i].vout;	seen[n_seen].vout = outs[i].vout;
+str-seen-full	program/wport.c	    if (n_seen >= OWN_SEEN) return 0;	    (void)0;
+str-any-bytes	program/wport.c	    if (memcmp(id, txid, 32) != 0) return 0;	    (void)id;
