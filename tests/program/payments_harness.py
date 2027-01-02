@@ -114,11 +114,15 @@ class Factory:
             return ["--test-regtest", "--chain-url", self.rt.url, "--chain-poll-ms", "250"]
         return ["--no-chain"]
 
+    def interface_args(self, party):
+        """No local interface, unless a test's own Factory gives a party one."""
+        return ["--no-interface"]
+
     def start(self, party, extra=()):
         party.runs += 1
         label = "%s-%d" % (party.name, party.runs)
         base = [self.exe, "--data-dir", self.folder(party), "--role", party.role, "--name", party.name,
-                "--no-interface", "--test-commands", "--test-pay-live"] + self.chain_args()
+                "--test-commands", "--test-pay-live"] + self.interface_args(party) + self.chain_args()
         if party.role == "host":
             args = base + ["--listen", "127.0.0.1:%s" % (self.port or "0")]
         else:

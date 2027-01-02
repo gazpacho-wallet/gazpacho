@@ -865,6 +865,11 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/hostpay.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/hostpay_regtest
             --regtest)
   set_tests_properties(program_hostpay_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # The host's notice that a forced exit is planned (messages.md 15.1), over the real transport: a host and a member,
+  # each its own process; the member's person is shown it, nothing of the member's money moves by it.
+  add_test(NAME program_host_notice
+    COMMAND ${GZP_PY} ${GZP_T}/host_notice.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/host_notice)
+  set_tests_properties(program_host_notice PROPERTIES TIMEOUT 300)
   # The copy the harness takes of a running program's folder: a file of diag/ renamed in the middle of it does no
   # harm, a file of the journal that vanishes still fails it. The order is forced; no program is run.
   add_test(NAME program_copy_running COMMAND ${GZP_PY} ${GZP_T}/copy_running.py ${CMAKE_CURRENT_BINARY_DIR}/copy_running)
