@@ -688,6 +688,8 @@ static const uint8_t BUILDER_PIN[20] = { 0x50, 0xf7, 0xfa, 0x13, 0x8b, 0x43, 0x7
 static gz_status_t guard_enc(const gz_fund_t *f, const gz_fund_guard_t *g, uint8_t state, uint8_t *buf, size_t cap,
                              gz_record_t *r);
 
+const uint8_t *gz_fund_builder_pin(void) { return BUILDER_PIN; }
+
 /* The status record; at Live with the factory's tree_profile (C4) and its live-funding guard entry (`g`, spec/exit.md
  * C-9): one save, one batch (journal.md 9.1). */
 static gz_status_t save_status_g(gz_fund_t *f, gz_fund_factory_t *x, int state, int first, const gz_fund_guard_t *g,
@@ -1514,9 +1516,10 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
     return GZ_OK;
 }
 
-/* tree_profile (C4): a member's, every field as save_status writes it; the
- * profile 1 or 2, the pin a known one. Memory keeps nothing of it: the gate
- * derives the profile again from the held set at every call (safety-rule.md 12). */
+/* tree_profile (C4): a member's, every field in the size save_status writes. What the fields say is not judged here: a
+ * profile, a pin or a version that is not this software's is a factory that does not fit its proposal, which the node
+ * has found before this load and locked down to its exit, that factory alone (journal.md 9.4; core/node/verstart.c).
+ * Memory keeps nothing of it: the gate derives the profile again from the held set at every call (safety-rule.md 12). */
 static gz_status_t load_profile(gz_fund_t *f, gz_bytes_t s)
 {
     static const uint8_t allowed[] = { 2, 4, 6, 8, 10, 12 };
@@ -1524,9 +1527,7 @@ static gz_status_t load_profile(gz_fund_t *f, gz_bytes_t s)
     if (f->cfg.host || !fields_ok(s, allowed, sizeof allowed) || !field(s, 2, 32, 0, &sc) || !field(s, 4, 36, 0, &op)
         || !field(s, 6, 1, 0, &pr) || !field(s, 8, 20, 0, &pin) || !field(s, 10, 4, 0, &ver) || !field(s, 12, 4, 0, &tip))
         return GZ_ERR_CORRUPT;
-    if (pr.data[0] < 1 || pr.data[0] > 2 || memcmp(pin.data, BUILDER_PIN, 20) != 0 || gz_get_u32(ver.data) == 0)
-        return GZ_ERR_CORRUPT;
-    /* a version above this software's own is not damage: the node has judged it before this load (journal.md 9.4) */
+    /* RULE:PROFILE_NOT_JUDGED */
     return GZ_OK;
 }
 

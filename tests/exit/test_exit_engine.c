@@ -8409,6 +8409,36 @@ static void test_push_host(void)
 
 #include "exit_reorg_end.h"
 
+/* Which saved plans and payouts are of a form this software knows (gz_xe_form_known; journal.md 9.4): an even field of no
+ * form here, or a solo tree's where the caller loads none, is newer software's. An odd one is passed over as ever, and a
+ * record that is not well formed is damage, never newer. */
+static void test_form_known(void)
+{
+    static const struct { uint32_t type; uint64_t extra; int known, known_solo; } f[] = {
+        {GZ_XE_REC_PLAN, 0, 1, 1}, {GZ_XE_REC_PLAN, 22, 0, 1}, {GZ_XE_REC_PLAN, 126, 0, 0}, {GZ_XE_REC_PLAN, 127, 1, 1},
+        {GZ_XE_REC_PAYOUTS_HELD, 10, 1, 1}, {GZ_XE_REC_PAYOUTS_HELD, 0, 0, 1}, {GZ_XE_REC_PAYOUTS_HELD, 126, 0, 0},
+        {GZ_XE_REC_ENDED, 126, 1, 1}};
+    for (size_t i = 0; i < sizeof f / sizeof f[0]; i++) {
+        uint8_t b[128];
+        const uint8_t z[36] = {0};
+        size_t n = 0;
+        gz_record_t r;
+        CHECK(gz_rec_put(b, sizeof b, &n, 0, z, 32) == GZ_OK && gz_rec_put(b, sizeof b, &n, f[i].type == GZ_XE_REC_PLAN ? 4 : 2, z, 36) == GZ_OK);
+        if (f[i].extra) CHECK(gz_rec_put(b, sizeof b, &n, f[i].extra, z, 1) == GZ_OK);
+        r.type = f[i].type;
+        r.bytes.data = b;
+        r.bytes.len = n;
+        /* kills xe-form-plan-fields, xe-form-plan-solo, xe-form-plan-solo-never, xe-form-held-fields, xe-form-held-solo,
+         * xe-form-held-solo-never */
+        CHECK(gz_xe_form_known(&r, 0) == f[i].known && gz_xe_form_known(&r, 1) == f[i].known_solo);
+        if (f[i].type == GZ_XE_REC_ENDED) continue;
+        b[0] = 2;                                      /* its fields are then not in order: damage */
+        b[34] = 0;
+        CHECK(gz_xe_form_known(&r, 0) == 1 && gz_xe_form_known(&r, 1) == 1);   /* kills xe-form-damage-newer */
+    }
+    CHECK(gz_xe_form_known(NULL, 0) == 1);
+}
+
 int main(int argc, char **argv)
 {
     gz_action_list_init(&L, LSLOTS, sizeof LSLOTS / sizeof LSLOTS[0], LBYTES, sizeof LBYTES);
@@ -8421,6 +8451,7 @@ int main(int argc, char **argv)
         test_reorg_end(400);
         return check_done();
     }
+    test_form_known();
     test_plans();
     test_member_path(3, 1);
     test_member_path(4, 2);

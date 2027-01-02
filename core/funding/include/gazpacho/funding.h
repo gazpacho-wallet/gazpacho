@@ -157,10 +157,12 @@ _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engi
  * (u32), 12 the tip (u32). One per live factory, never replaced. */
 #define GZ_FUND_REC_PROFILE 0x00030008u
 #define GZ_FUND_BUILDER_VERSION 1u         /* INTERIM's, and design 2's before spare rule 1 (core/tree/payout.c) */
-/* Which versions a start loads is not this engine's to say: it cannot see the
- * proposal. The node compares the two before it loads either (journal.md 9.4;
- * core/node/verstart.c), and a version above GZ_TREE_BUILDER_VERSION_MAX
- * refuses the start there ("newer"), never as damage here. */
+/* Whether a saved profile, pin or version fits the factory is not this
+ * engine's to say: it cannot see the proposal. The node compares the two
+ * before it loads either and locks the factory down to its exit where they do
+ * not agree (journal.md 9.4; core/node/verstart.c): never damage here. */
+/* The pin field 8 is written with (20 bytes). */
+const uint8_t *gz_fund_builder_pin(void);
 /* funding_guard (journal.md 9; spec/exit.md C-9; register row 232), both roles: the live-funding guard's entry
  * for one Live factory, saved at each change. Fields: 2 scope (32), 4 the funding outpoint (36), 6 state (u8,
  * GZ_FUND_G_*), 8 the watched inputs (36 each, 1 or 2), 10 the burial depth (u32), 12 the tip (u32), 14 the

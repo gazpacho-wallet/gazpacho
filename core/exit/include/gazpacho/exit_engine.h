@@ -820,6 +820,11 @@ typedef enum {
  * watcher's bundle, gz_xb_entry (GZ_XB_FAMILY). */
 int gz_xe_held_admitted(void);
 
+/* 0 when an exit_plan or a payouts_held is of a form this software does not know: it has an even field none of the
+ * forms here has, or it is a solo tree's and the caller does not load one (`solo` 0). 1 for every other record, a
+ * malformed one too: that is damage, and gz_xe_load says so. */
+int gz_xe_form_known(const gz_record_t *rec, int solo);
+
 gz_xe_held_err_t gz_xe_held_make(const uint8_t scope[32], const gz_tree_t *t, const gz_payouts_t *ps,
                                  const uint8_t (*scripts)[34], uint32_t own, const uint8_t (*payout_sigs)[64],
                                  const uint8_t leaf_sig[64],

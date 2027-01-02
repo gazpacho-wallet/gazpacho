@@ -3,4 +3,7 @@
 fund-version-not-asked ## funding.c ## ? f->cfg.hooks.builder_version(f->cfg.hooks.ctx, x->scope, &x->funding, x->profile) ## ? GZ_FUND_BUILDER_VERSION
 fund-version-constant ## funding.c ## put_u32(&e, 10, version); ## put_u32(&e, 10, GZ_FUND_BUILDER_VERSION);
 fund-version-unknown-saved ## funding.c ##     if (version) {      ##     if (version || (!f->cfg.host && x->profile && (state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE))) {
-fund-version-judged ## funding.c ##     /* a version above this software's own is not damage: the node has judged it before this load (journal.md 9.4) */ ##     if (gz_get_u32(ver.data) > 2u) return GZ_ERR_CORRUPT;
+fund-version-judged ## funding.c ##     /* RULE:PROFILE_NOT_JUDGED */ ##     if (gz_get_u32(ver.data) > 2u) return GZ_ERR_CORRUPT;
+fund-version-zero-judged ## funding.c ##     /* RULE:PROFILE_NOT_JUDGED */ ##     if (gz_get_u32(ver.data) == 0) return GZ_ERR_CORRUPT;
+fund-profile-judged ## funding.c ##     /* RULE:PROFILE_NOT_JUDGED */ ##     if (pr.data[0] < 1 || pr.data[0] > 2) return GZ_ERR_CORRUPT;
+fund-pin-judged ## funding.c ##     /* RULE:PROFILE_NOT_JUDGED */ ##     if (memcmp(pin.data, BUILDER_PIN, 20) != 0) return GZ_ERR_CORRUPT;

@@ -3194,12 +3194,14 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
             /* S5: the key saved with the round must be this party's current contribution key under the
              * round's scope (the key hook; the scope is the saved proposal's). A round of an earlier epoch
              * (a restore), or of a scope whose keys the hook no longer gives: never derived, never resumed. */
-            int current = 0;
+            int current = 0, newer = 0;
             uint8_t pp;
             if (!*pending_proposal) return is_known(e, id);   /* a later tier of a round that left memory or is refused */
             /* the key the way the saved proposal's purpose signs (via_port): a creation's if it does not decode */
             if (gz_sign_decode(*pending_proposal, *pending_len, &m)) {
-                pp = gz_rmsg_propose_decode(m.records, m.records_len, &e->prop) == GZ_RMSG_OK ? e->prop.p.purpose : GZ_SIGN_PURPOSE_CREATION;   /* RULE:ROUTE_REPLAY */
+                const gz_rmsg_err_t err = gz_rmsg_propose_decode(m.records, m.records_len, &e->prop);
+                pp = err == GZ_RMSG_OK ? e->prop.p.purpose : GZ_SIGN_PURPOSE_CREATION;   /* RULE:ROUTE_REPLAY */
+                newer = err == GZ_RMSG_E_UNKNOWN_EVEN;
                 if (take_keys(e, m.scope, NULL, 0, pp)) current = same(g[6].v, e->work_ckey, 33);
             }
             if (!current) {
@@ -3220,8 +3222,9 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
                 *pending_proposal = NULL;
                 /* The saved bytes were a valid proposal when saved: any other refusal is damage.
                  * A builder that no longer rebuilds it (the lobby's records changed, or are gone):
-                 * refused, never resumed. */
-                return why == GZ_SIGN_WHY_BUILD || why == GZ_SIGN_WHY_IGNORE ? refuse_id(e, id) : 0;
+                 * refused, never resumed. So is one with a record this software does not know: newer
+                 * software's, whose factory the node locks down (journal.md 9.4). */
+                return why == GZ_SIGN_WHY_BUILD || why == GZ_SIGN_WHY_IGNORE || newer ? refuse_id(e, id) : 0;   /* RULE:REPLAY_NEWER */
             }
             *pending_proposal = NULL;
             if (!(r = adopt(e, 1))) return 0;

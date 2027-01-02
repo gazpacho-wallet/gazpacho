@@ -1761,7 +1761,7 @@ static void test_tree_profile_c4(void)
             CHECK(gz_rec_find(u->jrec[pr].bytes, 8, &f8) == 1 && f8.len == 20 && memcmp(f8.data, pin, 20) == 0);
             CHECK(gz_rec_find(u->jrec[pr].bytes, 10, &f10) == 1 && f10.len == 4 && gz_get_u32(f10.data) == GZ_FUND_BUILDER_VERSION);
             CHECK(gz_rec_find(u->jrec[pr].bytes, 12, &f12) == 1 && f12.len == 4 && gz_get_u32(f12.data) == 1005);
-            {   /* a start loads it; a record not as written is refused */
+            {   /* a start loads it, whatever it says; one that is not as written in its fields is refused */
                 ft_t *w = ft_restart(u);
                 gz_batch_id_t b = { 1, 1 };
                 uint8_t bad[256];
@@ -1774,18 +1774,19 @@ static void test_tree_profile_c4(void)
                 r.bytes.len = L;
                 memcpy(bad, u->jrec[pr].bytes.data, L);
                 CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);
+                /* journal.md 9.4: what its fields say stops no start here (the owner's rule, D-chat-72): the node has judged
+                 * it before this load, beside the factory's proposal, and locked that factory down to its exit, it alone
+                 * (tests/node/verstart.h vt_damaged). */
                 bad[f6.data - u->jrec[pr].bytes.data] = 3;                         /* no such profile */
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);            /* kills fund-profile-judged */
                 bad[f6.data - u->jrec[pr].bytes.data] = 0;
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);
                 memcpy(bad, u->jrec[pr].bytes.data, L);
                 bad[f8.data - u->jrec[pr].bytes.data] ^= 1;                        /* another pin */
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);            /* kills fund-pin-judged */
                 memcpy(bad, u->jrec[pr].bytes.data, L);
                 memset(bad + (f10.data - u->jrec[pr].bytes.data), 0, 4);         /* version 0 */
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
-                /* journal.md 9.4: no other version is damage to this engine. The node judges it before this load, beside
-                 * the factory's proposal, and refuses there what needs newer software (tests/node/verstart.h). */
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);            /* kills fund-version-zero-judged */
                 for (uint32_t ver = 2; ver <= 5; ver++) {
                     gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), ver == 5 ? UINT32_MAX : ver);
                     CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);       /* kills fund-version-judged */

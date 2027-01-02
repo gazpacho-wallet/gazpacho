@@ -213,7 +213,9 @@ RULES = {
     "ROUTE_OPEN": ("if (!via_port(e, r->def.purpose) || r->sg_handle) return 1;", "if (!PORT(e) || r->sg_handle) return 1;"),
     "ROUTE_ABORT": ("m.purpose = purpose;", "(void)purpose;"),
     "ROUTE_PROPOSAL": ("purpose = dec ? e->prop.p.purpose : GZ_SIGN_PURPOSE_CREATION;", "purpose = GZ_SIGN_PURPOSE_CREATION;"),
-    "ROUTE_REPLAY": ("gz_rmsg_propose_decode(m.records, m.records_len, &e->prop) == GZ_RMSG_OK ? e->prop.p.purpose", "0 ? e->prop.p.purpose"),
+    "ROUTE_REPLAY": ("pp = err == GZ_RMSG_OK ? e->prop.p.purpose", "pp = 0 ? e->prop.p.purpose"),
+    # journal.md 9.4: a saved proposal of newer software is refused, not damage (test_restart_newer_proposal)
+    "REPLAY_NEWER": ("why == GZ_SIGN_WHY_IGNORE || newer ? refuse_id(e, id) : 0;", "why == GZ_SIGN_WHY_IGNORE ? refuse_id(e, id) : 0;"),
     "ROUTE_NEEDS_BOTH": ("if (cfg->close_on_keys && !(port && cfg->keys)) return GZ_ERR_ARGUMENT;", "{}"),
     "REVIVED_RELEASED": ("r->check_id, r->attempt, r, 1, em);", "r->check_id, r->attempt, r, 0, em);"),
     # review B of #137: H11 against another output of the same funding transaction; the funding input cap

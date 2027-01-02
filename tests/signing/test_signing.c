@@ -1669,6 +1669,53 @@ static void test_restart_keeps_unfinished(void)
     h_free(&h);
 }
 
+/* A saved proposal with a record this software does not know is newer software's, not damage (journal.md 9.4; the owner's
+ * rule): the start goes on, that round is refused for good and never taken up, whatever else its journal says of it, and
+ * the next round of this member runs as ever. The same proposal cut short is damage, as before. */
+static void test_restart_newer_proposal(void)
+{
+    static const uint8_t more[5] = {238, 3, 1, 2, 3};
+    harness_t h;
+    uint8_t id[32];
+    size_t at = SIZE_MAX;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 2, 3, 0) == GZ_OK);
+    h_flush(&h, 100000);
+    memcpy(id, h_newest(&h, 1)->id, 32);
+    CHECK(h_newest(&h, 1)->state == GZ_SIGN_ROUND_COMPLETE);
+    for (size_t k = 0; k < h.p[1].n_recs && at == SIZE_MAX; k++) if (h.p[1].recs[k].type == GZ_SIGN_REC_ROUND_PROPOSAL) at = k;
+    CHECK(at != SIZE_MAX);
+    if (at == SIZE_MAX) { h_free(&h); return; }
+    for (int newer = 0; newer <= 1; newer++) {
+        const h_rec_t keep = h.p[1].recs[at];
+        gz_bytes_t old = {keep.b, keep.len}, msg;
+        uint8_t *m, *b;
+        size_t n = 0, ml;
+        CHECK(gz_rec_find(old, 4, &msg) == 1 && msg.len > 66);
+        ml = msg.len - 66;                          /* the signature is its last record */
+        m = malloc(msg.len + sizeof more);
+        b = malloc(keep.len + 64);
+        memcpy(m, msg.data, ml);
+        if (newer) { memcpy(m + ml, more, sizeof more); ml += sizeof more; }
+        else ml -= 1;                               /* the last byte of the record before it lost */
+        memcpy(m + ml, msg.data + msg.len - 66, 66);
+        ml += 66;
+        CHECK(gz_rec_put(b, keep.len + 64, &n, 2, id, 32) == GZ_OK && gz_rec_put(b, keep.len + 64, &n, 4, m, ml) == GZ_OK);
+        h.p[1].recs[at].b = b;
+        h.p[1].recs[at].len = n;
+        CHECK(h_restart(&h, 1) == (newer ? GZ_OK : GZ_ERR_CORRUPT));   /* kills REPLAY_NEWER */
+        if (newer) CHECK(h_find(&h, 1, id) == NULL && h.p[1].e->n_known == 1);
+        free(m);
+        if (!newer) { free(b); h.p[1].recs[at] = keep; }
+        else free(keep.b);
+    }
+    h_host_settle(&h);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    h_flush(&h, 100000);
+    CHECK(memcmp(h_newest(&h, 1)->id, id, 32) != 0 && h_newest(&h, 1)->state == GZ_SIGN_ROUND_COMPLETE);
+    h_free(&h);
+}
+
 /* ---- review B ---- */
 
 /* Deliver every queued message but those from party `silent`, which stay queued (drop: are lost). */
@@ -4768,6 +4815,7 @@ static void errors_1(void)
     test_errors();
     test_eviction_order();
     test_restart_keeps_unfinished();
+    test_restart_newer_proposal();
     test_handoff_calls();
     test_key_gone_mid_round();
     test_abort_blame();
