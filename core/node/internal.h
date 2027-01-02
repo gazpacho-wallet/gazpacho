@@ -1645,6 +1645,8 @@ gz_status_t gz_xs_init(gz_node_t *c);
 gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at);
 const gz_engine_ops_t *gz_xs_ops(void);
 gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out);
+uint8_t gz_chp_state(const gz_node_t *c, const chp_chan_t *k);   /* chanpart.c: GZ_VCH_STATE of a member's channel, GZ_CST_* */
+gz_status_t gz_chp_views(gz_node_t *c, gz_action_list_t *out);   /* chanpart.c: the channels' objects that changed */
 gz_status_t gz_c_call(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t gz_c_bracket(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_list_t *out);
 /* A call into the signing engine or the channel part that no event brings, in a bracket of its own (B9b). */
@@ -2197,14 +2199,16 @@ gz_status_t gz_ss_resume(gz_node_t *c, gz_action_list_t *out, int *more);
 #define LIST_ACTIONS_NEEDED (NP_MAX_STEP_ACTIONS + GZ_NODE_N_TEST * TE_MAX_STEP_ACTIONS + \
                              GZ_NODE_MAX_SLOTS * TS_MAX_STEP_ACTIONS + SLOT_MAX_TIMERS + LS_MAX_STEP_ACTIONS + \
                              GZ_NODE_MAX_SLOTS * 4 + SG_MAX_STEP_ACTIONS + \
-                             GZ_NODE_FD_STEP_ACTIONS + GZ_NODE_FD_ARCH + XS_ENGINE_STEP_ACTIONS + CHP_PART_STEP_ACTIONS)
+                             GZ_NODE_FD_STEP_ACTIONS + GZ_NODE_FD_ARCH + XS_ENGINE_STEP_ACTIONS + CHP_PART_STEP_ACTIONS + \
+                             GZ_NODE_MAX_CHANNELS)
 /* With the signing engine's worst step: an event reaches it and at most one
  * lobby (a message, a tick, an outcome; or a lobby's start and its begin). */
 #define LIST_BYTES_NEEDED (NP_MAX_STEP_BYTES + GZ_NODE_N_TEST * TE_MAX_STEP_BYTES + \
                            GZ_NODE_MAX_SLOTS * TS_MAX_STEP_BYTES + GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS) + \
                            LS_MAX_STEP_BYTES + GZ_NODE_MAX_SLOTS * 8192u + SG_MAX_STEP_BYTES + \
                            GZ_NODE_FD_STEP_BYTES + GZ_NODE_FD_ARCH * (GZ_SIGN_REC_ARCHIVED_MAX + 64u) + \
-                           GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS) + XS_ENGINE_STEP_BYTES + CHP_PART_STEP_BYTES)
+                           GZ_ACTION_MERGE_BYTES(GZ_NODE_LIST_ACTIONS) + XS_ENGINE_STEP_BYTES + CHP_PART_STEP_BYTES + \
+                           GZ_NODE_MAX_CHANNELS * 1024u)
 /* The room the node's list keeps free beyond its worst event, asked for by ctest node_sizing (in hundredths
  * of GZ_NODE_LIST_BYTES): a piece that adds to a worst step sees there how much is left before it must raise
  * the constant. */

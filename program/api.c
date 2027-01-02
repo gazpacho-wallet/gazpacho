@@ -18,6 +18,9 @@
 #include "api.h"
 #include "api_chain.h"
 #include "api_lobby.h"
+#ifdef GZP_TEST_BUILD
+#include "api_pay.h"
+#endif
 #include "gazpacho/view.h"
 #include "gazpacho/node_lock.h"
 #include "gazpacho/node_read.h"
@@ -275,6 +278,9 @@ static int status(void *be, gz_api_status_facts *f)
     }
     /* the idle lock (local-api.md 4.10 IL-6): its object, and its attention items */
     if (w == GZ_API_WALLET_UNLOCKED) gzp_il_facts(a, f);
+#ifdef GZP_TEST_BUILD
+    if (w == GZ_API_WALLET_UNLOCKED) gzp_pay_facts(a, f);   /* 11.2 money: the channel's */
+#endif
     /* The host's coin list (11.2 coins; review of PR 88, M-1): its state, and
      * coins_incomplete while it cannot be read or was published without an
      * address (11.4), after the core's items. */
@@ -872,6 +878,9 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
             gz_api_err_set(err, "locked", NULL, NULL);
             return 409;
         }
+#ifdef GZP_TEST_BUILD
+        if ((st = gzp_pay_call(a, c, w, err)) >= 0) return st;
+#endif
         st = gzp_api_lobby_call(a, c, w, err);
         return st >= 0 ? st : not_yet(err, "core-view");
     }
@@ -1016,7 +1025,8 @@ static void finish_held(gzp_api_t *a, int i)
 static int in_view(gzp_api_t *a, const char *id)
 {
     return gzp_api_find(a, GZ_VIEW_LOBBY, id) || gzp_api_find(a, GZ_VIEW_HOST_LOBBY, id) ||
-           gzp_api_find(a, GZ_VIEW_DISCOVERY, id);
+           gzp_api_find(a, GZ_VIEW_DISCOVERY, id) || gzp_api_find(a, GZ_VIEW_PAYMENT, id) ||
+           gzp_api_find(a, GZ_VIEW_INVOICE, id);
 }
 
 static void command_result(gzp_api_t *a, const uint8_t *bytes, size_t len)
@@ -1048,6 +1058,14 @@ static void command_result(gzp_api_t *a, const uint8_t *bytes, size_t len)
                 memcpy(params, f.data, f.len);
                 params[f.len] = 0;
             }
+            code[0] = 0;
+            if (gz_rec_find(all, GZ_RESULT_REC_ERROR, &f) == 1 && f.len < sizeof code) {
+                memcpy(code, f.data, f.len);
+                code[f.len] = 0;
+            }
+#ifdef GZP_TEST_BUILD
+            gzp_pay_result(a, a->held[i].call, rid, &st, code, params);
+#endif
             if (st >= 200 && st < 300) {
                 a->held[i].used = 1;
                 a->held[i].status = st;
@@ -1061,11 +1079,6 @@ static void command_result(gzp_api_t *a, const uint8_t *bytes, size_t len)
                 }
             } else {
                 memset(&e, 0, sizeof e);
-                code[0] = 0;
-                if (gz_rec_find(all, GZ_RESULT_REC_ERROR, &f) == 1 && f.len < sizeof code) {
-                    memcpy(code, f.data, f.len);
-                    code[f.len] = 0;
-                }
                 /* The core's missing_field is a new request that wanted the
                  * passphrase and came without it (field 28, api_calls.c). */
                 gz_api_err_set(&e, code[0] ? code : "internal", strcmp(code, "missing_field") ? NULL : "/passphrase", "%s",
@@ -1181,6 +1194,9 @@ int gzp_api_open(gzp_api_t *a, const gzp_options_t *opt, gzp_datadir_t *dir, con
     cfg.on_response = api_response; /* api.request (spec/diagnostics.md B19) */
     cfg.on_first_run_file = first_run_file;
 #ifdef GZP_TEST_BUILD
+    /* The payment calls (17): a test build alone serves them; a release program answers 501. */
+    cfg.payment_calls = 1;
+    a->pay = gzp_pay_new((uint64_t)opt->test_review_ms);
     /* gazpacho-test only: a short idle sign-out for the Slice 1 rehearsal (tools/slice1-run.py
      * --idle-ms). The release build keeps the server's 15 minutes (local-api.md 4.7). */
     if (opt->test_idle_ms) cfg.limits.idle_sign_out_ms = opt->test_idle_ms;
@@ -1219,6 +1235,10 @@ void gzp_api_close(gzp_api_t *a)
     gzp_view_clear(&a->view);
     gzp_activity_clear(&a->activity);
     gzp_facs_clear(&a->facs);
+#ifdef GZP_TEST_BUILD
+    gzp_pay_free(a->pay);
+    a->pay = NULL;
+#endif
 }
 
 void gzp_api_activity_reset(gzp_api_t *a) { gzp_activity_clear(&a->activity); }
@@ -1328,11 +1348,17 @@ void gzp_api_journal_reset(gzp_api_t *a)
 {
     gzp_facs_clear(&a->facs);
     a->words_checked_at = 0;
+#ifdef GZP_TEST_BUILD
+    gzp_pay_reset(a);
+#endif
 }
 
 void gzp_api_journal_record(gzp_api_t *a, const gz_record_t *r, int live)
 {
     int i;
+#ifdef GZP_TEST_BUILD
+    gzp_pay_record(a, r);
+#endif
     if (r->type == GZ_RECORD_WORDS_CHECKED) {
         gz_bytes_t v;
         if (gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 8 && gz_get_u64(v.data)) {
@@ -1418,6 +1444,9 @@ void gzp_api_dispatch(gzp_api_t *a, const struct pollfd *fds, size_t n)
             memset(&e, 0, sizeof e);
             gz_api_err_set(&e, "node_busy", NULL, "{\"request_id\":\"%s\"}", a->held[i].request_id);
             e.code = "node_busy";
+#ifdef GZP_TEST_BUILD
+            gzp_pay_give_up(a, a->held[i].call, a->held[i].request_id);
+#endif
             a->held[i].used = 0;
             held_done(a, i, 503, NULL, &e);
         }
@@ -1427,6 +1456,9 @@ void gzp_api_dispatch(gzp_api_t *a, const struct pollfd *fds, size_t n)
             memset(&e, 0, sizeof e);
             gz_api_err_set(&e, "view_pending", NULL, "{\"request_id\":\"%s\"}", a->held[i].request_id);
             e.code = "view_pending";
+#ifdef GZP_TEST_BUILD
+            gzp_pay_give_up(a, a->held[i].call, a->held[i].request_id);
+#endif
             a->held[i].used = 0;
             a->held[i].waiting = 0;
             held_done(a, i, 503, NULL, &e);

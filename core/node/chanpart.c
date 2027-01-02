@@ -4181,18 +4181,65 @@ static gz_status_t view_channel(gz_node_t *c, chp_chan_t *k, int force, gz_actio
         gz_lv_view(&k->lv, &f, &v);
         lv_view_put(&w, &v);
     }
+    if (k->role == GZ_CH_SIDE_MEMBER) {
+        const char *fid = gz_api_local_id(c, k->scope);
+        const uint8_t state = gz_chp_state(c, k);
+        vput8(&w, GZ_VCH_STATE, state);
+        if (fid && fid[0]) vput(&w, GZ_VCH_FACTORY_ID, fid, cslen(fid));
+        if (balance_shown(k) && state != GZ_CST_RESTORED) vput64(&w, GZ_VCH_BALANCE, gz_pay_balance(&k->e));   /* RULE-NODE:BALANCE_NOT_RESTORED */
+    }
     if (w.bad) return gz_c_bug(c, ENG_CHAN);
     return gz_view_emit(c, GZ_VIEW_CHANNEL, k->view_id, w.b, w.at, 0, &k->view_last, force, out);
+}
+
+/* The payment records to show: the running engine's, or, with none running in this start, the ones the journal holds
+ * (as gz_chp_il_holds reads them): a payment made is shown however the start went. NULL: none. */
+static const gz_pay_persist_t *pay_shown(const chp_t *p)
+{
+    return p->pay_ready ? &p->pay.p : p->have_psnap ? &p->psnap : NULL;
+}
+
+/* 1 if channel slot `ch` runs in the payment engine: what is under way on it is followed. */
+static int pay_followed(const chp_t *p, uint32_t ch)
+{
+    return ch < GZ_NODE_MAX_CHANNELS && p->ch[ch].used && paid_slot(p, &p->ch[ch]);
+}
+
+/* A payment's last saved state, with no engine to say more. */
+static void saved_sent(const gz_pay_outp_t *o, gz_pay_view_t *v)
+{
+    memset(v, 0, sizeof *v);
+    v->state = o->state == GZ_PAY_OUT_DONE ? GZ_PAY_ST_DONE : o->state == GZ_PAY_OUT_FAILED ? GZ_PAY_ST_FAILED : GZ_PAY_ST_PENDING;
+    v->why = o->why;
+    v->fail_code = o->fail_code;
+    if (v->state == GZ_PAY_ST_PENDING) v->back_by = o->h_in;
+}
+
+/* The same of an invoice: 0, nobody has paid it. A payment that reached it and is not known to have gone back is pending. */
+static void saved_received(const gz_pay_persist_t *s, const gz_pay_inv_t *inv, gz_pay_view_t *v)
+{
+    memset(v, 0, sizeof *v);
+    if (inv->state == GZ_PAY_INV_PAID) v->state = GZ_PAY_ST_DONE;
+    for (uint32_t i = 0; i < GZ_PAY_MAX_IN && !v->state; i++)
+        if (s->in[i].used && s->in[i].ch == inv->ch && s->in[i].state != GZ_PAY_IN_FAILING &&
+            memcmp(s->in[i].hash, inv->hash, 32) == 0)
+            v->state = GZ_PAY_ST_PENDING;
+    if (!v->state && inv->state == GZ_PAY_INV_HELD) v->state = GZ_PAY_ST_PENDING;
+    if (!v->state && inv->fails) {
+        v->state = GZ_PAY_ST_FAILED;
+        v->fail_code = inv->last_fail;
+    }
 }
 
 static gz_status_t view_payment(gz_node_t *c, uint32_t j, int force, gz_action_list_t *out)
 {
     chp_t *p = P(c);
-    const gz_pay_outp_t *o = &p->pay.p.outp[j];
+    const gz_pay_outp_t *o = &pay_shown(p)->outp[j];
     chp_pview_t *pv = &p->pv_out[j];
     vf_t w = {{0}, 0, 0};
     gz_pay_view_t v;
-    if (gz_pay_view_sent(&p->pay, o->request_id, &v) != GZ_PAY_OK) return GZ_OK;
+    if (!p->pay_ready) saved_sent(o, &v);
+    else if (gz_pay_view_sent(&p->pay, o->request_id, &v) != GZ_PAY_OK) return GZ_OK;
     hex8(pv->id, "pay_", o->request_id);
     vput8(&w, GZ_VPY_STATE, v.state);
     vput64(&w, GZ_VPY_AMOUNT, o->amt_out_msat / 1000u);
@@ -4206,6 +4253,7 @@ static gz_status_t view_payment(gz_node_t *c, uint32_t j, int force, gz_action_l
     vput(&w, GZ_VPY_HASH, o->hash, 32);
     if (o->ch < GZ_NODE_MAX_CHANNELS && p->ch[o->ch].view_id[0])
         vput(&w, GZ_VPY_CHANNEL, p->ch[o->ch].view_id, cslen(p->ch[o->ch].view_id));
+    if (!pay_followed(p, o->ch)) vput8(&w, GZ_VPY_AS_SAVED, 1);
     if (w.bad) return gz_c_bug(c, ENG_CHAN);
     return gz_view_emit(c, GZ_VIEW_PAYMENT, pv->id, w.b, w.at, 0, &pv->last, force, out);
 }
@@ -4213,7 +4261,7 @@ static gz_status_t view_payment(gz_node_t *c, uint32_t j, int force, gz_action_l
 static gz_status_t view_invoice(gz_node_t *c, uint32_t j, int force, gz_action_list_t *out)
 {
     chp_t *p = P(c);
-    const gz_pay_inv_t *inv = &p->pay.p.inv[j];
+    const gz_pay_inv_t *inv = &pay_shown(p)->inv[j];
     chp_pview_t *pv = &p->pv_inv[j];
     vf_t w = {{0}, 0, 0};
     gz_pay_view_t v;
@@ -4229,7 +4277,10 @@ static gz_status_t view_invoice(gz_node_t *c, uint32_t j, int force, gz_action_l
         if (st != GZ_OK) return st;
         pv->last = 0;
     }
-    if (gz_pay_view_received(&p->pay, inv->hash, &v) != GZ_PAY_OK) memset(&v, 0, sizeof v);
+    /* with no engine for its channel its payment is not looked for there: an empty engine holds none, and would make
+     * one under way read as failed, or as never come */
+    if (!pay_followed(p, inv->ch)) saved_received(pay_shown(p), inv, &v);
+    else if (gz_pay_view_received(&p->pay, inv->hash, &v) != GZ_PAY_OK) memset(&v, 0, sizeof v);
     vput8(&w, GZ_VIN_STATE, v.state);
     vput64(&w, GZ_VIN_AMOUNT, inv->amount_msat / 1000u);
     vput64(&w, GZ_VIN_EXPIRES, inv->expires_at);
@@ -4240,6 +4291,7 @@ static gz_status_t view_invoice(gz_node_t *c, uint32_t j, int force, gz_action_l
     vput(&w, GZ_VIN_HASH, inv->hash, 32);
     if (inv->ch < GZ_NODE_MAX_CHANNELS && p->ch[inv->ch].view_id[0])
         vput(&w, GZ_VIN_CHANNEL, p->ch[inv->ch].view_id, cslen(p->ch[inv->ch].view_id));
+    if (!pay_followed(p, inv->ch)) vput8(&w, GZ_VIN_AS_SAVED, 1);
     if (w.bad) return gz_c_bug(c, ENG_CHAN);
     return gz_view_emit(c, GZ_VIEW_INVOICE, pv->id, w.b, w.at, 0, &pv->last, force, out);
 }
@@ -4254,11 +4306,22 @@ static gz_status_t pay_views(gz_node_t *c, int force, gz_action_list_t *out)
     if (!p->pay_on) return GZ_OK;
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++)
         if (p->ch[i].used) st = view_channel(c, &p->ch[i], force, out);
-    if (!p->pay_ready) return st;
+    if (!pay_shown(p)) return st;
     for (j = 0; j < GZ_PAY_MAX_OUTP && st == GZ_OK; j++)
-        if (p->pay.p.outp[j].used) st = view_payment(c, j, force, out);
+        if (pay_shown(p)->outp[j].used) st = view_payment(c, j, force, out);
     for (j = 0; j < GZ_PAY_MAX_INV && st == GZ_OK; j++)
-        if (p->pay.p.inv[j].used) st = view_invoice(c, j, force, out);
+        if (pay_shown(p)->inv[j].used) st = view_invoice(c, j, force, out);
+    return st;
+}
+
+/* After a step of this part or of the funding engine, whose guard opens and shuts payments: each channel's object
+ * again if it changed, so that what it is (GZ_VCH_STATE) is never an older step's. */
+gz_status_t gz_chp_views(gz_node_t *c, gz_action_list_t *out)
+{
+    gz_status_t st = GZ_OK;
+    if (!c->chp_on || !P(c)->pay_on || !c->resumed[ENG_CHAN]) return GZ_OK;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++)
+        if (P(c)->ch[i].used) st = view_channel(c, &P(c)->ch[i], 0, out);
     return st;
 }
 
@@ -4784,20 +4847,51 @@ int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t
 }
 #endif
 
+/* Why the member's channel k is shut to payments now, whoever asks: GZ_CST_*, or 0. It changes nothing, so the view
+ * asks it too (gz_chp_state): what the person is shown and what a payment call is answered are one answer. What it is
+ * comes first, then why it was stopped, then what it waits for. */
+static uint8_t chan_shut(const gz_node_t *c, const chp_chan_t *k)
+{
+    const chp_t *p = c->chp;
+    if (k->on_chain) return GZ_CST_ON_CHAIN;
+    if (!k->active || !paid_slot(p, k)) {
+        if (k->in_round && !op_live_word(c, k)) {
+            const chp_idx_t *x = idx_by_id(c->chp, k->channel_id);
+            if (!x || !op_hold_round(c, x->scope, x->round_id)) return GZ_CST_OVER;   /* its attempt is over for good */
+        }
+        if (k->live.refused) return GZ_CST_STOPPED;   /* Live, and no payment will run over it: channel_not_usable says why */
+        if (op_waits(c, k)) return GZ_CST_OPENING;
+        if (k->in_round && k->from_backup) return GZ_CST_RESTORED;
+        return k->active ? GZ_CST_HELD : GZ_CST_NOT_BOUND;
+    }
+    if (k->in_round && k->from_backup) return GZ_CST_RESTORED;   /* stopped when it was bound (stop_restored): said here too */
+    if (gz_che_frozen(&k->e)) return GZ_CST_FROZEN;   /* CN-18: payments stopped */   /* RULE-NODE:CN18_PAY_STOP */
+    if (gz_lv_frozen(&k->lv)) return GZ_CST_CLOSING;   /* 7.2 rule 3: from the request's first call on */   /* RULE-NODE:LV_PAY_STOP */
+    if (k->e.p.failed) return GZ_CST_FAILED;
+    if (k->e.p.stopped) return GZ_CST_STOPPED;
+    if (k->in_round && !k->live.alias) return GZ_CST_OPENING;   /* no channel_ready taken yet, so no address: RULE-NODE:PAY_NEEDS_ALIAS */
+    if (gz_fd_payments_stopped(c, k->scope)) return GZ_CST_FUNDING;   /* spec/exit.md C-9: RULE-NODE:GUARD_STOPS_PAY_CALL */
+    if (gz_fd_payments_unsure(c, k->scope)) return GZ_CST_CHECKING;    /* after a start, the chain's first answer: RULE-NODE:GUARD_UNSURE_PAY */
+    return 0;
+}
+
+/* GZ_VCH_STATE: chan_shut's answer, then what a payment call meets after it. The gate itself is not asked again here
+ * (pay_still can freeze the channel): its last answer is the engine's gate_passed. */
+uint8_t gz_chp_state(const gz_node_t *c, const chp_chan_t *k)
+{
+    const chp_t *p = c->chp;
+    uint8_t s = chan_shut(c, k);
+    if (s) return s;
+    if (!p->pcfg.ch[slot_of(p, k)].design2 || !k->e.cfg.gate_passed) return GZ_CST_OPENING;
+    return linked(k) ? GZ_CST_LIVE : GZ_CST_HOST_AWAY;
+}
+
 /* Why the member's bound channel k takes no payment call now, before the engine's own checks, or NULL. The host being away
  * is the one reason pay_gate tells from the others, by this very array: the node library compares no strings. */
 static const char WHY_OFFLINE[] = "host_offline";
 static const char *pay_why_not(gz_node_t *c, const chp_chan_t *k)
 {
-    const chp_t *p = P(c);
-    if (!paid_slot(p, k) || k->on_chain || k->e.p.failed || k->e.p.stopped) return "not_live";
-    if (k->in_round && k->from_backup) return "not_live";   /* stopped when it was bound (stop_restored): said here too */
-    if (k->in_round && !k->live.alias) return "not_live";   /* no channel_ready taken yet, so no address: RULE-NODE:PAY_NEEDS_ALIAS */
-    if (gz_che_frozen(&k->e)) return "not_live";   /* CN-18: payments stopped */   /* RULE-NODE:CN18_PAY_STOP */
-    if (gz_lv_frozen(&k->lv)) return "not_live";   /* 7.2 rule 3: from the request's first call on */   /* RULE-NODE:LV_PAY_STOP */
-
-    if (gz_fd_payments_stopped(c, k->scope)) return "not_live";   /* spec/exit.md C-9: RULE-NODE:GUARD_STOPS_PAY_CALL */
-    if (gz_fd_payments_unsure(c, k->scope)) return "not_live";    /* after a start, the chain's first answer: RULE-NODE:GUARD_UNSURE_PAY */
+    if (chan_shut(c, k)) return "not_live";
 #ifdef GZ_TEST_KINDS
     if (k->pay_open && !pay_still(c, k)) return "not_live";   /* RULE-NODE:PAY_CALL_ASKS */
 #endif
@@ -7997,9 +8091,13 @@ static gz_status_t pay_resume(gz_node_t *c, gz_action_list_t *out)
     if (!first) return pay_views(c, 1, out);
     if (p->have_psnap && p->psnap.role != (uint8_t)first->role) {
         p->pay_held = 1;   /* L-1: the record kept, no channel run bare */
-        return log_line(out, "pay-role-mismatch", first, NULL);
+        if ((st = log_line(out, "pay-role-mismatch", first, NULL)) != GZ_OK) return st;
+        return pay_views(c, 1, out);
     }
-    if (!pay_setup(c, first)) return log_line(out, "pay-not-set-up", first, NULL);
+    if (!pay_setup(c, first)) {
+        if ((st = log_line(out, "pay-not-set-up", first, NULL)) != GZ_OK) return st;
+        return pay_views(c, 1, out);   /* the channel and its payments are shown, with no engine to follow them */
+    }
     if (p->have_psnap) {
         /* what the journal holds: the record loaded */
         p->psaved = p->psnap;

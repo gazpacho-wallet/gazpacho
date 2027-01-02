@@ -99,6 +99,117 @@
     no_speed_up_handle: "This funding has no output Gazpacho can use to speed it up. Wait, or let the deadline release everyone."
   };
 
+  /* Payments (17): why an invoice cannot be paid or made, in place of `errors` where a code means something else there */
+  var payErrors = {
+    unreachable: "Gazpacho did not answer. It may have been done. Press the button again: it asks about the same one, and nothing is done twice.",
+    empty: "Paste an invoice first.",
+    not_an_invoice: "This is not a whole Lightning invoice. Copy all of it and try again.",
+    wrong_network: "This invoice is for another network.",
+    expired: "This invoice is too old. Ask for a new one.",
+    no_channel: "You have no channel to pay or receive with yet.",
+    not_live: "Your channel cannot do this now, or the invoice is from someone your host cannot reach.",
+    host_offline: "Your host is not connected. Try again when it is back.",
+    not_enough_balance: "This is more than you can send.",
+    too_close_to_end: "Your factory ends too soon for this payment.",
+    above_payment_max: "This is more than your factory lets one payment be.",
+    below_payment_min: "This is less than your factory lets one payment be.",
+    over_routing_limit: "The fee is more than the most you pay for one.",
+    too_many_pending: "4 payments are still on their way. Wait for one to finish.",
+    already_paid: "You have paid this invoice, or a payment of it is on its way. It is never paid twice.",
+    expires_too_late: "Ask for an invoice that is good for 7 days or less.",
+    maybe_paid: "You may have paid this invoice before, and the record of it is gone. Ask for a new invoice that is good for 7 days.",
+    records_full: "Gazpacho cannot keep a record of one more payment yet.",
+    wallet_locking: "Gazpacho is about to lock, so it starts no payment.",
+    channel_refused: "Your channel did not take this payment. Nothing was sent.",
+    review_expired: "What you saw of this invoice is no longer good. Look at it again, then pay.",
+    bad_amount: "This amount cannot be asked for. Try a smaller one.",
+    above_receivable: "This is more than your channel can receive now.",
+    payment_failed: "It did not go through."
+  };
+  function payText(code, p) {
+    p = p || {};
+    if (code === "not_enough_balance" && typeof p.needed_sat === "number") return "It needs " + u.sats(p.needed_sat) + " with the fee. You can send " + u.sats(p.can_send_sat) + ".";
+    if (code === "above_receivable" && typeof p.can_receive_sat === "number") return "Your channel can receive " + u.sats(p.can_receive_sat) + " now. You asked for " + u.sats(p.amount_sat) + ".";
+    if (code === "over_routing_limit" && typeof p.fee_sat === "number") return "The fee is " + u.sats(p.fee_sat) + ". The most you pay for one this size is " + u.sats(p.limit_sat) + ".";
+    if (code === "records_full" && typeof p.free_at === "number") return payErrors.records_full + " You can pay again after " + u.when(p.free_at) + (p.free_block ? " and block " + u.number(p.free_block) : "") + ".";
+    if (code === "records_full" && p.pending) return u.count(p.pending, "payment is", "payments are") + " still on the way. You can pay again when one ends.";
+    if (code === "not_live" && p.channel_state && !pays(p.channel_state)) return channelText(p.channel_state).join(" ");
+    if (code === "not_live" && p.channel_state) return "Your host cannot reach whoever made this invoice.";
+    return payErrors[code] || errorText({ code: code, params: p });
+  }
+  /* The states of a payment, an invoice and a channel (17.2). The table of them all, with these very words, is
+     docs/ux/PAYMENT-STATES.md; ctest program_pay_states and tests/web/payment-states.spec.mjs hold the two and the
+     program's own lists together: a state with no words here fails them. */
+  var payStates = { pending: "On its way", done: "Done", failed: "Did not go through", stuck: "Taking long", unknown: "Not known yet" };
+  var invoiceStates = { open: "Waiting to be paid", expired: "Too old to pay", pending: "Arriving", done: "Paid", stuck: "Taking long", unknown: "Not known yet" };
+  var payTitles = {
+    sent: { pending: "Sending", stuck: "Sending", done: "Sent", failed: "Not paid:", unknown: "Not known if paid:" },
+    received: { pending: "Arriving:", stuck: "Arriving:", done: "Received", failed: "Not received:", unknown: "Not known if received:" }
+  };
+  var paySentences = {
+    sent: {
+      pending: "It has not arrived yet. Keep the app open until it is done.",
+      stuck: "It is taking longer than it should. Keep the app open.",
+      done: "It arrived.",
+      failed: "Nothing was paid. The amount is yours again.",
+      unknown: "Gazpacho cannot tell yet whether it arrived. It was on its way when Gazpacho last followed it. Do not pay this another way until you know."
+    },
+    received: {
+      pending: "It has not arrived yet. Keep the app open until it is done.",
+      stuck: "It is taking longer than it should. Keep the app open.",
+      done: "It arrived in your channel.",
+      failed: "This payment did not arrive. You have received nothing from it.",
+      unknown: "Gazpacho cannot tell yet whether it arrived. It was on its way when Gazpacho last followed it."
+    }
+  };
+  var invoiceSentences = {
+    open: "Send this text to whoever pays you. It can be paid once.",
+    expired: "It was not paid in time. You have received nothing from it.",
+    pending: paySentences.received.pending, stuck: paySentences.received.stuck, done: paySentences.received.done, unknown: paySentences.received.unknown
+  };
+  /* A channel: what it is, and what follows. live: nothing to say. */
+  var channelStates = {
+    live: ["Your channel is ready.", "You can pay and receive."],
+    host_offline: ["Your host is not connected.", "You can pay and receive again when it is back."],
+    opening: ["Your channel is not ready yet.", "You can pay and receive once its factory is live and your host has set the channel up. Keep the app open."],
+    checking_chain: ["Gazpacho is checking the chain.", "It has just started. You can pay and receive once the chain servers have answered."],
+    not_running: ["Your channel is not running.", "Gazpacho could not set it up when it started, so it cannot pay or receive now. What is yours in it stays yours. Start Gazpacho again."],
+    held: ["Payments are stopped.", "Gazpacho could not take up its record of your payments when it started, so it starts none and follows none. What is yours in your channel stays yours. Start Gazpacho again."],
+    funding_in_doubt: ["Payments are stopped.", "Gazpacho cannot count on the funding of your factory now. Home says what happened and what follows."],
+    closing: ["Your channel is closing.", "You asked your host to close it, so it cannot pay or receive any more. What is yours in it is paid to you on the chain. Keep the app open."],
+    stopped: ["Your channel is stopped.", "It cannot pay or receive any more. What is yours in it stays yours. It is paid out at the end date of your factory, or earlier if you leave."],
+    restored: ["Your channel came back from a backup.", "Gazpacho may not know its latest state, so it cannot pay or receive. Gazpacho asks your host to close it. Keep the app open."],
+    frozen: ["Your channel is stopped.", "Your factory did not pass a safety check, so Gazpacho leaves it by itself and takes what is yours out on the chain. Keep the app open."],
+    failed: ["Your channel is stopped.", "Your host broke a rule of the channel, so it cannot pay or receive any more. What is yours in it stays yours. It is paid out at the end date of your factory, or earlier if you leave."],
+    on_chain: ["Your channel is on the chain.", "It has ended, so it cannot pay or receive any more. What is yours in it is paid to you on the chain. Keep the app open until that is done."],
+    unknown: ["Gazpacho cannot say what your channel is doing now.", "It cannot pay or receive until that is known. What is yours in it stays yours."]
+  };
+  function channelText(state) { return channelStates[state] || channelStates.unknown; }
+  function pays(state) { return state === "live" || state === "host_offline"; }
+  function payTitle(p) { return (payTitles[p.direction][p.state] || payTitles[p.direction].unknown) + " " + u.sats(p.amount_sat); }
+  function payStateText(p) {
+    var s = paySentences[p.direction], text = s[p.state] || s.unknown, going = p.state === "pending" || p.state === "stuck";
+    if (going && p.channel_state === "on_chain") {
+      return p.direction === "sent" ? "Your channel is on the chain, so this payment ends there. Gazpacho does not know yet whether it arrives or its amount comes back to you. Do not pay this another way until you know."
+        : "Your channel is on the chain, so this payment ends there. Gazpacho does not know yet whether it arrives.";
+    }
+    if (p.state === "stuck" && p.may_need_chain) return text + " If your host does not answer, Gazpacho settles it on the chain.";
+    if (p.state === "failed" && p.direction === "sent" && p.reason && p.reason !== "payment_failed") return payText(p.reason) + " " + text;
+    return text;
+  }
+  function invoiceStateText(i) {
+    if (i.state === "open" && !pays(i.channel_state)) return "Nobody can pay it now. " + channelText(i.channel_state)[0];
+    if (i.state === "pending" || i.state === "stuck") return payStateText({ direction: "received", state: i.state, channel_state: i.channel_state, may_need_chain: false });
+    return (i.state === "open" && i.last_try_failed ? "The last try to pay it did not arrive, and you have received nothing from it. It can still be paid. " : "") +
+      (invoiceSentences[i.state] || invoiceSentences.unknown);
+  }
+  /* 1: an error of POST /payments that says nothing was paid. Any other (no answer, a busy node, a session that ended)
+     leaves it open, and is never called a failure. */
+  function notPaid(code) {
+    return code === "wrong_passphrase" || code === "passphrase_not_checked" || code === "rate_limited" || code === "confirm_mismatch" || code === "missing_field" ||
+      (Object.prototype.hasOwnProperty.call(payErrors, code) && code !== "unreachable" && code !== "payment_failed");
+  }
+
   function errorText(e) {
     var p = e && e.params ? e.params : {}, code = e && e.code ? e.code : "internal";
     if (code === "rate_limited") {
@@ -346,7 +457,7 @@
     host_fund_by: "You must fund by", host_online_for_try: "Be online by", open_app_by: "Open the app by",
     /* Slice 1.5 */
     recover_from: "Coins come back from", recover_step_due: "Next take-back step", leave_step_due: "Next step goes out",
-    leave_done_by: "Done by", unlock_by: "Unlock by", start_leaving_by: "Start leaving by", move_by: "Move by"
+    leave_done_by: "Done by", invoice_expires: "Good until", payment_back_by: "Done or back by", unlock_by: "Unlock by", start_leaving_by: "Start leaving by", move_by: "Move by"
   };
   /* UX-S9: which end of an estimate a date shows. A date to act by shows the
      earlier end; a date something happens from shows the later end. */
@@ -633,6 +744,9 @@
   }
 
   gz.words = {
+    payText: payText, payStates: payStates, invoiceStates: invoiceStates, payErrors: payErrors, payStateText: payStateText, payTitle: payTitle, payTitles: payTitles,
+    paySentences: paySentences, invoiceSentences: invoiceSentences, invoiceStateText: invoiceStateText, channelStates: channelStates, channelText: channelText,
+    channelPays: pays, notPaid: notPaid,
     errorText: errorText, waitText: waitText, failuresText: failuresText, hostRateText: hostRateText, claimDelayText: claimDelayText, hostWarningText: hostWarningText, known: known, lookup: lookup,
     conditionNames: conditionNames, conditionUnits: conditionUnits, fitTerms: fitTerms, reserveText: reserveText, fitResults: fitResults,
     fitClass: fitClass, refusedWhich: refusedWhich, stages: stages, seats: seats, rounds: rounds, hostRounds: hostRounds, checks: checks,

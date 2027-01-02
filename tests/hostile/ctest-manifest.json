@@ -527,6 +527,23 @@
     "WORKING_DIRECTORY": "${BUILD}/program"
    }
   },
+  "hostile_pay_api": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/program/pay_api.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_pay_api",
+    "hostile"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 300.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
   "hostile_payments_on": {
    "command": [
     "${BUILD}/test_node_solo",

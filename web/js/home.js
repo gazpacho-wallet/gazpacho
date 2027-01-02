@@ -6,7 +6,23 @@
   "use strict";
   var gz = window.gz, u = gz.util, h = u.h, W = gz.words, ui = gz.ui, api = gz.api;
 
-  function money(s) {
+  /* The member's channels: the amount where the program gives it, what it is where it does not simply pay. */
+  function channelMoney(list) {
+    var c = list[0], more = list.length - 1, all = h("a", { href: "#/payments" }, "Payments");
+    if (!c) {
+      return h("div", { id: "home-no-channel" }, h("div", { class: "k" }, "In a channel"), h("div", { class: "v" }, "None"),
+        h("div", { class: "x" }, "You have no channel yet. You can pay and receive once you are in a factory that is live. ", all));
+    }
+    return h("div", { id: "home-channel", "data-state": c.state }, h("div", { class: "k" }, "In your channel"),
+      h("div", { class: "v", id: "money-channel" }, gz.payments.held(c)),
+      h("div", { class: "x" }, c.sending_sat > 0 ? u.sats(c.sending_sat) + " more on the way out. " : null,
+        c.state === "live" ? null : h("b", {}, W.channelText(c.state)[0] + " "),
+        more > 0 ? "You have " + u.count(more, "other channel", "other channels") + ". " : null,
+        W.channelPays(c.state) ? [h("a", { href: "#/pay" }, "Pay"), " ", h("a", { href: "#/receive" }, "Receive"), " "] : null, all));
+  }
+
+  /* pay: GET /payments, or null where the program does not serve it */
+  function money(s, pay) {
     var m = s.money || {}, grid = h("div", { class: "money" });
     grid.appendChild(h("div", {}, h("div", { class: "k" }, "On chain and free"),
       h("div", { class: "v", id: "money-free" }, u.number(m.on_chain_free_sat), " ", h("small", {}, "sats")),
@@ -16,7 +32,8 @@
         h("div", { class: "v" }, u.number(m.set_aside_sat), " ", h("small", {}, "sats")),
         h("div", { class: "x" }, "Held for a lobby you host, at its target. Free again if it is cancelled.")));
     }
-    grid.appendChild(h("div", {}, h("div", { class: "k" }, "Inside factories"),
+    if (pay) grid.appendChild(channelMoney(gz.payments.channels(pay)));
+    else grid.appendChild(h("div", {}, h("div", { class: "k" }, "Inside factories"),
       h("div", { class: "v" }, u.number(m.inside_factories_sat), " ", h("small", {}, "sats")),
       h("div", { class: "x" }, "This build has no channels yet, so nothing of yours is inside a factory. You cannot pay or receive yet.")));
     if (m.hosted_factories_sat > 0) {
@@ -147,20 +164,22 @@
   }
 
   gz.screens.home = {
-    title: "Home", nav: "home", topics: ["status", "lobby", "host_lobby", "factory", "activity", "wallet", "conditions", "chain"],
+    title: "Home", nav: "home", topics: ["status", "lobby", "host_lobby", "factory", "activity", "wallet", "conditions", "chain", "payments"],
     render: function () {
       return gz.app.refreshStatus(true).then(function (s) {
         if (!s) throw new api.ApiError(0, null);
         return Promise.all([
           api.get("/lobbies?show=all"), api.factories(), api.get("/host/lobbies"), api.get("/activity?limit=3"),
           s.wallet === "restoring" ? api.get("/wallet/restore") : null,
-          api.get("/schedule").catch(function (e) { if (e.code === "not_in_this_release") return null; throw e; })
+          api.get("/schedule").catch(function (e) { if (e.code === "not_in_this_release") return null; throw e; }),
+          gz.payments.look("?limit=1")
         ]).then(function (r) {
           var d = W.doing(s);
           return h("div", {},
             h("h1", {}, "Home"),
             r[4] ? restoring(r[4]) : null,
-            h("h2", {}, "My money"), money(s),
+            r[6] ? gz.payments.asked() : null,
+            h("h2", {}, "My money"), money(s, r[6]),
             h("p", { class: "next" + (s.doing && /unfinished|doubt|stopped|refused/.test(String(s.doing.code)) ? " loud" : ""), id: "next" },
               d.strong ? d.strong + " " : "", h("small", {}, d.rest)),
             byItself(r[5], s),

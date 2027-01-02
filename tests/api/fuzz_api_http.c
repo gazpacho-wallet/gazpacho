@@ -45,6 +45,7 @@ static void setup(void)
     cfg.port = 39735;
     cfg.no_listen = 1;
     cfg.sync_derivation = 1;
+    cfg.payment_calls = 1;   /* the payment calls too, as a test build serves them */
     cfg.backend = &gz_fake_backend;
     cfg.backend_ctx = &fake;
     srv = gz_api_server_new(&cfg, &err);
@@ -65,6 +66,9 @@ static const char *const BODIES[] = {
     "{\"name\":\"x\",\"target\":5,\"minimum\":3,\"deadline_at\":4000000000,\"channel_sat\":50000}",
     "{\"start_token\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}", "{\"code\":\"ABCDE-FGHJK\"}",
     "{\"preset\":\"everyday\",\"find\":\"browse\"}", "{\"check_id\":\"x\",\"passphrase\":\"p\",\"words\":[\"a\",\"b\",\"c\"]}",
+    "{\"invoice\":\"lntbs250n1fakequz\"}", "{\"request_id\":\"fuzz_request_000003\",\"amount_sat\":250,\"expires_in_s\":3600}",
+    "{\"request_id\":\"fuzz_request_000004\",\"invoice\":\"lntbs250n1fakequz\",\"review_id\":\"rv_1\",\"confirm_amount_sat\":250,"
+    "\"confirm_total_max_sat\":250,\"passphrase\":\"" GZ_FAKE_PASSPHRASE "\"}",
 };
 static const char *const M[] = {"OTHER", "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"};
 

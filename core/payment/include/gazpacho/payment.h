@@ -623,6 +623,9 @@ gz_pay_err_t gz_pay_view_received(const gz_pay_t *p, const uint8_t hash[32], gz_
  * checks it); both 0 on a channel that fails L1 (local-api.md 17, GET
  * /payments `channel`). */
 void gz_pay_amounts(const gz_pay_t *p, uint32_t ch, uint64_t *can_send_sat, uint64_t *can_receive_sat);
+/* What the member holds in the channel of engine `e`, net of the payments it offered: the amount above to send, but
+ * whatever the gate says, for showing it. 0 for no engine. */
+uint64_t gz_pay_balance(const gz_che_t *e);
 /* exit.md 4.4: go_on_chain_by(h) = h − (B − 1) − (n + 1)·A − M (0 if negative) */
 uint32_t gz_pay_go_on_chain_by(uint32_t h, uint32_t n, uint32_t A, uint32_t B, uint32_t M);
 /* The member's date for a released, unremoved incoming payment at `tip`

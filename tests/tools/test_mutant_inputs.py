@@ -22,6 +22,8 @@
  10. two tools added at once (the merge queue combines pull requests), in different shapes and known to the check
      by their loader alone (run_load, which a pull request adding a tool teaches), pass together; a target left
      out of one is refused, for that tool alone.
+ 11. a mutant whose name has a prefix of the tool's PROGRAM table is judged by that program's sources too, and
+     no other mutant is.
 Standard library only; nothing is built.
 """
 import importlib.util
@@ -128,6 +130,24 @@ def main():
         lines = []
         out = cml.tool_inputs(src, dc, [], lines)
         check(out == [] and any("need --build" in l for l in lines), "without --build its files are not judged")
+
+        # 11. a mutant judged by a program its name's prefix names (PROGRAM)
+        node = os.path.join(src, "tools", "mutate-node.py")
+        with open(node, encoding="utf-8") as f:
+            plain = f.read()
+        prog = plain.replace(', "test_missing"]', ']\nPROGRAM = {"pg-": ("program_z", "gz-prog", "z.py")}')
+        prog = prog.replace('"m-elsewhere", "core/other/z.c"', '"pg-in", "core/prog/p.c", "int p;", "int q;"),\n'
+                            '             ("pg-out", "core/other/z.c", "int z;", "int y;"),\n'
+                            '             ("m-in-prog", "core/prog/p.c"')
+        write(node, prog)
+        out = cml.tool_inputs(src, dc, [], [], build)
+        check("gz-prog" in [p[1] for p in out], "a program of PROGRAM that the build lacks fails (%s)" % out)
+        fake_build(build, src, {"gz-prog": ("program", ["program/main.c"], ["prog_lib"]),
+                                "prog_lib": ("program", ["core/prog/p.c"], [])})
+        out = cml.tool_inputs(src, dc, [], [], build)
+        check(sorted(p[1] for p in out) == ["m-in-prog", "pg-out"], "a mutant of the prefix passes by its program's "
+              "sources; one in a file the program lacks fails, and so does a mutant without the prefix (%s)" % out)
+        write(node, plain)
 
         # 5. --build on a folder that is no configured build
         empty = os.path.join(tmp, "empty")

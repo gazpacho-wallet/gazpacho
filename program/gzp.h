@@ -140,6 +140,7 @@ typedef struct {
     int test_standin_store;        /* the journal stand-in instead of the sealed journal (its files are read) */
     const char *test_append_batch; /* save this batch (hex: type, len, bytes ...) and stop */
     int test_kill_at;
+    int test_review_ms;            /* how long a payment review lives (api_pay.h), in place of 10 minutes; 0 not given */
     int test_power_cut_at;         /* as --test-kill-at, the folder first put back to what a disk keeps */
     int test_plan_once;            /* host: one plan of this many sat, printed, then stop */
     int test_cut_after_mark;       /* a power cut once a change mark is kept */

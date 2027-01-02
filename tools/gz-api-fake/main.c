@@ -141,6 +141,7 @@ int main(int argc, char **argv)
         else if (strcmp(argv[i], "--no-ipv6") == 0) cfg.no_ipv6 = 1;
         else if (strcmp(argv[i], "--quiet") == 0) quiet = 1;
         else if (strcmp(argv[i], "--story") == 0) story = 1;
+        else if (strcmp(argv[i], "--payments") == 0) cfg.payment_calls = 1;
         else if (strcmp(argv[i], "--loosen-extra-after") == 0 && i + 1 < argc) loosen_extra = atoi(argv[++i]);
         else if (strcmp(argv[i], "--auto-ms") == 0 && i + 1 < argc) auto_ms = atoi(argv[++i]);
         else if (strcmp(argv[i], "--held-ms") == 0 && i + 1 < argc) cfg.limits.held_ms = atoi(argv[++i]);
@@ -149,7 +150,7 @@ int main(int argc, char **argv)
         else {
             fprintf(stderr, "usage: gz-api-fake --data-dir DIR [--port N] [--locked] [--fresh-attempts] [--no-ipv6] [--tunnel-port N] [--quiet]\n"
                             "                   [--story] [--auto-ms N] [--held-ms N] [--fresh-ms N] [--idle-ms N]\n"
-                            "                   [--loosen-extra-after N]\n");
+                            "                   [--loosen-extra-after N] [--payments]\n");
             return 2;
         }
     }

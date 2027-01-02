@@ -215,6 +215,7 @@ gz_status_t gz_c_bracket(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_
     if (st == GZ_OK && eng == ENG_CHAN && ev->kind == GZ_EVENT_USER_COMMAND)
         st = gz_api_after(c, ev->u.user.bytes, c->bracket_from, out);
     if (eng == ENG_CHAN) c->api.object[0] = 0;
+    if (st == GZ_OK && (eng == ENG_CHAN || eng == ENG_FUNDING)) st = gz_chp_views(c, out);
     if (st == GZ_OK && (eng == ENG_EXIT || eng == ENG_FUNDING)) st = gz_xs_views(c, 0, out);   /* after its saves (rule 8); Live's plan comes in the funding engine's bracket */
     if (st != GZ_OK) {
         c->bracket_on = 0;

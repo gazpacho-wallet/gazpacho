@@ -105,7 +105,11 @@
 
   /* Ask for the wallet passphrase in a dialog and hand it to o.run. The field
      is emptied as soon as the request is sent (12.7). Resolves with run's
-     result; rejects with { code: "cancelled" } if the person closes it. */
+     result; rejects with { code: "cancelled" } if the person closes it.
+     o.going: a sentence for a request that closing does not take back. Once it
+     is sent the button to cancel reads "Close", and closing by any way (the
+     button, Escape, the session's end) rejects with { code: "still_going",
+     answer: the request's promise }, never with "cancelled". */
   var openDialogs = [];      /* the passphrase dialogs on screen, dropped with the session (12.7) */
   function dropDialogs() {
     openDialogs.slice().forEach(function (drop) { drop(); });
@@ -116,11 +120,16 @@
       var f = passField("Password", false);
       var msg = h("div", {});
       var go = h("button", { class: "btn primary", type: "submit" }, o.button || "Continue");
-      var cancel = button("Cancel", function () { finish(); reject({ code: "cancelled" }); });
+      var sent = null;        /* with o.going: the request under way */
+      var cancel = button("Cancel", drop);
       var form = h("form", { novalidate: true },
         h("h2", { id: "ask-title" }, o.title), h("p", {}, o.why), o.extra || null, f.wrap, msg, actions(go, cancel));
       var dlg = h("dialog", { class: "dlg", "aria-labelledby": "ask-title" }, form);
-      function drop() { finish(); reject({ code: "cancelled" }); }
+      function drop() { finish(); reject(sent ? { code: "still_going", answer: sent } : { code: "cancelled" }); }
+      function going(p) {
+        sent = o.going ? p : null;
+        cancel.textContent = sent ? "Close" : "Cancel";
+      }
       openDialogs.push(drop);
       function finish() {
         var i = openDialogs.indexOf(drop);
@@ -136,12 +145,15 @@
         u.clear(msg);
         if (!pass) { u.add(msg, notice("warn", "Enter your password.")); f.input.focus(); return; }
         go.disabled = true;
-        u.add(msg, h("p", { role: "status" }, "Checking…"));
-        Promise.resolve().then(function () { return o.run(pass); }).then(function (r) {
+        u.add(msg, h("p", { role: "status" }, o.going || "Checking…"));
+        var answer = Promise.resolve().then(function () { return o.run(pass); });
+        going(answer);
+        answer.then(function (r) {
           finish();
           resolve(r);
         }, function (e) {
           go.disabled = false;
+          going(null);
           u.clear(msg);
           if (e && (e.code === "wrong_passphrase" || e.code === "rate_limited" || e.code === "passphrase_not_checked")) {
             u.add(msg, error(e));
@@ -153,7 +165,7 @@
           }
         });
       });
-      dlg.addEventListener("cancel", function (ev) { ev.preventDefault(); finish(); reject({ code: "cancelled" }); });
+      dlg.addEventListener("cancel", function (ev) { ev.preventDefault(); drop(); });
       document.body.appendChild(dlg);
       dlg.showModal();
       f.input.focus();

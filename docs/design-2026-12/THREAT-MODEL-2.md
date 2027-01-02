@@ -4,6 +4,8 @@
 
 Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and the fixes of their round 2. Lane: SAFE (a threat document drives rules). It does not change a rule by itself: every rule it asks for goes through the specification it names.
 
+**Changes, 2027-01-01** (job payapi): new case HH-51, a page, an invoice or a repeated request that would have the wallet pay without its person, green in `hostile_pay_api`; its row in 5.5. The payment calls of the local API are served by test builds only. HH-48, 49 and 50 are taken by open branches, so this one is 51.
+
 **Changes, 2027-01-01** (job planfirst): new case HH-48, a host brought to fund a solo tree with no way to get its money back, green in `node_planfirst` and, over a release's library, `node_planfirst_release`; its row in 5.5. HH-46 and HH-47 are taken by open pull requests (#462, #463), so this one is 48. The fix round fix467a added HH-48g.
 
 **Changes, 2026-12-31** (job payon, piece P6): new case HH-47, a host that uses the first payments of a solo-tree factory against its members, green in `hostile_payments_on`; its row in 5.5. P6's fix round adds 47i, a dishonest member against its host, and 47j, a host that fills the member's round engine. Payments open in test builds only, by the zero-balance gate's answer. HH-46 is taken by an open pull request (one invoice handed out again), so this one is 47.
@@ -873,6 +875,12 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-48f, a release.** Assert: the same round is refused, and a tree of another form as before. Defence off: `planfirst-released`.
 - **HH-48g, two lobbies that died with their plans saved**, by a wallet that did not sign or a person who never answered. Assert: the next lobby is planned in a dead one's place and funded, with a stop at every action, and after a start. Never in the place of a funding that was signed, still waits for the person, was seen on chain, or is not known to have ended; never after a restore; not before the view has answered for this block. Defence off: `planfirst-dead-place`, `planfirst-dead-over-open`, `planfirst-dead-over-signed`, `planfirst-dead-over-sent`, `planfirst-dead-over-unshown`, `planfirst-dead-seen`.
 
+**HH-51. A payment the person did not ask for.** Before balances (`spec/local-api.md` 4, 5, 7.4 and 17; added 2027-01-01, job payapi). The local API is how a person pays, so whoever can speak to it, or write what it reads, may try to have it pay: a page of another origin in the same browser, a program without the session, an invoice made to be misread, or the page's own request sent again. Running programs, a host and two members with a channel each, over real HTTP. In every case: no satoshi moves that was not reviewed and confirmed with the passphrase, and the amounts both members are shown are their channels' own.
+- **HH-51a, a stranger**: each of the six calls without a session, from a page of another origin, with no origin, and under another host name. Assert: refused, nothing made. Defence off: the origin and host mutants of `tests/api/mutants.txt`.
+- **HH-51b, a payment without its review**: a review made up, of another invoice, used, or too old; another amount or total than the one shown; no passphrase, a wrong one. Assert: each refused by its own code, nothing saved in the journal. Defence off: `payapi-review-any-invoice`, `payapi-review-kept`, `payapi-review-forever`, `payapi-amount-unasked`, `payapi-total-unasked`.
+- **HH-51c, the same request again**, at the same time and after the payment, with and without the passphrase, and a second request for the same invoice with a review from before. Assert: one payment. Defence off: `payapi-ask-known`; the one-invoice-once rule is HH-46's.
+- **HH-51d, a hostile invoice or note**: malformed, cut, huge, of another network, expired, with control characters, markup or a text that turns its direction. Assert: a reason and a sentence, the note cleaned and marked as the sender's, and none of the text in any log. Defence off: `payapi-tidy-anything`.
+
 ### 5.3 Harness
 
 - One Python module (`tests/hostile/hh.py`) on top of `regtest_kit.py`: starts the host with its hostile switches, the members honest, the pin script, and the oracle.
@@ -1088,6 +1096,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-46 | green | `hostile_hh46_paid_twice` | before balances | — (green from its first commit: the rule lands with it) |
 | HH-47 | green | `hostile_payments_on`, `hostile_payments_on_lost` | before balances | between separate programs over a real funding, once a solo factory can form (P5's second half) |
 | HH-48 | green | `node_planfirst`, `node_planfirst_release` | before balances | — (green from its first commit); between separate programs, with the switch (`program_solo_factory_regtest`) |
+| HH-51 | green | `hostile_pay_api` | before balances | — (green from its first commit: the calls land with it) |
 
 ## 6. The unknowns, as experiments
 

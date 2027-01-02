@@ -37,7 +37,7 @@ op2-backup-forgotten	core/node/chanpart.c	    if (!k->have_snap) k->snap_restore
 op2-resume-unwired	core/node/signslot.c	    sc.commit0_saved = sg_commit0_saved;	
 op2-live-own-batch	core/node/chanpart.c	    if ((st = save_live(c, k, out)) != GZ_OK) return st;                                     /* RULE-NODE:OP_LIVE_SAVED	    if ((st = log_line(out, "chan-live", k, NULL)) != GZ_OK || (st = save_live(c, k, out)) != GZ_OK) return st;   /*
 op2-draw-any	core/node/chanpart.c	        if (op_alias_free(c, k, a)) return a;	        if (a) return a;
-op2-invoice-no-alias	core/node/chanpart.c	    if (k->in_round && !k->live.alias) return "not_live";	
+op2-invoice-no-alias	core/node/chanpart.c	    if (k->in_round && !k->live.alias) return GZ_CST_OPENING;	
 op2-fee-not-ready	core/node/chanpart.c	"pay_held");   /* L-1 */\n    if (k->in_round && !linked(k)) return result(out, cmd, 409, "not_ready");	"pay_held");
 op2-early-links	core/node/chanpart.c	        if (kind == 1032) ready_keep(k, m);	        k->link = ev->u.message.link; k->have_link = 1;\n        if (kind == 1032) ready_keep(k, m);
 op2-word-answered	core/node/fundslot.c	        return g->conf_known ? GZ_FD_W_LIVE : GZ_FD_W_UNSURE;	        return GZ_FD_W_LIVE;

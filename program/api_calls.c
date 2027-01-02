@@ -23,6 +23,9 @@
 #include "api.h"
 #include "api_lobby.h"
 #include "api_close.h"
+#ifdef GZP_TEST_BUILD
+#include "api_pay.h"
+#endif
 #include "api_recover.h"
 #include "disc.h"
 
@@ -773,6 +776,12 @@ static void answer(gzp_api_t *a, int call, const char *object, const char *param
 void gzp_api_answer(gzp_api_t *a, int call, const char *object, const char *params, gz_jw *w)
 {
     a->answer_replayed = params && strstr(params, "\"replayed\":true") != NULL;
+#ifdef GZP_TEST_BUILD
+    if (gzp_pay_answer(a, call, a->answer_rid, object, a->answer_replayed, w)) {
+        a->answer_replayed = 0;
+        return;
+    }
+#endif
     answer(a, call, object, params, w);
     a->answer_replayed = 0;
 }

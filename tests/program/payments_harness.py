@@ -103,6 +103,7 @@ class Factory:
         self.total = sum(self.ledger.values())
         self.hkey = self.port = None
         self.n_pay = 0
+        self.web = {}           # party name: the port of its local interface (pay_api.py); none: no interface
         self.fail_codes = {}    # payment hash prefix: the BOLT 4 code its payer's journal holds (0: none)
 
     # ---- processes -------------------------------------------------------
@@ -119,7 +120,8 @@ class Factory:
         party.runs += 1
         label = "%s-%d" % (party.name, party.runs)
         base = [self.exe, "--data-dir", self.folder(party), "--role", party.role, "--name", party.name,
-                "--no-interface", "--test-commands", "--test-pay-live"] + self.chain_args()
+                "--test-commands", "--test-pay-live"] + self.chain_args()
+        base += ["--interface-port", str(self.web[party.name])] if party.name in self.web else ["--no-interface"]
         if party.role == "host":
             args = base + ["--listen", "127.0.0.1:%s" % (self.port or "0")]
         else:

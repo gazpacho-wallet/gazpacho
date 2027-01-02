@@ -1034,6 +1034,73 @@ static int po_old_kept(const chp_chan_t *old, uint64_t had)   /* the restored ch
     if (PO_UNBOUND) return !old->active && old->snap.own_state.member_balance == had;
     return old->active && old->e.p.stopped && old->e.p.own_state.member_balance == had;
 }
+/* What the person is shown of A's channel `k`: its state, and 1 when an amount is given for what it holds, which is then
+ * in *has. */
+static uint8_t po_shown(const chp_chan_t *k, uint64_t *has)
+{
+    const wview_t *v = view_of(PO_A, GZ_VIEW_CHANNEL, k->view_id);
+    gz_bytes_t b;
+    const int got = vf(v, GZ_VCH_BALANCE, &b) && b.len == 8;
+    *has = got ? gz_get_u64(b.data) : UINT64_MAX;
+    return vf8(v, GZ_VCH_STATE);
+}
+
+/* Each state of a member's Live channel by its own name (gz_chp_state), the fact behind it set by hand and put back, and
+ * what the view says of one that pays and of one frozen: what it holds, not what it can send (rev473b H-1, L-2). */
+static void po_states(const ct_world_t *w)
+{
+    static gz_fund_t fund;
+    gz_node_t *c;
+    gz_fund_t *was_fund;
+    chp_chan_t *k, *copy;
+    uint64_t has;
+    int was_on;
+    if (!po_ready(w)) return;
+    c = N[PO_A].n;
+    k = po_ch(PO_A, PO_A);
+    CHECK(po_give(PO_A, 500, "s-in") && gz_chp_state(c, k) == GZ_CST_LIVE);
+    CHECK(po_shown(k, &has) == GZ_CST_LIVE && has == 500);
+    copy = malloc(sizeof *copy);
+    if (!copy) return;
+    *copy = *k;
+#define PO_ST(set, st) do { set; CHECK(gz_chp_state(c, k) == (st)); *k = *copy; } while (0)
+    PO_ST(k->have_link = 0, GZ_CST_HOST_AWAY);                     /* kills chp-state-host-away */
+    PO_ST(k->on_chain = 1, GZ_CST_ON_CHAIN);                       /* kills chp-state-on-chain */
+    PO_ST(k->active = 0, GZ_CST_NOT_BOUND);
+    PO_ST(k->from_backup = 1, GZ_CST_RESTORED);
+    PO_ST(k->e.frozen = 1, GZ_CST_FROZEN);                         /* kills chp-state-frozen */
+    PO_ST(k->e.p.failed = 1, GZ_CST_FAILED);                       /* kills chp-state-failed */
+    PO_ST(k->e.p.stopped = 1, GZ_CST_STOPPED);                     /* kills chp-state-stopped */
+    PO_ST(k->live.alias = 0, GZ_CST_OPENING);                      /* kills chp-state-opening */
+    PO_ST((k->live.have = 0, k->active = 0), GZ_CST_OPENING);
+    PO_ST(k->lv.q.saved = 1, GZ_CST_CLOSING);
+    c->chp->pay_ready = 0;
+    CHECK(gz_chp_state(c, k) == GZ_CST_HELD);                      /* kills chp-state-held */
+    c->chp->pay_ready = 1;
+    was_on = c->fund_on;
+    was_fund = c->fund;
+    memset(&fund, 0, sizeof fund);
+    fund.guard[0].used = 1;
+    memcpy(fund.guard[0].scope, k->scope, 32);
+    c->fund_on = 1;
+    c->fund = &fund;
+    fund.guard[0].state = GZ_FUND_G_LIVE;
+    CHECK(gz_chp_state(c, k) == GZ_CST_CHECKING);                  /* kills chp-state-checking */
+    fund.guard[0].conf_known = 1;
+    CHECK(gz_chp_state(c, k) == GZ_CST_LIVE);
+    fund.guard[0].state = GZ_FUND_G_REORGED;
+    CHECK(gz_chp_state(c, k) == GZ_CST_FUNDING);                   /* kills chp-state-funding */
+    c->fund_on = was_on;
+    c->fund = was_fund;
+#undef PO_ST
+    /* frozen, as its next event shows it: the 500 are there, and can be sent no more */
+    k->e.frozen = 1;
+    k->e.cfg.gate_passed = 0;
+    w_tip(PO_A, 1001);
+    CHECK(po_shown(k, &has) == GZ_CST_FROZEN && has == 500);
+    free(copy);
+}
+
 static void po_restored(const ct_world_t *w)
 {
     enum { PAST = GZ_PAY_EXPIRY_MAX_S + GZ_PAY_RESTORE_SLACK_S };
@@ -1067,6 +1134,9 @@ static void po_restored(const ct_world_t *w)
     CHECK(c->np.epoch != epoch && old->key_epoch == epoch && c->np.restore_open && np_restored_at(c) == UINT64_MAX);
     had = PO_UNBOUND ? old->snap.own_state.member_balance : old->e.p.own_state.member_balance;
     CHECK(had >= 430 && po_old_kept(old, had));
+    /* the page: it came back from a backup, and no number, neither the backup's nor 0 (rev473b H-1). Kills
+     * chp-state-restored-balance */
+    CHECK(po_shown(old, &t) == GZ_CST_RESTORED && t == UINT64_MAX);
     /* nothing but that it came with the backup need keep it out: not its epoch, nor its stop */
     if (!PO_UNBOUND) {
         const uint8_t shown = old->live.shown;
@@ -2251,6 +2321,7 @@ static void test_pay_on(void)
     po_run(po_no_walk);
     po_run(po_no_after);
     po_run(po_stop);
+    po_run(po_states);
     po_run(po_fee_changed);
     po_run(po_fee_frozen);
     po_run(po_closed);

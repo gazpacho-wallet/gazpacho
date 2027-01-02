@@ -504,6 +504,7 @@ def guarded_problems(ml, src, tool, reasons, ids, places):
 #      A target the tool builds only on some hosts (HOST_TARGETS: test_signer_ctime, where valgrind's headers
 #      are) is required where the build's CMakeCache.txt says this is such a host, and not checked elsewhere.
 #      A tool with a TARGETS list or a targets(BUILD) function is such a tool without being named here.
+#      A mutant whose name has a prefix of the tool's PROGRAM table may instead be compiled into that program.
 #   d. every object library and archive the exit configuration (exit_mutants.cfg) links is a target of the
 #      build.
 #   e. every program of the build such a tool runs (tool_runs) is one of the targets it builds: the api tool ran
@@ -824,8 +825,18 @@ def tool_inputs(src, dc, cases, lines, build=None):
                 "not checked: it compiles its own source lists"))
             continue
         unjudged = 0
+        # the program a mutant's name says it is also judged by (the node tool's PROGRAM: {prefix: (test, target,
+        # script)}), built for the mutants of that prefix alone: its sources count for them and for no other
+        programs = {}
+        for prefix, entry in (getattr(mod, "PROGRAM", {}).items() if how != "static" and idx is not None else ()):
+            programs[prefix] = target_compiles(src, idx, entry[1])
+            if programs[prefix] is None:
+                out.append((tool, entry[1], t["script"], "the tool builds and runs %s for its mutants %s*, which is "
+                            "no target of this build" % (entry[1], prefix)))
         for e in entries:
             f = os.path.normpath(e[1]) if e[1] else None
+            if any(f in (c or ()) for prefix, c in programs.items() if e[0].startswith(prefix)):
+                continue
             if f and f not in compiled and (how == "static" or f.endswith(".c")):
                 if how != "static" and elsewhere:
                     unjudged += 1   # perhaps compiled by the target this build lacks: judged where it is built
