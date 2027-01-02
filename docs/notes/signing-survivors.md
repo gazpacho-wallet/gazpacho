@@ -640,7 +640,7 @@ Written 2027-01-01 (job sigsurv, second part). #469 maps the two nights' survivo
 | `signing.c:214` `<` to `<=` | `needs_tick` | the timer runs for an exposure that is not there | killed: `test_sf_b_member_small_rules` (wb_safety.h) |
 | `signing.c:249` `==` to `!=` | `rec_of` | a record that did not fit is not an error: the step's messages leave without it | killed: `test_sn_lost_message_fails_the_step` (wb_survivors_nights.h) |
 | `signing.c:249` `return 0;` to `return 1;` | `rec_of` | a record that did not fit is appended, cut short, and released | killed: `test_sn_lost_message_fails_the_step` (wb_survivors_nights.h) |
-| `signing.c:324` deleted | `take_keys` | nothing outside the constant-time build, whose test reports it | proven |
+| `signing.c:324` deleted | `take_keys` | nothing | proven |
 | `signing.c:771` deleted | `drop_exposure` | when a dead round leaves the C7 set another one's outpoint leaves in its place | killed: `sf_dead_leaves_tree` (wb_safety.h) |
 | `signing.c:887` deleted | `add_exposure` | a new exposure inherits the lobby and the times of the one that held its place | killed: `test_sn_new_entry_is_clean` (wb_survivors_nights.h) |
 | `signing.c:888` deleted | `add_exposure` | a new exposure inherits the depth another ack was judged with | killed: `test_sn_new_entry_is_clean` (wb_survivors_nights.h) |
@@ -648,7 +648,7 @@ Written 2027-01-01 (job sigsurv, second part). #469 maps the two nights' survivo
 | `signing.c:1279` `\|\|` to `&&` | `load_round` | two creations whose outputs differ only in their index refuse each other | killed: `test_sn_nonce_step_asks_for_both` (wb_survivors_nights.h) |
 | `signing.c:1318` `>` to `>=` | `make_nonce` | nothing | proven |
 | `signing.c:1326` deleted | `make_nonce` | a nonce the signer returned and the engine refused stays in the slot | killed: `test_sn_port_nonce_refused` (wb_survivors_nights.h) |
-| `signing.c:1346` deleted | `make_nonce` | nothing outside the constant-time build, whose test reports it | proven |
+| `signing.c:1346` deleted | `make_nonce` | nothing | proven |
 | `signing.c:1373` `return 0;` to `return 1;` | `make_session` | a nonce that does not parse counts as combined: the host's fault becomes the signer's | killed: `test_sf_a_unparsable_nonce` (wb_safety.h) |
 | `signing.c:1394` deleted | `sign_item` | nothing | proven |
 | `signing.c:1403` `<=` to `<` | `sign_item` | nothing | proven |
@@ -770,4 +770,4 @@ Written 2027-01-01 (job sigsurv, second part). #469 maps the two nights' survivo
 | `signing.c:4053` `<` to `<=` | `gz_sign_wipe` | memory past the last round is wiped as a round | killed: `test_sf_b_walks_past_count` (wb_safety.h) |
 | `signing.c:4054` deleted | `gz_sign_wipe` | the round being loaded keeps its secrets after the engine is wiped | killed: `test_sn_pending_wiped` (wb_survivors_nights.h) |
 
-The tool prints a proven survivor as `TRIAGED`, by a key that holds while the line's code does (`docs/TESTING.md`, "Guarded triage"). Three marks of the constant-time build (324, 1346 and the earlier 1350) count as proven there: the tool builds no such program, and in the one that has them `test_signing_ctime` reports each when it is gone. The rows **memory-tested** and **memory-only** of the table above are not in the tool's list: they still print `SURVIVOR`.
+The tool prints a proven survivor as `TRIAGED`, by a key that holds while the line's code does (`docs/TESTING.md`, "Guarded triage"). Three of its proofs are of `GZ_SIGN_DECLASSIFY` marks (324, 1346 and the earlier 1350), which are no code outside the constant-time build, and the tool does not build that one. Each was run there too: without 1350 `test_signing_ctime` fails; without 324 or 1346 it passes, for the reasons in their proofs. The rows **memory-tested** and **memory-only** of the table above are not in the tool's list: they still print `SURVIVOR`.

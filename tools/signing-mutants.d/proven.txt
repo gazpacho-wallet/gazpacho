@@ -12,7 +12,7 @@
 # signing.c, < to <=: if (len < GZ_RMSG_HEADER) { em->st = GZ_ERR_NO_SPACE; return; }
 # proven signing.c/emit_send_r/4b30eec9411cec81: signing.c:188: every length that reaches it is 0 or a message the engine encoded or restored through saved_msg, each carrying at least its 34-byte round-id record after the 38-byte header: len == 38 never occurs.
 # signing.c, deleted: GZ_SIGN_DECLASSIFY(&ok, sizeof ok);
-# proven signing.c/take_keys/15886409cf0a193f: signing.c:324 is GZ_SIGN_DECLASSIFY, which outside the constant-time build is ((void)(p), (void)(n)) (265): no code. In that build test_signing_ctime, under valgrind, reports the branch on the secret when the line is gone.
+# proven signing.c/take_keys/15886409cf0a193f: signing.c:324 is GZ_SIGN_DECLASSIFY, which outside the constant-time build is ((void)(p), (void)(n)) (265): no code. In that build it only tells valgrind that ok is public; its test marks the keys secret after take_keys has returned (test_signing_ctime.c:62 and 90), so it passes without the line too (run 2027-01-02).
 # signing.c, || to &&: if (j == i || !e->work_txok[j] || !same(e->work_txid[j], spent, 32)) continue;
 # proven signing.c/check_def/94fd155401097eeb: signing.c:529 parses as (j == i && !txok[j]) || !same: item i parsed at 509, so j == i differs only if an item's txid equals the txid it spends (a hash cycle); for j != i a stale work_txid[j] leads only to the re-parse at 530, which fails and continues.
 # signing.c, > to >=: if (e->keep_mono_set && m > e->keep_mono) e->keep_now += m - e->keep_mono;
@@ -48,9 +48,9 @@
 # signing.c, > to >=: if (!port_open(e, r) || !r->sg_handle || i > 0xffff ||
 # proven signing.c/make_nonce/5f9f007fc57788d8: signing.c:1318: i is an item's index, below n_items, which check_def keeps at most GZ_SIGN_MAX_ITEMS (512): it is never 0xffff, the one value the two tests judge differently.
 # signing.c, deleted: GZ_SIGN_DECLASSIFY(&ok, sizeof ok);
-# proven signing.c/make_nonce/adfb8dbc9f428b09: signing.c:1346 is GZ_SIGN_DECLASSIFY, which outside the constant-time build is ((void)(p), (void)(n)) (265): no code. In that build test_signing_ctime, under valgrind, reports the branch on the secret when the line is gone.
+# proven signing.c/make_nonce/adfb8dbc9f428b09: signing.c:1346 is GZ_SIGN_DECLASSIFY, which outside the constant-time build is ((void)(p), (void)(n)) (265): no code. In that build it only tells valgrind that ok is public, which it is: secp256k1_keypair_sec copies the key and returns 1 whatever the key. test_signing_ctime passes without the line too (run 2027-01-02).
 # signing.c, deleted: GZ_SIGN_DECLASSIFY(&ok, sizeof ok);
-# proven signing.c/make_nonce/d11b00a6c78d7f3e: signing.c:1350 is GZ_SIGN_DECLASSIFY, which outside the constant-time build is ((void)(p), (void)(n)) (265): no code. In that build test_signing_ctime, under valgrind, reports the branch on the secret when the line is gone (#419).
+# proven signing.c/make_nonce/d11b00a6c78d7f3e: signing.c:1350 is GZ_SIGN_DECLASSIFY, which outside the constant-time build is ((void)(p), (void)(n)) (265): no code. In that build test_signing_ctime, under valgrind, reports the branch on the secret when the line is gone (#419; run again 2027-01-02).
 # signing.c, return 0; to return 1;: if (!ok) { wipe(&r->secnonce[i], sizeof r->secnonce[i]); return 0; }
 # proven signing.c/make_nonce/7d2bce694fb70adb: signing.c:1355: keypair_sec, musig_nonce_gen and pubnonce_serialize fail only on arguments the engine never passes (a keypair take_keys checked with keypair_pub, the round's keyagg cache, a fresh pubnonce); keep: the checklist requires checking the library's results
 # signing.c, return 0; to return 1;: !secp256k1_musig_nonce_process(e->cfg.ctx, &r->session[i], &agg, r->digest[i], &r->cache[i], NULL)) return 0;
