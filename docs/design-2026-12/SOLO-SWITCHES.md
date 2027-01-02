@@ -274,7 +274,7 @@ Rows 3 to 11 open in **one change** (SOLO-TREE.md 6). Any one alone fails closed
 | n | Any, the factory ended or its funding dead | any that can be read | Not compared: nothing of it can be acted on |
 | o | No proposal saved for a record's funding | any | Kept to its exit if an exit plan is saved, `builder-version-no-records`; else passed over: there is nothing to load |
 
-A host saves no `tree_profile` (one in a host's journal stays damage). Its version is its records' alone: rows h and m, else it loads. Kept to its exit, a host's channel over that tree is not set up, and no cooperative close of it is begun (`close_unavailable`) or asked again; its recovery is as it was.
+A host saves no `tree_profile` (one in a host's journal is a line in the log and nothing else). Its version is its records' alone: rows h and m, else it loads. Kept to its exit, a host's channel over that tree is not set up, and no cooperative close of it is begun (`close_unavailable`) or asked again; its recovery is as it was.
 
 **A `tree_profile` of a wrong shape** (rev474b H-1b; until then one short record refused the whole start): a field cut short, too long or missing, an even field more, a number twice. Its scope and funding still name its factory, and the proposal says which tree that is: kept to its exit, `builder-version-mismatch`, whether or not a right record stands beside it. **One that names no factory** (empty, or no scope or funding in it) may belong to any live factory that has no record of its own: those are kept to their exit and told; one with its own record goes on; the log says `builder-version-stray`. In a host's journal, which no host ever wrote one to, it is that line and nothing else. The funding engine refuses none of them.
 
