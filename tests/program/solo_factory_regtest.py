@@ -67,7 +67,7 @@ import pay_wallet as PW  # noqa: E402
 from d2_open_regtest import P2A, lines, parse_tx  # noqa: E402
 from lobby import conditions, parse_tlv, started, state, tlv  # noqa: E402
 from mine_blocks import mine_blocks  # noqa: E402
-from regtest_kit import RunClock, wait_for  # noqa: E402
+from regtest_kit import RunClock  # noqa: E402
 from slice1 import ACTIVE, TOOLS, Regtest, Terms, bury, chain_tx, funding_txid, has  # noqa: E402
 
 check = D.check
@@ -168,8 +168,8 @@ class Run:
         date a block past its tip and gives the first step that child."""
         tip = self.clock.net.tip()
         for p in self.alive():
-            mark = "chain-tip-synced height=%d" % tip
-            if not wait_for(lambda: any(mark in line for line in list(p.lines)[-400:]), 60):
+            # anywhere in what it said: many status answers can have come since, more than any fixed number of lines
+            if p.wait_for(r"chain-tip-synced height=%d\b" % tip, timeout=60) is None:
                 raise RuntimeError("%s did not read block %d to its end" % (p.name, tip))
         # and has acted on it: what it sends for a block it queues just after that line, so each program answers one
         # more command first (the clock where it is): its answer comes after the work that was before it
