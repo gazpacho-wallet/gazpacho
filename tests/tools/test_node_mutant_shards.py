@@ -15,7 +15,7 @@
    list comes in.
 2. The committed weights at CI's N shards: the fullest shard on the slowest
    runner seen (tools/mutate-node.py SLOW times its weights) plus the setup
-   (SETUP minutes) stays within ALARM (70 %) of the job's timeout-minutes.
+   (SETUP minutes, no less than the setup last measured) stays within ALARM (70 %) of the job's timeout-minutes.
    When it does not, the failure names the command that proposes a shard
    count and says it is a CI gating change needing a CI-change review.
 2a. New mutants need no edit of the weights file: default_s is "p95", the
@@ -168,6 +168,15 @@ def test_committed_weights():
                   need, need - 1))
 
 
+def test_setup():
+    """SETUP was 4.5 minutes until 2027-01-02, while a shard's setup took up to twice that."""
+    with open(mn.WEIGHTS) as f:
+        measured = json.load(f).get("setup_min")
+    low = lambda setup: measured is None or setup < measured
+    check(not low(SETUP), "SETUP (%.1f minutes) is no less than the longest setup measured (%s)" % (SETUP, measured))
+    check(low(4.5), "the 4.5 minutes it was are")
+
+
 def test_new_mutants():
     with open(mn.WEIGHTS) as f:
         raw = json.load(f)
@@ -310,7 +319,9 @@ def test_weights_tool():
         r = subprocess.run([sys.executable, "-I", WTOOL, "--weights", w] + logs,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         with open(w) as f:
-            got = json.load(f)["tests"]
+            data = json.load(f)
+        got = data["tests"]
+        check(data["setup_min"] == 2.1, "the longest setup, from a job's first line to its tree built and tested: %s" % data["setup_min"])
         # m-a: 4.5 (new log; the old log's first mutant is not timed); m-b: median of 10 and 20;
         # m-c: median of 10 and 1; m-d: 3
         want = {"gone": 7, "m-a": 4.5, "m-b": 15.0, "m-c": 5.5, "m-d": 3.0}
@@ -366,6 +377,7 @@ def test_weights_from_run():
 if __name__ == "__main__":
     test_pick()
     test_committed_weights()
+    test_setup()
     test_new_mutants()
     test_manifests()
     test_weights_tool()
