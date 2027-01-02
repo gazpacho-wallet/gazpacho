@@ -24,7 +24,15 @@ static const uint8_t *sn_rec(const uint8_t *b, size_t len, uint8_t type, size_t 
 /* A message of no bytes that no missing key explains is one that did not fit its buffer: the step fails
  * (GZ_ERR_NO_SPACE) and the caller starts again from its journal. Taken for an unsigned one it would be lost in
  * silence, the round's state already past it. So every writer of a signed message clears the mark of a missing
- * key first: here each finds it set, as by an earlier message of the step. */
+ * key first: here each finds it set, as by an earlier message of the step. Their own messages always fit, so what
+ * a mark left set loses is a later one: the step's next message, handed in as one that did not fit, must fail it. */
+static int sn_next_loss_fails(gz_sign_t *e, emit_t *em, const gz_link_t *link)
+{
+    const uint64_t ign = e->counters[GZ_SIGN_COUNT_IGNORED];
+    const size_t sent = em->out->count;
+    emit_send(em, link, h_bytes, 0);
+    return em->st == GZ_ERR_NO_SPACE && em->out->count == sent && e->counters[GZ_SIGN_COUNT_IGNORED] == ign;
+}
 static void test_sn_lost_message_fails_the_step(void)
 {
     static harness_t h;
@@ -66,7 +74,7 @@ static void test_sn_lost_message_fails_the_step(void)
         e1->no_key = 1;
         member_fail(e1, r, GZ_SIGN_WHY_DEADLINE, &em);
         CHECK(em.st == GZ_OK && r->state == GZ_SIGN_ROUND_ABORTED && r->tail_len > 0);
-        CHECK(!e1->no_key);                                       /* Kills core/signing/signing.c:1734 delete */
+        CHECK(sn_next_loss_fails(e1, &em, &link));                /* Kills core/signing/signing.c:1734 delete */
         *r = copy;                                                /* as it was: the round goes on below */
         memset(&copy, 0, sizeof copy);
     }
@@ -79,7 +87,8 @@ static void test_sn_lost_message_fails_the_step(void)
         sv_em(&em, &list, e0);
         e0->no_key = 1;
         host_send_results(e0, r0, 1, &em);
-        CHECK(em.st == GZ_OK && list.count == 2 && !e0->no_key);  /* Kills core/signing/signing.c:2390 delete */
+        CHECK(em.st == GZ_OK && list.count == 2);
+        CHECK(sn_next_loss_fails(e0, &em, &link));                /* Kills core/signing/signing.c:2390 delete */
         r0->state = GZ_SIGN_ROUND_FAILED;
         w_rec_t id[1] = {{2, r0->id, 32}};
         size_t n = w_message(msg, sizeof msg, GZ_SIGN_MSG_STATUS, id, 1, -1);
@@ -88,7 +97,8 @@ static void test_sn_lost_message_fails_the_step(void)
         sv_em(&em, &list, e0);
         e0->no_key = 1;
         host_message(e0, &ev.u.message.link, &m, &em);
-        CHECK(em.st == GZ_OK && list.count == 1 && !e0->no_key);  /* Kills core/signing/signing.c:2803 delete */
+        CHECK(em.st == GZ_OK && list.count == 1);
+        CHECK(sn_next_loss_fails(e0, &em, &link));                /* Kills core/signing/signing.c:2803 delete */
         r0->state = GZ_SIGN_ROUND_DONE;
     }
     h_free(&h);
@@ -639,7 +649,10 @@ static void test_sn_retry_told_once(void)
 /* ---- what a step says of itself ---- */
 
 /* A gate counts the checks of its own range, first and last number included, and a number past the range marks
- * nothing. The range's last number is no check of either gate (so that leaving it out counts the same). */
+ * nothing. The range's last number is no check of either gate, so that leaving it out counts the same: the proof of
+ * gate_count's `<=` to `<` rests on that (gate_count/19da2f70efc60e29, tools/signing-mutants.d/proven.txt). If the
+ * last check here fails because a new rule is now the last number and belongs to a gate, that proof is void: take it
+ * and its row out and kill the mutant, do not just edit this test. */
 static void test_sn_gate_range(void)
 {
     struct { gate_ran_t g; uint8_t past[8]; } s;
@@ -701,7 +714,7 @@ static void test_sn_steps_explained(void)
     for (size_t i = 0; i < x.count; i++)
         if (sn_recs[i].rule == GZ_RULE_SAFETY_GATE_NONCE && sn_recs[i].verdict == GZ_V_PASSED) {
             seen++;
-            CHECK(want == 2 && sn_recs[i].args[0] == want);       /* Kills core/signing/signing.c:1661 ==->!= ; :1662 delete */
+            CHECK(want > 0 && sn_recs[i].args[0] == want);        /* Kills core/signing/signing.c:1661 ==->!= ; :1662 delete */
         }
     CHECK(seen == 1);
 

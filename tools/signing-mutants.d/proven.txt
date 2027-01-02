@@ -218,7 +218,7 @@
 # sign_tx.c, > to >=: if (!varint(p, len, &at, &v) || v > len - at) return 0;
 # proven sign_tx.c/gz_sign_tx_parse/c0f8b3db7423eebd: sign_tx.c:118: v == len - at leaves at == len and 116, 123 or 128 refuses (no lock time left): 0 either way; only the unread outputs_end differs.
 # sign_tx.c, > to >=: if (!varint(p, len, &at, &v) || v > len - at) return 0;
-# proven sign_tx.c/gz_sign_tx_parse/b0470c1f8c700748: sign_tx.c:124: a witness item of v == len - at leaves at == len and 128 (4 bytes of lock time) refuses; nothing is written between.
+# proven sign_tx.c/gz_sign_tx_parse/b0470c1f8c700748: sign_tx.c:124: a witness item of v == len - at leaves at == len and 128 (4 bytes of lock time) refuses: 0 either way. The mutant refuses before 125, so witness_item and witness_len stay unset on that 0 return; no caller in core/ or signer/ reads the struct after a 0.
 # sign_tx.c, >= to >: if (at >= tx->outputs_end || tx->outputs_end - at < 9) return 0;
 # proven sign_tx.c/gz_sign_tx_output/8d3dc874ddd14179: sign_tx.c:207: at at == outputs_end the second clause (0 < 9) still returns 0.
 # sign_tx.c, || to &&: if (at >= tx->outputs_end || tx->outputs_end - at < 9) return 0;
@@ -237,10 +237,12 @@
 # proven sign_tx.c/tx_scan/1331f347cfeef7c6: sign_tx.c:233: v == len - at leaves at == len, so 235 (len - at < 4) refuses; nothing happens between the two checks.
 # sign_tx.c, < to <=: if (len - at < 4) return 0;
 # proven sign_tx.c/tx_scan/444c3c1c7894bdf5: sign_tx.c:235: with exactly 4 bytes left the original sets at = len and 230 or 238 refuses before any write: same 0, ins untouched.
+# sign_tx.c, > to >=: if (!varint(p, len, &at, &n) || n == 0 || n > len) return 0;
+# proven sign_tx.c/tx_scan/7fb95fa210634d44: sign_tx.c:238: n == len outputs need at least 9n > len bytes, so 241 or 244 refuses before the last of them: tx_scan returns 0 either way. Only *amount, *script and *script_len, written for an output read before that, differ on a 0 return (unspecified; the only caller that asks for an output, signing.c 1182, returns at once).
 # sign_tx.c, < to <=: if (len - at < 8) return 0;
-# proven sign_tx.c/tx_scan/bb84d553a595175f: sign_tx.c:241: with exactly 8 bytes left the amount ends the bytes, and the script's compact size that follows fails at at == len (85): 0 either way; only *amount on a 0 return differs (unspecified; the only caller returns at once), as at 244.
+# proven sign_tx.c/tx_scan/bb84d553a595175f: sign_tx.c:241: with exactly 8 bytes left the amount ends the bytes, and the script's compact size that follows fails at at == len (85): 0 either way, and nothing is written before it (*amount is, at 245).
 # sign_tx.c, > to >=: if (!varint(p, len, &at, &v) || v > len - at) return 0;
-# proven sign_tx.c/tx_scan/06cc52e32c161e9a: sign_tx.c:244: v == len - at leaves at == len, so 248 (or the next output's 241) refuses; only *amount/*script written on a 0 return differ (unspecified; the only caller, signing.c 1182, returns at once).
+# proven sign_tx.c/tx_scan/06cc52e32c161e9a: sign_tx.c:244: v == len - at leaves at == len, so 248 (or the next output's 241) refuses; only *amount, *script and *script_len written on a 0 return differ (unspecified; the only caller, signing.c 1182, returns at once).
 # sign_tx.c, == to !=: err = kind == GZ_SIGN_MSG_PARTIALS ? gz_rmsg_partial_sigs_decode(r, rn, &d.l) : gz_rmsg_tier_result_decode(r, rn, &d.l);
 # proven sign_tx.c/gz_sign_decode/c3adf52d032c6b50: sign_tx.c:311 only swaps two decoders that are the same function (return list68(...), round_msg.c 411-412).
 # round_msg.c, deleted: p->placement = 0;

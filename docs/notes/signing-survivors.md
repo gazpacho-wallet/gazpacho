@@ -546,7 +546,7 @@ A loop one entry past its count, where the entry past it is still inside the eng
 | 361 | sign_tx.c:116 | `<` → `<=` | gz_sign_tx_parse | 12-18,12-21 | equivalent (r1: proof rewritten) | sign_tx.c:116: with exactly 8 bytes left the original's varint at 118 fails at at == len: 0 either way, no output field differs. |
 | 362 | sign_tx.c:118 | `>` → `>=` | gz_sign_tx_parse | 12-18,12-21,12-24 | equivalent (r1: proof rewritten) | sign_tx.c:118: v == len - at leaves at == len and 116, 123 or 128 refuses (no lock time left): 0 either way; only the unread outputs_end differs. |
 | 363 | sign_tx.c:123 | `\|\|` → `&&` | gz_sign_tx_parse | here | killed | test_round_msg test_tx_reader_survivors: a witness count other than 1 is refused |
-| 364 | sign_tx.c:124 | `>` → `>=` | gz_sign_tx_parse | 12-18 | equivalent (r1: proof rewritten) | sign_tx.c:124: a witness item of v == len - at leaves at == len and 128 (4 bytes of lock time) refuses; nothing is written between. |
+| 364 | sign_tx.c:124 | `>` → `>=` | gz_sign_tx_parse | 12-18 | equivalent (r1: proof rewritten) | sign_tx.c:124: a witness item of v == len - at leaves at == len and 128 (4 bytes of lock time) refuses: 0 either way. The mutant refuses before 125, so witness_item and witness_len stay unset on that 0 return; no caller in core/ or signer/ reads the struct after a 0. |
 | 365 | sign_tx.c:124 | `\|\|` → `&&` | gz_sign_tx_parse | 12-18 | killed | test_round_msg test_tx_reader_survivors: a non-minimal witness item length (fd 2000) refused |
 | 366 | sign_tx.c:159 | `<` → `<=` | gz_sign_tx_sighash | here | memory-tested: killed under ASan+UBSan only | test_round_msg under ASan+UBSan: "shift exponent 64 is too large" at sign_tx.c:159 (every sighash computes it) |
 | 367 | sign_tx.c:196 | `\|\|` → `&&` | gz_sign_tx_verify | here | killed | test_round_msg test_signed_tx_survivors: a signed spend with a byte before its lock time is refused |
@@ -575,7 +575,7 @@ A loop one entry past its count, where the entry past it is still inside the eng
 | 390 | sign_tx.c:235 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: cut after an input's script refused |
 | 391 | sign_tx.c:241 | `return 0;` → `return 1;` | tx_scan | 12-18 | killed | test_round_msg test_tx_scan_survivors: a cut inside an output's amount is refused |
 | 392 | sign_tx.c:242 | `<` → `<=` | tx_scan | 12-18 | memory-tested: killed under ASan+UBSan only | test_round_msg under ASan+UBSan: "shift exponent 64 is too large" at sign_tx.c:242 |
-| 393 | sign_tx.c:244 | `>` → `>=` | tx_scan | 12-18 | equivalent (r1: proof rewritten) | sign_tx.c:244: v == len - at leaves at == len, so 248 (or the next output's 241) refuses; only *amount/*script written on a 0 return differ (unspecified; the only caller, 1142, returns at once). |
+| 393 | sign_tx.c:244 | `>` → `>=` | tx_scan | 12-18 | equivalent (r1: proof rewritten) | sign_tx.c:244: v == len - at leaves at == len, so 248 (or the next output's 241) refuses; only *amount, *script and *script_len written on a 0 return differ (unspecified; the only caller, 1142, returns at once). |
 | 394 | sign_tx.c:244 | `\|\|` → `&&` | tx_scan | 12-18,12-21 | killed | test_round_msg test_tx_reader_survivors: non-minimal script length refused |
 | 395 | sign_tx.c:244 | `return 0;` → `return 1;` | tx_scan | 12-18,12-21,12-24 | killed | test_round_msg test_tx_reader_survivors: non-minimal / overlong script length refused |
 | 396 | sign_tx.c:307 | `<` → `<=` | gz_sign_decode | 12-18,12-21 | memory-tested: killed under ASan+UBSan only | test_round_msg, the 256-entry nonce list under ASan+UBSan: the decoder's entry table is not written past its 256 places |
@@ -606,7 +606,7 @@ A loop one entry past its count, where the entry past it is still inside the eng
 
 ## The 153 of the nights of 2026-12-27 and 12-29
 
-Written 2027-01-01 (job sigsurv, second part). #469 maps the two nights' survivors to main d9a4f6e0 and names 153 that have no row in the table above. `core/signing` is the same on main f6cecc52, where this section's line numbers stand. `take_slot` has since learned to keep a round the embedding still reads (`cfg.keep`, #462), so the lines after 730 stand a few lines further on; the proofs that speak of a round leaving memory (825, 828, 849, 3227) were read again against it, and 3227 now names the kept rounds too. #462 adds eight mutants in `take_slot`, beyond the 153: the tests kill seven, and the eighth (`<` to `<=` between two kept rounds) is proven as its neighbours are.
+Written 2027-01-01 (job sigsurv, second part). #469 maps the two nights' survivors to main d9a4f6e0 and names 153 that have no row in the table above. `core/signing` is the same on main f6cecc52, where this section's line numbers stand. `take_slot` has since learned to keep a round the embedding still reads (`cfg.keep`, #462), so the lines after 730 stand a few lines further on; the proofs that speak of a round leaving memory (825, 828, 849, 3227) were read again against it, and 3227 now names the kept rounds too. #462 adds eight mutants in `take_slot`, beyond the 153: the tests kill seven, and the eighth (`<` to `<=` between two kept rounds) is proven as its neighbours are. The review of this work (rev470a) found one more survivor outside the 153, `sign_tx.c:238` `>` to `>=`, harmless and now proven.
 
 **Against the table above, by the line's text and its place.** None of the 153 is a mutant of the table: each is another line, or another mutation of one. 32 share their text and their mutation with a row (`drop_keys(e);`, `e->no_key = 0;`, `memset(m, 0, sizeof *m);`), but of a statement elsewhere, and that row's proof speaks of that place alone. So no proof was carried over, and the tool's list (below) keys a proof by the function too. The other way round, every proof of the table above still stands on today's lines: 92 of its 93 lines are unchanged and their premises were read again against the engine's changes since (the C7 closing of an output, the saved result of design 2). Row 167's line changed (`return;` became `return 0;` when its function was split): its proof was argued again, at 2480.
 
@@ -670,10 +670,10 @@ Written 2027-01-01 (job sigsurv, second part). #469 maps the two nights' survivo
 | `signing.c:1678` deleted | `member_begin_tier` | keys stay in memory after the signer refused a nonce | killed: `test_sn_port_nonce_refused` (wb_survivors_nights.h) |
 | `signing.c:1725` deleted | `member_fail` | a failed round's refusal has no step to belong to | killed: `test_sn_steps_explained` (wb_survivors_nights.h) |
 | `signing.c:1726` deleted | `member_fail` | a failed round leaves no record of its reason | killed: `test_sn_steps_explained` (wb_survivors_nights.h) |
-| `signing.c:1734` deleted | `member_fail` | an abort lost for want of room passes as "no key": the step is released without it | killed: `test_sn_lost_message_fails_the_step` (wb_survivors_nights.h) |
+| `signing.c:1734` deleted | `member_fail` | a message of the step lost for want of room, after the abort, passes as "no key": the step is released without it | killed: `test_sn_lost_message_fails_the_step` (wb_survivors_nights.h) |
 | `signing.c:1808` deleted | `member_propose` | a proposal's checks have no step to belong to | killed: `test_sn_gate_range` (wb_survivors_nights.h) |
 | `signing.c:1838` deleted | `member_propose` | a member with no free slot refuses in silence; the host waits out the step | killed: `test_sf_b_proposal_answers` (wb_safety.h) |
-| `signing.c:1839` deleted | `member_propose` | keys stay in memory after a proposal refused for want of a slot | killed: `test_sn_keys_let_go` (wb_survivors_nights.h) |
+| `signing.c:1839` deleted | `member_propose` | after a proposal refused for want of a slot, keys stay in memory until the public call returns | killed: `test_sn_keys_let_go` (wb_survivors_nights.h) |
 | `signing.c:1848` deleted | `member_propose` | a proposal the signer refused is not counted | killed: `test_port_refused` (test_signing.c) |
 | `signing.c:1877` `<` to `<=` | `exposure_record` | the exposure record takes an entry from past the last item | killed: `test_sn_exposure_record_items` (wb_survivors_nights.h) |
 | `signing.c:1878` `<` to `<=` | `exposure_record` | nothing | proven |
@@ -692,12 +692,12 @@ Written 2027-01-01 (job sigsurv, second part). #469 maps the two nights' survivo
 | `signing.c:2148` deleted | `member_refuse_ack` | a round whose ack was refused is given up at once: its deadline counts from before | killed: `test_sf_b_member_small_rules` (wb_safety.h) |
 | `signing.c:2221` `>=` to `>` | `member_complete` | nothing | proven |
 | `signing.c:2241` deleted | `member_complete` | an acked round's first resend comes early | killed: `test_sf_b_member_small_rules` (wb_safety.h) |
-| `signing.c:2390` deleted | `host_send_results` | a lost message of the host's results passes as "no key": the step is released without it | killed: `test_sn_lost_message_fails_the_step` (wb_survivors_nights.h) |
+| `signing.c:2390` deleted | `host_send_results` | a message of the step lost for want of room, after the results, passes as "no key": the step is released without it | killed: `test_sn_lost_message_fails_the_step` (wb_survivors_nights.h) |
 | `signing.c:2540` `==` to `!=` | `host_release_held` | early nonces of the next tier are not taken up, and the round waits for a resend | killed: `test_sf_b_host_nonce_lists` (wb_safety.h) |
 | `signing.c:2574` `>=` to `>` | `exact_items` | a list one entry short is read past its end | killed: `test_sf_b_host_nonce_lists` (wb_safety.h) |
 | `signing.c:2626` `return 0;` to `return 1;` | `host_nonces_complete` | nothing | proven |
 | `signing.c:2718` `<` to `<=` | `excused_before` | memory past the last round is read as a round | killed: `test_sf_b_kept_answers_paced` (wb_safety.h) |
-| `signing.c:2803` deleted | `host_message` | a lost abort passes as "no key": the step is released without it | killed: `test_sn_lost_message_fails_the_step` (wb_survivors_nights.h) |
+| `signing.c:2803` deleted | `host_message` | a message of the step lost for want of room, after the abort, passes as "no key": the step is released without it | killed: `test_sn_lost_message_fails_the_step` (wb_survivors_nights.h) |
 | `signing.c:2854` `&&` to `\|\|` | `kept_message` | a kept round answers nobody, or everybody, whatever the time | killed: `test_sf_b_kept_answers_paced` (wb_safety.h) |
 | `signing.c:2854` `<` to `<=` | `kept_message` | a kept round's second answer comes a tick late | killed: `test_sf_b_kept_answers_paced` (wb_safety.h) |
 | `signing.c:2854` `+ 1` to `- 1` | `kept_message` | a kept round answers again two ticks late | killed: `test_sf_b_kept_answers_paced` (wb_safety.h) |
@@ -712,7 +712,7 @@ Written 2027-01-01 (job sigsurv, second part). #469 maps the two nights' survivo
 | `signing.c:2961` deleted | `host_begin` | nothing | proven |
 | `signing.c:2964` `==` to `!=` | `host_begin` | nothing | proven |
 | `signing.c:2978` deleted | `host_begin` | a round the host's signer refused is not counted | killed: `test_port_refused` (test_signing.c) |
-| `signing.c:2984` deleted | `host_begin` | the host's keys stay in memory after its begin | killed: `test_sn_keys_let_go` (wb_survivors_nights.h) |
+| `signing.c:2984` deleted | `host_begin` | the host's keys stay in memory after its begin until the public call returns | killed: `test_sn_keys_let_go` (wb_survivors_nights.h) |
 | `signing.c:3019` deleted | `host_retry` | the retry hook is handed what was on the stack | killed: `test_sf_b_begin_bounds` (wb_safety.h) |
 | `signing.c:3021` `==` to `!=` | `host_retry` | a retry that began is reported as not begun (a second outcome), one that did not as begun (none) | killed: `test_sn_saved_finals_are_the_results` (wb_survivors_nights.h) |
 | `signing.c:3042` `return 1;` to `return 0;` | `host_tick_due` | a round past its deadline is failed, and the same tick then resends for it | killed: `test_sf_b_one_round_a_step` (wb_safety.h) |
