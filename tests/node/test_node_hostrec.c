@@ -1212,6 +1212,7 @@ static void test_life(void)
     CHECK_EQ(S.from[0], FORCE_BY); CHECK_EQ(S.by[0], FORCE_BY); CHECK_EQ(S.why[0], GZ_XF_WHY_END_OF_LIFE);
     connect_member(2, 1);
     CHECK_EQ(S.notes[2], 1);                               /* who comes later hears it then */
+    CHECK_EQ(S.notes[0], 1); CHECK_EQ(S.notes[1], 1);      /* and nobody else again. Kills rec-notice-any-link. */
     connect_member(0, 0);
     connect_member(0, 1);
     CHECK_EQ(S.notes[0], 2);                               /* and at every new connection. Kills rec-notice-once. */
@@ -1555,6 +1556,33 @@ static void test_restored(void)
     }
 }
 
+/* A factory planned after a restore, under the key epoch the restore drew: its record says that epoch, so at every later
+ * start the host may publish, and gets its capital back. */
+static void test_planned_after_restore(void)
+{
+    chain_at(FORCE_BY - 400u);
+    host_new(FORCE_BY - 100u);
+    make_def(FORCE_BY - 100u);
+    machine();
+    look(HONEST, 0);
+    N.restored = 1;
+    restart();
+    N.restored = 0;
+    look(HONEST, 0);
+    restart();                                             /* the restore's own run plans nothing */
+    look(HONEST, 0);
+    CHECK(!N.n->restored && N.n->np.have_epoch && N.n->np.epoch != 0);
+    CHECK(strcmp(arm(), "200 ") == 0);
+    look(HONEST, 0);
+    fair(10);
+    restart();
+    while (CH.tip < FORCE_BY + 6u) fair(1);
+    for (uint32_t m = 0; m < NM; m++) {
+        CHECK_EQ(ledger().host[m], 100000);                /* Kills rec-plan-epoch-zero. */
+        CHECK(!S.lost[m]);
+    }
+}
+
 static void test_wrong_clock(void)
 {
     static const int64_t BY[] = { 40 * 86400, -40 * 86400, 7200, -7200 };
@@ -1737,6 +1765,7 @@ static void rules(void)
     test_a_later_last_start();
     test_two_at_once();
     test_restored();
+    test_planned_after_restore();
     test_wrong_clock();
     test_unanswered();
     test_old_programs();

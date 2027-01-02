@@ -28,17 +28,22 @@ counts as opened when
     lines joined;
 (c) a line of LOCKS is gone or altered, or stands inside a condition; or a function that carries a lock is not, word for
     word without its comments, the one this check knows (BODIES), so a branch put in front of a lock fails as one put in it
-    does; or such a function is defined a second time, in any source file; or a source file asks one of the three names
-    more or less often than it does today (USES).
+    does; or such a function is defined a second time, in any layout, in any file that is not prose or data (DOC); or a
+    source file asks one of the three names more or less often than it does today (USES), or in a directive that is not one
+    of DIRECTIVES, whole; or a word of a lock's line, or a lower-case word of a locked function, is a macro outside the
+    tests (MACROS);
+(d) a source file includes a file of DOC, which this check does not read, or one whose name is not written out.
 The option's name may stand in no other build file and no other script, and the three commands are known whole
 (UNTIL_TESTS): a fourth use, or one word more in any of them, fails until this file is changed. Once the switch is open the
 payment run may have --until-payments in the option's place, or nothing; while it is shut, neither. That word too may stand
 in no other build file or script. The self-test opens the switch by each route, in copies of the real files. A change of a function in BODIES that leaves its lock shut
 gives the check the new digest, which the finding prints; the change that opens the switch takes the entry out.
 What it cannot see: what the two scripts of UNTIL_SCRIPTS do themselves, since they may name the options (one that takes
-today's refusal as its end without being given the option passes); a test that a property switches off; a name put
-together from parts in a build file; a lock whose function stands while its caller is cut away or goes to a new function
-of another name; a header put in front of a locked file's own. The outcome test's run on that head is asked for those.
+today's refusal as its end without being given the option passes); a test that a property switches off; a name put together
+from parts in a build file; a lock whose function stands while its caller is cut away or goes to a new function of another name; a header put in front of a locked file's own, or any file a build file
+gives the compiler by an option (-include); a second definition with its parameters declared after the brackets, or with a
+word between them and the body; the value of a constant a locked function names in capitals, if no line of LOCKS has it.
+The outcome test's run on that head is asked for those.
 """
 import functools
 import hashlib
@@ -128,6 +133,20 @@ USES = {
     "signer/hold.c": (1, 0, 3),
 }
 DOC = re.compile(r"\.(?:md|txt|json|png|svg|ico|gz|bin|dat|pdf|woff2?)$")   # prose and data no compiler is given
+INCLUDE = re.compile(r"^[ \t]*(?:#|%:|\?\?=)[ \t]*(?:include|include_next|import|embed)\b[ \t]*([^\n]*)", re.M)
+DEFINE = re.compile(r"^[ \t]*(?:#|%:|\?\?=)[ \t]*define[ \t]+(\w+)([^\n]*)", re.M)
+CONDITION = re.compile(r"^[ \t]*(?:#|%:|\?\?=)[ \t]*((?:el)?if\w*\b[^\n]*)", re.M)
+WORD = re.compile(r"[A-Za-z_]\w*")
+# the words of LOCKS that are macros outside the tests, each with its file and its text, and the only conditions, whole, that
+# name one of the three switches there
+MACROS = {
+    "GZ_TREE_SPARE_RULE_1": ("core/tree/include/gazpacho/tree.h", "1"),
+    "GZ_TREE_BUILDER_VERSION_MAX": ("core/tree/include/gazpacho/tree.h", None),     # judged by itself (opened)
+    "GZ_CT_SOLO": ("core/node/chanterms.h", "(GZ_TREE_BUILDER_VERSION_MAX >= 3u)"),
+    "GZ_SG_SOLO_HOLD": ("signer/hold.c", "(GZ_TREE_BUILDER_VERSION_MAX >= 3u)"),
+}
+DIRECTIVES = {"core/node/chanterms.h": "ifndef GZ_CT_SOLO", "core/node/exitslot.c": "if GZ_CT_SOLO",
+              "core/node/signslot.c": "if GZ_CT_SOLO", "signer/hold.c": "ifndef GZ_SG_SOLO_HOLD"}
 C_FILE = re.compile(r"\.(?:c|h|cc|cpp|inc)(?:\.in)?$")
 UNTIL, UNTIL_FILE = "--until-the-switch", "program/CMakeLists.txt"
 PAYS = "--until-payments"      # the word of the next lock: in no other place either
@@ -167,6 +186,18 @@ def bodies(text, function):
     """Every definition of `function` in `text` (no comments), blanks aside."""
     found = re.findall(r"^(?:[A-Za-z_][^\n;{}()]*)\b%s\s*\([^;{}]*\)\s*\{.*?^\}" % function, text, re.M | re.S)
     return [" ".join(f.split()) for f in found]
+
+
+def definitions(text, function):
+    """How many bodies `function` is given in `text` (no comments), whatever its layout: the name, its brackets, a brace."""
+    n = 0
+    for m in re.finditer(r"\b%s\s*\(" % function, text):
+        depth, i = 1, m.end()
+        while i < len(text) and depth:
+            depth += {"(": 1, ")": -1}.get(text[i], 0)
+            i += 1
+        n += re.match(r"\s*(?:\{|<%|\?\?<)", text[i:i + 200]) is not None
+    return n
 
 
 def digest(body):
@@ -226,6 +257,7 @@ def stands(text, line):
 def opened(root):
     """What of the switch is not shut, by the routes of D-switch1-3; empty while every lock stands."""
     out, sources, uses, held = [], {}, {}, {b[2]: [] for b in BODIES}
+    given, macros = {b[2]: {} for b in BODIES}, []
     locked = {VERSION_FILE} | {lock[1] for lock in LOCKS} | {b[1] for b in BODIES}
     for d, sub, names in os.walk(root):
         rel = os.path.relpath(d, root).replace(os.sep, "/")
@@ -240,11 +272,25 @@ def opened(root):
             for how, what in SETS_SWITCH.findall(joined(text)):
                 if how == "undef" or name != SETS_IN[what]:
                     out.append("%s sets %s" % (name, what))
+            tests = "tests" in name.split("/")
+            lines = joined(text)
+            for function in held:
+                if function in text and definitions(lines, function):
+                    given[function][name] = definitions(lines, function)
+            if not tests and not build:
+                macros += [(name, word, " ".join(rest.split())) for word, rest in DEFINE.findall(lines)]
+                for what in INCLUDE.findall(lines):
+                    m = re.match(r'"([^"]*)"|<([^>]*)>', what)
+                    if not m or DOC.search(m.group(1) or m.group(2) or ""):
+                        out.append("%s includes what this check does not read: %s" % (name, what.strip()))
+                for what in CONDITION.findall(lines):
+                    if any(re.search(r"\b%s\b" % w, what) for w in NAMES) and " ".join(what.split()) != DIRECTIVES.get(name):
+                        out.append("%s asks a switch in a condition this check does not know: %s" % (name, what.strip()))
             if C_FILE.search(n):
                 text = code(text)
                 if name in locked:
                     sources[name] = text
-                if "tests" not in name.split("/"):
+                if not tests:
                     count = tuple(len(re.findall(r"\b%s\b" % w, text)) for w in NAMES)
                     if any(count):
                         uses[name] = count
@@ -279,7 +325,14 @@ def opened(root):
             out.append("%s: %s: %s, which carries the lock, is not the one this check knows (%s): read the whole function; if "
                        "its lock is still shut, give BODIES the new digest"
                        % (name, row, function, ", ".join(digest(b) for b in here) or "not there"))
-        out += ["%s defines %s again (%s)" % (f, function, row) for f, _ in held[function] if f != name]
+        out += ["%s defines %s again (%s)" % (f, function, row) for f, n in sorted(given[function].items())
+                if f != name or n != 1]
+    fixed = {w for lock in LOCKS for w in WORD.findall(lock[2])}
+    inside = {w for function in held for _, b in held[function] for w in WORD.findall(b) if w != w.upper()}
+    for name, word, rest in macros:
+        known = MACROS.get(word)
+        if (word in fixed or word in inside) and (not known or known[0] != name or known[1] not in (None, rest)):
+            out.append("%s makes a macro of %s, a word of a lock or of a locked function" % (name, word))
     for name in sorted(set(uses) | set(USES)):
         if uses.get(name) != USES.get(name):
             out.append("%s: names %s %s times, not %s" % (name, ", ".join(NAMES), uses.get(name, (0, 0, 0)),
@@ -424,6 +477,23 @@ def self_test():
          swap("signer/hold.c", "if (GZ_SG_SOLO_HOLD && ", "if ((GZ_SG_SOLO_HOLD || solo_word) && ")),
         ("(c) the node's switch asked with a word beside it",
          swap("core/node/chanterms.c", "if (!GZ_CT_SOLO) return GZ_CT_WRONG;", "if (!GZ_CT_SOLO && !solo_word) return GZ_CT_WRONG;")),
+        ("(c) the node's switch asked in its own condition with a word beside it", {"core/node/exitslot.c":
+         shut["core/node/exitslot.c"].replace("#if GZ_CT_SOLO", "#if GZ_CT_SOLO || defined(GZP_TEST_BUILD)", 1)}),
+        ("(c) the same on a continued line", {"core/node/signslot.c":
+         shut["core/node/signslot.c"].replace("#if GZ_CT_SOLO", "#if GZ_CT_SOLO \\\n || defined(GZP_TEST_BUILD)", 1)}),
+        ("(c) a field of a lock's line renamed in the locked file",
+         add("core/tree/include/gazpacho/tree.h", "#define has_slot_kinds has_slot_kinds && !gz_w\n")),
+        ("(c) a constant of a lock's line renamed elsewhere", {"program/solo.h": "#define SG_SHAPE_NONE SG_SHAPE_SOLO\n"}),
+        ("(c) a constant of a lock's line with another value",
+         {VERSION_FILE: re.sub(r"(#define GZ_TREE_SPARE_RULE_1[ \t]+)1\b", r"\g<1>7", shut[VERSION_FILE])}),
+        ("(c) a function that a locked one calls put away by a macro", {"program/solo.h": "#define fail(v, c, m) (void)0\n"}),
+        ("(c) a second definition, its type on a line of its own",
+         {"core/tree/solo.c": "int\ngz_tree_proposal_rule(const void *p, int f)\n{\n    return 3;\n}\n"}),
+        ("(c) a second definition on one line", {"core/tree/solo.c": "int gz_tree_proposal_rule(int (*f)(int)) { return 3; }\n"}),
+        ("(c) a second definition in a .def file", {"core/tree/solo.def": "int gz_tree_proposal_rule(int a)\n{ return 3; }\n"}),
+        ("(d) a file of prose included", {"program/solo.c": '#include "solo.txt"\n', "program/solo.txt": define % "3u"}),
+        ("(d) a file of data included, in angle brackets", {"program/solo.c": "#  include <gazpacho/solo.json>\n"}),
+        ("(d) an include by a macro's name", {"program/solo.c": "#include SOLO_FILE\n"}),
         ("(c) the node's switch asked in one more place", {"core/node/solo.c": "int solo(void) { return GZ_CT_SOLO || word; }\n"}),
         ("(c) the node's walk compiled in every build", {"core/node/exitslot.c":
          shut["core/node/exitslot.c"].replace("#if GZ_CT_SOLO", "#if 1", 1)}),
@@ -460,6 +530,11 @@ def self_test():
              ("opened, the payment run alone keeps the option", up, tests("", UNTIL, UNTIL), 1),
              ("opened, the outcome test alone keeps it", up, tests(UNTIL, pays, pays), 1),
              ("a comment names the version", add("core/tree/CMakeLists.txt", "# GZ_TREE_BUILDER_VERSION_MAX is 2\n"), left, 0),
+             ("a locked function called in a condition",
+              {"core/tree/user.c": "int f(int p) { if (gz_tree_proposal_rule(g(p))) { return 1; } return 0; }\n"}, left, 0),
+             ("a macro of another name, and a file included",
+              {"core/tree/user.c": '#include "gazpacho/tree.h"\n#define other 1\n'}, left, 0),
+             ("a macro in a test", {"tests/tree/t.c": "#define fail(v) (void)(v)\n"}, left, 0),
              ("a locked function's comment changed", before("row 6", "/* a word */"), left, 0)]
     for name, change in opens:
         cases += [(name + ", the option left", change, left, 1), (name + ", the option gone", change, gone, 0)]
