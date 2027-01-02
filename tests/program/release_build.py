@@ -34,7 +34,7 @@ import socket  # noqa: E402
 from gzp_harness import Checks, Proc, dump_journal, kill_all, peer_id, ping_payloads, run  # noqa: E402
 
 check = Checks()
-FORBIDDEN = re.compile(r"sim_rng|sim_chacha|gzp_testping|gzp_standin_fail_at|gzp_standin_put_restore|gzp_standin_test_hooks|gzp_keys_lobby_raw|gz_sg_test_hold|gz_sg_test_balance|gzp_run_clock|gz_c_zb_credit_host|gz_ct_fee|gzst_sg_|gzst_sweep")
+FORBIDDEN = re.compile(r"sim_rng|sim_chacha|gzp_testping|gzp_standin_fail_at|gzp_standin_put_restore|gzp_standin_test_hooks|gzp_keys_lobby_raw|gz_sg_test_hold|gz_sg_test_balance|gzp_run_clock|gzst_sg_|gzst_sweep|gz_c_zb_credit_host|gz_ct_fee")
 # (gzst_sg_, gzst_sweep: the operation behind signer purpose 0x0612, which is off, and its test adapter; no program
 # build has them, the test build included, so they are not in IN_TEST: signer_msweep_off_guard is their other half.)
 # Each name the release check looks for, and that the test build does have, so

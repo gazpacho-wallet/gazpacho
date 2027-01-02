@@ -14488,8 +14488,15 @@ static void test_breach_duty_held(void)
     ix_free(&h);
 }
 
+#ifdef PLAN_AND_WALK
+int plan_and_walk_main(int argc, char **argv);   /* test_node_planfirst.c, built into test_node_solo */
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef PLAN_AND_WALK
+    if (argc > 1 && !strcmp(argv[1], "plan-and-walk")) return plan_and_walk_main(argc - 1, argv + 1);   /* node_plan_and_walk */
+#endif
     if (argc > 1 && !strcmp(argv[1], "opening")) {   /* the ctest hostile_channel_opening (HH-33) */
         RUN_COUNTED(test_chan_opening);
         CHECK(LG_ERRORS == 0);
@@ -14507,8 +14514,11 @@ int main(int argc, char **argv)
         return check_done();
     }
 #if SC_ON
-    if (argc > 1 && !strcmp(argv[1], "pay-on")) {   /* the ctest hostile_payments_on (HH-47) */
-        RUN_COUNTED(test_pay_on);
+    if (argc > 1 && !strcmp(argv[1], "pay-on")) {   /* the ctests hostile_payments_on and _lost (HH-47), a part each */
+        const int part = argc > 2 ? atoi(argv[2]) : 0;   /* 0: both */
+        CHECK(part >= 0 && part <= 2);
+        if (part != 2) RUN_COUNTED(test_pay_on);
+        if (part != 1) RUN_COUNTED(test_pay_on_lost);
         CHECK(LG_ERRORS == 0);
         return check_done();
     }

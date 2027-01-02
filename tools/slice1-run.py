@@ -110,7 +110,8 @@ class RegtestChain:
         return ["--test-regtest", "--chain-url", self.url, "--chain-poll-ms", "250"]
 
     def mine(self, n):
-        return self.node.cli("generatetoaddress", str(n), self.miner)
+        from mine_blocks import mine_blocks   # tests/program, on the path since __init__
+        return mine_blocks(lambda m, k, to: self.node.cli(m, str(k), to), n, self.miner)
 
     def _miner(self):
         """Mine while the mempool holds anything, then six blocks more, one every 3 s."""

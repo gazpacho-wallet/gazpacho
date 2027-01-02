@@ -33,6 +33,7 @@ on:
       - tools/core-floor.py
       - tools/electrs_format.py
       - tests/program/regtest_kit.py
+      - tests/program/mine_blocks.py
       - tests/program/regtest_helpers.py
       - tests/program/slice1.py
       - tests/program/slice15.py

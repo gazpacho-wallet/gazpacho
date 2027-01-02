@@ -680,6 +680,8 @@ static gz_status_t sg_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_l
             if (k - c->base >= GZ_NODE_LIST_ACTIONS) return gz_c_bug(c, ENG_EXIT);
             c->owner[k - c->base] = (int8_t)ENG_EXIT;
         }
+        /* only the chain view's answer is missing: nothing is signed and nobody is told; asked again (gz_rec_after) */
+        if (gz_rec_waits(why)) return sg_line(c, out, why, o->scope, o->check_id, NULL, 0, NULL, 0);   /* RULE-NODE:EXIT_PLAN_WAITS */
         if (why) {
             kind = GZ_SIGN_OUTCOME_FAILED;
             plan_refused = 1;
@@ -732,6 +734,10 @@ static gz_status_t sg_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_l
     }
     return GZ_OK;
 }
+
+#ifdef GZ_TEST_KINDS
+gz_status_t gz_sg_outcome(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out) { return sg_outcome(c, o, out); }
+#endif
 
 /* The saves from `from` on moved up, in order, to just after the last save before them, so the bracket's
  * merge (handoff.c) puts them in that save's batch: the member's exit_plan in its ack's batch, with
@@ -1497,6 +1503,7 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
     if (!c->cfg.host || !s->host || h->role != 1) return GZ_OK;
     if (!h->participants || h->n_participants < 2 || h->n_participants > GZ_NODE_MAX_PARTICIPANTS || !o)
         return sg_refuse_begin(c, h, "sign-begin-refused-participants", out);
+    if (h->resume && gz_rec_wait_resume(c, h->scope, h->check_id, h->attempt)) return GZ_OK;   /* RULE-NODE:REC_WAIT_RESUMED */
     /* B9-2 (docs/notes/d2-open.md 2 item 4, 3.2 R1): a design-2 lobby (term 40) proposes a design-2 tree through
      * gz_tree_d2_propose, its payouts to the seats' record-64 scripts; it never forms an INTERIM factory. */
     d2 = gz_tree_member_profile(o) == GZ_TREE_PROFILE_D2;                                  /* RULE-NODE:D2_HOST_FROM_TERM40 */

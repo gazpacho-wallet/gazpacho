@@ -129,7 +129,7 @@ Each is about 1,500 to 2,000 lines with its tests, and safe alone. No part turns
 
 **Order.** The plan (`recovery_inputs`) is built from the bytes that will be saved, every tree signature verified, and saved; only then may a funding be signed. Every save stands before the first send it allows, in one action list, and the program writes a save before what follows it. The channel's stop is saved by the channel part in the same list, before its commitment goes.
 
-**The records** (`spec/journal.md` 9.1): `recovery_inputs` once a factory, never changed, and replaced only before any funding was signed (field 34); `host_recovery` the engine's state, whole, at each change; `recovery_tip` T_dl's saved part, one for the node; `end_loss` (H20) and `end_loss_void`, its withdrawal. An older program knows none of the even numbers and does not start over them.
+**The records** (`spec/journal.md` 9.1): `recovery_inputs` once a factory, never changed, and replaced only before any funding was signed (field 34), by its lobby's next attempt or, the lobby over, by another lobby's (D-fix467a-1); `host_recovery` the engine's state, whole, at each change; `recovery_tip` T_dl's saved part, one for the node; `end_loss` (H20) and `end_loss_void`, its withdrawal. An older program knows none of the even numbers and does not start over them.
 
 **After a start.** The plan is built again from its record, the watches are set again (the funding; then only what a confirmed step pays), and what was started is sent once more before the chain has answered: at most one send too many each. What is 144 deep is not sent. The watches run to that depth, not to B, so the view can count that far: one word a block for each of at most 25 watches of a factory.
 

@@ -13,7 +13,7 @@
  * (the real one holds no solo tree: GZ_SG_SOLO_HOLD). The onion and its keys are real. Each member's payouts and exit
  * plan are saved at its ack by the node's own code (po_ack), and a start reads them back from its journal.
  *
- * test_node_solo runs it ("pay-on", the ctest hostile_payments_on). In the library every program links a solo-tree
+ * test_node_solo runs it ("pay-on", the ctests hostile_payments_on and hostile_payments_on_lost). In the library every program links a solo-tree
  * factory gives a channel no terms, so none of this world exists there (node_solo_locked). */
 
 enum { PO_H = 0, PO_A = 1, PO_B = 3 };
@@ -379,9 +379,11 @@ static void po_live(int n)
 }
 
 /* The same, Live on every side and ready. */
+static void (*PO_BEFORE_LIVE)(const ct_world_t *w);               /* what the host does between the round and its funding */
 static int po_ready(const ct_world_t *w)
 {
     if (!po_open(w)) return 0;
+    if (PO_BEFORE_LIVE) PO_BEFORE_LIVE(w);
     PO_AT_LIVE = 0;
     for (int i = 0; i < 3; i++) po_live(PO_NODE[i]);
     CHECK(PO_AT_LIVE == 3);                                        /* kills payon-at-live */
@@ -633,6 +635,7 @@ static int PO_MOVED;     /* the saved slots were changed by the test: a channel 
 static int PO_NO_WORD;   /* the restarted node's chain view has not answered its watches yet */
 /* Node n killed with the first `upto` of its batches written, all it had on its way lost, and started again from
  * them. The round is put into its signing engine as it was (PO_ROUND), where the load would put it. */
+static size_t PO_STARTED;                 /* the log's length when the last start was over, before anything else happened */
 static int po_restart(int n, size_t upto)
 {
     h_t *h = &N[n];
@@ -663,6 +666,7 @@ static int po_restart(int n, size_t upto)
     h_new_node(h);
     po_conditions(n);
     st = w_start(n);
+    PO_STARTED = h->n_log;
     CHECK(st == GZ_OK && gz_node_error_status(h->n) == GZ_OK);
     if (st != GZ_OK) return 0;
     if (n == PO_H) rd_fund(n);
@@ -895,15 +899,16 @@ static int po_second(void)
     CHECK(slot(PO_A, &t)->key_epoch == N[PO_A].n->np.epoch);       /* a seat of the restored wallet's new keys */
     memset(parts, 0, sizeof parts);
     for (uint32_t i = 0; i < 4; i++) CHECK(d2s_pub(TCTX, i, parts[i].factory_key));
-    {   /* each seat's key as its member joined this lobby with it: a channel opens for no other (terms.md 4.2a) */
-        static const int at[4] = {PO_H, 2, PO_A, PO_B};
+    {   /* as in zd_gate_at: a participant is the lobby seat of its contribution key (terms.md 4.2a; chanterms.c) */
+        static const int AT[4] = {PO_H, 2, PO_A, PO_B};
         lt_key_t hk;
         whost(&hk);
         memcpy(parts[0].contribution_key, hk.pub, 33);
-        for (int j = 1; j < 4; j++) {
-            CHECK(slot(at[j], &t) != NULL);
-            if (!slot(at[j], &t)) return 0;
-            memcpy(parts[j].contribution_key, slot(at[j], &t)->lobby.m.ckey, 33);
+        for (int i = 1; i < 4; i++) {
+            const slot_t *o = slot(AT[i], &t);
+            CHECK(o != NULL);
+            if (!o) return 0;
+            memcpy(parts[i].contribution_key, o->lobby.m.ckey, 33);
         }
     }
     scripts[0][0] = 0x51; scripts[0][1] = 0x20;
@@ -1780,13 +1785,13 @@ static void po_cheats_host_down(const ct_world_t *w)
 }
 
 /* The host asks for the watch of each channel's own output: at Live, and again at every start. */
-static int po_asked(size_t from)
+static int po_asked(size_t from, size_t to)
 {
     int c = 0;
     for (int i = 1; i < 3; i++) {
         const chp_chan_t *k = po_ch(PO_H, PO_NODE[i]);
         int one = 0;
-        for (size_t j = from; j < N[PO_H].n_log; j++) {
+        for (size_t j = from; j < to; j++) {
             const gz_action_t *q = &N[PO_H].log[j].a;
             one |= q->kind == GZ_ACTION_WATCH_OUTPOINT && !memcmp(q->u.watch_outpoint.outpoint.txid, k->chan_txid, 32) &&
                    q->u.watch_outpoint.outpoint.vout == k->chan_vout;
@@ -1808,12 +1813,12 @@ static void po_host_watch(const ct_world_t *w)
     if (!po_open(w)) return;
     mark = h_mark(&N[PO_H]);
     for (int i = 0; i < 3; i++) po_live(PO_NODE[i]);
-    CHECK(po_asked(mark) == 2);                                    /* kills payon-watch-at-live */
+    CHECK(po_asked(mark, N[PO_H].n_log) == 2);                     /* kills payon-watch-at-live */
     po_turns();
     CHECK(po_give(PO_A, 10, "a"));
-    mark = 0;                                                      /* a new node's log begins at its start */
+    mark = h_mark(&N[PO_H]);                                       /* the log goes on over a start */
     CHECK(po_restart(PO_H, N[PO_H].n_batches));
-    CHECK(po_asked(mark) == 2);                                    /* kills payon-watch-at-start */
+    CHECK(po_asked(mark, PO_STARTED) == 2);                        /* by the start alone: Live asks again after it. Kills payon-watch-at-start */
     /* an attempt that is over gives its channels' watches back, or later ones would find no room */
     CHECK(po_chan_watches(PO_H) == 2);
     po_round(PO_H)->state = GZ_SIGN_ROUND_FAILED;
@@ -2384,6 +2389,7 @@ static void po_held_payee(const ct_world_t *w)
     CHECK(memcmp(&q->in[0], &was, sizeof was) == 0);
     no_errors(0);
 }
+static void po_planned(const ct_world_t *w);   /* hostrec_solo.h: the host has its recovery's plan saved as well */
 
 static void test_pay_on(void)
 {
@@ -2436,6 +2442,13 @@ static void test_pay_on(void)
     po_held_all();
     for (PO_SPENT = 0; PO_SPENT < 2; PO_SPENT++) po_run(po_cheats_host_down);
     for (PO_SPENT = 0; PO_SPENT < 2; PO_SPENT++) po_run(po_watch_lost);
+    po_run(po_planned);
+}
+
+/* The second half of the same, a ctest of its own (under memcheck the two together outlast every other test): a side that
+ * loses its watch at every place, then the flags, the rounds, the small channel, and each side stopped or killed. */
+static void test_pay_on_lost(void)
+{
     for (int i = 1; i < 3; i++) {
         PO_WHO_LOST = PO_NODE[i];
         PO_ENDED = PO_LOST_PAID = PO_LOST_BACK = 0;
