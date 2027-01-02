@@ -98,3 +98,16 @@ test('no-server: the read failed, and no funding is named as the cause', async (
     await expect(c).toContainText('41,910,000 sats');
   }
 });
+
+test('coin-spent: a figure may be too high too, and no funding is named as the cause', async ({ page }, info) => {
+  await start(page, info, 'coin-spent');
+  await expect(page.locator('body')).toContainText('so a figure may be too high or too low until the next read.');
+  for (const [route, id] of PAGES) {
+    const c = await card(page, route, id);
+    await expect(c).toContainText('Not up to date.');
+    await expect(c).toContainText('so a figure may be too high or too low until the next read.');
+    await expect(c).not.toContainText('may be missing');
+    await expect(c).not.toContainText('once no funding is under way');
+    await expect(c).toContainText('41,910,000 sats');
+  }
+});

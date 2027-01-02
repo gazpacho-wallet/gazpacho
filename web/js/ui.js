@@ -196,14 +196,17 @@
       ? "This wallet's coins are not being read, so Gazpacho cannot say what it owns. This does not mean it owns nothing."
       : "Gazpacho is still reading this wallet's coins."));
   }
+  function coinsReason() { return ((gz.app.status || {}).coins || {}).reason; }
   function serverFailed() {
-    var r = ((gz.app.status || {}).coins || {}).reason;
+    var r = coinsReason();
     return r === "tip" || r === "lookup";
   }
   /* state "incomplete": some coins could not be read, so the figures are the least it owns. "scanning" with figures: they
      are those of the last read, and another is still to come: why it has not been made is in the status (coins.reason). */
   function walletPartly(w) {
     if (w.free_sat === null) return null;
+    if (w.state === "scanning" && coinsReason() === "coin_spent") return notice("warn", "Not up to date.",
+      "A coin of this wallet moved, and Gazpacho has not read all that came of it, so a figure may be too high or too low until the next read. It reads again by itself.");
     if (w.state === "scanning") return notice("warn", "Not up to date.", "Gazpacho still has to read this wallet's coins again, so coins that came since may be missing. " + (serverFailed()
       ? "The chain server did not answer as it should when it was last asked; Gazpacho keeps asking." : "It does this by itself, once no funding is under way."));
     return w.state === "incomplete" ? notice("warn", "At least this much.", "Some of this wallet's coins could not be read, so it may own more than is shown.") : null;

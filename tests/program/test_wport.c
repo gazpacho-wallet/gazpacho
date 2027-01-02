@@ -3791,7 +3791,7 @@ static void test_overtaken_wherever_counted(void)
             f.out[0].confirmed = false;
             f.out[0].height = 0;
         }
-        w.coin_list.attempts = 5;                    /* however often: no server failed, so no attention (figures()). Kills own-attention */
+        w.coin_list.attempts = 5;                    /* however often: no server failed, so no attention (figures()). Kills own-attention, own-attention-late */
         CHECK(ov_read(&w, &f, &view, ov_sent, where == 1 ? 8 : 7) == 0);   /* after change 1 is read, before change 2. Kills own-coin-uncounted */
         CHECK(row(&a, "overtaken: the figures before it stand", 500000, 500000, "scanning", "coin_spent"));
         CHECK(gzp_wport_scan_view(&w, &view) == 1);
@@ -3965,7 +3965,12 @@ static void test_overtaken_read_again_soon(void)
     CHECK(w.overtaken == 0);                         /* stopped, so not for that */
     w.stop = 0;
     f.stop_w = NULL;
-    CHECK(gzp_wport_scan_view(&w, &view) == 0 && w.overtaken == 1);
+    w.coin_list.attempts = 0;
+    for (unsigned i = 1; i <= 6; i++) {              /* three are not told; the sixth in a row asks for attention */
+        CHECK(gzp_wport_scan_view(&w, &view) == 0 && w.overtaken == i);   /* kills own-in-a-row */
+        CHECK(w.coin_list.attempts == (i > 3 ? i - 3 : 0));               /* kills own-attention-never */
+        CHECK(gzp_wport_coins_attention(&w.coin_list) == (i == 6));
+    }
     f.tip_fails = 1;
     CHECK(gzp_wport_scan_view(&w, &view) == 0 && w.overtaken == 0);   /* that one a server failed. Kills own-again-stuck */
     gzp_wport_close(&w);

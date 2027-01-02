@@ -3679,10 +3679,10 @@ int gz_fake_cmd(gz_fake *f, const char *line)
         f->restoring = 0;
         n_wallet = n_status = 1;
     } else if (strncmp(line, "wallet-shows ", 13) == 0) {
-        static const char *const S[] = {"known", "not-open", "scanning", "incomplete", "waiting", "behind", "no-server"};
+        static const char *const S[] = {"known", "not-open", "scanning", "incomplete", "waiting", "behind", "no-server", "coin-spent"};
         int k = 0;
-        while (k < 6 && strcmp(line + 13, S[k]) != 0) k++;
-        if (k < 7) f->wallet_shows = k;
+        while (k < 7 && strcmp(line + 13, S[k]) != 0) k++;
+        if (k < 8) f->wallet_shows = k;
         else rc = -1;
         n_wallet = n_status = 1;
     } else if (strcmp(line, "files-behind") == 0) {
@@ -3828,6 +3828,7 @@ static int status(void *be, gz_api_status_facts *s)
     s->set_aside_sat = f->set_aside_sat + waiting_sat(f);
     if (f->wallet_shows == 1 || f->wallet_shows == 2) s->on_chain_free_sat = s->set_aside_sat = -1;   /* null */
     if (f->wallet_shows == 5) s->coins_json = "{\"state\":\"scanning\",\"reason\":\"funding_plan_live\",\"params\":{},\"attempts\":0}";
+    if (f->wallet_shows == 7) s->coins_json = "{\"state\":\"scanning\",\"reason\":\"coin_spent\",\"params\":{},\"attempts\":0}";
     if (f->wallet_shows == 6)
         s->coins_json = "{\"state\":\"scanning\",\"reason\":\"tip\",\"params\":{\"error\":\"unreachable\"},\"attempts\":1}";
     s->as_of_height = TIP;

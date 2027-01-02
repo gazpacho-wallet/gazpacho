@@ -55,7 +55,10 @@ own-both-ways	program/wport.c	                        times += own[q].found;	   
 own-no-change-missed	program/wport.c	if (times == 0 && all_pay) r	if (times == 0) r
 own-neither	program/wport.c	if (times == 0 && all_pay) r = OWN_MISSED;	(void)all_pay;
 own-neither-unsaid	program/wport.c	if (counts == OWN_MISSED || stranger) behind	if (stranger) behind
-own-attention	program/wport.c	        w->coin_list.attempts = 0;   /* no server failed: nobody's attention (11.4) */	        (void)0;
+own-attention	program/wport.c	_QUIET) w->coin_list.attempts = 0;	_QUIET) (void)0;
+own-attention-late	program/wport.c	if (w->overtaken <= GZP_WPORT_OVERTAKEN_QUIET)	if (w->overtaken > GZP_WPORT_OVERTAKEN_QUIET)
+own-attention-never	program/wport.c	        if (w->overtaken <= GZP_WPORT_OVERTAKEN_QUIET) w	        w
+own-in-a-row	program/wport.c	torn ? overtaken + 1 : 0;	torn ? overtaken * 0 + 1 : 0;
 own-stranger-confirmed	program/wport.c	&outs[i]) && change == 1 && !outs[i].confirmed) stranger	&outs[i]) && change == 1) stranger
 own-stranger-receive	program/wport.c	&outs[i]) && change == 1 && !outs[i].confirmed) stranger	&outs[i]) && !outs[i].confirmed) stranger
 own-stranger-always	program/wport.c	made = own[k].found = 1;	own[k].found = 1;
@@ -69,7 +72,7 @@ own-back-replaced	program/wport.c	            w->back[i].raised = 1;	           
 own-back-full	program/wport.c	    if (at < 0) at = old;	    (void)old;
 own-back-pushed-out	program/wport.c	w->back[i].used && w->back[i].raised && old < 0) old	w->back[i].used && old < 0) old
 own-back-raised-kept	program/wport.c	    w->back[at].raised = 0;	    (void)0;
-own-again-late	program/wport.c	w->overtaken = torn;	(void)torn;
+own-again-late	program/wport.c	w->overtaken = torn ? overtaken + 1 : 0;	(void)overtaken;
 own-again-slow	program/wport.c	(wait_ms < GZP_WPORT_AGAIN_MS ? wait_ms : GZP_WPORT_AGAIN_MS, overtaken	(wait_ms, overtaken
 own-again-often	program/wport.c	GZP_WPORT_AGAIN_MS, overtaken_in_row++,	GZP_WPORT_AGAIN_MS, overtaken_in_row,
 own-again-stuck	program/wport.c	    w->overtaken = 0;	    (void)0;

@@ -51,6 +51,7 @@
 #define GZP_WPORT_BACKS (4 * GZP_WPORT_PLANS)          /* spend-backs kept: the last of each plan, and some it replaced */
 #define GZP_WPORT_TIP_RETRY_MS 15000   /* a tip that could not be read is asked again */
 #define GZP_WPORT_AGAIN_MS 1000        /* a read overtaken by a transaction of the wallet's own: no server failed */
+#define GZP_WPORT_OVERTAKEN_QUIET 3    /* so many in a row are the wallet's own doing; more count as attempts (11.4) */
 #define GZP_WPORT_RETRY_CAP_MS 600000  /* a wide read not settled is asked again at most this far apart */
 #define GZP_WPORT_RETRY_CAP_PLAIN_MS 120000 /* a scan that published nothing, with no wide read pending */
 #define GZP_WPORT_UNSETTLED_MAX 10     /* and this many times, then not until the next start */
@@ -154,7 +155,7 @@ typedef struct {
     unsigned spends;              /* times a transaction of the wallet's own could begin to move, or ended: one signed,
                                    * handed back by the journal, or its plan's end with coins spent. A read that one of
                                    * these came during is not shown */
-    int overtaken;                /* the last read was not shown for that */
+    unsigned overtaken;           /* the last reads not shown for that, in a row */
     uint32_t burial;              /* the funding engine's B: change counts once this deep */
     gz_wallet_port_t port;
     /* the scan thread (gzp_wport_scan_start) */

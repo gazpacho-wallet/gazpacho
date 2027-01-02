@@ -1178,10 +1178,12 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
     static own_t own[OWN_MAX];
     size_t n_own;
     int counts, torn, stranger = 0;
+    unsigned overtaken;
     gz_chain_result tr;
     memset(&waiting, 0, sizeof waiting);
     pthread_mutex_lock(&w->mu);
     attempt = ++w->coin_list.attempts;
+    overtaken = w->overtaken;
     w->overtaken = 0;
     wide = w->wide;
     {
@@ -1508,10 +1510,11 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
      * publishing: a plan ends on the loop's thread */
     pthread_mutex_lock(&w->mu);
     torn = counts == OWN_TWICE || w->spends != spends;
-    w->overtaken = torn;
+    w->overtaken = torn ? overtaken + 1 : 0;
     if (torn) {
         set_coins_locked(w, GZP_COINS_SCANNING, "coin_spent", -1, -1, NULL);
-        w->coin_list.attempts = 0;   /* no server failed: nobody's attention (11.4) */
+        /* no server failed: nobody's attention (11.4), unless it goes on: a server that keeps showing both */
+        if (w->overtaken <= GZP_WPORT_OVERTAKEN_QUIET) w->coin_list.attempts = 0;
     } else {
         publish_locked(w, found, heights, nf, tip.height);
         if (left_out)
@@ -1559,7 +1562,8 @@ int gzp_wport_scan_until(gzp_wport_t *w, const gz_chain *view, uint32_t wait_ms)
     }
     for (unsigned tries = 1;; tries++) {
         int r = gzp_wport_scan_view(w, view);
-        int pending, final, overtaken;
+        int pending, final;
+        unsigned overtaken;
         const char *cause;
         uint32_t ms = wait_ms;
         if (r < 0) return r;

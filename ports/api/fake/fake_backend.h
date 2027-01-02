@@ -158,7 +158,7 @@ void gz_fake_release(gz_fake *f);
  * CODE, recover-step, recover-auto, recover-none, leave-next CODE, leave-step,
  * leave-late, leave-outbid, leave-at-risk, leave-end ENDED_HOW, leave-fee N, leave-expire, neighbour-left, host-funding, member-funding,
  * funding-wait normal|amber|red|spend-back|spent-back, speed-up-handle
- * change|none, wallet-shows not-open|scanning|incomplete|waiting|behind|no-server|known, attention CODE, member-joined, schedule-empty, schedule-off.
+ * change|none, wallet-shows not-open|scanning|incomplete|waiting|behind|no-server|coin-spent|known, attention CODE, member-joined, schedule-empty, schedule-off.
  * Any thread. 0, or -1 for a line it does not know. */
 int gz_fake_cmd(gz_fake *f, const char *line);
 extern const gz_api_backend gz_fake_backend;
