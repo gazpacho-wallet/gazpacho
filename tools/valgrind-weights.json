@@ -1,5 +1,5 @@
 {
- "about": "Seconds each test takes under memcheck in CI's valgrind shards: the larger time of two merge-queue runs, 53053621621 (all ten shards) and 53083356464 (nine shards and what the tenth finished before the limit), refreshed 2027-01-01. Two runs do not show the slowest runner: until then the weights were the largest of 27 runs (2026-12-21 to 24), and 265 tests weighed more, signing_wide_items_slots 1,928 s where it is 1,286 now. So a shard can take about 1.5 times its weights on the slowest runner, and the 70 % alarm of tests/tools/test_memcheck_shards.py is that much less strict than it was. Refresh: python3 -I tools/valgrind-weights.py --run RUN_ID [--run RUN_ID ...] (read job by job, all shards of each run), with as many recent runs as there are: the file keeps the largest of the runs given, not the older maximum. A test missing here counts as default_s. 'estimated' lists weights not yet measured in CI: channel_refusals_broken0 to 5, each part of six 0.6 of the part of three it comes from, but parts 0, 1 and 2 their share of its processor time measured natively (0.654, 0.663 and 0.632). Refresh them from the first green run with fourteen shards. One invoice paid once (2026-12-31): test_payment_payer and hostile_hh46_paid_twice are estimates until then too: 1.9 times test_payment_extpay's weight before this refresh (454 s), the most either took of its time under memcheck on the build server. node_hostrec with #464's new cases (2027-01-01) is an estimate too: the measured 177 s times its processor time on the build server with the cases over the time before them (136 s over 81 s). The saved plan before a funding (2027-01-01): node_planfirst and node_planfirst_release are estimates until the next refresh: measured under memcheck on the build server on the head of the fix round (343 s of processor time; the release twin 3 s, rounded up). The first payments (2027-01-02): hostile_payments_on and hostile_payments_on_lost are estimates until the next refresh: 8,450 s for the two on the build server, 4.8 times CI's time there by test_payment_hostpay_readd, rounded up, shared 42 to 58 as their processor times are.",
+ "about": "Seconds each test takes under memcheck in CI's valgrind shards: the larger time of two merge-queue runs, 53053621621 (all ten shards) and 53083356464 (nine shards and what the tenth finished before the limit), refreshed 2027-01-01. Two runs do not show the slowest runner: until then the weights were the largest of 27 runs (2026-12-21 to 24), and 265 tests weighed more, signing_wide_items_slots 1,928 s where it is 1,286 now. So a shard can take about 1.5 times its weights on the slowest runner, and the 70 % alarm of tests/tools/test_memcheck_shards.py is that much less strict than it was. Refresh: python3 -I tools/valgrind-weights.py --run RUN_ID [--run RUN_ID ...] (read job by job, all shards of each run), with as many recent runs as there are: the file keeps the largest of the runs given, not the older maximum. A test missing here counts as default_s. 'estimated' lists weights not yet measured in CI: channel_refusals_broken0 to 5, each part of six 0.6 of the part of three it comes from, but parts 0, 1 and 2 their share of its processor time measured natively (0.654, 0.663 and 0.632). Refresh them from the first green run with fourteen shards. One invoice paid once (2026-12-31): test_payment_payer and hostile_hh46_paid_twice are estimates until then too: 1.9 times test_payment_extpay's weight before this refresh (454 s), the most either took of its time under memcheck on the build server. node_hostrec with #464's new cases (2027-01-01) is an estimate too: the measured 177 s times its processor time on the build server with the cases over the time before them (136 s over 81 s). The saved plan before a funding (2027-01-01): node_planfirst and node_planfirst_release are estimates until the next refresh: measured under memcheck on the build server on the head of the fix round (343 s of processor time; the release twin 3 s, rounded up). The first payments (2027-01-02): hostile_payments_on and hostile_payments_on_lost are estimates until the next refresh: 8,450 s for the two on the build server, 4.8 times CI's time there by test_payment_hostpay_readd, rounded up, shared 42 to 58 as their processor times are. The wallet's figures (2027-01-01): program_wport is an estimate until then too: its time in those runs (1,623 s) and a third, rounded up, of the 412 s its thirteen new tests took under memcheck on a build server about three times slower.",
  "default_s": 180,
  "estimated": [
   "channel_refusals_broken0",
@@ -8,13 +8,14 @@
   "channel_refusals_broken3",
   "channel_refusals_broken4",
   "channel_refusals_broken5",
-  "node_hostrec",
   "hostile_hh46_paid_twice",
-  "test_payment_payer",
+  "hostile_payments_on",
+  "hostile_payments_on_lost",
+  "node_hostrec",
   "node_planfirst",
   "node_planfirst_release",
-  "hostile_payments_on",
-  "hostile_payments_on_lost"
+  "program_wport",
+  "test_payment_payer"
  ],
  "tests": {
   "action": 1,
@@ -299,7 +300,7 @@
   "program_spendver": 2,
   "program_store": 2,
   "program_view": 1,
-  "program_wport": 1623,
+  "program_wport": 1770,
   "pset": 1,
   "reference_tree": 2,
   "refusal_hacked_host": 347,
