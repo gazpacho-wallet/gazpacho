@@ -71,21 +71,20 @@
     return h("div", {}, grid, notes);
   }
 
-  /* ---- a payment asked for whose box was closed (H-2: it goes on) ----
-     Kept in memory until the person has seen how it ended, also over a session that ended meanwhile. */
-  var asked = null;       /* { amount, state: "going", "made", "refused" or "not_known", id, error } */
-  function askedNode() {
-    var a = asked, box = h("div", { id: "pay-asked", role: "status", "data-state": a ? a.state : "" }), all, ok;
-    if (!a) return box;
-    all = h("a", { href: "#/payments" }, "Your payments");
-    ok = ui.button("OK", function () { asked = null; showAsked(); }, "small");
-    u.add(box, a.state === "going" ? ui.notice("warn", "Your payment of " + u.sats(a.amount) + " goes on.", ["Closing the box did not stop it. Do not pay this another way. It shows under ", all, " once it is made."])
-      : a.state === "made" ? ui.notice("ok", "Your payment of " + u.sats(a.amount) + " was made.", h("a", { href: "#/payment/" + a.id, id: "asked-payment" }, "See how it goes"))
-      : a.state === "refused" ? ui.notice("warn", "Your payment of " + u.sats(a.amount) + " was not made.", W.payText(a.error.code, a.error.params))
-      : ui.notice("warn", "Gazpacho does not know yet whether your payment of " + u.sats(a.amount) + " was made.", ["Look for it under ", all, ". Do not pay this another way until you have looked."]));
-    if (a.state !== "going") box.appendChild(ui.actions(ok));
-    return box;
+  /* ---- the payments asked for whose box was closed (H-2: they go on) ----
+     Kept in memory until the person has seen how each ended, also over a session that ended meanwhile. */
+  var asked = [];         /* each { amount, state: "going", "made", "refused" or "not_known", id, error } */
+  function seen(a) { asked = asked.filter(function (x) { return x !== a; }); }
+  function askedOne(a) {
+    var all = h("a", { href: "#/payments" }, "Your payments");
+    return h("div", { class: "asked", "data-state": a.state },
+      a.state === "going" ? ui.notice("warn", "Your payment of " + u.sats(a.amount) + " goes on.", ["Closing the box did not stop it. Do not pay this another way. It shows under ", all, " once it is made."])
+        : a.state === "made" ? ui.notice("ok", "Your payment of " + u.sats(a.amount) + " was made.", h("a", { href: "#/payment/" + a.id, class: "asked-payment" }, "See how it goes"))
+        : a.state === "refused" ? ui.notice("warn", "Your payment of " + u.sats(a.amount) + " was not made.", W.payText(a.error.code, a.error.params))
+        : ui.notice("warn", "Gazpacho does not know yet whether your payment of " + u.sats(a.amount) + " was made.", ["Look for it under ", all, ". Do not pay this another way until you have looked."]),
+      a.state === "going" ? null : ui.actions(ui.button("OK", function () { seen(a); showAsked(); }, "small")));
   }
+  function askedNode() { return h("div", { id: "pay-asked", role: "status" }, asked.map(askedOne)); }
   function showAsked() {
     var old = document.getElementById("pay-asked");
     if (old && old.parentNode) old.parentNode.replaceChild(askedNode(), old);
@@ -157,7 +156,7 @@
       return orAbsent(function () {
         return api.get("/payments/" + params[0]).then(function (p) {
           var sent = p.direction === "sent", going = p.state !== "done" && p.state !== "failed";
-          if (asked && asked.id === p.id) asked = null;      /* seen */
+          asked = asked.filter(function (a) { return a.id !== p.id; });      /* seen */
           return h("div", {}, h("p", {}, h("a", { href: "#/payments" }, "All payments")),
             h("h1", {}, W.payTitle(p)),
             h("p", { id: "payment-state", "data-state": p.state }, ui.pill(W.known(W.payStates, p.state), colour(p.state)), " ",
@@ -178,23 +177,32 @@
     /* One request id for this review: pressed again after an answer that got lost, the same payment is asked about
        and never made twice (7.4). */
     body = { request_id: u.requestId(), invoice: inv, review_id: d.review_id, confirm_amount_sat: d.amount_sat, confirm_total_max_sat: d.fee.total_max_sat };
+    /* An answer of this bill was lost: it may have been paid. From then on no error says that it was not, whatever a
+       later press is refused for; only the payment itself does. */
+    var lost = false;
+    function refused(e) {
+      if (!W.notPaid(e.code)) lost = true;
+      return !lost;
+    }
     function failed(e) {
+      var no = refused(e);
       u.clear(msg);
-      u.add(msg, h("div", { class: "notice bad", role: "alert", "data-code": e.code }, W.notPaid(e.code) ? W.payText(e.code, e.params)
+      u.add(msg, h("div", { class: "notice bad", role: "alert", "data-code": no ? e.code : "unreachable" }, no ? W.payText(e.code, e.params)
         : [W.payText("unreachable"), " ", h("a", { href: "#/payments" }, "Your payments")]));
       /* refused: this review is used, so the button asks for a new look */
-      if (W.notPaid(e.code)) { u.clear(acts); acts.appendChild(ui.button("Look at it again", again, "primary")); }
+      if (no) { u.clear(acts); acts.appendChild(ui.button("Look at it again", again, "primary")); }
     }
     /* The box was closed with the payment under way: the page says that it goes on, and leads to it. */
     function goesOn(answer) {
-      var mine = asked = { amount: d.amount_sat, state: "going" };
+      var mine = { amount: d.amount_sat, state: "going" };
+      asked.push(mine);
       btn.disabled = true;
       showAsked();
       answer.then(function (p) { mine.state = "made"; mine.id = p.id; }, function (e) {
-        mine.state = W.notPaid(e.code) ? "refused" : "not_known";
+        mine.state = refused(e) ? "refused" : "not_known";
         mine.error = e;
         btn.disabled = false;
-        if (btn.isConnected) { if (asked === mine) asked = null; failed(e); }
+        if (btn.isConnected) { seen(mine); failed(e); }
       }).then(function () {
         if (mine.state === "made" && btn.isConnected) gz.app.go("/payment/" + mine.id);
         else showAsked();
@@ -202,7 +210,7 @@
     }
     btn = ui.button("Pay " + u.sats(d.amount_sat), function () {
       ui.run(btn, null, function () {
-        u.clear(msg);
+        if (!lost) u.clear(msg);       /* that it may have been paid stays on the page until it is known */
         return ui.askPassphrase({
           title: "Pay " + u.sats(d.amount_sat), button: "Pay", why: "At most " + u.sats(d.fee.total_max_sat) + " leaves your channel. A payment cannot be taken back.",
           going: "Paying. This takes a moment. Closing this box does not stop it.",

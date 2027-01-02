@@ -96,7 +96,7 @@ test('before Pay is pressed Cancel and Escape cancel: nothing is sent', async ({
     if (how === 'Escape') await page.keyboard.press('Escape');
     else await dlg.getByRole('button', { name: 'Cancel' }).click();
     await expect(dlg).toHaveCount(0);
-    await expect(page.locator('#pay-asked .notice')).toHaveCount(0);
+    await expect(page.locator('.asked')).toHaveCount(0);
     await expect(page.locator('#pay-msg')).toBeEmpty();
     await expect(page.getByRole('button', { name: 'Pay 2,500 sats' })).toBeEnabled();
   }
@@ -119,7 +119,7 @@ for (const how of ['Close', 'Escape']) {
     if (how === 'Escape') await page.keyboard.press('Escape');
     else await dlg.getByRole('button', { name: 'Close' }).click();
     await expect(dlg).toHaveCount(0);
-    await expect(page.locator('#pay-asked')).toHaveAttribute('data-state', 'going');
+    await expect(page.locator('.asked')).toHaveAttribute('data-state', 'going');
     await expect(page.locator('#pay-asked')).toContainText('Your payment of 2,500 sats goes on.');
     await expect(page.locator('#pay-now')).toBeDisabled();
     give();
@@ -127,7 +127,7 @@ for (const how of ['Close', 'Escape']) {
     await expect(page.locator('#payment-state')).toHaveAttribute('data-state', 'pending');
     await page.goto(fake.url + '#/payments');
     await expect(page.locator('#payment-list li')).toHaveCount(1);
-    await expect(page.locator('#pay-asked .notice')).toHaveCount(0);
+    await expect(page.locator('.asked')).toHaveCount(0);
   });
 }
 
@@ -142,12 +142,12 @@ test('a payment whose box was closed, left for another page: said there, with a 
   await page.goto(fake.url + '#/home');
   await expect(page.locator('#pay-asked')).toContainText('goes on');
   give();
-  await expect(page.locator('#pay-asked')).toHaveAttribute('data-state', 'made');
-  await page.locator('#asked-payment').click();
+  await expect(page.locator('.asked')).toHaveAttribute('data-state', 'made');
+  await page.locator('.asked-payment').click();
   await expect(page.locator('#payment-state')).toBeVisible();
   await page.goto(fake.url + '#/home');
   await expect(page.locator('#money-channel')).toBeVisible();
-  await expect(page.locator('#pay-asked .notice')).toHaveCount(0);
+  await expect(page.locator('.asked')).toHaveCount(0);
 });
 
 for (const [code, state, says] of [['already_paid', 'refused', 'was not made'], ['node_busy', 'not_known', 'does not know yet']]) {
@@ -167,12 +167,83 @@ for (const [code, state, says] of [['already_paid', 'refused', 'was not made'], 
     await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
     await page.goto(fake.url + '#/payments');
     give();
-    await expect(page.locator('#pay-asked')).toHaveAttribute('data-state', state);
+    await expect(page.locator('.asked')).toHaveAttribute('data-state', state);
     await expect(page.locator('#pay-asked')).toContainText(says);
     await page.locator('#pay-asked').getByRole('button', { name: 'OK' }).click();
-    await expect(page.locator('#pay-asked .notice')).toHaveCount(0);
+    await expect(page.locator('.asked')).toHaveCount(0);
   });
 }
+
+// The first answer is lost though the payment was made; what comes after is `then`'s.
+async function firstLost(page, then) {
+  let n = 0;
+  await page.route('**/api/v1/payments', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    if (n++) return then(route);
+    await route.fetch();
+    return route.abort();
+  });
+  await page.getByRole('button', { name: 'Pay 2,500 sats' }).click();
+  await confirm(page);
+  await expect(page.locator('#pay-msg')).toContainText('It may have been done.');
+}
+
+// rev473b M-1: after a lost answer nothing but the payment itself says how it ended.
+for (const code of ['wrong_passphrase', 'rate_limited', 'review_expired']) {
+  test(`after a lost answer a press refused with ${code} never says that nothing was paid`, async ({ page }, info) => {
+    await open(page, info);
+    await look(page, GOOD);
+    let give, asked;
+    const gate = new Promise((r) => { give = r; });
+    const sent = new Promise((r) => { asked = r; });
+    await firstLost(page, async (route) => {
+      asked();
+      await gate;
+      return route.fulfill({ status: code === 'wrong_passphrase' ? 401 : code === 'rate_limited' ? 429 : 409, contentType: 'application/json',
+        body: JSON.stringify({ code, message: 'A sentence.', params: code === 'rate_limited' ? { retry_after_s: 1 } : {}, field: null }) });
+    });
+    await page.getByRole('button', { name: 'Pay 2,500 sats' }).click();
+    await confirm(page);
+    await sent;
+    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+    await page.goto(fake.url + '#/payments');
+    await expect(page.locator('.asked')).toHaveAttribute('data-state', 'going');
+    give();
+    await expect(page.locator('.asked')).toHaveAttribute('data-state', 'not_known');
+    await expect(page.locator('.asked')).not.toContainText(/was not made|Nothing was done|not right/);
+    await expect(page.locator('#payment-list li')).toHaveCount(1);
+  });
+}
+
+test('after a lost answer Cancel leaves it said that it may have been paid', async ({ page }, info) => {
+  await open(page, info);
+  await look(page, GOOD);
+  await firstLost(page, (route) => route.continue());
+  for (const how of ['Cancel', 'Escape']) {
+    await page.getByRole('button', { name: 'Pay 2,500 sats' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    if (how === 'Escape') await page.keyboard.press('Escape');
+    else await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.locator('#pay-msg')).toContainText('It may have been done.');
+  }
+  await page.getByRole('button', { name: 'Pay 2,500 sats' }).click();
+  await confirm(page);
+  await expect(page.locator('#payment-state')).toBeVisible();
+});
+
+test('two payments whose boxes were closed: each keeps its own notice', async ({ page }, info) => {
+  await open(page, info);
+  await page.route('**/api/v1/payments', (route) => (route.request().method() === 'POST' ? undefined : route.continue()));   // never answered
+  for (const [inv, sum] of [[GOOD, '2,500 sats'], ['lntbs1200n1fakequz', '1,200 sats']]) {
+    await look(page, inv);
+    await page.getByRole('button', { name: 'Pay ' + sum }).click();
+    await confirm(page);
+    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+    await expect(page.locator('#pay-asked')).toContainText(`Your payment of ${sum} goes on.`);
+    await page.goto(fake.url + '#/payments');
+  }
+  await expect(page.locator('.asked')).toHaveCount(2);
+});
 
 test('a session that ends with a payment under way: said after the next sign-in', async ({ page }, info) => {
   await open(page, info);
@@ -188,7 +259,7 @@ test('a session that ends with a payment under way: said after the next sign-in'
   await page.waitForTimeout(1100);
   await page.getByLabel('Password', { exact: true }).fill(PASS);
   await page.getByRole('button', { name: /^(Unlock|Sign in)$/ }).click();
-  await expect(page.locator('#pay-asked')).toHaveAttribute('data-state', /made|not_known/);
+  await expect(page.locator('.asked')).toHaveAttribute('data-state', /made|not_known/);
   await page.goto(fake.url + '#/payments');
   await expect(page.locator('#pay-asked')).toContainText('2,500 sats');
   await expect(page.locator('#payment-list li')).toHaveCount(1);
