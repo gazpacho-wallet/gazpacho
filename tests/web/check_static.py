@@ -135,6 +135,11 @@ def program_words():
         bad.append("ports/api/status.c: no tier for %s, which the program sends" % c)
     for c in sorted(((sent | notes) & codes) - keys):
         bad.append("js/words.js: attention has no words for %s (ports/api/status.c)" % c)
+    # factory_exit_only (spec/local-api.md 11.4): an INTERIM factory pays nothing out at its end date, so the text promises
+    # no payout there, for any factory; and it says what to do when this version cannot leave
+    m = re.search(r'factory_exit_only: "([^"]*)"', js)
+    if not m or re.search(r"end date|pays|paid|not lost", m.group(1)) or "install the newest version" not in m.group(1):
+        bad.append("js/words.js: factory_exit_only promises a payout, or does not say to install the newest version")
     return bad
 
 

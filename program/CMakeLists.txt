@@ -1004,8 +1004,8 @@ if(Python3_Interpreter_FOUND)
                        PASS_REGULAR_EXPRESSION "PASS: the walkthrough in the interface")
   # Both pick their ports by binding port 0 and letting go, as the tests above do: one such test at a time,
   # or another test's client can reach a party on a port it picked first (a wallet made on a fresh folder).
-  # spec/journal.md 9.4 (HH-49): one wallet with two live factories on a regtest node, the saved record of one of them
-  # damaged, or naming newer software: kept to its exit with the other as before, or the whole start refused.
+  # spec/journal.md 9.4 (HH-50): one wallet with two live factories on a regtest node, the saved record of one of them
+  # damaged, or naming newer software: kept to its exit, which the person can take, with the other as before.
   add_test(NAME program_builder_version_regtest
     COMMAND ${GZP_PY} ${GZP_T}/builder_version_regtest.py $<TARGET_FILE:gazpacho-test>
             ${CMAKE_CURRENT_BINARY_DIR}/builder_version_regtest)
