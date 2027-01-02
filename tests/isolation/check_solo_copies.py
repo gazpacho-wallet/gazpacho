@@ -10,7 +10,7 @@ gazpacho_funding compiled with GZ_SOLO_TEST_BUILD; over them the test builds' no
 gazpacho_node_test_solo and gazpacho_program_test_solo. tests/exit/check_solo_unreachable.py reads the build files' text;
 this check reads what the build made of them, every target of BUILD_DIR (its flags.make and link.txt files, or its
 build.ninja; the command of each source in compile_commands.json, where an option given to one source alone stands too;
-the archives and programs themselves, where they are built; what an install would copy):
+the archives and programs themselves, where they are built; what an install would do):
 
   1. the macro GZ_SOLO_TEST_BUILD is given to the compiler for the targets of MAY alone: the copies, the solo node and
      program, and the test programs over them (the solo test program, test_node_solo, and the tests' twins,
@@ -23,7 +23,9 @@ the archives and programs themselves, where they are built; what an install woul
 
   5. no archive or program but those of MAY holds a name only the copies have (HELD): a copy's archive under another name,
      or one source compiled as the copies', shows there whatever the build files call it;
-  6. no cmake_install.cmake copies a target of MAY: none of them is ever installed.
+  6. nothing is installed: the project has no install() rule, and until one is wanted none may come, whatever it names. A
+     whole folder, or code, could carry a target of MAY under no name of its own. The generated cmake_install.cmake files
+     hold no rule, and the project's own build files no install() (the third-party sources aside).
 
 The self-test gives it builds with each fault. What people install is named nowhere here: every target that is not of MAY
 is held to 1 and 2, the release program among them.
@@ -48,6 +50,7 @@ MAY = re.compile(r"^(?:%s|gazpacho-test-solo|test_node_solo)$" % "|".join(list(C
 # test_tree_checks_solocopy). The ending _solocopy is theirs alone: the name is a twin's only when it is a test's and that
 # test is a target of the build too.
 TWIN = re.compile(r"^(test_\w+)_solocopy$")
+NO_INSTALL = "none is allowed until one is wanted, and then this check has to say what it may carry"
 LIB = re.compile(r"(?:^|[\s/,=:])lib([\w-]+)\.a(?=[\s,\"']|$)")     # also as a word of -Wl,...
 
 
@@ -106,19 +109,40 @@ def targets(build):
     return out if found else None
 
 
-def made(build, names):
-    """What the build's own files say: archives and programs that hold a name of the copies, and installs of a copy."""
+def install_calls(build):
+    """Every install() in the build files of the project the folder `build` is of."""
+    try:
+        with open(os.path.join(build, "CMakeCache.txt"), encoding="utf-8", errors="replace") as f:
+            home = re.search(r"^CMAKE_HOME_DIRECTORY:INTERNAL=(.+)$", f.read(), re.M)
+    except OSError:
+        home = None
+    if not home:
+        return ["no CMakeCache.txt that names the project's folder: its install rules were not read"]
     out = []
+    for d, sub, files in os.walk(home.group(1)):
+        sub[:] = [s for s in sub if s not in (".git", "node_modules", "_deps") and not os.path.exists(os.path.join(d, s, "CMakeCache.txt"))]
+        for n in sorted(files):
+            if n != "CMakeLists.txt" and not n.endswith(".cmake"):
+                continue
+            path = os.path.join(d, n)
+            with open(path, encoding="utf-8", errors="replace") as f:
+                if any(re.match(r"\s*install\s*(?:\(|$)", line.split("#")[0], re.I) for line in f):
+                    out.append("%s has an install(): %s" % (os.path.relpath(path, home.group(1)), NO_INSTALL))
+    return out
+
+
+def made(build, names):
+    """What the build's own files say: archives and programs that hold a name of the copies, and any install."""
+    out = install_calls(build)
     for d, sub, files in os.walk(build):
         sub[:] = [s for s in sub if s not in ("_deps", "CMakeFiles")]
         for n in sorted(files):
             path = os.path.join(d, n)
             if n == "cmake_install.cmake":
                 with open(path, encoding="utf-8", errors="replace") as f:
-                    for what in sorted(set(re.findall(r'"([^"]*)"', f.read()))):
-                        base = re.sub(r"^lib(.*)\.a$", r"\1", os.path.basename(what))
-                        if is_copy(base, names):
-                            out.append("%s installs %s, a target of the test builds of the solo tree" % (os.path.relpath(path, build), base))
+                    # CMake puts each rule, of files or of code, under a question of its component, and copies with file()
+                    if re.search(r"\bCMAKE_INSTALL_COMPONENT\s+STREQUAL\b|\bfile\s*\(\s*(?:INSTALL|COPY)", f.read()):
+                        out.append("%s holds an install rule: %s" % (os.path.relpath(path, build), NO_INSTALL))
                 continue
             if os.path.islink(path) or not (n.endswith(".a") or os.access(path, os.X_OK)):
                 continue
@@ -253,7 +277,18 @@ def self_test():
         ("an install of a twin", {"cmake_install.cmake": b'file(INSTALL DESTINATION "/usr/local/bin" TYPE EXECUTABLE FILES '
                                                          b'"/b/signer/test_signer_solocopy")\n'}, 1),
         ("an install of a copy's archive", {"cmake_install.cmake": b'file(INSTALL FILES "/b/libgazpacho_tree_solo.a")\n'}, 1),
-        ("an install of the release program", {"cmake_install.cmake": b'file(INSTALL FILES "/b/program/gazpacho")\n'}, 0),
+        ("an install of the release program", {"cmake_install.cmake": b'file(INSTALL FILES "/b/program/gazpacho")\n'}, 1),
+        ("an install of a whole folder", {"cmake_install.cmake":
+         b'if(CMAKE_INSTALL_COMPONENT STREQUAL "Unspecified" OR NOT CMAKE_INSTALL_COMPONENT)\n  file(INSTALL DESTINATION '
+         b'"/usr/local/bin" TYPE DIRECTORY FILES "/b/program/")\nendif()\n'}, 1),
+        ("an install by code", {"cmake_install.cmake": b'if(CMAKE_INSTALL_COMPONENT STREQUAL "Unspecified" OR NOT '
+                                                       b'CMAKE_INSTALL_COMPONENT)\n  execute_process(COMMAND x)\nendif()\n'}, 1),
+        ("what CMake writes with no rule", {"cmake_install.cmake":
+         b'if(NOT CMAKE_INSTALL_COMPONENT)\n  set(CMAKE_INSTALL_COMPONENT)\nendif()\ninclude("/b/core/cmake_install.cmake")\n'}, 0),
+        ("an install() in a build file", {"src/CMakeLists.txt": b"INSTALL (CODE \"file(COPY a b)\" ALL_COMPONENTS)\n"}, 1),
+        ("an install() on two lines", {"src/core/x.cmake": b"install\n  (TARGETS t)\n"}, 1),
+        ("a comment that names it", {"src/CMakeLists.txt": b"# install(TARGETS t) is not wanted: what people install\n"}, 0),
+        ("no CMakeCache.txt", {"CMakeCache.txt": None}, 1),
     ]
     cases = [(name, build, {}, want) for name, build, want in cases] + [(name, good, more, want) for name, more, want in files]
     bad = 0
@@ -267,7 +302,9 @@ def self_test():
                 if link:
                     with open(os.path.join(t, "link.txt"), "w", encoding="utf-8") as f:
                         f.write(link)
-            for path, data in dict({"compile_commands.json": b"[]"}, **more).items():
+            base = {"compile_commands.json": b"[]", "src/CMakeLists.txt": b"add_library(l l.c)\n",
+                    "CMakeCache.txt": ("CMAKE_HOME_DIRECTORY:INTERNAL=%s\n" % os.path.join(d, "src")).encode()}
+            for path, data in dict(base, **more).items():
                 if data is not None:
                     os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
                     with open(os.path.join(d, path), "wb") as f:

@@ -379,6 +379,8 @@ jobs:
     # 30 with those).
     # Six since 2027-01-01: five took up to 31.2 minutes (62 %), and the build
     # alone up to 18.1 (it was 15.1), so five are 36.4 planned (73 %), six 33.3.
+    # Seven since 2027-01-02: with the tests of the solo tree's switch and the
+    # first payments six are up to 34.5, at the alarm (35); seven 31.7.
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -390,6 +392,7 @@ jobs:
           - shard: 4
           - shard: 5
           - shard: 6
+          - shard: 7
     env:
       SANITIZE: "ON"
     steps:
@@ -418,7 +421,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 6 --serial '^valgrind_signing_' \
+          re=$(python3 -I tools/ctest-shard.py build "$SHARD" 7 --serial '^valgrind_signing_' \
             --weights tools/ctest-weights-gcc-on.json --cost-data)
           [ -n "$re" ] || { echo "::error::shard $SHARD has no tests"; exit 1; }
           mkdir -p "$RUNNER_TEMP/lists"
