@@ -1444,6 +1444,9 @@ void gzp_api_dispatch(gzp_api_t *a, const struct pollfd *fds, size_t n)
             memset(&e, 0, sizeof e);
             gz_api_err_set(&e, "node_busy", NULL, "{\"request_id\":\"%s\"}", a->held[i].request_id);
             e.code = "node_busy";
+#ifdef GZP_TEST_BUILD
+            gzp_pay_give_up(a, a->held[i].call, a->held[i].request_id);
+#endif
             a->held[i].used = 0;
             held_done(a, i, 503, NULL, &e);
         }
@@ -1453,6 +1456,9 @@ void gzp_api_dispatch(gzp_api_t *a, const struct pollfd *fds, size_t n)
             memset(&e, 0, sizeof e);
             gz_api_err_set(&e, "view_pending", NULL, "{\"request_id\":\"%s\"}", a->held[i].request_id);
             e.code = "view_pending";
+#ifdef GZP_TEST_BUILD
+            gzp_pay_give_up(a, a->held[i].call, a->held[i].request_id);
+#endif
             a->held[i].used = 0;
             a->held[i].waiting = 0;
             held_done(a, i, 503, NULL, &e);

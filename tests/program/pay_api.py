@@ -19,9 +19,12 @@ that a release program answers 501 to every one of these calls is release_paymen
      just after it is saved, before any answer: the same request then tells of it, and it is made once.
   9. Malformed, huge and hostile invoices, notes and ids: an answer with a code, a sentence, and none of the text in
      any log or answer, except a note, cleaned and marked as the sender's.
+ 10. A channel that pays no more: the payment engine held at a start, its close asked, its output spent. Each time it is
+     given with its state and what it holds, its payments stay listed and answer one by one, no amount to send is given,
+     and a review says the same as the list. A payment on its way when the engine was held is "unknown", never failed.
 
 With "hostile" (HH-51, docs/design-2026-12/THREAT-MODEL-2.md 5.2; ctest hostile_pay_api): 1 and 9, and between them 3 to
-6 without the restart, so that what an outsider sent stands beside real payments. Without it: 2 to 8.
+6 without the restart, so that what an outsider sent stands beside real payments. Without it: 2 to 8, and 10.
 
 Usage: pay_api.py <gazpacho-test> <workdir> [hostile]"""
 import hashlib
@@ -40,12 +43,13 @@ sys.path.insert(0, HERE)
 sys.path.insert(1, os.path.join(HERE, "..", "..", "tools"))
 import channel_ref as R  # noqa: E402
 import payments_harness as H  # noqa: E402
-from gzp_harness import TEST_PASSPHRASE, Checks  # noqa: E402
+from gzp_harness import TEST_PASSPHRASE, Checks, cmd  # noqa: E402
 
 check = Checks()
 INVOICE_REC, PAYMENT_REC = "0x00060002", "0x00060004"   # gazpacho/payment.h
 CALLS = (("POST", "/payments/decode"), ("POST", "/payments"), ("GET", "/payments"), ("GET", "/payments/pay_0123456789abcdef"),
          ("POST", "/invoices"), ("GET", "/invoices/inv_0123456789abcdef"))
+CLOSE_REQUEST = 0x0604          # GZ_CMD_CHAN_CLOSE_REQUEST (gazpacho/view.h)
 MARK = "qzhostilemark"          # in every hostile string: never in a log
 
 
@@ -616,6 +620,104 @@ def hostile(webs, ledger):
     moved(webs, ledger, "the hostile calls")
 
 
+def shut(w, state, what, reason="not_live"):
+    """Its channel is there, in `state`, with no amount to send or receive, and the two calls that would use it say so."""
+    end, c = time.time() + 20, {}
+    while time.time() < end:
+        c = w.channel()
+        if c.get("state") == state:
+            break
+        time.sleep(0.2)
+    check(c.get("state") == state and c.get("live") is False and c.get("can_send_sat") is None and c.get("can_receive_sat") is None and
+          re.fullmatch(r"ch_[0-9a-f]{16}", str(c.get("id"))) is not None, "%s: the channel is there, %s, with nothing to send (%s)" % (what, state, c))
+    d = w.decode(bolt11(50, b"plain words"))
+    check(d.get("can_pay") is False and d.get("reason") == reason and d.get("params") == {"channel_state": state} and d.get("can_send_sat") is None,
+          "%s: a review says the same (%s)" % (what, d))
+    st, e = w.call("POST", "/invoices", {"request_id": w.rid(), "amount_sat": 20, "expires_in_s": 3600})
+    is_error(st, e, 409, reason, "%s: an invoice" % what)
+    check((e or {}).get("params") == {"channel_state": state}, "%s: and why (%s)" % (what, e))
+    st, f = w.call("GET", "/status")
+    check(st == 200 and f["money"]["can_send_sat"] == 0 and f["money"]["can_receive_sat"] == 0, "%s: the status promises nothing (%s)" % (what, f.get("money")))
+    return c
+
+
+def still_listed(w, before, what, but=()):
+    """Every payment of the list `before` is in the list now and answers by its id, as it was (`but`: these ids changed)."""
+    now = {x["id"]: x for x in w.call("GET", "/payments?limit=200")[1]["items"]}
+    for x in before:
+        st, one = w.call("GET", "/payments/" + x["id"])
+        check(st == 200 and now.get(x["id"]) == one and (x["id"] in but or one["state"] == x["state"]) and one["amount_sat"] == x["amount_sat"],
+              "%s: payment %s is listed and answers (%s %s)" % (what, x["id"], st, one))
+    check(len(now) == len(before), "%s: %d payments (%d)" % (what, len(before), len(now)))
+
+
+def shut_channels(fac, webs, ledger):
+    """What a person sees of a channel that pays no more. Kills payapi-shut-hidden, payapi-shut-can-send and, by
+    the payments that stay listed, payapi-held-unlisted."""
+    a, b = webs["a"], webs["b"]
+    # held: a's engine does not start, with one of its payments on its way
+    inv = b.invoice(210)
+    d = a.decode(inv["invoice"])
+    proc = fac.host.proc.p
+    proc.send_signal(signal.SIGSTOP)
+    try:
+        st, p = a.pcall("POST", "/payments", a.payment(inv["invoice"], d))
+        check(st == 202 and p["state"] == "pending", "a payment while the host stands still (%s %s)" % (st, p))
+        before = a.call("GET", "/payments?limit=200")[1]["items"]
+        fac.kill(fac.members["a"])
+    finally:
+        proc.send_signal(signal.SIGCONT)
+    fac.web["a"] = a.port = free_port()
+    fac.start(fac.members["a"], ["--test-pay-refuse"])
+    a.sign_in()
+    shut(a, "held", "the payment engine held")
+    still_listed(a, before, "the payment engine held", but=(p["id"],))
+    st, one = a.call("GET", "/payments/" + p["id"])
+    check(st == 200 and one["state"] == "unknown" and one["reason"] is None and one["channel_state"] == "held",   # Kills payapi-saved-pending
+          "the payment nothing follows: unknown, and no failure (%s %s)" % (st, one))
+    st, l = a.call("GET", "/payments?state=unknown")
+    check(st == 200 and [x["id"] for x in l["items"]] == [p["id"]], "and it is found by that state (%s %s)" % (st, l))
+    st, again = a.pcall("POST", "/payments", a.payment(inv["invoice"], a.decode(inv["invoice"])))
+    check(st == 409, "it is not paid again meanwhile (%s %s)" % (st, again))
+    restarted(fac, webs, "a")
+    end = a.wait_state(p["id"], "done")
+    check(end.get("state") == "done", "started with its engine: it was paid after all (%s)" % end)
+    ledger["a"] -= end.get("total_sat") or 0
+    ledger["b"] += 210
+    b.online()
+    moved_to(webs, ledger, "after it")
+    # closing: b asks the host to close its channel
+    before = b.call("GET", "/payments?limit=200")[1]["items"]
+    full = full_id(fac, "b")
+    check(full is not None, "b's channel id in full")
+    for q in fac.parties():
+        q.proc.send("tip 200000")
+    fac.members["b"].proc.send(cmd(CLOSE_REQUEST, (12, bytes.fromhex(full))))
+    c = shut(b, "closing", "its close asked")
+    check(c.get("balance_sat") in (None, ledger["b"]), "what it holds is never another number (%s)" % c)
+    still_listed(b, before, "its close asked")
+    # on the chain: its output is spent
+    fac.members["b"].proc.send("chain-spend %s 0 %s 1" % (full, "7b" * 32))
+    c = shut(b, "on_chain", "its output spent")
+    check(c.get("balance_sat") is None, "no amount is given for it, least of all 0 (%s)" % c)
+    still_listed(b, before, "its output spent")
+    st, l = b.call("GET", "/payments")
+    check(all(i.get("channel_state") == "on_chain" and i["state"] == "open" for i in l["open_invoices"]), "its open invoices say so (%s)" % l["open_invoices"])
+
+
+def full_id(fac, name):
+    """The channel's id in full: its funding's txid in the internal order, from the member's log of the opening."""
+    m = fac.members[name]
+    for f in sorted(os.listdir(fac.logs)):
+        if f.startswith(name + "-"):
+            text = open(os.path.join(fac.logs, f), encoding="utf-8", errors="replace").read()
+            x = re.search(r"node-log chan-opened channel=%s .*?funding=([0-9a-f]{64})" % m.chan, text)
+            if x:
+                i = bytes.fromhex(x.group(1))[::-1].hex()
+                return i if i.startswith(m.chan) else x.group(1) if x.group(1).startswith(m.chan) else None
+    return None
+
+
 def nearly_full(exe, work):
     """A member whose channel has little room left: the edge of what it can receive, with both numbers. Its balance is
     far above the cap of the other tests (pay_live.py's too): set for this alone, and nothing is paid."""
@@ -690,6 +792,8 @@ def main():
             fac.check_money("at the end")
             fac.no_errors("at the end")
             secrets(fac, webs)
+            if part != "hostile":
+                shut_channels(fac, webs, ledger)
         else:
             check(False, "the channels are open and both members signed in")
     finally:

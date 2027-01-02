@@ -88,7 +88,7 @@ pay-pick-any-host	core/node/chanpart.c	        ours = !host || memcmp(k->peer.ke
 pay-pick-reason	core/node/chanpart.c	why == WHY_OFFLINE ? 1 : 2;	2;
 pay-pick-tie-away	core/node/chanpart.c	if (!ours) far += 3;	if (!ours) far += 1;
 pay-pick-tie-dead	core/node/chanpart.c	if (!ours) far += 3;	if (!ours) far += 2;
-pay-pick-backup	core/node/chanpart.c	    if (k->in_round && k->from_backup) return "not_live";	    (void)0;
+pay-pick-backup	core/node/chanpart.c	return GZ_CST_RESTORED;   /* stopped when	return 0;   /* stopped when
 # D-fix462c-2: a channel opened since a restore is credited as any other; no other channel of a restored wallet is (po_restored)
 lv-since-wallet	core/node/chanpart.c	(k->from_backup || k->key_epoch != c->np.epoch));	1);
 lv-since-backup-only	core/node/chanpart.c	(k->from_backup || k->key_epoch != c->np.epoch));	k->from_backup);

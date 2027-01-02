@@ -289,6 +289,9 @@
 #define GZ_VPY_FAIL_CODE           18  /* u16: failed, the BOLT 4 code */
 #define GZ_VPY_HASH                20  /* 32: the payment hash */
 #define GZ_VPY_CHANNEL             22  /* ASCII: the channel's view id */
+#define GZ_VPY_AS_SAVED            24  /* u8 1: nothing follows it in this run (its channel, or the payment engine, is
+                                        * not running): the state is the last one saved, and how a pending one ends is
+                                        * not known */
 /* kind 12, invoice: an invoice and its payment, id "inv_" and 16 hex digits
  * of the payment hash. */
 #define GZ_VIN_STATE               6   /* u8: 0 open, else the payment's GZ_PAY_ST_* */
@@ -300,6 +303,7 @@
 #define GZ_VIN_FAIL_CODE           18  /* u16 */
 #define GZ_VIN_HASH                20  /* 32 */
 #define GZ_VIN_CHANNEL             22  /* ASCII */
+#define GZ_VIN_AS_SAVED            24  /* u8 1, as GZ_VPY_AS_SAVED */
 /* kind 13, channel: one channel, id "ch_" and 16 hex digits of its id. Row
  * 234: GZ_VCH_CAN_SEND and GZ_VCH_CAN_RECEIVE are absent until every
  * automatic spend of the channel is recorded, and once it is on chain. */
@@ -335,6 +339,29 @@
 #define GZ_VCH_BREACH              58  /* u8 1: a revoked host commitment spent the channel output, not resolved */
 #define GZ_VCH_ESCALATE            60  /* u8 1: tell the person (an output the host took, a spend not explained) */
 #define GZ_VCH_MISSING             62  /* u32: outputs of the breach not found in the chain view */
+#define GZ_VCH_STATE               64  /* u8: GZ_CST_*, a member's channel: what it is, and so whether it can pay. The
+                                        * payment calls' own gate answers from the same place (core/node/chanpart.c,
+                                        * chan_shut) */
+#define GZ_VCH_FACTORY_ID          66  /* ASCII: its factory's view id, when one is kept */
+/* GZ_VCH_STATE. Each has its words on the page (spec/local-api.md 17.2; web/js/words.js channelStates): a new one goes
+ * before GZ_CST_END, and the tests of that table then ask for its words. */
+enum {
+    GZ_CST_LIVE = 1,                   /* it can pay and receive */
+    GZ_CST_HOST_AWAY,                  /* it could: its host is not connected, or not caught up with yet */
+    GZ_CST_OPENING,                    /* not set up to pay yet: its factory not Live, no address yet, the gate not passed */
+    GZ_CST_CHECKING,                   /* after a start: the chain has not answered for its factory's funding yet */
+    GZ_CST_NOT_BOUND,                  /* not running: the signer did not take it at this start */
+    GZ_CST_HELD,                       /* the payment engine did not start: its saved record was refused */
+    GZ_CST_FUNDING,                    /* its factory's funding is not under its burial, void, or not followed */
+    GZ_CST_CLOSING,                    /* the person asked the host to close it */
+    GZ_CST_STOPPED,                    /* stopped by a side */
+    GZ_CST_RESTORED,                   /* it came back from a backup: stopped */
+    GZ_CST_FROZEN,                     /* CN-18: its factory failed the gate with a balance in it */
+    GZ_CST_FAILED,                     /* the other side broke a rule (channel.md 13.3) */
+    GZ_CST_ON_CHAIN,                   /* its output is spent */
+    GZ_CST_OVER,                       /* its factory never came to be, and nothing was ever in it: not shown */
+    GZ_CST_END
+};
 
 /* The payment commands (range 0x06, the channel part; arguments from type
  * 12). A refusal is 409 "refused" with params {"reason": local-api.md 17's}. */

@@ -92,7 +92,7 @@ ch-close-reest-member	core/channel/chan_engine.c	        !(m->type == GZ_CHE_MSG
 # 47 are killed (29 by the program test, 17 by node_lobby, lv-glue-close-not-on-closing by node_close) and one
 # cannot be reached (lv-glue-armed-watch: an "equivalent" line with the proof). None is open.
 # lv-glue-pay-stop, killed by program_close_request: program_close_request step 3b (in the pre-freeze the member issues no invoice and sends no payment: not_live) and step 7 are its outcome tests.
-lv-glue-pay-stop	core/node/chanpart.c	    if (gz_lv_frozen(&k->lv)) return "not_live";   /* 7.2 rule 3: from the request's first call on */   /* RULE-NODE:LV_PAY_STOP */	    (void)0;
+lv-glue-pay-stop	core/node/chanpart.c	    if (gz_lv_frozen(&k->lv)) return GZ_CST_CLOSING;   /* 7.2 rule 3: from the request's first call on */   /* RULE-NODE:LV_PAY_STOP */	    (void)0;
 # lv-glue-load-stopped, killed by program_close_request: program_close_request step 12 (a journal whose closing entries sit beside a running snapshot: the start is refused as corrupt).
 lv-glue-load-stopped	core/node/chanpart.c	            if (!k->snap.stopped) return GZ_ERR_CORRUPT;                                 /* RULE-NODE:LV_LOAD_STOPPED */	            (void)0;
 # lv-glue-entries-stay, killed by program_close_request: program_close_request step 12 (a later channel record without the closing entries: the start is refused as corrupt).

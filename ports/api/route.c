@@ -629,7 +629,7 @@ static int check_query(gz_api_server *srv, gz_conn *c)
             /* the factories' own values (16.1): the table's `show` below is the lobbies' */
             if (r->route->call == GZ_API_C_FACTORIES && strcmp(n, "show") == 0) list = "all,watched";
             /* the payments' own values (17): the table's `state` below is the lobbies' */
-            if (r->route->call == GZ_API_C_PAYMENTS && strcmp(n, "state") == 0) list = "pending,done,failed,stuck";
+            if (r->route->call == GZ_API_C_PAYMENTS && strcmp(n, "state") == 0) list = "pending,done,failed,stuck,unknown";
             if (r->route->call == GZ_API_C_PAYMENTS && strcmp(n, "direction") == 0) list = "sent,received";
             for (k = 0; !list && k < sizeof ENUMS / sizeof ENUMS[0]; k++)
                 if (strcmp(ENUMS[k][0], n) == 0) list = ENUMS[k][1];

@@ -291,6 +291,7 @@ static const char *const ERRORS[][2] = {
         {"bad_amount", "This is not an amount that can be asked for."},
         {"above_receivable", "This is more than your channel can receive now."},
         {"payment_failed", "The payment did not go through. The amount is back in your channel."},
+        {"payment_not_received", "A payment of this invoice did not arrive. Nothing was received from it."},
 };
 
 const char *gz_error_message(const char *code)

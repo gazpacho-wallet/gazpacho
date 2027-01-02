@@ -188,7 +188,8 @@ class Prog:
         return None
 
     def call(self, method, path, body=None, session=True):
-        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        # making a wallet derives its key from the passphrase first: 25 s in a Debug build on a busy machine
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=120 if path == "/wallet/create" else 20)
         h = {"Host": "127.0.0.1:%d" % self.port, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors",
              "Sec-Fetch-Dest": "empty"}
         if method != "GET":

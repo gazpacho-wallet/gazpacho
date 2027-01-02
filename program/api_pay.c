@@ -29,6 +29,7 @@ const char *gz_error_message(const char *code);   /* ports/api/util.c: the fixed
 #define REVIEWS 16
 #define REVIEW_MS 600000u        /* 10 minutes (7.4) */
 #define CALLS 16
+#define CHANNELS 16              /* more than a node holds (core/node/internal.h GZ_NODE_MAX_CHANNELS) */
 #define MADE 64                  /* the newest payments and invoices made: twice what the node keeps */
 #define NOTE_MAX 640             /* bytes of an invoice's note shown (BOLT11_MAX_DESCRIPTION) */
 /* The most a person pays for the way, until the setting of 20.1 is built (payment.md PW-D11, D-payapi-5): 1 % of the
@@ -49,12 +50,13 @@ typedef struct {
 typedef struct {
     int read;                    /* a BOLT 11 invoice, its signature right */
     uint64_t amount_msat, expires_at, fee_msat;
+    uint8_t hash[32];            /* the payment hash */
     uint32_t back_in;            /* blocks from now until an unanswered payment of it is back; 0 not known */
     uint8_t payee[33];
     char note[BOLT11_MAX_DESCRIPTION];
 } shown_t;
 
-enum { K_FREE = 0, K_DECODE, K_ASK, K_SEND, K_INVOICE };
+enum { K_FREE = 0, K_DECODE, K_ASK, K_MADE, K_SEND, K_INVOICE };   /* K_MADE: a K_ASK answered with the payment in view */
 
 typedef struct {                 /* a held call, by its request id */
     int kind;
@@ -65,6 +67,7 @@ typedef struct {                 /* a held call, by its request id */
     uint64_t limit_sat, amount_sat, total_sat;
     const char *or_code;         /* K_ASK: the answer when the request id is new */
     int or_status;
+    int same;                    /* K_ASK: the view holds this request id's payment, of the same invoice and amount */
     char reason[64], params[700];   /* K_DECODE: why it cannot be paid */
 } held_t;
 
@@ -127,21 +130,58 @@ static int txt(const gzp_view_obj_t *o, uint64_t type, char *out, size_t cap)
     return 1;
 }
 
-/* The member's channel whose money is shown: one whose amounts the node gives (row 234), the live and connected one
- * before another. NULL: none. */
-static const gzp_view_obj_t *channel(const gzp_api_t *a)
+/* A channel's state (GZ_VCH_STATE) by its name in the API (17.2). NULL: a state this table lacks, which the test of the
+ * whole table refuses (tests/program/test_pay_states.c). */
+static const char *channel_name(uint64_t st)
 {
-    const gzp_view_obj_t *best = NULL;
-    int most = -1;
+    static const char *const NAME[GZ_CST_END] = {
+        [GZ_CST_LIVE] = "live", [GZ_CST_HOST_AWAY] = "host_offline", [GZ_CST_OPENING] = "opening",
+        [GZ_CST_CHECKING] = "checking_chain", [GZ_CST_NOT_BOUND] = "not_running", [GZ_CST_HELD] = "held",
+        [GZ_CST_FUNDING] = "funding_in_doubt", [GZ_CST_CLOSING] = "closing", [GZ_CST_STOPPED] = "stopped",
+        [GZ_CST_RESTORED] = "restored", [GZ_CST_FROZEN] = "frozen", [GZ_CST_FAILED] = "failed",
+        [GZ_CST_ON_CHAIN] = "on_chain", [GZ_CST_OVER] = "over"};
+    return st < GZ_CST_END ? NAME[st] : NULL;
+}
+
+/* The same for an answer: a channel whose state is not said has "unknown", never no channel. */
+static const char *channel_word(const gzp_view_obj_t *o)
+{
+    const char *n = channel_name(num(o, GZ_VCH_STATE, 0));
+    return n ? n : "unknown";
+}
+
+/* It pays and receives now, or will as soon as its host is back. */
+static int pays(const gzp_view_obj_t *o)
+{
+    uint64_t st = num(o, GZ_VCH_STATE, 0);
+    return st == GZ_CST_LIVE || st == GZ_CST_HOST_AWAY;
+}
+
+/* The member's channels to show, the one that can pay first, then by how near each is to it; at most `cap`. A channel
+ * whose factory never came to be held nothing and is left out. */
+static size_t channels_of(const gzp_api_t *a, const gzp_view_obj_t **out, size_t cap)
+{
+    size_t n = 0;
     for (size_t i = 0; i < a->view.n; i++) {
         const gzp_view_obj_t *o = &a->view.obj[i];
-        int s;
-        if (o->kind != GZ_VIEW_CHANNEL || num(o, GZ_VCH_ROLE, 1) != 0 || !num(o, GZ_VCH_ACTIVE, 0)) continue;
-        if (num(o, GZ_VCH_CAN_SEND, UINT64_MAX) == UINT64_MAX || num(o, GZ_VCH_CAN_RECEIVE, UINT64_MAX) == UINT64_MAX) continue;
-        s = (num(o, GZ_VCH_LIVE, 0) ? 2 : 0) + (num(o, GZ_VCH_PEER_ONLINE, 0) ? 1 : 0);
-        if (s > most) best = o, most = s;
+        uint64_t st = num(o, GZ_VCH_STATE, 0);
+        size_t j;
+        if (o->kind != GZ_VIEW_CHANNEL || num(o, GZ_VCH_ROLE, 1) != 0 || st == GZ_CST_OVER) continue;
+        if (!st) st = GZ_CST_END;
+        for (j = 0; j < n && num(out[j], GZ_VCH_STATE, 0) && num(out[j], GZ_VCH_STATE, 0) <= st; j++) {}
+        if (n == cap && j == n) continue;
+        if (n < cap) n++;
+        for (size_t k = n - 1; k > j; k--) out[k] = out[k - 1];
+        out[j] = o;
     }
-    return best;
+    return n;
+}
+
+/* The first of them. NULL: this wallet has no channel. */
+static const gzp_view_obj_t *channel(const gzp_api_t *a)
+{
+    const gzp_view_obj_t *o[CHANNELS];
+    return channels_of(a, o, CHANNELS) ? o[0] : NULL;
 }
 
 /* What is on its way over channel `ch` and not yet done or back: sent, with its fee, or coming in. */
@@ -163,9 +203,11 @@ static uint64_t on_the_way(const gzp_api_t *a, const char *ch, int sent)
 
 void gzp_pay_facts(gzp_api_t *a, gz_api_status_facts *f)
 {
-    const gzp_view_obj_t *o = channel(a);
-    f->can_send_sat = o ? (int64_t)num(o, GZ_VCH_CAN_SEND, 0) : 0;
-    f->can_receive_sat = o ? (int64_t)num(o, GZ_VCH_CAN_RECEIVE, 0) : 0;
+    const gzp_view_obj_t *o[CHANNELS];
+    size_t n = channels_of(a, o, CHANNELS);
+    int can = n && pays(o[0]);
+    f->can_send_sat = can ? (int64_t)num(o[0], GZ_VCH_CAN_SEND, 0) : 0;
+    f->can_receive_sat = can ? (int64_t)num(o[0], GZ_VCH_CAN_RECEIVE, 0) : 0;
 }
 
 /* ---- when a payment or an invoice was made -------------------------------------------- */
@@ -265,6 +307,26 @@ static const char *state_name(uint64_t st)
     }
 }
 
+/* A payment's state in an answer, or NULL for an invoice nobody has paid. One that was under way when it was last
+ * saved, and that nothing follows in this run, is "unknown": it may have arrived, and may have come back. */
+static const char *pay_state(const gzp_view_obj_t *o)
+{
+    int sent = o->kind == GZ_VIEW_PAYMENT;
+    uint64_t st = num(o, sent ? GZ_VPY_STATE : GZ_VIN_STATE, 0);
+    if (!sent && !st) return NULL;
+    if (num(o, sent ? GZ_VPY_AS_SAVED : GZ_VIN_AS_SAVED, 0) && st != GZ_PAY_ST_DONE && st != GZ_PAY_ST_FAILED) return "unknown";
+    return state_name(st) ? state_name(st) : "unknown";
+}
+
+/* "channel_state": its channel's, null where the view has none. */
+static void its_channel(const gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o)
+{
+    char id[GZP_VIEW_ID_MAX + 1];
+    const gzp_view_obj_t *c = txt(o, o->kind == GZ_VIEW_PAYMENT ? GZ_VPY_CHANNEL : GZ_VIN_CHANNEL, id, sizeof id) ?
+                              gzp_view_find(&a->view, GZ_VIEW_CHANNEL, id) : NULL;
+    gz_jw_kstr(w, "channel_state", c ? channel_word(c) : NULL);
+}
+
 /* Why a payment made has failed, in section 17's words where one fits. */
 static const char *failed_reason(uint64_t why)
 {
@@ -286,14 +348,18 @@ static void payment_json(const gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, 
     int sent = o->kind == GZ_VIEW_PAYMENT;
     uint64_t st = num(o, sent ? GZ_VPY_STATE : GZ_VIN_STATE, 0), n, at = made_at(a, o->id, &n);
     uint64_t amount = num(o, sent ? GZ_VPY_AMOUNT : GZ_VIN_AMOUNT, 0), taken = sent ? num(o, GZ_VPY_TAKEN, amount) : 0;
-    const char *why = st == GZ_PAY_ST_FAILED ? failed_reason(sent ? num(o, GZ_VPY_WHY, 0) : 0) : NULL;
-    const char *name = state_name(st);
+    int failed = st == GZ_PAY_ST_FAILED;   /* nothing was paid: no fee and no total */
+    const char *why = !failed ? NULL : sent ? failed_reason(num(o, GZ_VPY_WHY, 0)) : "payment_not_received";
+    const char *name = pay_state(o);
     gz_jw_obj(w);
     gz_jw_kstr(w, "id", o->id);
     gz_jw_kstr(w, "direction", sent ? "sent" : "received");
-    gz_jw_kstr(w, "state", name ? name : "pending");
+    gz_jw_kstr(w, "state", name ? name : "unknown");
     gz_jw_kint(w, "amount_sat", (int64_t)amount);
-    if (sent) {
+    if (failed) {
+        gz_jw_knull(w, "fee_sat");
+        gz_jw_knull(w, "total_sat");
+    } else if (sent) {
         gz_jw_kint(w, "fee_sat", taken > amount ? (int64_t)(taken - amount) : 0);
         gz_jw_kint(w, "total_sat", (int64_t)taken);
     } else {
@@ -306,20 +372,24 @@ static void payment_json(const gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, 
     gz_jw_kbool(w, "may_need_chain", num(o, sent ? GZ_VPY_MAY_NEED_CHAIN : GZ_VIN_MAY_NEED_CHAIN, 0) == 1);
     gz_jw_kstr(w, "reason", why);
     gz_jw_kstr(w, "message", why ? gz_error_message(why) : NULL);
+    its_channel(a, w, o);
     if (replayed) gz_jw_kbool(w, "replayed", 1);
     gz_jw_end_obj(w);
 }
 
+/* Nobody has paid it, or the last try came to nothing and the engine takes another (pay_payee.c): in time, it is open. */
 static int is_open(const gzp_view_obj_t *o)
 {
-    return num(o, GZ_VIN_STATE, 0) == 0 && num(o, GZ_VIN_EXPIRES, 0) > now_s();
+    uint64_t st = num(o, GZ_VIN_STATE, 0);
+    return (st == 0 || st == GZ_PAY_ST_FAILED) && num(o, GZ_VIN_EXPIRES, 0) > now_s();
 }
 
 static void invoice_json(const gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int replayed)
 {
     char s[GZ_PAY_INV_STR];
     uint64_t n, at = made_at(a, o->id, &n);
-    const char *st = state_name(num(o, GZ_VIN_STATE, 0));
+    int failed = num(o, GZ_VIN_STATE, 0) == GZ_PAY_ST_FAILED;
+    const char *st = failed ? NULL : pay_state(o);
     gz_jw_obj(w);
     gz_jw_kstr(w, "id", o->id);
     gz_jw_kstr(w, "invoice", txt(o, GZ_VIN_INVOICE, s, sizeof s) ? s : NULL);
@@ -329,6 +399,8 @@ static void invoice_json(const gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, 
     else gz_jw_knull(w, "at");
     date_expires(w, num(o, GZ_VIN_EXPIRES, 0));
     gz_jw_kraw(w, "needs", "[\"app_running\"]");
+    gz_jw_kbool(w, "last_try_failed", failed);
+    its_channel(a, w, o);
     if (replayed) gz_jw_kbool(w, "replayed", 1);
     gz_jw_end_obj(w);
 }
@@ -358,7 +430,7 @@ static size_t rows_of(const gzp_api_t *a, row_t *r, int invoices, const char *di
         if (invoices) {
             if (sent || !is_open(o)) continue;
         } else {
-            if (!(st = state_name(num(o, sent ? GZ_VPY_STATE : GZ_VIN_STATE, 0)))) continue;   /* an invoice nobody paid */
+            if (!(st = pay_state(o))) continue;   /* an invoice nobody paid */
             if (dir && strcmp(dir, sent ? "sent" : "received") != 0) continue;
             if (state && strcmp(state, st) != 0) continue;
         }
@@ -377,11 +449,37 @@ static const char *query(const gz_api_call *c, const char *k)
     return NULL;
 }
 
+/* An amount the node gives, else null: never a 0 in its place. */
+static void amount_or_null(gz_jw *w, const char *k, const gzp_view_obj_t *o, uint64_t type, int shown)
+{
+    uint64_t v = num(o, type, UINT64_MAX);
+    if (shown && v != UINT64_MAX) gz_jw_kint(w, k, (int64_t)v);
+    else gz_jw_knull(w, k);
+}
+
+static void channel_json(const gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *ch)
+{
+    char fid[GZP_VIEW_ID_MAX + 1];
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "id", ch->id);
+    gz_jw_kstr(w, "state", channel_word(ch));
+    gz_jw_kstr(w, "factory_id", txt(ch, GZ_VCH_FACTORY_ID, fid, sizeof fid) ? fid : NULL);
+    amount_or_null(w, "balance_sat", ch, GZ_VCH_CAN_SEND, 1);   /* no part is kept back: D-payapi-6 */
+    amount_or_null(w, "can_send_sat", ch, GZ_VCH_CAN_SEND, pays(ch));   /* a channel that is shut sends nothing, whatever it holds */
+    amount_or_null(w, "can_receive_sat", ch, GZ_VCH_CAN_RECEIVE, pays(ch));
+    gz_jw_kint(w, "sending_sat", (int64_t)on_the_way(a, ch->id, 1));
+    gz_jw_kint(w, "receiving_sat", (int64_t)on_the_way(a, ch->id, 0));
+    gz_jw_kbool(w, "host_online", num(ch, GZ_VCH_PEER_ONLINE, 0) == 1);
+    gz_jw_kbool(w, "live", pays(ch));
+    gz_jw_end_obj(w);
+}
+
 static int list(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_error *err)
 {
     static row_t r[GZP_VIEW_MAX];   /* the loop's one thread */
     const char *cursor = query(c, "cursor"), *lim = query(c, "limit");
-    const gzp_view_obj_t *ch = channel(a);
+    const gzp_view_obj_t *ch[CHANNELS];
+    size_t nch = channels_of(a, ch, CHANNELS);
     size_t n = rows_of(a, r, 0, query(c, "direction"), query(c, "state")), from = 0, limit = lim ? strtoul(lim, NULL, 10) : 50, i;
     if (cursor) {                   /* the last item returned (9) */
         while (from < n && strcmp(r[from].o->id, cursor) != 0) from++;
@@ -390,19 +488,12 @@ static int list(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_error *err)
     }
     gz_jw_obj(w);
     gz_jw_key(w, "channel");
-    if (ch) {
-        gz_jw_obj(w);
-        gz_jw_kint(w, "balance_sat", (int64_t)num(ch, GZ_VCH_CAN_SEND, 0));   /* no part is kept back: D-payapi-6 */
-        gz_jw_kint(w, "can_send_sat", (int64_t)num(ch, GZ_VCH_CAN_SEND, 0));
-        gz_jw_kint(w, "can_receive_sat", (int64_t)num(ch, GZ_VCH_CAN_RECEIVE, 0));
-        gz_jw_kint(w, "sending_sat", (int64_t)on_the_way(a, ch->id, 1));
-        gz_jw_kint(w, "receiving_sat", (int64_t)on_the_way(a, ch->id, 0));
-        gz_jw_kbool(w, "host_online", num(ch, GZ_VCH_PEER_ONLINE, 0) == 1);
-        gz_jw_kbool(w, "live", num(ch, GZ_VCH_LIVE, 0) == 1);
-        gz_jw_end_obj(w);
-    } else {
-        gz_jw_null(w);
-    }
+    if (nch) channel_json(a, w, ch[0]);
+    else gz_jw_null(w);
+    gz_jw_key(w, "other_channels");
+    gz_jw_arr(w);
+    for (i = 1; i < nch; i++) channel_json(a, w, ch[i]);
+    gz_jw_end_arr(w);
     gz_jw_key(w, "items");
     gz_jw_arr(w);
     for (i = from; i < n && i - from < limit; i++) payment_json(a, w, r[i].o, 0);
@@ -458,6 +549,7 @@ static void read_shown(const char *s, shown_t *x)
         x->amount_msat = b->has_amount ? b->amount_msat : 0;
         x->expires_at = (uint64_t)b->timestamp + b->expiry;
         memcpy(x->payee, b->payee_pubkey, 33);
+        memcpy(x->hash, b->payment_hash, 32);
         if (!b->has_description_hash) {
             memcpy(x->note, b->description, sizeof x->note);
             x->note[sizeof x->note - 1] = 0;
@@ -492,6 +584,8 @@ static void numbers(gzp_api_t *a, const char *reason, uint64_t asked_sat, uint64
                  (unsigned long long)(ch ? num(ch, GZ_VCH_CAN_RECEIVE, 0) : 0));
     else if (!strcmp(reason, "over_routing_limit"))
         snprintf(params, 700, "{\"fee_sat\":%llu,\"limit_sat\":%llu}", (unsigned long long)fee_sat, (unsigned long long)limit_sat);
+    else if (!strcmp(reason, "not_live") && ch)   /* the channel's own state, or, where that is live, the invoice's host (D-payapi-8) */
+        snprintf(params, 700, "{\"channel_state\":\"%s\"}", channel_word(ch));
     else if (!strcmp(reason, "too_many_pending"))
         snprintf(params, 700, "{\"most\":%u}", GZ_CHE_MAX_EACH_WAY);
     else if (!strcmp(reason, "records_full") && params[0] == '{') return;   /* the node's: pending, free_at, free_block */
@@ -637,7 +731,7 @@ static void decode_json(gzp_api_t *a, held_t *h, gz_jw *w)
     date_by_block(a, w, "back_by", id && tip && s->back_in ? tip + s->back_in : 0);
     if (valid) gz_jw_kint(w, "expires_at", (int64_t)s->expires_at);
     else gz_jw_knull(w, "expires_at");
-    if (ch) gz_jw_kint(w, "can_send_sat", (int64_t)num(ch, GZ_VCH_CAN_SEND, 0));
+    if (ch) amount_or_null(w, "can_send_sat", ch, GZ_VCH_CAN_SEND, pays(ch));
     else gz_jw_knull(w, "can_send_sat");
     gz_jw_kstr(w, "review_id", id);
     gz_jw_end_obj(w);
@@ -707,8 +801,22 @@ static int lacks(gzp_pay_t *p, const gz_api_call *c, review_t **rp, const char *
     return 0;
 }
 
+/* 1 if the payment in view under this request id is of the request's own invoice and amount. */
+static int same_payment(const gzp_view_obj_t *o, const gz_api_call *c)
+{
+    const gz_json *am = gz_json_get(c->body, "confirm_amount_sat");
+    gz_bytes_t all = {o->bytes, o->len}, h;
+    char inv[GZ_PAY_INV_STR];
+    shown_t x;
+    if (tidy(gz_json_get(c->body, "invoice"), inv) != 1 || !am || am->type != GZ_JSON_INT || am->i < 0) return 0;
+    read_shown(inv, &x);
+    return x.read && gz_rec_find(all, GZ_VPY_HASH, &h) == 1 && h.len == 32 && memcmp(h.data, x.hash, 32) == 0 &&
+           (uint64_t)am->i == num(o, GZ_VPY_AMOUNT, UINT64_MAX);
+}
+
 static int pay(gzp_api_t *a, const gz_api_call *c, gz_api_error *err)
 {
+    const gzp_view_obj_t *o;
     gzp_pay_t *p = a->pay;
     review_t *r;
     const char *code, *at;
@@ -717,7 +825,7 @@ static int pay(gzp_api_t *a, const gz_api_call *c, gz_api_error *err)
     held_t *h;
     args_t x;
     pay_id(c->request_id, id);
-    made = gzp_view_find(&a->view, GZ_VIEW_PAYMENT, id) != NULL;
+    made = (o = gzp_view_find(&a->view, GZ_VIEW_PAYMENT, id)) != NULL;
     if (c->phase == GZ_API_PHASE_CHECK) {
         if (!st || made) return 0;
         gz_api_err_set(err, code, at, NULL);
@@ -732,8 +840,11 @@ static int pay(gzp_api_t *a, const gz_api_call *c, gz_api_error *err)
         /* A retry (7.4), or a request that pays nothing: the node's table of request ids says which, asked with a
          * command that cannot pay, and with no invoice in it. */
         if (!(h = held_new(p, K_ASK, c->request_id))) return busy(err);
-        h->or_status = st ? st : 409;
-        h->or_code = st ? code : "request_id_reused";
+        /* an id the node's table no longer has, whose payment is in view: that payment is the answer, or the id is
+         * another request's. Never "look again, then pay": it was made. */
+        h->same = made && same_payment(o, c);
+        h->or_status = made ? 409 : st;
+        h->or_code = made ? "request_id_reused" : code;
         put64(&x, 14, 0);
         put(&x, 20, "-", 1);
         return send(a, c, h, GZ_CMD_PAY_CHECK, &x, err);
@@ -824,6 +935,13 @@ void gzp_pay_result(gzp_api_t *a, int call, const char *rid, int *status, char *
     refused = *status == 409 && !strcmp(code, "refused") && reason_of(params, why);
     if (h->kind == K_ASK) {
         int known = strstr(params, "\"replayed\":true") != NULL || !strcmp(code, "request_id_reused");
+        if (!known && h->same) {
+            h->kind = K_MADE;          /* gzp_pay_answer writes it */
+            *status = 200;
+            code[0] = 0;
+            snprintf(params, 700, "{}");
+            return;
+        }
         if (!known) {
             *status = h->or_status;
             snprintf(code, 64, "%s", h->or_code);
@@ -835,6 +953,7 @@ void gzp_pay_result(gzp_api_t *a, int call, const char *rid, int *status, char *
     if (refused) {
         uint64_t fee = h->kind == K_DECODE ? up_to_sat(h->shown.amount_msat + h->shown.fee_msat) - h->amount_sat
                                            : h->total_sat > h->amount_sat ? h->total_sat - h->amount_sat : 0;
+        if (!strcmp(why, "no_channel") && channel(a)) snprintf(why, sizeof why, "not_live");   /* it has one, not running */
         snprintf(code, 64, "%s", why);
         numbers(a, why, h->amount_sat, fee, h->limit_sat, params);
     }
@@ -860,6 +979,7 @@ int gzp_pay_answer(gzp_api_t *a, int call, const char *rid, const char *object, 
 {
     held_t *h;
     const gzp_view_obj_t *o;
+    char made[24];
     if (call < GZ_API_C_PAY_DECODE || call > GZ_API_C_INVOICE || !a->pay) return 0;
     h = held_find(a->pay, rid);
     if (call == GZ_API_C_PAY_DECODE) {
@@ -867,9 +987,19 @@ int gzp_pay_answer(gzp_api_t *a, int call, const char *rid, const char *object, 
         held_end(h);
         return 1;
     }
+    if (h && h->kind == K_MADE) {
+        pay_id(rid, made);
+        object = made;
+        replayed = 1;
+    }
     held_end(h);
     o = object ? gzp_view_find(&a->view, call == GZ_API_C_PAY_SEND ? GZ_VIEW_PAYMENT : GZ_VIEW_INVOICE, object) : NULL;
     if (o && call == GZ_API_C_PAY_SEND) payment_json(a, w, o, replayed);
     else if (o) invoice_json(a, w, o, replayed);
     return 1;
+}
+
+void gzp_pay_give_up(gzp_api_t *a, int call, const char *rid)
+{
+    if (call >= GZ_API_C_PAY_DECODE && call <= GZ_API_C_INVOICE && a->pay) held_end(held_find(a->pay, rid));
 }

@@ -3,5 +3,5 @@
 # with it (payapi-reserved-served), and a state or direction of no list is 400 (the last two).
 payapi-served-always	ports/api/route.c	!(r->route->call && srv->cfg.payment_calls)	!r->route->call
 payapi-reserved-served	ports/api/route.c	!(r->route->call && srv->cfg.payment_calls)	!srv->cfg.payment_calls
-payapi-state-any	ports/api/route.c	(r->route->call == GZ_API_C_PAYMENTS && strcmp(n, "state") == 0) list = "pending,done,failed,stuck";	(0) list = NULL;
+payapi-state-any	ports/api/route.c	(r->route->call == GZ_API_C_PAYMENTS && strcmp(n, "state") == 0) list = "pending,done,failed,stuck,unknown";	(0) list = NULL;
 payapi-direction-any	ports/api/route.c	(r->route->call == GZ_API_C_PAYMENTS && strcmp(n, "direction") == 0) list = "sent,received";	(0) list = NULL;

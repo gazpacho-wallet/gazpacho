@@ -39,6 +39,8 @@ int gzp_pay_call(struct gzp_api *a, const gz_api_call *c, gz_jw *w, gz_api_error
 void gzp_pay_result(struct gzp_api *a, int call, const char *request_id, int *status, char *code, char *params);
 /* The body of a held payment call's 2xx answer; 0: not a payment call. */
 int gzp_pay_answer(struct gzp_api *a, int call, const char *request_id, const char *object, int replayed, gz_jw *w);
+/* The API answered a held payment call itself (node_busy, view_pending): what was kept for the node's answer ends. */
+void gzp_pay_give_up(struct gzp_api *a, int call, const char *request_id);
 /* A journal record, in the start's walk or just saved: the request ids say when a payment or an invoice was made. */
 void gzp_pay_record(struct gzp_api *a, const gz_record_t *r);
 void gzp_pay_reset(struct gzp_api *a);
