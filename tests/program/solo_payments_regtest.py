@@ -170,12 +170,19 @@ def the_dates(r, f):
     if not check(not bad and r.clock.net.tip() < plan[0][0], "every last payment comes before E - %d, the first start the notices name, and "
                  "is still ahead at E - %d (%s)" % (r.E - first, r.E - r.clock.net.tip(), bad)):
         return None
-    invs = {n: f.invoice(n, 100, expires=P.WEEK) for n in f.members}
-    if not all(invs.values()):
-        return None
-    for n, inv in invs.items():
+    invs = {}
+
+    def invoice(n):
+        """n's invoice for what is refused later: made once, and by a member at the cap only after it has paid."""
+        invs[n] = inv = f.invoice(n, 100, expires=P.WEEK)
+        if inv is None:
+            return False
         c = int.from_bytes(inv[73:77], "big")
-        check(c == RD.invoice_c(f.depth[n]), "%s's invoice asks for %d blocks (%d)" % (n, RD.invoice_c(f.depth[n]), c))
+        return check(c == RD.invoice_c(f.depth[n]), "%s's invoice asks for %d blocks (%d)" % (n, RD.invoice_c(f.depth[n]), c))
+
+    full = [n for n in f.members if f.book.bal[n] + 100 > f.book.cap]
+    if not all([invoice(n) for n in f.members if n not in full]):
+        return None
 
     def refused(payer, payee, when):
         if payer == "host":
@@ -191,6 +198,8 @@ def the_dates(r, f):
             refused(payer, payee, at)
         elif not check((f.host_pay(payee, sat, block=False) is not None) if payer == "host" else f.pay(payer, payee, sat, block=False),
                        "%s %s still pays %s" % (at, payer, payee)):
+            return None
+        elif payer in full and payer not in invs and not invoice(payer):
             return None
         check(r.clock.net.tip() == height, "no block came between")
     if not r.to(first - 1):
