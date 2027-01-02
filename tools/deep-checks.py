@@ -44,11 +44,13 @@ result.json, which the summary job merges.
       reading GZ_BITCOIN_BIN, itself or through a module it imports from its
       own folder (the tests that need a Bitcoin Core node); never an opt-in
       live test (GZ_LIVE_TESTS).
-  deep-checks.py queue --repo OWNER/REPO --run-id ID --event EVENT [--minutes M] [--poll S]
-      Wait for this run's turn (the plan's first step): one deep-checks run at
-      a time, in the order their attempts started. A schedule run (the nightly
-      run) never waits; every other run waits for it. Exits 0 when the run may
-      start, 1 after M minutes (270) of waiting. Uses gh (GH_TOKEN).
+  deep-checks.py tonight --repo OWNER/REPO --run-id ID --cron CRON --last-cron CRON --out DIR
+      Does this nightly run go (the plan's first step on a schedule run)?
+      Output go=yes or go=no. No if the night's other run already ran; no, put
+      off, while merge-queue runs wait for a runner, unless this is the
+      night's last time (CRON is LAST-CRON), nights before ran nothing or the
+      run was started again by hand. It never waits. Writes DIR/carried.json,
+      the nights since the last one that ran anything.
   deep-checks.py run NAME OUT [--budget MIN] -- COMMAND...
       Run any command with a log and a result.json.
   deep-checks.py summary DIR OUT [--needs JSON] [--jobs JSONL] [--event EVENT]
@@ -803,84 +805,6 @@ def parse_opts(args, opts):
 
 # --- the queue: one deep-checks run at a time ------------------------------------
 
-def queue_ahead(runs, me, event):
-    """The open deep-checks runs run ME (of EVENT) waits for, from RUNS (gh run
-    list --json databaseId,status,event,headBranch,startedAt).
-
-    The nightly run has a lane of its own: a schedule run waits for no one, so
-    it always runs, beside at most the one run already going. Every other run
-    waits for any open schedule run, and for every open run whose attempt
-    started before its own (startedAt, then the run id). startedAt is the
-    start of the run's latest attempt, so a re-run of an old run queues as a
-    new run would, behind the runs already waiting. The order is total and
-    the schedule run waits for nothing, so no two runs wait for each other.
-    Raises ValueError if ME is not in RUNS."""
-    if event == "schedule":
-        return []
-    mine = [r for r in runs if r.get("databaseId") == me]
-    if not mine:
-        raise ValueError("run %s is not among the deep-checks runs listed" % me)
-    key = (mine[0].get("startedAt") or "", me)
-    return [r for r in runs
-            if r.get("databaseId") != me and r.get("status") != "completed"
-            and (r.get("event") == "schedule" or ((r.get("startedAt") or "", r.get("databaseId")) < key))]
-
-
-def list_runs(repo):
-    """The latest 200 deep-checks runs, or None if gh fails."""
-    r = subprocess.run(["gh", "run", "list", "-R", repo, "--workflow", "deep-checks.yml", "--limit", "200",
-                        "--json", "databaseId,status,event,headBranch,startedAt"],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        return None
-    try:
-        return json.loads(r.stdout)
-    except ValueError:
-        return None
-
-
-def cmd_queue(args):
-    _, o = parse_opts(args, {"repo": "", "run-id": "", "event": "", "minutes": 270, "poll": 60})
-    me, event = int(o["run-id"]), o["event"]
-    if event == "schedule":
-        print("the nightly run's own lane: it does not wait (every other run waits for it)")
-        return 0
-    errors, start, ahead, last = 0, time.time(), [], None
-    while True:
-        runs = list_runs(o["repo"])
-        try:
-            ahead = None if runs is None else queue_ahead(runs, me, event)
-        except ValueError as e:
-            print(e)
-            ahead = None
-        if ahead is None:
-            errors += 1
-            if errors >= 10:
-                print("::warning::cannot list the deep-checks runs (10 tries); starting without waiting")
-                return 0
-        else:
-            errors = 0
-            if not ahead:
-                waited = round((time.time() - start) / 60)
-                print("no earlier deep-checks run is open" + (" (waited %d min)" % waited if waited else ""))
-                step = os.environ.get("GITHUB_STEP_SUMMARY")
-                if step and waited:
-                    with open(step, "a") as f:
-                        f.write("Waited %d min for the earlier deep-checks runs\n" % waited)
-                return 0
-            line = "waiting for the earlier deep-checks runs: " + ", ".join(
-                "%s %s %s %s" % (r.get("databaseId"), r.get("event"), r.get("headBranch"), r.get("status"))
-                for r in ahead)
-            if line != last:   # only when the queue ahead changes
-                print(line, flush=True)
-                last = line
-        if time.time() - start >= o["minutes"] * 60:
-            print("::error::earlier deep-checks runs still open after %d min (%s); dispatch this one again later" % (
-                o["minutes"], ", ".join(str(r.get("databaseId")) for r in ahead or [])))
-            return 1
-        time.sleep(o["poll"])
-
-
 def cmd_run(args):
     pos, o = parse_opts(args, {"budget": 330})
     name, out, cmd = pos[0], pos[1], pos[2:]
@@ -1343,7 +1267,8 @@ RUN_MINUTES = 8 * 60      # a job started later than this after its run's plan w
 # the third turn lost in a row. A mutation shard comes round in about 20 nights, the last ones in up to 40 if nothing is
 # lost, later if something is (the bounds, and what they assume: tests/tools/test_deep_checks_nightly.py).
 STALE_NIGHTS = {"suite": 5, "mutation": 50}
-LOOK_BACK = 60            # nightly runs read at most: their summaries are kept 90 days
+LOOK_BACK = 60            # nights read at most: their summaries are kept 90 days
+CARRY_BACK = 10           # nights looked back for the last that ran anything
 DUE = 5 * 3600 + 17 * 60  # the run is due at 05:17 UTC
 # The mutation suites every merge group runs whole (ci.yml's heavy tier: the same tool on the same list), so a green
 # CI run of a commit of main counts as that suite's run: the name of its job, and of its shards before " (shard".
@@ -1387,7 +1312,7 @@ def waits_of(jobs):
         for _, step in sorted([(s, 1) for s, _, _ in lane_] + [(max(s, e), -1) for s, e, _ in lane_]):
             now += step
             most = max(most, now)
-        free = [0] * most
+        free = [0] * max(1, most)   # a job cancelled in the second it started takes no place
         for s, e, made in sorted(lane_):
             out.append(max(0, s - max(made, heapq.heappop(free))))
             heapq.heappush(free, e)
@@ -1753,22 +1678,116 @@ def run_turn(repo, run):
             return None
 
 
-def read_history(repo, me, night):
-    """(nights, before, problems): the nightly runs of main before run ME, newest first, until every unit's last finish
-    is known or LOOK_BACK runs are read, and the newest turn's own LAST, for what is older than GitHub keeps. What cannot be read makes a suite look older, never younger."""
-    runs = gh_json(["api", "repos/%s/actions/workflows/deep-checks.yml/runs?event=schedule&branch=main&per_page=%d"
-                    % (repo, LOOK_BACK), "--jq", ".workflow_runs[] | {id, created_at, run_started_at, run_attempt, status}"])
-    if not runs:
-        return [], {}, ["the nightly runs before this one could not be listed" + ("" if runs is None else ": GitHub names none")]
-    nights, before, problems, read = [], None, [], {}
-    runs = [r for r in runs if r["id"] != me]
+def nightly_runs(repo):
+    """The nightly runs of main, two pages of them (a night has up to two runs), or None if they cannot be listed."""
+    out = {}
+    for page in (1, 2):
+        got = gh_json(["api", "repos/%s/actions/workflows/deep-checks.yml/runs?event=schedule&branch=main&per_page=100&page=%d"
+                       % (repo, page), "--jq", ".workflow_runs[] | {id, created_at, run_started_at, run_attempt, status}"])
+        if got is None and page == 1:
+            return None
+        out.update({r["id"]: r for r in got or []})
+        if len(got or []) < 100:
+            break
+    return list(out.values())
+
+
+def ran_any(jobs):
+    """Did a nightly run with these JOBS start any check? One that was put off, or whose plan failed, has only its plan."""
+    return any(j.get("conclusion") != "skipped" and j.get("started_at") and job_id(j.get("name", "")) not in (None, "plan") for j in jobs)
+
+
+def planned_again(repo, runs):
+    """{run id: its jobs} of RUNS that were run again by hand, each run given "planned", when its plan started: "Re-run failed
+    jobs" keeps the plan, so the attempt's own start would move the run to a night it did not plan."""
+    read = {}
     for r in runs:
-        if (r.get("run_attempt") or 1) > 1:   # its attempt's start is no longer its plan's
+        if (r.get("run_attempt") or 1) > 1:
             read[r["id"]] = run_jobs(repo, r["id"])
             r["planned"] = plan_start(read[r["id"]] or []) or r["created_at"]
+    return read
+
+
+def date_of(night):
+    return datetime.datetime.fromtimestamp(night * 86400 + DUE, datetime.timezone.utc).strftime("%Y-%m-%d")
+
+
+def nights_lost(repo, runs, night):
+    """[{"night", "why"}]: the nights before NIGHT, back to the last one of which a run started a check, newest first.
+    RUNS: nightly_runs's. A night before the first run on record is no night lost; one whose jobs cannot be read counts as
+    run, and is told by read_history."""
+    by, out = {}, []
+    for r in runs:
+        by.setdefault(night_of(started(r)), []).append(r)
+    for n in range(night - 1, max(night - 1 - CARRY_BACK, min(by, default=night) - 1), -1):
+        why = "GitHub started no run"
+        for r in by.get(n, []):
+            jobs = run_jobs(repo, r["id"])
+            if not jobs or ran_any(jobs):
+                return out
+            plan = next((j.get("conclusion") for j in jobs if j.get("name") == "plan"), None)
+            why = "run %s %s" % (r["id"], "was put off for the merge queue" if plan == "success" else "has a plan that ended %s" % plan)
+        out.append({"night": n, "why": why})
+    return out
+
+
+def cmd_tonight(args):
+    _, o = parse_opts(args, {"repo": "", "run-id": "0", "cron": "", "last-cron": "", "out": ""})
+    repo, me = o["repo"], int(o["run-id"])
+    os.makedirs(o["out"], exist_ok=True)
+    runs, lost = nightly_runs(repo), []
+    mine = next((r for r in runs or [] if r["id"] == me), None)
+    if not mine:   # not in the list, or no list: what this run is not sure of never stops it
+        go, why = True, "the nightly runs could not be listed"
+        print("::warning::%s: this one runs" % why)
+    else:
+        night = night_of(started(mine))
+        others = [r for r in runs if r["id"] != me]
+        planned_again(repo, others)
+        lost = nights_lost(repo, others, night)
+        twin = next((r["id"] for r in others if night_of(started(r)) == night and ran_any(run_jobs(repo, r["id"]) or [])), None)
+        if (mine.get("run_attempt") or 1) > 1:
+            go, why = True, "started again by hand"
+        elif twin:
+            go, why = False, "run %s already ran tonight's turn" % twin
+        elif lost:
+            go, why = True, "%d nights before this one ran nothing: this one does not stand back for the merge queue" % len(lost)
+        elif o["cron"] == o["last-cron"]:
+            go, why = True, "the night's last time: it runs whatever the merge queue holds"
+        else:
+            waits = gh_json(["api", "repos/%s/actions/runs?event=merge_group&status=queued&per_page=50" % repo,
+                             "--jq", ".workflow_runs[] | {id}"])
+            go = not waits
+            why = ("the merge queue could not be looked up" if waits is None else "no merge-queue run waits for a runner" if go else
+                   "put off: %d merge-queue runs wait for runners. The night's next run comes at %s (cron, UTC) and runs whatever "
+                   "the queue holds" % (len(waits), o["last-cron"]))
+            if not go:
+                print("::warning title=nightly deep checks put off::" + why)
+    with open(os.path.join(o["out"], "carried.json"), "w") as f:
+        json.dump(lost, f)
+    out_line("go", "yes" if go else "no")
+    step = os.environ.get("GITHUB_STEP_SUMMARY")
+    if step:
+        with open(step, "a") as f:
+            f.write("**%s:** %s\n\n" % ("The nightly run goes" if go else "Nothing runs now", why))
+    print(why)
+    return 0
+
+
+def read_history(repo, me, night):
+    """(nights, before, problems): the nightly runs of main before run ME, newest first, until every unit's last finish
+    is known or LOOK_BACK nights are read, and the newest turn's own LAST, for what is older than GitHub keeps. What cannot be read makes a suite look older, never younger."""
+    runs = nightly_runs(repo)
+    if not runs:
+        return [], {}, ["the nightly runs before this one could not be listed" + ("" if runs is None else ": GitHub names none")]
+    nights, before, problems = [], None, []
+    runs = [r for r in runs if r["id"] != me]
+    read = planned_again(repo, runs)
     for r in sorted(runs, key=started, reverse=True):
         if night_of(started(r)) > night:
             continue
+        if len(nights) >= LOOK_BACK:
+            break
         if r["status"] != "completed":   # two nights at once: what that one took is taken
             got = run_turn(repo, r["id"])
             if got is None:
@@ -1780,6 +1799,8 @@ def read_history(repo, me, night):
         jobs = read[r["id"]] if r["id"] in read else run_jobs(repo, r["id"])
         if not jobs:
             problems.append("the jobs of run %s could not be read" % r["id"] + ("" if jobs is None else ": GitHub names none"))
+            continue
+        if not ran_any(jobs):   # put off, or its plan failed: no turn taken (nights_lost tells of it)
             continue
         results, told = run_results(repo, r["id"])
         problems += [told] if told else []
@@ -1849,7 +1870,10 @@ def cmd_nightly(args):
     wait = expected_wait(nights)
     picked = pick(last, tries_of(nights), covered, night, wait)
     turn = {"night": night, "sha": sha, "picked": picked, "last": last, "red": red, "covered": covered, "units": units(),
-            "problems": problems + more + too_long(picked, last, wait), "wait": round(wait, 1)}
+            "problems": problems + more + too_long(picked, last, wait), "wait": round(wait, 1), "carried": []}
+    if os.path.exists(os.path.join(o["out"], "carried.json")):   # cmd_tonight's
+        with open(os.path.join(o["out"], "carried.json")) as f:
+            turn["carried"] = json.load(f)
     with open(os.path.join(o["out"], "nightly.json"), "w") as f:
         json.dump(turn, f, indent=1, sort_keys=True)
     tools = [t for t in TOOLS if any(suite_of(u) == t for u in picked)]
@@ -2146,6 +2170,12 @@ def cmd_summary(args):
                   "they would have found is not known, and each keeps its age:" % len(not_run), ""]
         lines += ["- %s: %s" % x for x in not_run]
         print("::error title=%d jobs not run (no check of these failed)::%s" % (len(not_run), ", ".join(n for n, _ in not_run)[:900]))
+    if (turn or {}).get("carried"):
+        told = ["the night of %s: %s" % (date_of(x["night"]), x["why"]) for x in turn["carried"]]
+        lines += ["", "**CARRIED: %d nights before this one ran nothing.** Their turn was not lost: tonight's is the one that was due "
+                  "first, and every later one moved with it:" % len(told), ""] + ["- " + x for x in told]
+        lines += ["- carried to tonight: " + ", ".join(turn["picked"])]
+        print("::warning title=%d nights ran no deep check::%s" % (len(told), "; ".join(told)[:900]))
     if known:
         told = []
         for s, us in known.items():
@@ -2205,7 +2235,7 @@ def main():
     cmd, args = sys.argv[1], sys.argv[2:]
     fn = {"plan": cmd_plan, "lists": cmd_lists, "mutate": cmd_mutate, "tests": cmd_tests,
           "regtest-tests": cmd_regtest_tests, "run": cmd_run, "summary": cmd_summary,
-          "queue": cmd_queue, "nightly": cmd_nightly}.get(cmd)
+          "tonight": cmd_tonight, "nightly": cmd_nightly}.get(cmd)
     if not fn:
         sys.exit(__doc__)
     return fn(args) or 0

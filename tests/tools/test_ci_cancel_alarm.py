@@ -4,10 +4,10 @@ alarm (docs/notes/ci.md, "Concurrency" and "Nightly alarm").
 
     python3 -I tests/tools/test_ci_cancel_alarm.py
 
-1. Cancelling: deep-checks.yml and ci.yml cancel a run in progress only for
-   pull_request events, in a group of that one pull request; every other
-   event's group is its own run (deep-checks) or never cancels (ci.yml);
-   deep-checks.yml has no merge_group, push or workflow_call trigger.
+1. Cancelling: deep-checks-smoke.yml and ci.yml cancel a run in progress only
+   for pull_request events, in a group of that one pull request; no other
+   event's run is ever cancelled (deep-checks.yml: one line, all kept);
+   deep-checks.yml has no merge_group, push or pull_request trigger.
 2. ci.yml stays read-only: no job asks for a permission beyond what
    ci-label.yml grants the call (else GitHub rejects every full-ci run at
    startup), and ci.yml has no job of the alarm.
@@ -76,16 +76,19 @@ def triggers(text):
 
 
 # 1. Cancelling ---------------------------------------------------------------
+sm, conc = read("deep-checks-smoke.yml"), block(read("deep-checks-smoke.yml"), "concurrency", 0)
+check("  group: deep-checks-smoke-${{ github.event.pull_request.number }}\n" in conc
+      and re.search(r"^  cancel-in-progress: true$", conc, re.M) is not None and triggers(sm) == {"pull_request"},
+      "deep-checks-smoke.yml: a pull request's group is its number, and a newer push cancels the run in progress; no other event")
 dc = read("deep-checks.yml")
 conc = block(dc, "concurrency", 0)
-check("deep-checks-${{ github.event_name == 'pull_request'\n    && format('smoke-{0}', github.event.pull_request.number)"
-      " || github.run_id }}" in conc, "deep-checks.yml: a pull request's group is its number, any other run's its run id")
-check(re.search(r"^  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$", conc, re.M) is not None,
-      "deep-checks.yml: only a pull_request run cancels the run in progress in its group")
-check(conc.count("cancel-in-progress:") == 1, "deep-checks.yml: one cancel-in-progress setting")
-check(triggers(dc) == {"workflow_dispatch", "pull_request", "schedule"},
-      "deep-checks.yml: triggers are dispatch, pull_request and schedule only (%s)" % sorted(triggers(dc)))
-check(all("concurrency:" not in j for j in jobs(dc).values()), "deep-checks.yml: no job has a group of its own")
+check("github.event_name == 'pull_request' && format('deep-checks-called-{0}', github.run_id) || 'deep-checks-line' }}" in conc,
+      "deep-checks.yml: nightly and dispatched runs share one line; a called smoke set is not in it")
+check(re.search(r"^  cancel-in-progress: false$", conc, re.M) is not None and re.search(r"^  queue: max$", conc, re.M) is not None
+      and conc.count("cancel-in-progress:") == 1, "deep-checks.yml: nothing in the line is cancelled or replaced")
+check(triggers(dc) == {"workflow_dispatch", "workflow_call", "schedule"},
+      "deep-checks.yml: triggers are dispatch, schedule and the smoke set's call only (%s)" % sorted(triggers(dc)))
+check(all("concurrency:" not in j for j in [*jobs(dc).values(), *jobs(sm).values()]), "deep-checks: no job has a group of its own")
 ci = read("ci.yml")
 cc = block(ci, "concurrency", 0)
 check("group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}-" in cc,

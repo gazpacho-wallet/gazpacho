@@ -1,0 +1,38 @@
+name: Deep checks (smoke)
+# A pull request that changes the deep checks' workflow or helper runs a small
+# smoke set of them (deep-checks.yml: a short fuzz run, one small mutation tool,
+# regtest), so they are tested before they merge. Never required for a merge.
+#
+# A file of its own because a newer push must cancel the smoke set in progress
+# (5 of the 40 smoke sets to 2026-12-24 ran to the end after a newer push:
+# 963 runner-minutes), and the line in which the long runs wait without a
+# runner ("queue: max" in deep-checks.yml) takes no cancelling. The called jobs
+# are named "smoke / <job>".
+on:
+  # Drafts run nothing; marking one ready runs it (owner, 2026-12-18).
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/deep-checks.yml
+      - .github/workflows/deep-checks-smoke.yml
+      - .github/actions/ci-sources/**
+      - tools/deep-checks.py
+      - tools/mutant_lists.py
+
+# Read-only token; no job uses a secret.
+permissions:
+  contents: read
+
+concurrency:
+  group: deep-checks-smoke-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: smoke
+    if: github.event.pull_request.draft != true
+    # actions: read, as the plan and the summary of deep-checks.yml ask
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/deep-checks.yml

@@ -850,8 +850,8 @@ if(Python3_FOUND)
   # tools/check-mutant-lists.py (CI's "mutant lists apply"): entries that do not apply, orphaned or unread triage
   # notes, and new mutants with no test of their runner are refused, by file and line; on throwaway trees, then this tree
   add_test(NAME check_mutant_lists COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_mutant_lists.py)
-  # The deep-checks queue (tools/deep-checks.py queue): the nightly run never waits, no two runs wait for each
-  # other, a re-run queues by its new start; a dry run against a stand-in gh (GitHub is not called)
+  # No deep-checks run holds a runner while it waits (GitHub's own line, "queue: max"), and no night is lost in silence
+  # (tools/deep-checks.py tonight: put off, carried, shown); against a stand-in gh (GitHub is not called)
   add_test(NAME deep_checks_queue COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_queue.py)
   # A mutation runner that runs no mutant (its baseline or preparation failed) is a "broken" shard, named first in the
   # summary, which then fails; the storage runner builds the sources and fuzz targets the storage CMake file lists
@@ -931,7 +931,7 @@ if(Python3_FOUND)
   # ci-change-reviewed bound to the head commit (an older commit's, a fast-forward, a force-push back and forth),
   # pull request and merge group events against a stand-in GitHub API, and its step in ci.yml; nothing built
   add_test(NAME ci_change_label COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_ci_change_label.py)
-  # Cancelling superseded pull-request runs (ci.yml, deep-checks.yml: pull_request only, one pull request's group)
+  # Cancelling superseded pull-request runs (ci.yml, deep-checks-smoke.yml: pull_request only, one pull request's group)
   # and the red-nightly alarm (nightly-alarm.yml, tools/nightly-alarm.py): ci.yml asks for nothing beyond what
   # ci-label.yml grants, the issue job runs only when NIGHTLY_ALARM_ISSUE is 'true', and the tool against a stand-in
   # gh; nothing built

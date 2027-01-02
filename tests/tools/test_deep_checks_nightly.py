@@ -208,6 +208,7 @@ clock = lambda m: "2026-12-31T%02d:%02d:00Z" % (10 + m // 60, m % 60)
 lane_ = lambda *jobs: [dict(name="valgrind (%d)" % i, conclusion="success", created_at=clock(0), started_at=clock(a), completed_at=clock(b)) for i, (a, b) in enumerate(jobs)]
 check(dc.waits_of(lane_((2, 20), (5, 30), (24, 40), (30, 50)) + [dict(lane_((9, 9))[0], name="plan")]) == [2, 5, 4, 0],
       "a job waits from when GitHub made it, or from when the place it took came free")
+check(dc.waits_of(lane_((3, 3))) == [3], "a job cancelled in the second it started is read, and does not stop the night's plan")
 night_ = lambda *w: {"waits": list(w)}
 check(dc.expected_wait([night_(1, 3), night_(), night_(9), night_(4), night_(0), night_(0), night_(0), night_(50)]) == 4,
       "the turn counts the second worst mean of the last %d nights that show any" % dc.WAIT_NIGHTS)
@@ -369,6 +370,7 @@ check(got == {"a": [9, 2], "b": [8, 0], "c": [9, 0]}, "the last night that start
 good = [job("node mutants (shard %d of 3)" % i) for i in range(3)] + [job("node mutants"), job("signer mutants (shard 0 of 1)"),
                                                                      job("signer mutants")]
 check(dc.read_ci(good) == {"node", "signer"}, "every shard and the job over them green: both suites ran")
+check(dc.read_ci([dict(j, name="checks / " + j["name"]) for j in good]) == {"node", "signer"}, "the same in CI's own nightly run, which calls them \"checks / ...\"")
 for what, js in (("a shard missing", good[1:]), ("a shard skipped", [job("node mutants (shard 0 of 3)", "skipped")] + good[1:]),
                  ("a shard failed", [job("node mutants (shard 0 of 3)", "failure")] + good[1:]),
                  ("the job over them failed", [j if j["name"] != "node mutants" else job("node mutants", "failure") for j in good]),
@@ -439,7 +441,7 @@ def api(sha_of_ci=SHA, ahead="ahead"):
             "runs/8/jobs": jobs_of("sanitizers") + jobs_of("tree 0/6", "failure", ["Run the shard"]),
             "ci.yml/runs?event=merge_group": [{"id": 5, "created_at": "2026-12-31T20:00:00Z", "head_sha": sha_of_ci,
                                                "status": "completed"}],
-            "ci.yml/runs?event=schedule": [], "compare/": [{"status": ahead}], "runs/5/jobs": good}
+            "ci-nightly.yml/runs?event=schedule": [], "compare/": [{"status": ahead}], "runs/5/jobs": good}
 
 
 night = dc.night_of("2027-01-02T04:00:00Z")
@@ -932,7 +934,8 @@ check(timed == {re.match(r"  ([\w-]+):", b).group(1) for b in body if soft in b}
       "the jobs the deadline can refuse, and only they, leave the verdict to the summary: %s" % sorted(timed))
 plan = next(b for b in body if b.startswith("  plan:\n"))
 check(plan.index("deep-checks.py nightly ") < plan.index("name: deep-nightly") < plan.index("id: inputs")
-      and plan.count("        if: github.event_name == 'schedule'\n") == 3, "the turn is taken and kept first, on a nightly run alone")
+      and plan.count("        if: github.event_name == 'schedule' && steps.tonight.outputs.go != 'no'\n") == 2
+      and plan.count("github.event_name == 'schedule'") == 3, "the turn is taken and kept first, on a nightly run alone")
 script = re.search(r"        id: inputs\n(?:.*\n)*?        run: \|\n((?:          .*\n|\n)+)", plan).group(1)
 script = re.sub(r"(?m)^          ", "", script)
 

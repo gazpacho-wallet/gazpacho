@@ -14,7 +14,8 @@ name: Deep checks
 #
 # A pull request that changes this file or its helper runs a small smoke set
 # (a short fuzz run, one small mutation tool, the regtest run), so the deep
-# checks are themselves tested before they merge.
+# checks are themselves tested before they merge: deep-checks-smoke.yml calls
+# this file for it.
 #
 # The branch under test is checked out as it is; the helper
 # (tools/deep-checks.py) comes from this workflow's own commit, so an old
@@ -40,7 +41,8 @@ name: Deep checks
 #   dispatched, one suite: 2 in all; suite=all: 1 for each of the four
 #   a pull request's smoke set: 1, and up to 3 once fuzz is done (onion
 #   differential, mutation, regtest)
-# One deep-checks run goes at a time, in the order they were made.
+# One deep-checks run goes at a time, in the order they were made; the others
+# wait at GitHub and hold no runner ("concurrency", below).
 #
 # The nightly run is due at 05:17 UTC (00:17 in New York in winter), but
 # GitHub often starts scheduled runs hours late. What it runs is its turn
@@ -52,7 +54,11 @@ name: Deep checks
 # comes round in about 20 nights, the last ones in up to 40 (27 and 64 if the
 # merge queue never ran the node and signer mutants: those are not run again
 # when it, or CI's nightly run, ran them whole on the same commit).
-# It first waits, up to an hour, while merge-queue runs wait for a runner.
+# While merge-queue runs wait for a runner it does not start: it ends at once,
+# put off, and the night's second run, an hour later, goes whatever the queue
+# holds (tools/deep-checks.py tonight). A night that ran nothing is no night
+# lost: the next one takes its turn, does not stand back, and its summary
+# names the night and why.
 # Every job of it stops 6 h 30 min after the plan. A job with under 30 minutes
 # left does not start, and a check cut short there with nothing printed did not
 # finish: both are "not run" in the summary, under a heading of their own, and
@@ -107,47 +113,29 @@ on:
         type: string
   schedule:
     - cron: "17 5 * * *"   # due 05:17 UTC; often started hours late (see "Runners" above)
-  # Drafts run nothing; marking one ready runs it (owner, 2026-12-18).
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - .github/workflows/deep-checks.yml
-      - .github/actions/ci-sources/**
-      - tools/deep-checks.py
-      - tools/mutant_lists.py
+    - cron: "17 6 * * *"   # the night's last time (LAST_CRON in the plan): ends at once if the first one ran
+  workflow_call:   # a pull request's smoke set (deep-checks-smoke.yml), and nothing else
 
 # Read-only token; no job uses a secret.
 permissions:
   contents: read
 
-# One deep-checks run at a time, in the order they were made, none cancelled
-# but a pull request's superseded smoke set (since 2026-12-15, ci-flow; the
-# exception since 2026-12-24, below). Before, three groups (nightly, dispatch, smoke)
-# could run side by side, up to 6 runners, while the merge queue waited for
-# runners; and GitHub keeps only one waiting run per concurrency group, so a
-# dispatch made while another waited replaced it (13 of 53 dispatches from
-# 2026-12-10 to 12-15 show as cancelled). So GitHub's group is per smoke set
-# of one pull request (a newer push's smoke set waits there; a third replaces
-# the second, both made stale by the newest commit) and per run otherwise,
-# and the queue is the plan's step "Wait for the earlier deep-checks runs"
-# (tools/deep-checks.py queue): it waits, on one runner, for any open nightly
-# run and for every open run whose attempt started before its own (so a
-# re-run of an old run queues as a new one). The nightly run has its own lane
-# and never waits, so it always runs, beside at most the one run already
-# going. What a run holds once it starts: see Runners, above; plus one runner
-# per run waiting. "Re-run failed jobs" does not re-run the plan, so it skips the queue: use "Re-run all jobs".
-# Revert: the group expression before this change, and drop that step.
+# One deep-checks run at a time, in the order they were made, none cancelled:
+# nightly and dispatched runs stand in one line at GitHub, which holds up to
+# 100 waiting runs of a group with "queue: max" (since 2026-05), and a run that
+# waits there has no job, so it holds no runner. Until 2027-01-02 the line was
+# a step of the plan that looked once a minute, so each waiting run held a
+# runner for up to 4 h 30 min and then failed; before 2026-12-15 it was a group
+# without "queue", where GitHub keeps one waiting run and a newer one replaces
+# it (13 of 53 dispatches from 2026-12-10 to 12-15 were cancelled so).
+# "Re-run failed jobs" stands in the line too. "queue: max" takes no
+# cancel-in-progress, so a pull request's smoke set, which a newer push
+# cancels, has its group in deep-checks-smoke.yml; called from there, this file
+# must not stand in the line of the long runs, nor in its caller's group.
 concurrency:
-  group: >-
-    deep-checks-${{ github.event_name == 'pull_request'
-    && format('smoke-{0}', github.event.pull_request.number) || github.run_id }}
-  # A newer push to the same pull request cancels its smoke set in progress
-  # (5 of the 40 smoke sets to 2026-12-24 ran to the end after a newer push:
-  # 963 runner-minutes). Only a pull request's own group: a nightly or
-  # dispatched run has a group of its own (its run id) and is never
-  # cancelled, and this workflow has no merge_group trigger. ci.yml already
-  # cancels a superseded pull_request run the same way.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('deep-checks-called-{0}', github.run_id) || 'deep-checks-line' }}
+  queue: max
+  cancel-in-progress: false
 
 # Every third-party action is pinned to a full commit SHA; the comment names
 # the release. Update both together (docs/notes/ci.md).
@@ -157,14 +145,13 @@ jobs:
     # a draft: no plan, so every later job (each reads the plan) skips too
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
-    # The queue (up to 4 h 30 min; not the nightly run) or the nightly run's
-    # merge-queue wait (up to 60 min), within GitHub's 6 h per job.
-    timeout-minutes: 355
-    # actions: read, to see the earlier deep-checks runs and whether merge-queue runs wait
+    timeout-minutes: 30   # it waits for nothing (355 until 2027-01-02)
+    # actions: read, to see the earlier nights and whether merge-queue runs wait
     permissions:
       contents: read
       actions: read
     outputs:
+      go: ${{ steps.tonight.outputs.go }}   # "no": a nightly run that ends here; empty for the others
       sha: ${{ steps.sha.outputs.sha }}
       suite: ${{ steps.inputs.outputs.suite }}
       run_fuzz: ${{ steps.inputs.outputs.run_fuzz }}
@@ -190,39 +177,26 @@ jobs:
             .github/actions/ci-sources
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: Wait for the earlier deep-checks runs (one at a time; the nightly run never waits)
+      - name: Does this nightly run go? (it waits for nothing)
+        id: tonight
+        if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
-          EVENT: ${{ github.event_name }}
-        # The queue (tools/deep-checks.py queue): a run waits for any open nightly
-        # run and for every open run whose attempt started before its own, up to
-        # 4 h 30 min, then fails saying which runs are ahead. The nightly run
-        # waits for no one. 10 failed lookups in a row: the run starts, warned.
-        run: python3 -I ci/tools/deep-checks.py queue --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --event "$EVENT"
-      - name: Let a waiting merge queue go first (nightly run, 60 min at most)
-        if: github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # A nightly run that GitHub starts late lands in the working day. While
-          # merge-queue runs wait for runners it waits (on this one runner), up
-          # to an hour; then it runs anyway, so no night is lost.
-          for i in $(seq 1 30); do
-            n=$(gh run list -R "$GITHUB_REPOSITORY" --event merge_group --status queued --limit 50 --json databaseId --jq length 2>/dev/null) || n=0
-            [ "$n" -gt 0 ] || { echo "no merge-queue run waits"; exit 0; }
-            echo "$n merge-queue runs wait; checking again in 2 minutes"; sleep 120
-          done
-          echo "::notice::merge-queue runs still waited after an hour; the nightly run starts anyway"
+          CRON: ${{ github.event.schedule }}
+          LAST_CRON: "17 6 * * *"
+        run: >
+          python3 -I ci/tools/deep-checks.py tonight --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID"
+          --cron "$CRON" --last-cron "$LAST_CRON" --out "$RUNNER_TEMP/nightly"
       - name: Tonight's turn (the suites and shards finished longest ago)
         id: turn
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && steps.tonight.outputs.go != 'no'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
         run: python3 -I ci/tools/deep-checks.py nightly --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --out "$RUNNER_TEMP/nightly"
       - name: Keep the turn for the summary
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && steps.tonight.outputs.go != 'no'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deep-nightly
@@ -231,6 +205,7 @@ jobs:
           if-no-files-found: error
       - name: Check the inputs
         id: inputs
+        if: steps.tonight.outputs.go != 'no'
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.event.pull_request.head.sha || inputs.ref || steps.turn.outputs.sha || 'main' }}
@@ -299,6 +274,7 @@ jobs:
             esac
           } >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.tonight.outputs.go != 'no'
         with:
           ref: ${{ steps.inputs.outputs.ref }}
           path: src
@@ -306,6 +282,7 @@ jobs:
           persist-credentials: false
       - name: The commit every job checks
         id: sha
+        if: steps.tonight.outputs.go != 'no'
         env:
           REF: ${{ steps.inputs.outputs.ref }}
           SUITE: ${{ steps.inputs.outputs.suite }}
@@ -325,6 +302,7 @@ jobs:
           echo "Checking $REF at $sha, suite $SUITE" >> "$GITHUB_STEP_SUMMARY"
       - name: Mutation shards
         id: plan
+        if: steps.tonight.outputs.go != 'no'
         env:
           RUN: ${{ steps.inputs.outputs.run_mutation }}
           TOOLS: ${{ steps.inputs.outputs.tools }}
@@ -356,6 +334,7 @@ jobs:
       # (.github/actions/ci-sources). Without them each job fetches for itself.
       - name: Fetch the pinned third-party sources once for the run
         id: sources
+        if: steps.tonight.outputs.go != 'no'
         continue-on-error: true
         timeout-minutes: 4
         run: bash ci/.github/actions/ci-sources/sources.sh pack src "$RUNNER_TEMP/ci-sources"
@@ -371,6 +350,7 @@ jobs:
           overwrite: true
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.tonight.outputs.go != 'no'
         with:
           name: mutation-selection
           path: ${{ runner.temp }}/selection
@@ -1200,7 +1180,7 @@ jobs:
   diag-overhead:
     name: diag overhead (DG-T6b, report)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && needs.plan.outputs.suite == 'all')) }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.go != 'no' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && needs.plan.outputs.suite == 'all')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     continue-on-error: true
@@ -1246,7 +1226,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           mkdir -p base
-          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow deep-checks.yml --branch main --event schedule --limit 15 --json databaseId --jq '.[].databaseId' 2>/dev/null); do
+          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow deep-checks.yml --branch main --event schedule --limit 30 --json databaseId --jq '.[].databaseId' 2>/dev/null); do
             [ "$id" = "$RUN_ID" ] && continue
             if gh run download "$id" -R "$GITHUB_REPOSITORY" -n diag-overhead -D base 2>/dev/null; then echo "baseline: run $id"; break; fi
           done
@@ -1282,7 +1262,7 @@ jobs:
   diag-off-wallclock:
     name: diag OFF wall clock (DG-T6a, report)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && needs.plan.outputs.suite == 'all')) }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.go != 'no' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && needs.plan.outputs.suite == 'all')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -1336,7 +1316,8 @@ jobs:
     needs: [plan, fuzz-build, fuzz, onion-diff, mutation, valgrind, valgrind-ctime, openssl-msan, msan, sanitizers, tsan, regtest, diag-overhead, diag-off-wallclock]
     # Red when any job that was due failed, was cancelled, timed out or did not
     # start, a failed plan too (tools/deep-checks.py summary). A draft has no plan.
-    if: always() && github.event.pull_request.draft != true
+    # Only the plan's plain "no" (a nightly run put off, or its night already run) leaves it out.
+    if: always() && github.event.pull_request.draft != true && needs.plan.outputs.go != 'no'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # actions: read, to name the shards that failed (needs holds one result per matrix)
@@ -1366,7 +1347,7 @@ jobs:
           echo "$JOBS" > "$RUNNER_TEMP/needs.json"
           # Without the list the verdict is the same; a matrix is then named as one job.
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" \
-            --jq '.jobs[] | {name, conclusion, failed: [.steps[]? | select(.conclusion == "failure") | .name]} | select(.name != "summary")' \
+            --jq '.jobs[] | {name, conclusion, failed: [.steps[]? | select(.conclusion == "failure") | .name]} | .name |= sub("^smoke / "; "") | select(.name != "summary")' \
             > "$RUNNER_TEMP/jobs.jsonl" || { echo "::warning::could not list the run's jobs"; : > "$RUNNER_TEMP/jobs.jsonl"; }
           python3 -I tools/deep-checks.py summary results summary --needs "$RUNNER_TEMP/needs.json" \
             --jobs "$RUNNER_TEMP/jobs.jsonl" --event "$EVENT"
