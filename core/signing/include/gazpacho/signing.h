@@ -637,7 +637,12 @@ typedef struct {
      * the engine sends for it, so that the lobby's save joins the engine's
      * batch (rule 2) and nothing outward sits between them. NULL: none. */
     gz_status_t (*outcome)(void *ctx, const gz_sign_outcome_t *o, gz_action_list_t *out);
-    void *hook_ctx;                 /* given to keys, may_ack, guard and outcome */
+    /* Both roles: 1 for a round the embedding still reads in full, which is then never the one that leaves memory for
+     * a new round (the node's: the round of a channel's factory, D-fix462-1). Asked at each new round, and at a start
+     * while the journal is read, so it must answer from what was read so far. The embedding keeps fewer than
+     * GZ_SIGN_MAX_ROUNDS: with every place kept or running, a new round is refused. NULL: none is kept. */
+    int (*keep)(void *ctx, const gz_sign_round_t *r);
+    void *hook_ctx;                 /* given to keys, may_ack, guard, outcome and keep */
 } gz_sign_config_t;
 
 /* Tier and round states (spec section 7). */

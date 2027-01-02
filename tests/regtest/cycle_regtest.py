@@ -47,6 +47,9 @@ import subprocess
 import sys
 import time
 
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
+
 RATE = 100                # sat/kvB: the tree rate, 0.1 sat/vB
 MARKET = 150              # sat/kvB: the busy miner's -blockmintxfee, 0.15 sat/vB
 N = 4
@@ -142,7 +145,7 @@ class Lab:
         for w in ("gz", "honest", "attacker"):
             node.rpc("createwallet", w)
         self.addr = node.rpc("getnewaddress", "", "bech32m", wallet="gz")
-        node.rpc("generatetoaddress", 150, self.addr)
+        mine_blocks(node.rpc, 150, self.addr)
         self.incr = sats(node.rpc("getnetworkinfo")["incrementalfee"])   # sat/kvB
         self.att_spk = self.spk("attacker")
         self.honest_spk = self.spk("honest")
@@ -157,7 +160,7 @@ class Lab:
         return self.node.rpc("getaddressinfo", a, wallet=wallet)["scriptPubKey"]
 
     def mine(self, n=1):
-        self.node.rpc("generatetoaddress", n, self.addr)
+        mine_blocks(self.node.rpc, n, self.addr)
 
     def sign(self, wallet, raw, prev):
         return self.node.rpc("signrawtransactionwithwallet", raw, prev, wallet=wallet)["hex"]

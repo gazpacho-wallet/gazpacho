@@ -743,6 +743,61 @@ static void test_evicted_unresolved(void)
     h_free(&h);
 }
 
+/* A round the embedding keeps (cfg.keep; the node's: a channel's factory) never leaves memory for a new one, at the
+ * host or at a member, nor at a start, which asks again while it reads the journal. The others make place in their
+ * order. With every place kept a new round is refused and none is lost; a start then still succeeds. */
+static uint8_t KEEP_ID[32];
+static int KEEP_ALL;
+static int keep_it(void *ctx, const gz_sign_round_t *r) { (void)ctx; return KEEP_ALL || memcmp(r->id, KEEP_ID, 32) == 0; }
+static gz_status_t keep_restart(harness_t *h, uint32_t g, int keep)
+{
+    gz_sign_wipe(h->p[g].e);
+    h_build(h, g);
+    h->p[g].e->cfg.keep = keep ? keep_it : NULL;
+    return h_start(h, g);
+}
+static void test_kept_round(void)
+{
+    harness_t h;
+    uint8_t second[32], third[32], last[32];
+    h_init(&h, 3);
+    KEEP_ALL = 0;
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    h_flush(&h, 100000);
+    memcpy(KEEP_ID, h_newest(&h, 1)->id, 32);
+    for (uint32_t g = 0; g < 3; g++) h.p[g].e->cfg.keep = keep_it;
+    for (int i = 0; i < GZ_SIGN_MAX_ROUNDS + 1; i++) {
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+        h_flush(&h, 100000);
+        if (i == 0) memcpy(second, h_newest(&h, 1)->id, 32);
+        if (i == 2) memcpy(third, h_newest(&h, 1)->id, 32);
+    }
+    for (uint32_t g = 0; g < 3; g++) {                               /* ten rounds in eight places */
+        const gz_sign_round_t *r = h_find(&h, g, KEEP_ID);
+        CHECK(r && r->state == (g ? GZ_SIGN_ROUND_COMPLETE : GZ_SIGN_ROUND_DONE));         /* RULE:KEEP_ROUND */
+        CHECK(!h_find(&h, g, second) && h_find(&h, g, third));       /* the oldest of the others went */
+    }
+    CHECK(keep_restart(&h, 1, 1) == GZ_OK && h_find(&h, 1, KEEP_ID) && !h_find(&h, 1, second));
+    CHECK(keep_restart(&h, 1, 0) == GZ_OK && !h_find(&h, 1, KEEP_ID));   /* the control: not kept, not held */
+    CHECK(keep_restart(&h, 1, 1) == GZ_OK && h_find(&h, 1, KEEP_ID));    /* and a later start that keeps it holds it again */
+    /* every place kept */
+    KEEP_ALL = 1;
+    memcpy(last, h_newest(&h, 1)->id, 32);
+    h.p[0].e->cfg.keep = NULL;
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    {
+        uint8_t n[32];
+        memcpy(n, h_newest(&h, 0)->id, 32);
+        h_flush(&h, 100000);
+        CHECK(!h_find(&h, 1, n) && sent_for(&h, 1, GZ_SIGN_MSG_NONCES, n) == 0 && sent_for(&h, 1, GZ_SIGN_MSG_PARTIALS, n) == 0);
+    }
+    CHECK(h_find(&h, 1, KEEP_ID) && h_find(&h, 1, last));
+    CHECK(keep_restart(&h, 1, 1) == GZ_OK);                          /* RULE:KEEP_START_HAS_ROOM */
+    CHECK(h.errors == 0);
+    KEEP_ALL = 0;
+    h_free(&h);
+}
+
 /* F2: when the C7 set has no room (here: a start found more records than
  * fit), every new round is refused with reason 9 before any nonce, never
  * signed with an exposure dropped. */
@@ -2559,6 +2614,7 @@ static void test_wb_main(void)
     test_nospace_exposure();
     test_short_lists();
     test_evicted_unresolved();
+    test_kept_round();
     test_not_live();
     test_c7_at_ack();
     test_exposure_room();

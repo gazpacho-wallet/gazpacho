@@ -100,6 +100,9 @@ RULES = {
     "NO_UNSET_SLOT": ("if (!slots_full(r, i, GZ_SIGN_SLOT_NONCE)) return 0;", ""),
     # review A: F2 (refused identifiers beyond the exact list), F3 (eviction order), F1 (failed until a start)
     "KNOWN_FILTER": ("for (int k = 0; k < GZ_SIGN_KNOWN_FILTER_K; k++)", "for (int k = 0; k < GZ_SIGN_KNOWN_FILTER_K; k++) if (k >= 0) return 0; else"),
+    # D-fix462-1: a round the embedding still reads (keep) keeps its place; a start has room all the same
+    "KEEP_ROUND": ("if (e->cfg.keep && e->cfg.keep(e->cfg.hook_ctx, r)) {", "if (0) {"),
+    "KEEP_START_HAS_ROOM": ("best = running ? running : kept;", "best = running;"),
     "EVICT_SETTLED_FIRST": ("settled(r) > settled(best) ||", "0 ||"),
     "FAIL_ON_ERROR": ("e->failed = 1;", "(void)0;"),
     # review A: F7 (C1: the root needs everyone), F4 (who a member's abort blames)

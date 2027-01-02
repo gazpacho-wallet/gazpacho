@@ -34,6 +34,9 @@ import sys
 import threading
 import time
 
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "tests", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
+
 REGTEST_LIMIT = (0x7fffff << (8 * (0x20 - 3)))
 # Signet's block 0 (BIP 325): built below and checked against its known hash.
 SIGNET_GENESIS = "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6"
@@ -423,7 +426,7 @@ def main():
 def run(node, exe, work):
     node.rpc("createwallet", "w")
     mine_to = node.rpc("getnewaddress", wallet="w")
-    node.rpc("generatetoaddress", 101, mine_to)
+    mine_blocks(node.rpc, 101, mine_to)
     node.rpc("createwallet", "watched")   # a wallet of its own, so the sender never spends its coins
     addr = node.rpc("getnewaddress", "", "bech32", wallet="watched")
     script = node.rpc("getaddressinfo", addr, wallet="watched")["scriptPubKey"]

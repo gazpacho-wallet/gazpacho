@@ -76,6 +76,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import exit_regtest as xr  # noqa: E402  (the driver's protocol, the chain view)
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
 
 N = 4
 RATE = 100
@@ -623,7 +625,7 @@ def main():
         wait("the two nodes connected", lambda: A.rpc("getconnectioncount") >= 1)
         A.rpc("createwallet", xr.WALLET)
         addr = A.rpc("getnewaddress", wallet=xr.WALLET)
-        A.rpc("generatetoaddress", 101, addr)
+        mine_blocks(A.rpc, 101, addr)
         wait("B synced", lambda: B.rpc("getblockcount") == A.rpc("getblockcount"))
         for name in which:
             SCENARIOS[name](A, B, addr, tool, work)

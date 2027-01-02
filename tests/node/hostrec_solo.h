@@ -128,25 +128,31 @@ static chp_chan_t *hp_chan(int a)
     return NULL;
 }
 
-/* The second attempt's commitments at the started node, named, and the host's signed by the two keys its output pays. */
-static void hp_sign(const ct_world_t *w)
+/* The host's newest commitment of channel k, output `vout` of seat's transaction, signed by the two keys that output pays. */
+static void hp_sign_own(chp_chan_t *k, uint32_t seat, uint32_t vout)
 {
     static gz_ch_commit_t cm;
-    const uint32_t idx[2] = {0, w->seat};
+    const uint32_t idx[2] = {0, seat};
     gz_ch_out_t spent;
     uint8_t msg[32], out[32];
-    chp_chan_t *k = hp_chan(1);
-    CHECK(k && k->active);
-    if (!k) return;
-    ct_rec_name(k);
     memset(&spent, 0, sizeof spent);
     spent.value = k->e.p.own_state.funding_amount;
     spent.len = 34;
-    memcpy(spent.script, HP_T.node[HP_T.leaf_state[w->seat - 1]].out_script[HP_VOUT[1]], 34);
+    memcpy(spent.script, HP_T.node[HP_T.leaf_state[seat - 1]].out_script[vout], 34);
     CHECK(gz_ch_build_commitment(k->e.cfg.ctx, &k->e.p.own_state, GZ_CH_SIDE_HOST, &cm) == GZ_CH_OK);
     memcpy(k->e.p.own_txid, cm.txid, 32);
     CHECK(gz_ch_sighash(&cm.tx, &spent, 0, 0x00, NULL, msg) == GZ_CH_OK);
     CHECK(d2s_sign(TCTX, idx, 2, NULL, msg, k->e.p.own_sig, out) && !memcmp(out, spent.script + 2, 32));
+}
+
+/* The second attempt's commitments at the started node, named, and the host's signed. */
+static void hp_sign(const ct_world_t *w)
+{
+    chp_chan_t *k = hp_chan(1);
+    CHECK(k && k->active);
+    if (!k) return;
+    ct_rec_name(k);
+    hp_sign_own(k, w->seat, HP_VOUT[1]);
 }
 
 /* The host's program ended, and started again from what it saved. */
@@ -184,13 +190,12 @@ static int hp_open(const ct_world_t *w, int a)
     return ct_chan(0) != NULL;
 }
 
-/* The plan of the second attempt, made of its round as the creation round will hand it over, by the node's command. */
-static int hp_plan(const ct_world_t *w, uint32_t wind_down)
+/* The plan of the round r, whose tree is HP_T, made as the creation round will hand it over, by node n's command. */
+static int hp_plan(int n, gz_sign_round_t *r, const ct_world_t *w, uint32_t wind_down)
 {
     static uint8_t sigs[GZ_REC_MAX_NODES][64];
     gz_tree_build_in_t in;
     gz_rec_def_t def;
-    gz_sign_round_t *r = op_round(1);
     zd_sign(r, w->scripts);
     for (uint32_t i = 0; i < HP_T.n_nodes; i++) memcpy(sigs[i], r->final_sig[i], 64);
     memset(&in, 0, sizeof in);
@@ -214,8 +219,8 @@ static int hp_plan(const ct_world_t *w, uint32_t wind_down)
     def.end_height = w->pr->end_height;
     def.wind_down = wind_down;
     gz_xf_consts_signet(&def.k, 0);
-    gz_node_rec_arm(N[SCRATCH].n, &def);
-    return w_cmd(SCRATCH, GZ_TE_CMD_REC_ARM, NULL, 0);
+    gz_node_rec_arm(N[n].n, &def);
+    return w_cmd(n, GZ_TE_CMD_REC_ARM, NULL, 0);
 }
 
 static void hp_body(const ct_world_t *w)
@@ -241,7 +246,7 @@ static void hp_body(const ct_world_t *w)
     LG_NLID[SCRATCH] = LG_NIDS[SCRATCH] = 0;
     CHECK(ct_replay(0, N[0].n_batches, &k) == GZ_OK);
     N[SCRATCH].on_action = hp_action;
-    CHECK(hp_plan(w, wd) == 200);
+    CHECK(hp_plan(SCRATCH, op_round(1), w, wd) == 200);
     HP.fund = 900;
     hp_restart(w);
     c = N[SCRATCH].n;
@@ -277,6 +282,87 @@ static void hp_body(const ct_world_t *w)
     free(CT_RMEM);
     CT_XMEM = CT_RMEM = NULL;
 }
+
+#if SC_ON
+/* ---- one host with both: its plan saved, its channels paid over, and started again ------------------------------
+ *
+ * The two other tests of a host hold one each: this file's has a plan and no payment, chan_pay_on.h's the payments and no
+ * plan. Here the plan is saved between the round and its funding, as a program's is, and the host is then ended after the
+ * payments and at every record of one. A start gives back both, the plan once, and the recovery reads each channel as
+ * the payments left it: that commitment, not the first, is what would get the host its money back. */
+static void *PP_MEM;
+
+static void pp_plan(const ct_world_t *w)
+{
+    static gz_sign_round_t r;
+    gz_node_t *c = N[PO_H].n;
+    po_exit_mem(PO_H, 1);
+    if (!(PP_MEM = calloc(1, gz_node_rec_size()))) abort();
+    N[PO_H].cfg.rec_mem = c->cfg.rec_mem = PP_MEM;
+    N[PO_H].cfg.rec_mem_size = c->cfg.rec_mem_size = gz_node_rec_size();
+    CHECK(gz_rec_init(c) == GZ_OK && gz_rec_on(c));
+    HP_T = ZD_T;
+    r = *po_round(PO_H);
+    CHECK(hp_plan(PO_H, &r, w, ZD_SOLO_E - 200u) == 200);
+}
+
+/* The host's plan is there, saved once, and its recovery reads member m's channel with `sat` on the member's side. */
+static int pp_holds(const ct_world_t *w, int m, uint64_t sat)
+{
+    static gz_chhp_t h;
+    static gz_chhp_scratch_t sc;
+    static gz_xhr_chan_t at;
+    static uint8_t tx[GZ_XHR_MAX_COMMIT];
+    static gz_che_persist_t was;
+    gz_node_t *c = N[PO_H].n;
+    gz_outpoint_t fo, op;
+    gz_rec_status_t st;
+    chp_chan_t *k = po_ch(PO_H, m);
+    uint64_t amount = 0;
+    int ok;
+    memcpy(fo.txid, po_round(PO_H)->def.funding_txid, 32);
+    fo.vout = po_round(PO_H)->def.funding_vout;
+    ok = gz_rec_planned(c, w->scope, &fo) && h_records_of(&N[PO_H], GZ_REC_INPUTS) == 1 &&
+         gz_node_rec_status(c, w->scope, po_seat(m) - 1u, &st) && !st.started_at && !st.noticed_at;
+    if (!ok || !k || gz_tree_solo_channel(&HP_T, po_seat(m) - 1u, op.txid, &op.vout, &amount) != 1) return 0;
+    memset(&at, 0, sizeof at);
+    was = k->e.p;                                                  /* the stand-in signer signs nothing: signed for this read alone */
+    hp_sign_own(k, po_seat(m), op.vout);
+    ok = gz_chp_rec_read(c, w->scope, ZD_SOLO_KEYS[po_seat(m) - 1u], &op,
+                         HP_T.node[HP_T.leaf_state[po_seat(m) - 1u]].out_script[op.vout], &h, &sc, &at, tx, sizeof tx);
+    k->e.p = was;
+    return ok == 1 && at.present && !at.stopped && !at.behind && at.own_n == k->e.p.own_n && at.balance == sat && (!sat || at.own_n > 0);
+}
+
+static void po_planned(const ct_world_t *w)
+{
+    int cuts = 0, paid = 0, waited = 0;
+    PO_BEFORE_LIVE = pp_plan;
+    if (po_ready(w)) {
+        CHECK(pp_holds(w, PO_A, 0) && pp_holds(w, PO_B, 0));
+        CHECK(po_give(PO_A, 60, "pl-a") && po_give(PO_B, 40, "pl-b"));
+        CHECK(pp_holds(w, PO_A, 60) && pp_holds(w, PO_B, 40));     /* kills payon-planned-unread */
+        CHECK(po_restart(PO_H, N[PO_H].n_batches));
+        CHECK(pp_holds(w, PO_A, 60) && pp_holds(w, PO_B, 40));
+        w_tip(PO_H, 1001);
+        po_turns();
+        CHECK(po_bal(PO_A) == 60 && po_bal(PO_B) == 40);
+        CHECK(po_give(PO_A, 5, "pl-c"));                           /* and it pays on */
+        CHECK(pp_holds(w, PO_A, 65) && pp_holds(w, PO_B, 40));
+        for (int cut = 1; cut < 40 && po_kill_at(PO_H, cut, 1, &paid, &waited); cut++, cuts++)
+            CHECK(pp_holds(w, PO_A, po_bal(PO_A)) && pp_holds(w, PO_B, 40));
+        CHECK(cuts >= 6 && paid > 0);
+        no_errors(0);
+    }
+    PO_BEFORE_LIVE = NULL;
+    N[PO_H].n->rec = NULL;
+    N[PO_H].cfg.rec_mem = N[PO_H].n->cfg.rec_mem = NULL;
+    N[PO_H].cfg.rec_mem_size = N[PO_H].n->cfg.rec_mem_size = 0;
+    free(PP_MEM);
+    PP_MEM = NULL;
+    po_exit_mem(PO_H, 0);
+}
+#endif
 
 static void test_hostrec_solo(void)
 {
