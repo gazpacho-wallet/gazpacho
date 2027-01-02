@@ -104,6 +104,21 @@ int main(void)
     CHECK(gz_env_check(GZ_ENV_KIND_TEST, zero, rec, w.len, GZ_ENV_AT_HOST, NULL) == GZ_ENV_REFUSE);
     rec[0] = 1;
 
+    /* force_notice (257, messages.md 15.1): the host's hint, test builds only until the solo switch; test_envelope.c has
+     * the release library ignore it. Its records whole, from the host alone. */
+    {
+        uint8_t nb[32], v[4] = {0, 0, 1, 0xaa}, y = 0;
+        gz_tlv_writer_t nw;
+        gz_tlv_writer_init(&nw, nb, sizeof nb);
+        gz_tlv_put(&nw, 2, v, 4); gz_tlv_put(&nw, 4, v, 4);
+        CHECK(gz_env_check(257, scope, nb, nw.len, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);   /* no why */
+        gz_tlv_put(&nw, 6, &y, 1);
+        CHECK(nw.err == GZ_FRAME_OK);
+        CHECK(gz_env_check(257, scope, nb, nw.len, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_DELIVER);
+        CHECK(gz_env_check(257, scope, nb, nw.len, GZ_ENV_AT_HOST, NULL) == GZ_ENV_REFUSE);
+        CHECK(gz_env_check(257, zero, nb, nw.len, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
+    }
+
     /* B9-2: a design-2 round_propose (records 44 and 64, between the creation set's), delivered in a test
      * build only (test_envelope.c: the release library refuses each); their sizes still checked. */
     {
