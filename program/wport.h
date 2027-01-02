@@ -127,13 +127,14 @@ typedef struct {
     gzw_network wnet;
     gzt_network net;
     gzt_coin coins[GZP_WPORT_COINS];
-    uint8_t held[GZP_WPORT_COINS];      /* plan index + 1, or 0 */
+    uint8_t held[GZP_WPORT_COINS];      /* plan index + 1; GZP_WPORT_PLANS + its index + 1 of a journal's plan not held; or 0 */
     size_t n_coins;
     gzt_funding plans[GZP_WPORT_PLANS];
     uint8_t used[GZP_WPORT_PLANS];
     uint64_t plan_feerate[GZP_WPORT_PLANS];   /* the engine's rate it was planned or adopted at */
     struct {                      /* plans from the journal not held: until they are, or their factory ends */
-        int used;                 /* 1: waiting for the coin list (F2); 2: refused by it, and the engine may send it still */
+        int used;                 /* 1: waiting for the coin list (F2); 2: refused by it, and the engine may send it still:
+                                   * its coins are for no other plan, and it is tried again at each list */
         size_t len, n_prev;
         uint8_t tx[GZ_FUND_MAX_TX];
         gz_fund_prevout_t prev[GZ_FUND_MAX_INPUTS];

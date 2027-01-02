@@ -109,26 +109,29 @@ static gzt_funding *by_tx(gzp_wport_t *w, const uint8_t *tx, size_t len, int *k_
     return NULL;
 }
 
-static void unhold(gzp_wport_t *w, int k)
+static void hold_inputs_locked(gzp_wport_t *w, const gzt_tx *t, int by)
 {
-    for (size_t i = 0; i < w->n_coins; i++)
-        if (w->held[i] == k + 1) w->held[i] = 0;
+    for (uint32_t i = 0; i < t->n_in; i++)
+        for (size_t j = 0; j < w->n_coins; j++)
+            if (w->coins[j].vout == t->in[i].prev_vout && memcmp(w->coins[j].txid, t->in[i].prev_txid, 32) == 0)
+                w->held[j] = (uint8_t)by;
 }
 
 /* Every listed coin that a live plan spends is held by that plan: the holds
  * come from the plans' inputs, so a list that missed a held coin, or a tip that
- * moved back, never frees it (review B of PR 83, L-1). Under the mutex. */
+ * moved back, never frees it (review B of PR 83, L-1). A plan of the journal
+ * that the list refused holds its coins too, until it is adopted or its factory
+ * ends: the engine may send it still, so no other plan may have them
+ * (D-walletow-2). Under the mutex. */
 static void rehold_locked(gzp_wport_t *w)
 {
+    static gzt_tx t;
     memset(w->held, 0, sizeof w->held);
-    for (int k = 0; k < GZP_WPORT_PLANS; k++) {
-        const gzt_tx *t = &w->plans[k].priv_tx;
-        if (!w->used[k]) continue;
-        for (uint32_t i = 0; i < t->n_in; i++)
-            for (size_t j = 0; j < w->n_coins; j++)
-                if (w->coins[j].vout == t->in[i].prev_vout && memcmp(w->coins[j].txid, t->in[i].prev_txid, 32) == 0)
-                    w->held[j] = (uint8_t)(k + 1);
-    }
+    for (int k = 0; k < GZP_WPORT_PLANS; k++)
+        if (w->pend[k].used && gzt_tx_parse(w->pend[k].tx, w->pend[k].len, &t) == GZT_OK)
+            hold_inputs_locked(w, &t, GZP_WPORT_PLANS + k + 1);
+    for (int k = 0; k < GZP_WPORT_PLANS; k++)   /* after them: a plan held is the one that counts */
+        if (w->used[k]) hold_inputs_locked(w, &w->plans[k].priv_tx, k + 1);
 }
 
 /* The fee policy of every plan: the engine's rate, a ceiling of ten times it. */
@@ -443,6 +446,10 @@ static int adopt_locked(gzp_wport_t *w, const uint8_t *tx, size_t len, const gz_
             gzp_log("wallet-plan-not-adopted input=%zu (not in the coin list at the journal's amount)", i);
             goto refused;
         }
+        if (w->held[j] && w->held[j] <= GZP_WPORT_PLANS) {   /* another plan has it: never in two */
+            gzp_log("wallet-plan-not-adopted input=%zu (held by another plan)", i);
+            goto refused;
+        }
     }
     for (k = 0; k < GZP_WPORT_PLANS && w->used[k]; k++) {}
     if (k == GZP_WPORT_PLANS) goto refused;
@@ -526,6 +533,7 @@ static int w_adopt_plan(void *ctx, const uint8_t *tx, size_t len, const gz_fund_
             memcpy(w->pend[at].script, script, 34);
             w->pend[at].amount = amount;
             w->pend[at].feerate = feerate;
+            rehold_locked(w);   /* refused: what it spends of the list is for no other plan */
             r = !w->published;
             if (r) gzp_log("wallet-plan-adopt-waits (checked against the coin list once it is read)");
         }
@@ -549,10 +557,11 @@ static void release_locked(void *ctx, const uint8_t *tx, size_t len)
     gzp_wport_t *w = ctx;
     int k = pend_of(w, tx, len);
     if (k >= 0 && w->pend[k].used == 2) w->pend[k].used = 0;
-    if (!by_tx(w, tx, len, &k)) return;
-    unhold(w, k);
-    gzt_funding_wipe(&w->plans[k]);
-    w->used[k] = 0;
+    if (by_tx(w, tx, len, &k)) {
+        gzt_funding_wipe(&w->plans[k]);
+        w->used[k] = 0;
+    }
+    rehold_locked(w);
 }
 
 /* The coin list lacks something the program knows of, and cannot name the amount: not "complete" until the next read. An
@@ -887,8 +896,10 @@ static void publish_locked(gzp_wport_t *w, const gzt_coin *coins, const uint32_t
     w->waiting = w->waiting_read;
     rehold_locked(w);   /* every live plan's coins, in the new list (N-1; L-1) */
     w->published = 1;
-    for (int k = 0; k < GZP_WPORT_PLANS; k++)   /* plans from the journal waiting for this list (F2) */
-        if (w->pend[k].used == 1)
+    /* plans from the journal waiting for this list (F2), and those an earlier one refused: a funding that fell out of the
+     * mempool gives its coin back, and only a plan held can be signed or spent back from (D-walletow-2) */
+    for (int k = 0; k < GZP_WPORT_PLANS; k++)
+        if (w->pend[k].used)
             w->pend[k].used = adopt_locked(w, w->pend[k].tx, w->pend[k].len, w->pend[k].prev, w->pend[k].n_prev,
                                            w->pend[k].script, w->pend[k].amount, w->pend[k].feerate) ? 0 : 2;
     OPENSSL_cleanse(keep, sizeof keep);

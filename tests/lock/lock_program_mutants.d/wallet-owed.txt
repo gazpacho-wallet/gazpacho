@@ -1,0 +1,10 @@
+# What a refused plan of the journal holds (program/wport.c; spec/local-api.md 18, D-walletow-2). Each is named in
+# tests/program/test_wport.c, test_refused_plan_keeps_its_coin and test_journal_plan_ended_early.
+# tests: ^program_wport$
+#
+pend-not-retried	program/wport.c	        if (w->pend[k].used)\n	        if (w->pend[k].used == 1)\n
+pend-not-held	program/wport.c	== GZT_OK)\n            hold_inputs_locked(	== GZT_OK && 0)\n            hold_inputs_locked(
+pend-late-free	program/wport.c	            rehold_locked(w);   /* refused	            (void)0;   /* refused
+pend-held-for-good	program/wport.c	        w->used[k] = 0;\n    }\n    rehold_locked(w);	        w->used[k] = 0;\n    }
+pend-takes-held	program/wport.c	if (w->held[j] && w->held[j] <= GZP_WPORT_PLANS) {	if (0) {
+pend-blocks-itself	program/wport.c	if (w->held[j] && w->held[j] <= GZP_WPORT_PLANS) {	if (w->held[j]) {

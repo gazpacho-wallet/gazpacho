@@ -35,7 +35,7 @@ own-plan	program/wport.c	        if (w->used[k]) {\n            o = own_add	    
 own-plan-inputs	program/wport.c	            for (uint32_t i = 0; i < p->n_in; i++) own_in(	            for (uint32_t i = 0; i + 1 < p->n_in; i++) own_in(
 own-plan-pays	program/wport.c	w->plans[k].info.txid, w->plans[k].info.has_change);	w->plans[k].info.txid, 0);
 own-plan-change	program/wport.c	w->plans[k].info.txid, w->plans[k].info.has_change);	w->plans[k].info.txid, 1);
-own-pend	program/wport.c	        if (w->pend[k].used && gzt_tx_parse(	        if (0 && gzt_tx_parse(
+own-pend	program/wport.c	        if (w->pend[k].used && gzt_tx_parse(w->pend[k].tx, w->pend[k].len, &t) == GZT_OK) {	        if (0 && gzt_tx_parse(w->pend[k].tx, w->pend[k].len, &t) == GZT_OK) {
 own-pend-no-txid	program/wport.c	            gz_tx_txid(w->pend[k].tx, w->pend[k].len, txid);	            memset(txid, 0, 32);
 own-pend-inputs	program/wport.c	            for (uint32_t i = 0; i < t.n_in; i++) own_in(	            for (uint32_t i = 0; i + 1 < t.n_in; i++) own_in(
 own-pend-pays	program/wport.c	own_add(own, &n, txid, t.n_out == 2);	own_add(own, &n, txid, 0);
@@ -90,5 +90,4 @@ pend-not-read	program/wport.c	GZT_OK) t = &from_journal;	GZT_OK) t = NULL;
 pend-refused-waits	program/wport.c	w->pend[k].used == 1) return 1;	w->pend[k].used) return 1;
 pend-late-waits	program/wport.c	w->pend[at].used = w->published ? 2 : 1;	w->pend[at].used = 1;
 pend-refused-lost	program/wport.c	w->pend[k].feerate) ? 0 : 2;	w->pend[k].feerate) ? 0 : 0;
-pend-retried	program/wport.c	        if (w->pend[k].used == 1)\n	        if (w->pend[k].used)\n
 pend-held-twice	program/wport.c	        w->pend[at].used = 0;   /* refused before, and held now */	        (void)0;
