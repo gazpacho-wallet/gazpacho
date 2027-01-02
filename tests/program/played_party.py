@@ -16,7 +16,8 @@ What was saved and is not on the chain is sent again at every look, as the real 
 
 Plants, by a file of that name beside the folders: no-funding (the real program's refusal of today), lose-a-sat (the
 host's commitments pay m1 a satoshi less), expire-once (the first invoice has expired when it is to be paid),
-deaf-at-the-end (the host publishes nothing)."""
+deaf-at-the-end (the host publishes nothing), slow-payment (m1's first is under way for 25 s), unbound-NAME (the line NAME's
+program says at a start instead of taking up a channel that has held a payment; CHANNEL stands for its name)."""
 import hashlib
 import json
 import os
@@ -43,7 +44,10 @@ def args(name):
 
 
 def say(line):
-    print(line, flush=True)
+    try:
+        print(line, flush=True)
+    except BrokenPipeError:
+        pass                                          # its driver is gone: it runs on, as the real program does (program/main.c)
 
 
 def get(path, data=None):
@@ -332,7 +336,7 @@ class Party:
     def settle(self):
         """The host's part of every payment: it ends once the payee and the payer are there, or fails at its expiry."""
         for ref, payer, payee, sat, tip, at in self.db.c.execute("select ref, payer, payee, sat, tip, at from pay where state='pending'").fetchall():
-            if self.here(payee) and self.here(payer) and time.time() - at > 0.4:
+            if self.here(payee) and self.here(payer) and time.time() - at > (25 if sat == 2300 and payer == "m1" and self.planted("slow-payment") else 0.4):
                 with self.db.all():
                     b = self.balances()
                     b[payee] += sat
@@ -446,6 +450,10 @@ class Party:
         if self.host:
             say("host key=%s" % self.hkey)
         for n in self.mine() if f else ():
+            line = self.not_bound(n)
+            if line:
+                say("node-log " + line)
+                continue
             self.terms_line(n, f["end"])
             say("node-log chan-resumed channel=%s own_n=%d other_n=%d" % (self.chan(n), self.T.N_OWN, self.T.N_OWN))
         lines, cv = [], threading.Condition()
@@ -468,6 +476,14 @@ class Party:
             for line in now:
                 if line.startswith("cmd "):
                     self.told(line)
+
+    def not_bound(self, n):
+        """Planted: what the real one says at a start of a channel it does not bind, once that channel has held a payment."""
+        path = os.path.join(self.base, "unbound-" + self.name)
+        if not os.path.exists(path) or not self.db.c.execute("select 1 from pay where payer=? or payee=?", (n, n)).fetchone():
+            return None
+        with open(path) as f:
+            return f.read().strip().replace("CHANNEL", self.chan(n))
 
     def terms_line(self, n, end):
         d = self.RD.DEPTH[n]

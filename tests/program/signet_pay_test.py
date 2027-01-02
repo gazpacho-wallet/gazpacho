@@ -13,11 +13,13 @@ real transactions. Exits 77 (skipped) without bitcoind. Cases, each a run of its
   chain     the servers gone for a while, a node that forgets its mempool, a reorganisation across the funding and one
             across the end, a program killed inside a payment
   refusals  every refusal before the first funding, by name, with nothing asked for and nothing sent
+  condition8  no program stopped with a forward under way; a start that does not bind a channel that held a payment ends the run
   missing   hostile: a member disappears in the middle, folder and all; everybody's coins are accounted for"""
 import json
 import os
 import re
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
@@ -124,7 +126,7 @@ class Stage:
     def start(self, *extra, **change):
         """A driver left running beside the test."""
         log = open(os.path.join(self.work, "driver.log"), "a")
-        return subprocess.Popen(self.command(*extra, **change), stdout=log, stderr=subprocess.STDOUT)
+        return subprocess.Popen(self.command(*extra, **change), stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
 
     def until(self, cond, what, timeout=300):
         end = time.time() + timeout
@@ -452,7 +454,109 @@ def missing(st):
     check(len(o) == 1 and o[0]["sat"] == bal["m3"], "m3's coin is on the chain, at an address of its own words, for whoever holds them")
 
 
-CASES = {"life": life, "stops": stops, "gone": gone, "chain": chain, "refusals": refusals, "missing": missing}
+def condition8(st):
+    """Run condition 8. Nothing is stopped while a forward is under way: not by the operator's stop, and not by the next
+    driver that finds the programs of a killed one. Then a start that does not bind a channel that held a payment ends the run."""
+    st.put(None, "slow-payment", "")
+
+    def pending():
+        return [x for x in st.paid() if x[3] == "pending"]
+
+    p = st.start("--test-fault", "driver@pay-05:sent")
+    p.wait(timeout=600)
+    pids = st.leftovers()
+    check(p.returncode == -9 and pending() and len(pids) == 4, "the driver is killed with m1's payment under way; its four programs run on (%s)" % len(pids))
+    p = st.start()
+    broke = 0
+    while pending() and p.poll() is None:
+        broke += bool(set(pids) - set(st.leftovers())) and bool(pending())
+        time.sleep(0.2)
+    check(not broke and not pending(), "the next driver stops none of them until that payment has ended")
+    st.until(lambda: not set(pids) & set(st.leftovers()), "and then it does, and starts its own")
+    st.until(lambda: "pay-05" in st.state()["steps"], "the payment taken into the ledger")
+    check(st.paid()[4] == ("m1", "m2", 2300, "done") and "a forward is under way" in st.log(), "it was made once, and the wait for it is said")
+    # the operator's stop, with a payment under way: the payment is made slow again from outside
+    db = sqlite3.connect(os.path.join(st.wallets, "played.db"), timeout=60, isolation_level=None)
+    db.execute("insert into pay values(?,?,?,?,?,?,?)", ("f" * 16, "m1", "m2", 2300, "pending", 10 ** 6, time.time()))
+
+    def written():
+        with open(os.path.join(st.wallets, "m1", "journal.gzj")) as f:
+            return "hash=" + "f" * 16 in f.read()
+    st.until(written, "m1's journal shows it")
+    pids, before = st.leftovers(), st.log().count("a forward is under way")
+    os.killpg(p.pid, signal.SIGINT)                   # as a terminal's Ctrl-C: to the whole group
+    time.sleep(8)
+    check(p.poll() is None and set(pids) <= set(st.leftovers()) and pending() and st.log().count("a forward is under way") > before,
+          "told to stop with a payment under way, the driver holds, and all four programs run")
+    db.execute("delete from pay where ref=?", ("f" * 16,))
+    db.close()
+    rc = p.wait(timeout=120)
+    check(rc == 1 and not st.leftovers(), "it ends once nothing is under way, and its programs with it (exit %s)" % rc)
+    # a start that does not bind
+    made = st.paid()
+    st.put(None, "unbound-host", "chan-bind-refused channel=CHANNEL")
+    rc, said = st.drive()
+    check(rc == 1 and "CHANNEL-NOT-TAKEN-UP: host's program said chan-bind-refused" in said and "GOOD" not in said, "the host binds no channel that held a payment: the run ends by name")
+    os.remove(os.path.join(st.wallets, "unbound-host"))
+    # the same at a member's start: the mark of the ended run is taken away here, which no operator can ask for
+    state = st.state()
+    check(state["values"].pop("ended", None) is not None, "the end of the run is saved")
+    with open(os.path.join(st.out, "state.json"), "w") as f:
+        json.dump(state, f)
+    st.put(None, "unbound-m1", "chan-parked channel=CHANNEL at=start")
+    rc, said = st.drive()
+    check(rc == 1 and "CHANNEL-NOT-TAKEN-UP: m1's program said chan-parked of m1's channel" in said, "a member's program parks it: the same")
+    os.remove(os.path.join(st.wallets, "unbound-m1"))
+    runs = len(os.listdir(os.path.join(st.out, "PRIVATE", "logs")))
+    for extra in ((), ("--gone", "m1"), ("--skip-payments",)):
+        rc, said = st.drive(*extra)
+        check(rc == 1 and "CHANNEL-NOT-TAKEN-UP: this run was ended" in said, "no driver takes it up again%s" % (", with %s" % extra[0] if extra else ""))
+    with open(os.path.join(st.out, "RECOVERY.txt")) as f:
+        check("holds such a channel's records" in f.read(), "RECOVERY.txt says how the coins come back from there")
+    check(len(os.listdir(os.path.join(st.out, "PRIVATE", "logs"))) == runs and st.paid() == made and not st.leftovers(), "no program was started again, no payment made")
+    unbound_lines()
+
+
+def unbound_lines():
+    """Each line of condition 8 at either party, held to the channels that have held a payment; no program runs."""
+    scope = "ab" * 32
+
+    def ends(who, line, paid):
+        r = SP.Run.__new__(SP.Run)
+        members = {n: SimpleNamespace(chan=n * 8) for n in SP.MEMBERS}
+        proc = SimpleNamespace(cv=threading.Condition(), lines=["node-log start", "node-log " + line])
+        r.life = SimpleNamespace(party=lambda n: SimpleNamespace(proc=proc), members=members)
+        r.rec, kept = {"terms": {"scope": scope}}, {}
+        r.keep, r.invoices = kept.update, lambda: {"pay-%02d" % i: ["00"] for i in paid}
+        try:
+            r.taken_up(who)
+        except SP.Refused as e:
+            return e.name == "CHANNEL-NOT-TAKEN-UP" and "ended" in kept
+        return False
+    for name in ("chan-bind-refused", "chan-terms-refused", "chan-index-refused", "chan-parked"):
+        for who in ("host", "m2"):
+            line = "%s channel=%s at=start" % (name, "m2" * 8)
+            check(ends(who, line, [1]), "%s at %s, its channel has held a payment: the run ends" % (name, who))
+            check(not ends(who, line, []) and not ends(who, line, [2]), "  none yet, or only another channel: it does not")
+    line = "chan-index-refused c=1 epoch=0 scope=%s why=signer"
+    check(ends("host", line % scope[:16], [2]) and not ends("host", line % ("cd" * 8), [2]), "a line that names a reservation alone: this factory's counts, another's does not")
+    check(ends("host", "chan-parked channel=ffff at=start", [2]), "a channel the driver does not know counts")
+    # an order its payer has not written down yet: SIGTERM between the two
+    inv, pays, done = "ab" * 32, {}, {"terms"}
+    r = SP.Run.__new__(SP.Run)
+    r.rec, r.invoices = SimpleNamespace(done=lambda n: n in done), lambda: {"pay-05": [inv]}
+    r.life = SimpleNamespace(parties=lambda: [SimpleNamespace(name="m1")], gone=set(), folder=lambda p: HERE, dump=lambda p: [], real=True,
+                             members={"m1": SimpleNamespace(id="0" * 64)}, journal_money=lambda p, d: ({}, dict(pays)))
+    check(r.under_way() == ["pay-05, perhaps ordered"], "an invoice saved that its payer's journal does not show counts as under way")
+    check(r.under_way(unseen=False) == [], "  but not for longer than an order takes")
+    pays[inv[:16]] = "pending"
+    check(r.under_way(unseen=False) == ["payment %s of m1" % inv[:16]], "  written down, it counts until it ends")
+    pays[inv[:16]] = "done"
+    check(r.under_way() == [], "  and then no more")
+    check(not ends("host", "chan-resumed channel=%s own_n=1" % ("m2" * 8), [1]), "a channel taken up does not end the run")
+
+
+CASES = {"life": life, "stops": stops, "gone": gone, "chain": chain, "refusals": refusals, "missing": missing, "condition8": condition8}
 
 
 def main():

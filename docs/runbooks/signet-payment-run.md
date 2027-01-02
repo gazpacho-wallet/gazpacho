@@ -55,8 +55,12 @@ Each step is saved in `state.json` as it ends. What could be done twice is saved
 
 **The host's own outputs** are to keys only its own program can spend, 144 blocks after the commitment. No build sweeps them yet. Keep the host's folder and words.
 
+**An ended run** (`CHANNEL-NOT-TAKEN-UP`, section 4): the coins are in the factory. No driver starts a program of it again. A person decides: with a build that holds the records of a channel a start did not bind, start the four programs on their folders and leave them running past the end date. At most the cap, 10,000 sat a channel, of a payment that was under way can be lost.
+
 ## 4. While it runs
 
+- **A start that does not bind a channel ends the run.** If a program says `chan-bind-refused`, `chan-terms-refused`, `chan-index-refused` or `chan-parked` of a channel that has held a payment, or may have, the driver stops as `CHANNEL-NOT-TAKEN-UP`, and the same command refuses by that name from then on (run condition 8).
+- **No program is stopped while a payment is under way** in any journal, or for 30 seconds while one may have been ordered and no journal shows it: not for a restart, not at `Ctrl-C` or `SIGTERM`, not at a refusal, not when a new driver finds the programs of a killed one. The driver says what it waits for; the wait ends with the payment, or after the 64 blocks one can last. Do not stop a program, or the machine, by hand meanwhile. `kill -9` of the driver leaves the programs running, and the same command takes over from there.
 - It waits by height, with no clock limit. Every half hour it says what it waits for, the height it needs, the tip, and how long ago the last block came. Only the chain servers' silence for `--net-patience-s` (6 hours) can end it, and only before the programs run; after that it waits on.
 - A program that ends is started again on its folder, five times in a step; then it stops as `PROGRAM-KEEPS-ENDING`.
 - A reorganisation is logged. What was buried is waited for again. Nothing is funded or paid again, and the driver itself never broadcasts: a program sends its own transaction again.
@@ -80,9 +84,11 @@ The run is good only if the coin equals the outputs left, the fees and the ancho
 
 | Test | Programs | Shows |
 |---|---|---|
-| `program_signet_pay_life`, `_stops`, `_gone`, `_chain`, `_refusals`, `hostile_signet_pay_missing` | **played** (`tests/program/played_party.py`) | the driver's whole life, on real transactions on a regtest chain it does not mine |
+| `program_signet_pay_life`, `_stops`, `_gone`, `_chain`, `_refusals`, `_condition8`, `hostile_signet_pay_missing` | **played** (`tests/program/played_party.py`) | the driver's whole life, on real transactions on a regtest chain it does not mine |
 | `program_signet_pay_opening` | real | four wallets made and checked, the driver stopped twice in the opening, the host's refusal of today by name |
-| `program_signet_pay_payments` | real, over the stand-in factory | the driver's payment steps, programs killed inside them, its state taken up again |
+| `program_signet_pay_payments` | real, over the stand-in factory | the driver's payment steps, programs killed inside them, its state taken up again; a payment under way seen in the real journals, and no program stopped meanwhile |
+
+**No test has made the real program refuse a channel at its start:** the four lines are the source's (`core/node/`), said there by a played program.
 
 **No test has run `live`, `terms`, `shut`, `end`, `received` or `sum` over the real program.** A played program says what this driver expects to read; the real one may say it differently. When the switch opens, `signet_pay_test.py life` over the real program comes before any signet run.
 

@@ -58,10 +58,21 @@ TRIES = 3                             # how many invoices one payment may take: 
 LOBBY_S = 6 * 3600                    # a lobby's deadline: signet's servers may keep the programs waiting
 SAY_S = 1800                          # how often a wait says what it waits for
 EXPIRED = "expired"                    # the refusal of an invoice past its time (core/node/chanpart.c), nothing saved
+# What a start says of a channel it did not bind (core/node/chanpart.c). Until the channel engine holds such a channel's
+# records, a payment on it can be paid back and collected both: run condition 8 (Run.taken_up, Run.hold).
+UNBOUND = r"\b(chan-bind-refused|chan-terms-refused|chan-index-refused|chan-parked)\b(.*)"
+HOLD_BLOCKS = RD.invoice_c(max(RD.DEPTH.values())) + 3 * RD.A     # the longest a forward can be under way: its expiry, and the time to fail it
+ORDER_S = 30                                                       # an order no journal shows this long after was never taken
 PROGRAM_S = 180                       # a local program's answer that depends on no block
 # The payments of the run on regtest, its kills left out: this driver kills nobody.
 PAYMENTS = tuple(("host", n, sat) for n, sat in (P.DUSTY,) + P.FIRST) + P.PLAIN + tuple(k[:3] for k in P.KILLED) + (P.LAST,)
 SECRET_ARGS = ("--test-entropy-hex", "--test-pay-live", "--test-phrase", "--passphrase")    # never given to a program here
+
+
+ENDED = ("The coins are in the factory. A start that does not bind a channel can lose a payment that was under way on it, at most the cap "
+         "of 10,000 sat a channel, so no program is started again by this driver. A person decides: with a build that holds such a channel's "
+         "records, start the four programs on their folders and leave them running past the end date; the host publishes the latest "
+         "states, or without the host each member's program sends the distribution and each member gets a third.")
 
 
 class Refused(RuntimeError):
@@ -386,6 +397,7 @@ class Run:
         self.at, self.failed, self.book, self.life = "start", [], None, None
         self.sat = Amounts(round(self.args.fee_rate * 1000))
         self.coins, self.w, self.t, self.said, self.again = Coins(self), None, None, {}, {}
+        self.seen = None                              # the last tip read
         self.poll = self.chain.pause_s
         self.near = min(5, self.poll)                 # between two looks at our own programs
 
@@ -435,7 +447,8 @@ class Run:
 
     def tip(self):
         """The tip, asked again at most twice in a --poll-s: the public servers are not ours."""
-        return self.chain.tip()
+        self.seen = self.chain.tip()
+        return self.seen
 
     def rarely(self, what, ask):
         """ask(), at most once in a --poll-s while it gives nothing."""
@@ -514,7 +527,7 @@ class Run:
     def leftovers(self):
         """The programs of a driver that was killed: they still hold their folders and the host's port. Stopped by the
         process ids saved when they were started, and only while that id is still one of our programs on our folder."""
-        path = self.secret_file("programs.json")
+        path, alive = self.secret_file("programs.json"), {}
         if os.path.exists(path):
             with open(path) as f:
                 for who, pid in sorted(json.load(f).items()):
@@ -525,14 +538,22 @@ class Run:
                         continue
                     if os.path.join(self.args.wallets, who) not in words or "--data-dir" not in words:
                         continue
-                    self.rec.log("driver", "%s's program of the stopped driver still runs: stopped first" % who)
-                    with contextlib.suppress(ProcessLookupError):
-                        os.kill(pid, signal.SIGTERM)
-                        end = time.time() + 60
-                        while os.path.exists("/proc/%d" % pid) and time.time() < end:
-                            time.sleep(0.2)
-                        os.kill(pid, signal.SIGKILL)
-                        time.sleep(0.5)
+                    alive[who] = pid
+        if alive and self.rec.done("terms"):
+            self.open_world()
+            for who in PARTIES:                        # one that ended is started, or what is under way cannot end
+                if who not in self.life.gone and who not in alive:
+                    self.start(who)
+            self.hold("the programs of the stopped driver are stopped")
+        for who, pid in alive.items():
+            self.rec.log("driver", "%s's program of the stopped driver still runs: stopped first" % who)
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
+                end = time.time() + 60
+                while os.path.exists("/proc/%d" % pid) and time.time() < end:
+                    time.sleep(0.2)
+                os.kill(pid, signal.SIGKILL)
+                time.sleep(0.5)
 
     def start(self, who, *extra):
         f = self.life
@@ -556,20 +577,106 @@ class Run:
                 self.keep(hkey=f.hkey)
             self.must(self.w.hkey == f.hkey, "ANOTHER-WALLET", "the host's folder holds another wallet than at the run's start")
         elif self.rec.done("live"):
-            m = p.wait_for(r"chan-resumed channel=(\w+)", timeout=PROGRAM_S)
-            if m is None:
+            m = p.wait_for(r"chan-resumed channel=(\w+)|" + UNBOUND, timeout=PROGRAM_S)
+            if m is not None and m.group(1) is None:
+                self.taken_up(who)
+            if m is None or m.group(1) is None:
                 self.rec.log("driver", "%s's program took up no channel" % who)
                 return False
             f.party(who).chan = f.party(who).chan or m.group(1)
+        if self.rec.done("terms") and "last_raws" not in self.rec.state["values"]:
+            for n in MEMBERS if who == "host" else (who,):
+                p.wait_for(r"chan-resumed channel=%s |%s" % (f.members[n].chan, UNBOUND), timeout=PROGRAM_S)
+        self.taken_up(who)
         return True
+
+    # ---- run condition 8: a channel a start did not bind, and a forward under way
+
+    def held_payment(self):
+        """The members whose channel has held a payment, or may have: one of its invoices was saved, and may have been sent."""
+        return {n for name in self.invoices() for n in PAYMENTS[int(name[4:]) - 1][:2] if n != "host"}
+
+    def taken_up(self, who):
+        """Ends the run, for good, when `who`'s program said at a start that it did not bind a channel that has held a payment."""
+        p, held = self.life.party(who).proc, self.held_payment()
+        if p is None or not held:
+            return
+        with p.cv:
+            said = [m for m in (re.search(UNBOUND, x) for x in p.lines) if m]
+        names = {m.chan: n for n, m in self.life.members.items()}
+        for m in said:
+            kv = dict(x.split("=", 1) for x in m.group(2).split() if "=" in x)
+            if "channel" in kv:
+                n = names.get(kv["channel"])
+                ours = n is None or n in held
+            else:                                      # a reservation's line names no channel: any of this factory's counts
+                n, ours = None, self.rec["terms"]["scope"].startswith(kv.get("scope", ""))
+            if ours:
+                why = "%s's program said %s of %s channel, which has held a payment" % (who, m.group(1), "%s's" % n if n else "a")
+                self.keep(ended=why)
+                raise Refused("CHANNEL-NOT-TAKEN-UP", why + "; the run is ended, and no driver takes it up again")
+
+    def under_way(self, unseen=True):
+        """What is pending, in any party's journal: a payment its payer waits for, or one on a commitment. A journal that
+        cannot be read counts as one; so does, if `unseen`, a saved invoice its payer's journal does not show: it may be
+        ordered and not written down yet."""
+        if not self.rec.done("terms") or not self.invoices():
+            return []
+        f, out = self.life, []
+        for p in f.parties():
+            if p.name in f.gone or not os.path.isdir(f.folder(p)):
+                continue
+            try:
+                dump = f.dump(p)
+            except Again as e:
+                out.append(str(e))
+                continue
+            pays = f.journal_money(p, dump)[1]
+            out += ["payment %s of %s" % (ref, p.name) for ref, st in pays.items() if st == "pending"]
+            for name, refs in self.invoices().items() if unseen else ():
+                if PAYMENTS[int(name[4:]) - 1][0] == p.name and refs and not self.rec.done(name) and refs[-1][:16] not in pays:
+                    out.append("%s, perhaps ordered" % name)
+            for n in MEMBERS if p.name == "host" else (p.name,):
+                o = OC.own(dump, f.members[n].id, f.real)
+                out += ["a payment on %s's channel, at %s" % (n, p.name)] if o and o.pending else []
+        return out
+
+    def hold(self, what):
+        """Before this driver stops any program: until no forward is under way, since a program that does not bind every
+        channel at its next start could lose it. No longer than one can last, by height."""
+        start, said, by = time.time(), 0, None
+        while True:
+            left = self.under_way(unseen=time.time() - start < ORDER_S)
+            if not left:
+                return
+            if time.time() - said >= (SAY_S if said else 0):
+                said = time.time()
+                self.rec.log("wait", "a forward is under way (%s): nothing is stopped until it has ended; then %s" % ("; ".join(left[:3]), what))
+            if time.time() - start > 10 * self.poll:
+                try:
+                    tip = self.tip()
+                    by = by or tip + HOLD_BLOCKS
+                    if tip > by:
+                        self.rec.log("driver", "past %d, %d blocks later, it can be under way no more, whatever the journals say" % (by, HOLD_BLOCKS), tip)
+                        return
+                except (self.drv.NetworkDown, RuntimeError) as e:
+                    self.rec.log("driver", "waiting on: %s" % e)
+            time.sleep(self.near)
+
+    def stop(self, who, what):
+        """The one way this driver stops a program of the run on purpose."""
+        if self.life.up(who):
+            self.hold("%s's program is stopped (%s)" % (who, what))
+        self.life.party(who).proc.stop()
 
     def expected_up(self):
         return [n for n in PARTIES if n not in self.life.gone] if self.life and self.life.host.proc else []
 
     def watch(self):
-        """Every program that should run does, or is started again on its folder."""
+        """Every program that should run does, or is started again on its folder; and each has taken up its channels."""
         for who in self.expected_up():
             p = self.life.party(who).proc
+            self.taken_up(who)
             if p is None or self.life.up(who):
                 continue
             self.again[who] = self.again.get(who, 0) + 1
@@ -585,7 +692,7 @@ class Run:
             if who in f.gone or f.up(who):
                 continue
             while not self.start(who):
-                f.party(who).proc.stop()
+                self.stop(who, "its start did not end")
                 self.again[who] = self.again.get(who, 0) + 1
                 self.must(self.again[who] <= RESTARTS, "PROGRAM-KEEPS-ENDING", "%s's program does not start; see its log under PRIVATE/" % who)
 
@@ -625,13 +732,14 @@ class Run:
 
     def go(self):
         rec, a = self.rec, self.args
+        self.must(not rec.get("ended"), "CHANNEL-NOT-TAKEN-UP", "this run was ended: %s. %s" % (rec.get("ended"), ENDED))
         if a.gone:
             self.must(a.gone in PARTIES, "GONE-WHO", "--gone names host, m1, m2 or m3")
             self.must(rec.done("terms"), "GONE-TOO-SOON", "no channel is known yet: give this run up (RECOVERY.txt) and start another")
             rec.log("driver", "%s is given up for good: its program is never started again" % a.gone)
             self.keep(gone=sorted(set(rec.get("gone", [])) | {a.gone}))
-        self.leftovers()
         try:
+            self.leftovers()
             for name, what, back in self.steps():
                 if rec.done(name):
                     continue
@@ -646,7 +754,15 @@ class Run:
         except BaseException as e:
             text = next((b for n, _, b in self.steps() if n == self.at), "Nothing was moved.")
             if not isinstance(e, self.drv.TestRestart):
-                rec.log("driver", "the run stands at the step %s. The same command goes on there. If it is given up: %s" % (self.at, self.recovery(text)))
+                if rec.get("ended"):
+                    text = ENDED
+                    with open(os.path.join(self.ctx.out, "RECOVERY.txt"), "w") as f:
+                        f.write("The run was ended at the step %s: %s.\n%s\n" % (self.at, rec["ended"], ENDED))
+                    rec.log("driver", ENDED)
+                else:
+                    rec.log("driver", "the run stands at the step %s. The same command goes on there. If it is given up: %s" % (self.at, self.recovery(text)))
+                if self.life and self.life.host.proc:
+                    self.hold("the driver ends, and its programs with it")
             raise
         finally:
             shutil.rmtree(os.path.join(self.ctx.private, "jcopy"), ignore_errors=True)
@@ -862,7 +978,7 @@ class Run:
         rec, f = self.rec, self.life
         for who in PARTIES:                                   # each started on its folder: the factory as it is saved
             if who not in f.gone and not f.party(who).proc.count(r"chan-resumed channel="):
-                f.party(who).proc.stop()
+                self.stop(who, "it is started again on its folder")
         self.all_up()
         scope, ends, scripts, dumps = self.saved_terms().scope, {}, {}, {}
         for who in PARTIES:
@@ -1077,7 +1193,7 @@ class Run:
             self.keep("states", last_raws=f.view().raw)
         if self.ending() == "gone":
             if "host" not in f.gone:
-                f.host.proc.stop()
+                self.stop("host", "the run's ending: the host is gone")
                 f.gone.add("host")
                 self.keep("host-gone", gone=sorted(f.gone))
                 rec.log("host", "stopped for good: the members are left alone", self.tip())
@@ -1139,7 +1255,7 @@ class Run:
             if n in f.gone:
                 self.rec.log(n, "gone: its %d sat are at a receive address of its own words, %s" % (sat, self.book.scripts[n]))
                 continue
-            f.members[n].proc.stop()
+            self.stop(n, "its wallet is asked anew")
             self.start(n)
             by = self.tip() + 6
 
@@ -1272,6 +1388,14 @@ def faults(ctx, drv, run):
 def run(ctx, drv):
     if ctx.args.passphrase_file:
         gzp_harness._PASS_FILE = os.path.abspath(ctx.args.passphrase_file)
+    gzp_harness.OWN_GROUP = True                      # Ctrl-C reaches this driver alone, which stops the programs when it may
+
+    def asked(signum, frame):
+        for s in (signal.SIGTERM, signal.SIGINT):     # once: a second one never cuts Run.hold short
+            signal.signal(s, signal.SIG_IGN)
+        raise drv.Terminated()
+    for s in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(s, asked)
     r = Run(ctx, drv)
     if ctx.args.test_fault:
         faults(ctx, drv, r)

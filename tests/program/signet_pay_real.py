@@ -16,8 +16,10 @@ import importlib.util
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -202,6 +204,7 @@ def payments(exe, work, _):
             m.id = SP.OC.channel_id(*at)
             channels[n] = {"name": m.chan, "id": m.id, "at": at}
         run.keep(channels=channels)
+        run.rec.finish("terms")
         for i in range(1, len(SP.PAYMENTS) + 1):
             run.at, run.again = "pay-%02d" % i, {}
             run.step(run.at)
@@ -227,6 +230,22 @@ def payments(exe, work, _):
         for d in (1, -1):
             v.journal["m3"] = (None, book.bal["m3"] + d)
             check(any("m3's channel" in x for x in book.problems(v)), "planted, %+d sat of m3's in the host's journal: refused" % d)
+        f.gone.discard("m3")
+        # run condition 8 over the real journals: a payment to a program that answers nothing is under way until it does
+        check(run.under_way() == [], "nothing is under way after the last payment, by every journal")
+        inv = f.invoice("m2", 100)
+        m2 = f.members["m2"].proc.p
+        os.kill(m2.pid, signal.SIGSTOP)
+        code, *a = f.order("m3", inv, 100)
+        _, r, why = f._call(f.members["m3"].proc, code, *a)
+        check(r is not None and r[0] == 202 and run.under_way(), "a payment to m2, whose program stands still, is seen under way (%s, %s, %s)" % (r, why, run.under_way()))
+        t = threading.Thread(target=run.stop, args=("m1", "the test"), daemon=True)
+        t.start()
+        time.sleep(5)
+        check(t.is_alive() and f.up("m1"), "the driver does not stop m1 meanwhile")
+        os.kill(m2.pid, signal.SIGCONT)
+        t.join(60)
+        check(not t.is_alive() and not f.up("m1") and run.under_way() == [], "m2 goes on, the payment ends, and only then m1 is stopped")
         check(not run.failed, "no check of the driver's failed (%s)" % run.failed[:2])
     except SP.Refused as e:
         check(False, "the payment steps end (%s)" % e)
