@@ -1191,6 +1191,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_d2_open_regtest
     COMMAND ${GZP_PY} ${GZP_T}/d2_open_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_open)
   set_tests_properties(program_d2_open_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # spec/local-api.md 18 and 11.2: what a member's program shows of its own wallet, before its payout wallet is open, once
+  # it is, after a restart and over a reorganisation that takes the coin back.
+  # Needs the real transport: no chain is read without it.
+  if(TARGET gazpacho_chain_curl)
+    add_test(NAME program_member_wallet_regtest
+      COMMAND ${GZP_PY} ${GZP_T}/member_wallet_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/member_wallet)
+    set_tests_properties(program_member_wallet_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  endif()
   # The same, over two attempts of a lobby: the first fails with commitments 0 stored (an ack withheld; a member stopped
   # and killed), and the next is opened and acked by the others.
   add_test(NAME program_d2_attempts_regtest
