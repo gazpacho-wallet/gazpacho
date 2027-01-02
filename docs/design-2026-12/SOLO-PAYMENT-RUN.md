@@ -83,7 +83,7 @@ Line numbers are those of this branch.
 |---|---|
 | Take `--until-payments` out | `program/CMakeLists.txt`, the two commands `program_solo_payments_stays_regtest` and `program_solo_payments_gone_regtest` |
 | Nothing for requests 1, 2 and 3: it answers them (read at 0d726e24), the `decoded=` line in every test build, the terms' fee, and S-B and S-C opened together in test builds (`pay_opens`). If the fee is not charged the run fails at m1's first payment | `pay_steps.py:176` |
-| A ninth signing round: nine rounds, a start, then a payment (the review of #462, L2). Not written: it needs a lobby that fails eight times | `solo_payments_regtest.py:331` |
+| A ninth signing round: nine rounds, a start, then a payment (the review of #462, L2). Not written: it needs a lobby that fails eight times | `solo_payments_regtest.py:341` |
 | A channel whose output is spent is stopped: expect `not_live` from then on, and ask for it once the root is in a block | `solo_payments_regtest.py:249` |
 | The watch the host puts off holds a member's payments: if that shows as a refusal here, `linked()` must wait for it | `pay_steps.py:98` |
 
@@ -119,7 +119,7 @@ Line numbers are those of this branch.
 
 | Change | Line |
 |---|---|
-| No mining and no moved clock: `block()`, `to()`, `bury()` and `RunClock` need a form that waits for real blocks. 288 blocks are two days: the script must go on after its own restart | `solo_payments_regtest.py:109`, `solo_payments_regtest.py:340` |
+| No mining and no moved clock: `block()`, `to()`, `bury()` and `RunClock` need a form that waits for real blocks. 288 blocks are two days: the script must go on after its own restart | `solo_payments_regtest.py:109`, `solo_payments_regtest.py:352` |
 | Two servers, without `--one-server`; reorganisations | `solo_factory_regtest.py:280` |
 | Real fees: fees for each transaction, not fixed totals; strangers take anchors, which `chain_end()` refuses today | `pay_ledger.py:301`, `solo_factory_regtest.py:70` |
 | The coin is not 10,000,000 sat: amount and change from the wallet | `solo_factory_regtest.py:74` |

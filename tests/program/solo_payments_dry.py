@@ -16,6 +16,7 @@ import threading
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hostpay as HP  # noqa: E402
 import pay_ledger as L  # noqa: E402
 import pay_ledger_test as T  # noqa: E402
 import pay_wallet as PW  # noqa: E402
@@ -273,11 +274,34 @@ def go(work, label, end, **wrong):
     return bad
 
 
+def first_steps():
+    """Two steps the run takes before either ending, which stopped the first trial over a real factory."""
+    given = []
+    f = SimpleNamespace(host=SimpleNamespace(proc=None), _call=lambda p, code, *args: given.append(dict(args)[12].hex()) or (0, (202, None), None),
+                        members={"m1": SimpleNamespace(chan="aa" * 8, id="bb" * 32), "m2": SimpleNamespace(chan="cc" * 8)})
+    for n in f.members:
+        HP.host_send(f, n, b"")
+    check(given == ["bb" * 32, "cc" * 8], "the host's payment names a channel by its whole id, not its name in the lines; by that only where no id is known (%s)" % given)
+    tx, N.check = {"txid": T.txid(T.FUND), "vout": []}, lambda cond, what: bool(cond)
+    for what, late, refused, want in (("there at once", 0, None, tx), ("there at the fourth look", 3, None, tx), ("never there", 10 ** 9, None, {}),
+                                      ("refused meanwhile", 10 ** 9, ("host", "sign-refused"), {})):
+        asked = []
+
+        def cli(_, txid, __):
+            asked.append(txid)
+            if len(asked) <= 2 * late:                     # each look asks for the txid in both byte orders
+                raise RuntimeError("No such mempool or blockchain transaction")
+            return tx
+        r = SimpleNamespace(rt=SimpleNamespace(cli=cli), funding=tx["txid"], refusal=lambda: refused)
+        check(N.at_node(r) == want and (not refused or len(asked) == 2), "the funding asked of the node, %s: %s" % (what, "taken" if want else "an end, and nothing taken"))
+
+
 def main():
     work = os.path.abspath(sys.argv[1])
     os.makedirs(work, exist_ok=True)
     N.time = SimpleNamespace(time=lambda at=[0.0]: at.__setitem__(0, at[0] + 1) or at[0], sleep=lambda _: None)     # no wait is real here
     one, two = N.run_1_end, N.run_2_end
+    first_steps()
     check(RD.steps(E, {"m1": 1, "m2": 2, "m3": 2}), "the run has a timetable")
     for label, end, wrong in (("1 right", one, {}), ("1 two steps a block late, with their anchors' children", one, {"late": 1}),
                               ("1 the host as late as it may be told to start", one, {"start": 28, "begins": 28}),
