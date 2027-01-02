@@ -1647,8 +1647,8 @@ jobs:
   # again it is 2,329 mutants, 32.5 minutes at worst (54 %): 92 is kept. With a
   # member's invoices paid once 2,453, 34.7 minutes at worst (58 %): kept. With
   # the solo switch's preparation 2,513, 35.9 minutes (60 %): kept.
-  # With the first payments on a solo channel as well 2,712, 39.6 minutes at
-  # worst by the weights (66 %), 86 of them not measured yet: kept.
+  # With the first payments on a solo channel as well 2,714, 39.6 minutes at
+  # worst by the weights (66 %), 88 of them not measured yet: kept.
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
