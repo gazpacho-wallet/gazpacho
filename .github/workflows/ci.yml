@@ -1708,8 +1708,8 @@ jobs:
   # of the weights (default_s "p95"); at most 5 % of the list may. From the solo tree's switch in test builds
   # (SOLO-SWITCHES.md 7, step 7) every mutant is built into the release signer and into the test builds' copy and
   # both copies' tests run: until the weights are measured again a signer mutant counts twice its weight and the
-  # first build twice the setup (tools/mutate-signer.py, BOTH), an upper bound: 373 minutes, in 27 shards 13.8
-  # each, 22.1 at worst (49 %). The count is written once, in the matrix below:
+  # first build twice the setup (tools/mutate-signer.py, BOTH), an upper bound: 378 minutes, in 27 shards up to 14.1
+  # each, 22.2 at worst (49 %). The count is written once, in the matrix below:
   # the job's name and its shard argument take it from strategy.job-total, the
   # job "signer mutants" and agent-run.yml read it from the matrix. To change it, edit the
   # matrix only; `python3 -I tools/mutate-signer.py --plan` names the count to

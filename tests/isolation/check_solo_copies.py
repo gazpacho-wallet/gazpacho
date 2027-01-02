@@ -9,7 +9,8 @@ gazpacho_signer_vectors_solo and gazpacho_funding_solo, the same sources as gazp
 gazpacho_funding compiled with GZ_SOLO_TEST_BUILD; over them the test builds' node and program of the solo tree,
 gazpacho_node_test_solo and gazpacho_program_test_solo. tests/exit/check_solo_unreachable.py reads the build files' text;
 this check reads what the build made of them, every target of BUILD_DIR (its flags.make and link.txt files, or its
-build.ninja):
+build.ninja; the command of each source in compile_commands.json, where an option given to one source alone stands too;
+the archives and programs themselves, where they are built; what an install would copy):
 
   1. the macro GZ_SOLO_TEST_BUILD is given to the compiler for the targets of MAY alone: the copies, the solo node and
      program, and the test programs over them (the solo test program, test_node_solo, and the tests' twins,
@@ -20,15 +21,25 @@ build.ninja):
   4. a link line of a target of MAY that is a program names each copy it needs and not the library people install: if it
      names libgazpacho_tree.a, libgazpacho_signer.a or libgazpacho_funding.a it fails.
 
+  5. no archive or program but those of MAY holds a name only the copies have (HELD): a copy's archive under another name,
+     or one source compiled as the copies', shows there whatever the build files call it;
+  6. no cmake_install.cmake copies a target of MAY: none of them is ever installed.
+
 The self-test gives it builds with each fault. What people install is named nowhere here: every target that is not of MAY
 is held to 1 and 2, the release program among them.
 """
+import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 
 MACRO = "GZ_SOLO_TEST_BUILD"
+GIVEN = re.compile(r"(?:\b|-D)(?:GZ_SOLO_TEST_BUILD|GZ_SOLO_COPY_NOT_A_RELEASE)\b")    # the macro or the copies' mark, in any form
+# the functions only the copies and the solo node compile (tests/program/release_build.py SOLO_NAMES: the same list)
+HELD = (b"gz_tree_solo_copy", b"gz_sg_solo_copy", b"gz_fund_solo_copy", b"gz_tree_solo_propose", b"gz_tree_solo_place_end",
+        b"sg_rebuild_solo", b"sg_solo_shape", b"gz_node_factory_form")
 COPIES = {"gazpacho_tree_solo": "gazpacho_tree", "gazpacho_signer_solo": "gazpacho_signer",
           "gazpacho_signer_vectors_solo": "gazpacho_signer_vectors", "gazpacho_funding_solo": "gazpacho_funding"}
 OVER = ("gazpacho_node_test_solo", "gazpacho_program_test_solo")
@@ -56,7 +67,7 @@ def targets(build):
             defines, libs = "", set()
             if "flags.make" in names:
                 with open(os.path.join(d, "flags.make"), encoding="utf-8", errors="replace") as f:
-                    defines = " ".join(line for line in f if "DEFINES" in line or "FLAGS" in line)
+                    defines = f.read()      # every line: a source's own options stand in comments there
             if "link.txt" in names:
                 with open(os.path.join(d, "link.txt"), encoding="utf-8", errors="replace") as f:
                     text = f.read()
@@ -82,7 +93,45 @@ def targets(build):
             elif m.group(2) == "C_EXECUTABLE_LINKER":
                 libs = libs | set(LIB.findall(m.group(4) + " " + " ".join(re.findall(r"^\s*LINK_LIBRARIES = (.*)$", block, re.M))))
             out[name] = (defines, libs)
+    path = os.path.join(build, "compile_commands.json")
+    if found and os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for e in json.load(f):
+                words = shlex.split(e["command"])
+                m = re.search(r"CMakeFiles/([^/]+)\.dir/", words[words.index("-o") + 1]) if "-o" in words else None
+                if m and GIVEN.search(e["command"]):
+                    defines, libs = out.get(m.group(1), ("", set()))
+                    out[m.group(1)] = (defines + "\n-D%s (%s)" % (MACRO, e["file"]), libs)
     return out if found else None
+
+
+def made(build, names):
+    """What the build's own files say: archives and programs that hold a name of the copies, and installs of a copy."""
+    out = []
+    for d, sub, files in os.walk(build):
+        sub[:] = [s for s in sub if s not in ("_deps", "CMakeFiles")]
+        for n in sorted(files):
+            path = os.path.join(d, n)
+            if n == "cmake_install.cmake":
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    for what in sorted(set(re.findall(r'"([^"]*)"', f.read()))):
+                        base = re.sub(r"^lib(.*)\.a$", r"\1", os.path.basename(what))
+                        if is_copy(base, names):
+                            out.append("%s installs %s, a target of the test builds of the solo tree" % (os.path.relpath(path, build), base))
+                continue
+            if os.path.islink(path) or not (n.endswith(".a") or os.access(path, os.X_OK)):
+                continue
+            if is_copy(re.sub(r"^lib(.*)\.a$", r"\1", n), names):
+                continue
+            with open(path, "rb") as f:
+                head = f.read(8)
+                if head[:4] != b"\x7fELF" and head != b"!<arch>\n":
+                    continue
+                data = head + f.read()
+            held = [h.decode() for h in HELD if h in data]
+            if held:
+                out.append("%s holds %s: only the test builds' copies do" % (os.path.relpath(path, build), ", ".join(held)))
+    return out
 
 
 def findings(build):
@@ -92,7 +141,7 @@ def findings(build):
     out, seen = [], 0
     for name, (defines, libs) in sorted(got.items()):
         may = is_copy(name, got)
-        if re.search(r"-D\s*%s\b" % MACRO, defines):
+        if GIVEN.search(defines):
             seen += 1
             if not may:
                 out.append("%s is compiled with %s: only the test builds' copies and what stands on them may be" % (name, MACRO))
@@ -119,6 +168,9 @@ def findings(build):
             if copy not in got["gazpacho-test-solo"][1]:
                 out.append("gazpacho-test-solo does not link %s: its link line was not read, or it is not the test "
                            "builds' program of the solo tree" % copy)
+    if not os.path.exists(os.path.join(build, "compile_commands.json")):
+        out.append("no compile_commands.json: an option given to one source alone was not read")
+    out += made(build, got)
     if not seen:
         out.append("no target is compiled with %s: the flags were not read" % MACRO)
     return out
@@ -153,6 +205,12 @@ def self_test():
             "../signer/libgazpacho_signer_solo.a ", "")), 1),
         ("the release program compiled with the macro", with_("gazpacho", "C_DEFINES = -DGZ_SOLO_TEST_BUILD=1\n"), 1),
         ("the macro among its flags", with_("gazpacho", "C_FLAGS = -O2 -D GZ_SOLO_TEST_BUILD\n"), 1),
+        # the two lines CMake writes for an option of one source (review B of #472, M2)
+        ("the macro given to one source of the tree", with_("gazpacho_tree",
+         "C_DEFINES = \n\n# Custom defines: core/tree/CMakeFiles/gazpacho_tree.dir/checks.c.o_DEFINES = GZ_SOLO_TEST_BUILD=1\n"), 1),
+        ("an option of one source of the signer", with_("gazpacho_signer",
+         "C_DEFINES = \n\n# Custom options: signer/CMakeFiles/gazpacho_signer.dir/round.c.o_OPTIONS = -DGZ_SOLO_TEST_BUILD=1\n"), 1),
+        ("the copies' mark given to a library people install", with_("gazpacho_tree", "C_DEFINES = -DGZ_SOLO_COPY_NOT_A_RELEASE=1\n"), 1),
         ("the library people install compiled with the macro", with_("gazpacho_tree", "C_DEFINES = -DGZ_SOLO_TEST_BUILD=1\n"), 1),
         ("the release program links the tree's copy",
          with_("gazpacho", link=release[1].replace("libgazpacho_tree.a", "libgazpacho_tree_solo.a")), 1),
@@ -176,8 +234,25 @@ def self_test():
         ("no solo program", {k: v for k, v in good.items() if k != "gazpacho-test-solo"}, 1),
         ("nothing compiled with the macro", {k: (v[0].replace("-DGZ_SOLO_TEST_BUILD=1", ""), v[1]) for k, v in good.items()}, 1),
     ]
+    # what only the build's own files show: {path: bytes}, added to the build as it is
+    files = [
+        ("a source of the signer compiled with the macro, by its command alone", {"compile_commands.json": json.dumps(
+            [{"directory": "/b", "file": "/s/signer/round.c", "command":
+              "cc -D GZ_SOLO_TEST_BUILD=1 -o signer/CMakeFiles/gazpacho_signer.dir/round.c.o -c /s/signer/round.c"}]).encode()}, 1),
+        ("no compile_commands.json", {"compile_commands.json": None}, 1),
+        ("the signer's copy under another name", {"signer/libother.a": b"!<arch>\n....gz_sg_solo_copy\0"}, 1),
+        ("the signer's shape in the release signer", {"signer/libgazpacho_signer.a": b"!<arch>\n....sg_solo_shape\0"}, 1),
+        ("the copy's function in the release program", {"program/gazpacho": b"\x7fELF....gz_tree_solo_copy\0"}, 1),
+        ("the same in the solo program and in a copy", {"program/gazpacho-test-solo": b"\x7fELF....gz_tree_solo_copy\0",
+                                                        "core/libgazpacho_tree_solo.a": b"!<arch>\n....gz_tree_solo_copy\0"}, 0),
+        ("an install of a twin", {"cmake_install.cmake": b'file(INSTALL DESTINATION "/usr/local/bin" TYPE EXECUTABLE FILES '
+                                                         b'"/b/signer/test_signer_solocopy")\n'}, 1),
+        ("an install of a copy's archive", {"cmake_install.cmake": b'file(INSTALL FILES "/b/libgazpacho_tree_solo.a")\n'}, 1),
+        ("an install of the release program", {"cmake_install.cmake": b'file(INSTALL FILES "/b/program/gazpacho")\n'}, 0),
+    ]
+    cases = [(name, build, {}, want) for name, build, want in cases] + [(name, good, more, want) for name, more, want in files]
     bad = 0
-    for name, build, want in cases:
+    for name, build, more, want in cases:
         with tempfile.TemporaryDirectory() as d:
             for target, (defines, link) in build.items():
                 t = os.path.join(d, "x", "CMakeFiles", target + ".dir")
@@ -187,6 +262,12 @@ def self_test():
                 if link:
                     with open(os.path.join(t, "link.txt"), "w", encoding="utf-8") as f:
                         f.write(link)
+            for path, data in dict({"compile_commands.json": b"[]"}, **more).items():
+                if data is not None:
+                    os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
+                    with open(os.path.join(d, path), "wb") as f:
+                        f.write(data)
+                    os.chmod(os.path.join(d, path), 0o755)
             got = findings(d)
         if (len(got) > 0) != (want > 0):
             bad += 1

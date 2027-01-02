@@ -7839,7 +7839,7 @@ static void solo_switch_in(int design)
     {
         /* What the host sets aside for the lobby (row 44, RULE:SOLO_SET_ASIDE): in the test builds' copy a design-2
          * lobby's is the solo tree's R_S(root), to the satoshi and below the leaf pair's; an INTERIM lobby's, and
-         * every lobby's in the library people install, is the amount it always was. */
+         * every lobby's in the library people install, is the amount it always was. Kills solo-set-aside-pair. */
         gz_terms_outer_t o;
         gz_tree_params_t pair, solo;
         memset(&solo, 0, sizeof solo);
@@ -10615,6 +10615,7 @@ static void test_chan_commit0_hook(void)
 #include "solo_walk.h"    /* exit.md 6.4a: that member's end date in the whole node */
 #include "hostrec_solo.h" /* rows 15 and 16: the host's recovery over its own channels, its plan saved by the node */
 #include "solo_gate.h"    /* P4: the zero-balance gate on a held solo round (HH-42) */
+#include "solo_round.h"   /* the switch: a new design-2 factory's whole round, by what was proposed and reserved (HH-49) */
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
  * Live factory with a channel. While its guard has heard from the chain this start, a payment call passes the guard
@@ -14643,6 +14644,7 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcmp(argv[1], "solo-switch")) {   /* the ctests hostile_solo_switch (HH-49) and node_solo_switch_locked */
         RUN_COUNTED(test_solo_switch);
+        RUN_COUNTED(test_solo_round);
         CHECK(LG_ERRORS == 0);
         return check_done();
     }

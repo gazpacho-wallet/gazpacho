@@ -206,7 +206,7 @@ The two merge-queue runs before 2027-01-01 (53053621621, green, and 53083356464,
 | `clang-plain-shard` (2 shards) | 50 | 32.6 | 35.9 | 72 % | 4 shards: 19.2 by the weights (38 %) |
 | `node-mutants-shard` (87, then 92) | 60 | 36.8 | 38.5 | 64 % | unchanged; the later run finished only some of its shards |
 | `build-on-shard` (5 shards) | 50 | 28.4 | 31.2 | 62 % | 6 shards: 28.3 by the weights (57 %) |
-| `signer-mutants-shard` (12 shards) | 45 | 25.1 | 27.3 | 61 % | unchanged |
+| `signer-mutants-shard` (12 shards) | 45 | 25.1 | 27.3 | 61 % | unchanged then; 27 shards since every signer mutant runs on both copies (SOLO-SWITCHES.md 7, step 7): 22.2 by the weights (49 %) |
 
 Job by job, above 65 % of the limit: in 53053621621, `build (OFF, shard 3)` 45.0 of 50, `valgrind (shard 6 of 10)` 53.2 and `(shard 1 of 10)` 40.9 of 60, `clang MemorySanitizer (shard 1 of 5)` and `(shard 3 of 5)` 33.5 of 45 each, and `clang (plain, shard 1)` 32.6 of 50; in 53083356464, `valgrind (shard 2 of 10)` 60.2, `(shard 6 of 10)` 55.0, `(shard 5 of 10)` 40.8 and `(shard 4 of 10)` 39.5, `build (OFF, shard 3)` 41.5, `clang (plain, shard 1)` 35.9, and `clang MemorySanitizer (shard 3 of 5)` 35.2 and `(shard 4 of 5)` 31.7.
 
@@ -477,7 +477,7 @@ The job fails on:
 - the tools' own tests (`tests/tools/test_check_signer_boundary.py`, `tests/tools/test_check_tags.py`);
 - `tools/signer-vectors.py --check`, the signer's vectors recomputed in pure Python.
 
-`signer mutants (shard 0 of 12)` to `(shard 11 of 12)` (heavy tier; the job `signer mutants` passes only if all twelve did and their manifests check) run `tools/mutate-signer.py --shard I/12` over `signer/tests/mutants.txt` (and its folder): one mutant per check of the signer and of the two tools. A test must kill each one, or a line `# equivalent NAME: why` must triage it.
+`signer mutants (shard 0 of 27)` to `(shard 26 of 27)` (heavy tier; the job `signer mutants` passes only if all of them did and their manifests check) run `tools/mutate-signer.py --shard I/27` over `signer/tests/mutants.txt` (and its folder): one mutant per check of the signer and of the two tools. A test must kill each one, or a line `# equivalent NAME: why` must triage it.
 
 The shards are split by measured time exactly as the node mutants' are (above): `tools/signer-mutant-weights.json` holds each mutant's seconds in CI (a mutant it does not list counts as its `default_s`), the mutants are dealt longest first, each to the shard with the least time so far (`tools/time_shards.py`), and run in list order within a shard. Every shard checks, before running, that the shards hold each mutant exactly once, and writes a manifest; the job `signer mutants` passes only if every shard passed and `tools/mutate-signer.py --check-manifests . FILE...` finds one selection that is every mutant of the list at that commit, shards 0 to N-1 once each, and every mutant run exactly once between them. The test `signer_mutant_shards` checks the split, the manifest check, that `ci.yml` and `agent-run.yml` give one shard count, and that the weights still describe the list, and fails once the fullest shard's worst case passes 60 % of the limit.
 

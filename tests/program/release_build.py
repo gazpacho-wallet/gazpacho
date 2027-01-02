@@ -148,7 +148,7 @@ VECTORS_TEXT = b"gazpacho signer vectors build: never ship"
 # What only the test builds' own copies and the solo node and program over them have: each copy's mark, the host's solo
 # proposal, the signer's solo rebuild, the node's form of a factory; and the lines only they say.
 SOLO_NAMES = ("gz_tree_solo_copy", "gz_sg_solo_copy", "gz_fund_solo_copy", "gz_tree_solo_propose", "gz_tree_solo_place_end",
-              "sg_rebuild_solo", "gz_node_factory_form")
+              "sg_rebuild_solo", "sg_solo_shape", "gz_node_factory_form")
 SOLO_STRINGS = (b"sign-refused-not-solo", b"not the test copies of the libraries")
 
 

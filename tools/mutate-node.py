@@ -130,6 +130,8 @@ FIRST = {"rec-own-seat": [("node_solo", ["solo"])], "rec-own-stop": [("node_solo
          # the switch at the member's node (tests/node/mutants.d/solo-switch.txt): the test library's own mode
          "solo-required-skipped": [("node_solo", ["solo-switch"])], "solo-required-any-54": [("node_solo", ["solo-switch"])],
          "solo-required-interim": [("node_solo", ["solo-switch"])], "solo-required-uncounted": [("node_solo", ["solo-switch"])],
+         "solo-reserve-": [("node_solo", ["solo-switch"])], "solo-build-54-": [("node_solo", ["solo-switch"])],
+         "solo-host-": [("node_solo", ["solo-switch"])], "solo-set-aside-": [("node_solo", ["solo-switch"])],
          "planfirst-released": [("node_planfirst_release", [])],
          "planfirst-asked": [("node_exit_host", [])],
          "planfirst-": [("node_planfirst", [])],
