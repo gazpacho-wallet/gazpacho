@@ -33,6 +33,8 @@ static int64_t free_sat(const gz_fake *f)
 {
     return 42000000 - f->set_aside_sat - f->h_funded_sat;
 }
+/* change from a funding, not deep enough to use (18) */
+static int64_t waiting_sat(const gz_fake *f) { return f->wallet_shows >= 4 ? 90000 : 0; }
 
 /* anything to watch (11.2): the fixed picture's factory, or the story's */
 static int watching(const gz_fake *f)
@@ -3179,9 +3181,24 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
     }
     case GZ_API_C_WALLET:
         gz_jw_obj(w);
-        gz_jw_kint(w, "free_sat", free_sat(f));
-        gz_jw_kint(w, "unconfirmed_sat", 0);
-        gz_jw_kint(w, "set_aside_sat", f->set_aside_sat);
+        gz_jw_kstr(w, "state", f->wallet_shows == 1 ? "not_open" : f->wallet_shows == 2 ? "scanning"
+                               : f->wallet_shows == 3 ? "incomplete" : f->wallet_shows >= 5 ? "scanning" : "complete");
+        if (f->wallet_shows == 1 || f->wallet_shows == 2) {   /* nothing known: every figure null, no coin (18) */
+            gz_jw_knull(w, "free_sat");
+            gz_jw_knull(w, "unconfirmed_sat");
+            gz_jw_knull(w, "set_aside_sat");
+            gz_jw_knull(w, "waiting_sat");
+            gz_jw_kraw(w, "set_aside_for", "[]");
+            gz_jw_kraw(w, "coins", "[]");
+            gz_jw_knull(w, "as_of_height");
+            gz_jw_kstr(w, "chain_view", "in_doubt");
+            gz_jw_end_obj(w);
+            break;
+        }
+        gz_jw_kint(w, "free_sat", free_sat(f) - waiting_sat(f));
+        gz_jw_kint(w, "unconfirmed_sat", f->wallet_shows >= 5 ? 7000 : 0);
+        gz_jw_kint(w, "set_aside_sat", f->set_aside_sat + waiting_sat(f));
+        gz_jw_kint(w, "waiting_sat", waiting_sat(f));
         gz_jw_key(w, "set_aside_for");
         gz_jw_arr(w);
         if (f->set_aside_sat) {
@@ -3191,9 +3208,17 @@ static int call_inner(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *er
             gz_jw_end_obj(w);
         }
         gz_jw_end_arr(w);
-        gz_jw_kraw(w, "coins", "[{\"txid\":\"4e2a9c1b7d5f3e6a8b0c2d4e6f8a0b1c3d5e7f9a1b3c5d7e9f0a2b4c6d8e0f1a\","
-                               "\"vout\":1,\"amount_sat\":42000000,\"confirmations\":12,\"received_at\":1794430000,"
-                               "\"held_for\":null}]");
+        gz_jw_key(w, "coins");
+        gz_jw_arr(w);
+        gz_jw_obj(w);
+        gz_jw_kstr(w, "txid", "4e2a9c1b7d5f3e6a8b0c2d4e6f8a0b1c3d5e7f9a1b3c5d7e9f0a2b4c6d8e0f1a");
+        gz_jw_kint(w, "vout", 1);
+        gz_jw_kint(w, "amount_sat", f->wallet_shows >= 5 ? 41910000 : 42000000);   /* behind: one coin is not listed */
+        gz_jw_kint(w, "confirmations", 12);
+        gz_jw_kint(w, "received_at", 1794430000);
+        gz_jw_knull(w, "held_for");
+        gz_jw_end_obj(w);
+        gz_jw_end_arr(w);
         gz_jw_kint(w, "as_of_height", TIP);
         gz_jw_kstr(w, "chain_view", f->chain_state <= GZ_API_CHAIN_LAGGING ? "trusted" : "in_doubt");
         gz_jw_end_obj(w);
@@ -3653,6 +3678,13 @@ int gz_fake_cmd(gz_fake *f, const char *line)
     } else if (strcmp(line, "restore-done") == 0) {
         f->restoring = 0;
         n_wallet = n_status = 1;
+    } else if (strncmp(line, "wallet-shows ", 13) == 0) {
+        static const char *const S[] = {"known", "not-open", "scanning", "incomplete", "waiting", "behind", "no-server", "coin-spent"};
+        int k = 0;
+        while (k < 7 && strcmp(line + 13, S[k]) != 0) k++;
+        if (k < 8) f->wallet_shows = k;
+        else rc = -1;
+        n_wallet = n_status = 1;
     } else if (strcmp(line, "files-behind") == 0) {
         f->files_behind_next = 1;
     } else if (strncmp(line, "pp-delay ", 9) == 0) {
@@ -3792,8 +3824,13 @@ static int status(void *be, gz_api_status_facts *s)
     s->factories_watched = f->has_factory;
     s->open_by_json = NULL;
     s->unlock_by_json = NULL;
-    s->on_chain_free_sat = free_sat(f);
-    s->set_aside_sat = f->set_aside_sat;
+    s->on_chain_free_sat = free_sat(f) - waiting_sat(f);
+    s->set_aside_sat = f->set_aside_sat + waiting_sat(f);
+    if (f->wallet_shows == 1 || f->wallet_shows == 2) s->on_chain_free_sat = s->set_aside_sat = -1;   /* null */
+    if (f->wallet_shows == 5) s->coins_json = "{\"state\":\"scanning\",\"reason\":\"funding_plan_live\",\"params\":{},\"attempts\":0}";
+    if (f->wallet_shows == 7) s->coins_json = "{\"state\":\"scanning\",\"reason\":\"coin_spent\",\"params\":{},\"attempts\":0}";
+    if (f->wallet_shows == 6)
+        s->coins_json = "{\"state\":\"scanning\",\"reason\":\"tip\",\"params\":{\"error\":\"unreachable\"},\"attempts\":1}";
     s->as_of_height = TIP;
     s->hosting_json = f->host_open && !f->host_cancelled ? "{\"lobbies_open\":1,\"factories\":0,\"next_date\":null}" : NULL;
     if (f->story) {

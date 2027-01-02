@@ -1,0 +1,5 @@
+# What the engine tells the wallet of each input when a factory ends (funding.h, GZ_FUND_SPENT_*; job fix466c).
+forget-funded-untold ## funding.c ## spent[k] = GZ_FUND_SPENT_FUNDED; ## spent[k] = GZ_FUND_SPENT_ELSEWHERE;
+forget-back-untold ## funding.c ## == 0 ? GZ_FUND_SPENT_BACK : GZ_FUND_SPENT_ELSEWHERE; ## == 0 ? GZ_FUND_SPENT_ELSEWHERE : GZ_FUND_SPENT_ELSEWHERE;
+forget-elsewhere-ours ## funding.c ## spent[k] = memcmp(x->spender[k], x->sb_txid, 32) == 0 ? ## spent[k] = 1 ?
+forget-unseen-untold ## funding.c ## spent[k] = GZ_FUND_SPENT_UNSEEN; ## spent[k] = GZ_FUND_SPENT_ELSEWHERE;
