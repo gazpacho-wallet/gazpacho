@@ -531,29 +531,70 @@ static void test_sn_replay_fields(void)
  * never ended, read as one of its first tier alone, is complete. */
 static void test_sn_completed_tiers(void)
 {
-    static harness_t h;
-    gz_record_t rec;
-    int ends = 0, done = 0;
-    h_init(&h, 2);
-    CHECK(h_begin(&h, 2, 2, 0) == GZ_OK);
-    h_flush(&h, 100000);
-    gz_sign_t *e = h.p[1].e;
-    CHECK(gz_sign_load_begin(e) == GZ_OK);
-    for (size_t i = 0; i < h.p[1].n_recs && !done; i++) {
-        const h_rec_t *q = &h.p[1].recs[i];
-        gz_batch_id_t at = {1, q->batch};
-        if ((q->type >> 16) != GZ_SIGN_REC_AREA || (q->type == GZ_SIGN_REC_ROUND_SIGNED && ends++ == 1)) continue;
-        rec.type = q->type; rec.bytes.data = q->b; rec.bytes.len = q->len;
-        gz_sign_round_t *r = round_of(&h, 1);
-        if (rec.type == GZ_SIGN_REC_ROUND_COMPLETED) {
-            CHECK(r && r->def.n_tiers == 2 && r->tier_state[1] == GZ_SIGN_TIER_SIGNED && count_items(r, 1, 1) > 0);
-            if (r) r->def.n_tiers = 1;
-            done = 1;
+    for (int whole = 0; whole < 2; whole++) {   /* the round read with its two tiers, then as one of a single tier */
+        static harness_t h;
+        gz_record_t rec;
+        int ends = 0, done = 0;
+        h_init(&h, 2);
+        CHECK(h_begin(&h, 2, 2, 0) == GZ_OK);
+        h_flush(&h, 100000);
+        gz_sign_t *e = h.p[1].e;
+        CHECK(gz_sign_load_begin(e) == GZ_OK);
+        for (size_t i = 0; i < h.p[1].n_recs && !done; i++) {
+            const h_rec_t *q = &h.p[1].recs[i];
+            gz_batch_id_t at = {1, q->batch};
+            if ((q->type >> 16) != GZ_SIGN_REC_AREA || (q->type == GZ_SIGN_REC_ROUND_SIGNED && ends++ == 1)) continue;
+            rec.type = q->type; rec.bytes.data = q->b; rec.bytes.len = q->len;
+            gz_sign_round_t *r = round_of(&h, 1);
+            if (rec.type == GZ_SIGN_REC_ROUND_COMPLETED) {
+                CHECK(r && r->def.n_tiers == 2 && r->tier_state[1] == GZ_SIGN_TIER_SIGNED && count_items(r, 1, 1) > 0);
+                if (r && whole) r->def.n_tiers = 1;
+                done = 1;
+            }
+            const gz_status_t st = gz_sign_load(e, &rec, at);
+            if (done && !whole) CHECK(st == GZ_ERR_CORRUPT);      /* Kills core/signing/signing.c:3323 return 0;->return 1; */
+            else CHECK(st == GZ_OK);                              /* Kills core/signing/signing.c:3323 (?<![<>=!-])<(?![<=])-><= */
         }
-        CHECK(gz_sign_load(e, &rec, at) == GZ_OK);                /* Kills core/signing/signing.c:3323 (?<![<>=!-])<(?![<=])-><= */
+        CHECK(done && ends == 2);
+        if (whole) CHECK(round_of(&h, 1) && round_of(&h, 1)->state == GZ_SIGN_ROUND_COMPLETE);
+        h_free(&h);
     }
-    CHECK(done && ends == 2 && round_of(&h, 1) && round_of(&h, 1)->state == GZ_SIGN_ROUND_COMPLETE);
+}
+
+/* A saved round_signed names each final signature twice: in its list, and in the host's signed result. A list
+ * holding another signature, though a good one of the very same transaction, is not what was saved: the start
+ * stops. The other signature is the same round's in a second world, whose parties draw other nonces. */
+static void test_sn_saved_finals_are_the_results(void)
+{
+    static harness_t h, h2;
+    static uint8_t list[68 * GZ_SIGN_MAX_ITEMS];
+    size_t fl = 0, fl2 = 0, n;
+    h_init(&h, 3);
+    h_init(&h2, 3);
+    CHECK(h_begin(&h, 1, 3, WF_SAME_TREE) == GZ_OK);
+    h_flush(&h, 100000);
+    for (int q = 0; q < 4; q++) h2.p[q].e->incarnation++;          /* the worlds draw alike: other nonces, as after a start */
+    CHECK(h_begin(&h2, 1, 3, WF_SAME_TREE) == GZ_OK);
+    h_flush(&h2, 100000);
+    const gz_sign_round_t *a = h_newest(&h, 1), *b = h_newest(&h2, 1);
+    const long k = sv_rec_at(&h, 1, GZ_SIGN_REC_ROUND_SIGNED, 0), k2 = sv_rec_at(&h2, 1, GZ_SIGN_REC_ROUND_SIGNED, 0);
+    CHECK(a && b && k >= 0 && k2 >= 0 && a->state == GZ_SIGN_ROUND_COMPLETE && b->state == GZ_SIGN_ROUND_COMPLETE);
+    if (a && b && k >= 0 && k2 >= 0) {
+        const uint8_t *f = sv_rec_field(&h.p[1].recs[k], T_SIGNED, NFIELDS(T_SIGNED), 2, &fl);
+        const uint8_t *f2 = sv_rec_field(&h2.p[1].recs[k2], T_SIGNED, NFIELDS(T_SIGNED), 2, &fl2);
+        CHECK(f && f2 && fl == fl2 && fl >= 68 && fl <= sizeof list && a->def.n_items == b->def.n_items &&
+              memcmp(a->digest, b->digest, 32u * a->def.n_items) == 0 &&               /* the same transactions, */
+              memcmp(f, f2, 4) == 0 && memcmp(f + 4, f2 + 4, 64) != 0);                /* signed anew */
+        if (f && f2 && fl == fl2 && fl <= sizeof list) {
+            memcpy(list, f2, fl);
+            n = sv_rec_edit(0, &h.p[1].recs[k], T_SIGNED, NFIELDS(T_SIGNED), 2, f, fl, 0);
+            CHECK(n && sv_restart_edit(&h, 1, k, sv_rb[0], n, (size_t)k + 1) == GZ_OK);              /* the control */
+            n = sv_rec_edit(0, &h.p[1].recs[k], T_SIGNED, NFIELDS(T_SIGNED), 2, list, fl, 0);
+            CHECK(n && sv_restart_edit(&h, 1, k, sv_rb[0], n, (size_t)k + 1) == GZ_ERR_CORRUPT);   /* Kills core/signing/signing.c:3294 return 0;->return 1; */
+        }
+    }
     h_free(&h);
+    h_free(&h2);
 }
 
 /* ---- the host's next attempt ---- */
@@ -677,8 +718,48 @@ static void test_sn_steps_explained(void)
     h_free(&h);
 }
 
+/* RULE:C7_NONCE_STEP asks for the same outpoint and another tree, both. A round of ours in its nonce step, of
+ * another check (so nothing supersedes it):
+ * (a) on the proposal's outpoint with the proposal's own tree: C7 is one tree an output, and this is it: taken;
+ * (b) on another output of the same transaction, with another tree: not this rule's (H11 judges it). */
+static void test_sn_nonce_step_asks_for_both(void)
+{
+    for (int k = 0; k < 2; k++) {
+        harness_t h;
+        h_init(&h, 3);
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+        h_flush(&h, 100000);
+        gz_sign_t *e = h.p[1].e;
+        const gz_sign_round_t *a = h_newest(&h, 1);
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+        const gz_sign_round_t *b = h_newest(&h, 0);
+        int s = -1;
+        for (int i = 0; i < GZ_SIGN_MAX_ROUNDS && s < 0; i++) if (e->rounds[i].state == GZ_SIGN_ROUND_FREE) s = i;
+        CHECK(a && b && s >= 0);
+        if (!a || !b || s < 0) { h_free(&h); continue; }
+        gz_sign_round_t *o = &e->rounds[s];
+        memcpy(o, a, sizeof *o);
+        o->state = GZ_SIGN_ROUND_ACTIVE;
+        o->ever_partial = 0; o->sg_handle = 0;
+        memset(o->id, 0x6E, 32); memset(o->check_id, 0x6F, 32);
+        memcpy(o->def.funding_txid, b->def.funding_txid, 32); o->def.funding_vout = b->def.funding_vout + (uint32_t)k;
+        memcpy(o->def.tree_digest, b->def.tree_digest, 32); o->def.tree_digest[0] ^= (uint8_t)k;
+        uint64_t made = e->counters[GZ_SIGN_COUNT_NONCES_MADE];
+        size_t aborts = h_count_kind(&h, 1, GZ_SIGN_MSG_ABORT);
+        h_flush(&h, 100000);
+        const h_sent_t *ab = h_sent_kind(&h, 1, GZ_SIGN_MSG_ABORT, aborts);
+        gz_sign_msg_t am;
+        if (k == 0) CHECK(!ab && e->counters[GZ_SIGN_COUNT_NONCES_MADE] > made);   /* Kills core/signing/signing.c:1279 \|\|->&& */
+        else CHECK(ab && gz_sign_decode(ab->b, ab->len, &am) && am.reason == gz_sign_reason(GZ_SIGN_WHY_H11, 0) &&
+                   am.reason != gz_sign_reason(GZ_SIGN_WHY_OTHER_TREE, 0) && e->counters[GZ_SIGN_COUNT_NONCES_MADE] == made);
+        memset(o, 0, sizeof *o);
+        h_free(&h);
+    }
+}
+
 static void test_wb_survivors_nights(void)
 {
+    test_sn_nonce_step_asks_for_both();
     test_sn_lost_message_fails_the_step();
     test_sn_kept_round_ticks();
     test_sn_abort_names_its_tier();
@@ -693,6 +774,7 @@ static void test_wb_survivors_nights(void)
     test_sn_start_forgets();
     test_sn_replay_fields();
     test_sn_completed_tiers();
+    test_sn_saved_finals_are_the_results();
     test_sn_retry_told_once();
     test_sn_gate_range();
     test_sn_steps_explained();

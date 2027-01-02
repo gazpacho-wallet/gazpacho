@@ -32,7 +32,7 @@ None of the nightly's `signing.c` survivors (the summary's 96, or all 129) lies 
 - Rows left **open** with "proposed for the owner" are listed with their reasons in the PR body; they are not triaged.
 - `gz_sign_holds_scope` (D-sigsurv-5): the code is right; its header comment is corrected and the behaviour pinned (`test_sv_holds_scope`).
 
-A name is the tool's own (`FILE:LINE OP`). The tool's triage list has no form for these names yet (D-sigsurv-1), so the proofs live here, and no runner reads this file.
+A name is the tool's own (`FILE:LINE OP`). No runner reads this file. Since 2027-01-01 the tool reads the proofs of the rows **equivalent**, **unreachable** and **dead code** from `tools/signing-mutants.d/proven.txt` (D-sigsurvb-1; until then it had no form for these names, D-sigsurv-1); the other classes stay survivors there.
 
 After the merge of main (2026-12-25): main added one line at the top of `signing.c` and seven in `sign_item`, changing the text of no survivor's line; every row, proof and `Kills` mark was renumbered by the line's text (+1 from line 7, +8 from line 1350) and each name checked against the tool's own list on the merged tree. No survivor lies in `sign_item`, the one engine function main touched.
 
@@ -610,7 +610,7 @@ Written 2027-01-01 (job sigsurv, second part). #469 maps the two nights' survivo
 
 **Against the table above, by the line's text and its place.** None of the 153 is a mutant of the table: each is another line, or another mutation of one. 32 share their text and their mutation with a row (`drop_keys(e);`, `e->no_key = 0;`, `memset(m, 0, sizeof *m);`), but of a statement elsewhere, and that row's proof speaks of that place alone. So no proof was carried over, and the tool's list (below) keys a proof by the function too. The other way round, every proof of the table above still stands on today's lines: 92 of its 93 lines are unchanged and their premises were read again against the engine's changes since (the C7 closing of an output, the saved result of design 2). Row 167's line changed (`return;` became `return 0;` when its function was split): its proof was argued again, at 2480.
 
-**Why most were reported.** The nights ran commits 95134a9d and 9156f5ed. About half of the 153 are killed by tests merged after those (the safety suite's `wb_safety.h` and its codec checks): they are in the table with the test that kills them. The rest are killed by new tests (`wb_survivors_nights.h`, `test_round_msg.c`) or proven.
+**Where they stand.** 128 are killed: 75 by tests already on main (the safety suite's `wb_safety.h`, its codec checks, `test_signing.c`), 53 by new ones (`wb_survivors_nights.h`, `test_round_msg.c`). 25 are proven to change no outcome. The 75 were reported by the first night alone: its commit 95134a9d is older than those tests (merged on 12-28). The second night's (9156f5ed) has them, and killed each of the 75 it ran, 48; its stopped shards did not reach the others.
 
 **No hole was found in the product code.** Each survivor was first read as one: what the changed line lets a host or a member gain or lose is the third column. "Nothing" stands only beside a proof, which is in `tools/signing-mutants.d/proven.txt`.
 
@@ -645,11 +645,11 @@ Written 2027-01-01 (job sigsurv, second part). #469 maps the two nights' survivo
 | `signing.c:887` deleted | `add_exposure` | a new exposure inherits the lobby and the times of the one that held its place | killed: `test_sn_new_entry_is_clean` (wb_survivors_nights.h) |
 | `signing.c:888` deleted | `add_exposure` | a new exposure inherits the depth another ack was judged with | killed: `test_sn_new_entry_is_clean` (wb_survivors_nights.h) |
 | `signing.c:889` deleted | `add_exposure` | a new exposure starts archived: H11 and the lobby's count pass over it | killed: `test_sn_new_entry_is_clean` (wb_survivors_nights.h) |
-| `signing.c:1279` `\|\|` to `&&` | `load_round` | two creations whose outputs differ only in their index refuse each other | pending |
+| `signing.c:1279` `\|\|` to `&&` | `load_round` | two creations whose outputs differ only in their index refuse each other | killed: `test_sn_nonce_step_asks_for_both` (wb_survivors_nights.h) |
 | `signing.c:1318` `>` to `>=` | `make_nonce` | nothing | proven |
 | `signing.c:1326` deleted | `make_nonce` | a nonce the signer returned and the engine refused stays in the slot | killed: `test_sn_port_nonce_refused` (wb_survivors_nights.h) |
 | `signing.c:1346` deleted | `make_nonce` | nothing outside the constant-time build, whose test reports it | proven |
-| `signing.c:1373` `return 0;` to `return 1;` | `make_session` | a nonce that does not parse counts as combined: the host's fault becomes the signer's | pending |
+| `signing.c:1373` `return 0;` to `return 1;` | `make_session` | a nonce that does not parse counts as combined: the host's fault becomes the signer's | killed: `test_sf_a_unparsable_nonce` (wb_safety.h) |
 | `signing.c:1394` deleted | `sign_item` | nothing | proven |
 | `signing.c:1403` `<=` to `<` | `sign_item` | nothing | proven |
 | `signing.c:1458` `<` to `<=` | `build_abort` | an abort names a tier the round does not have | killed: `test_sn_abort_names_its_tier` (wb_survivors_nights.h) |
@@ -659,113 +659,115 @@ Written 2027-01-01 (job sigsurv, second part). #469 maps the two nights' survivo
 | `signing.c:1479` `return 0;` to `return 1;` | `build_all_nonces` | a member with no item in the tier is sent a message of no nonces | killed: `test_sn_writers_stop_at_the_items` (wb_survivors_nights.h) |
 | `signing.c:1501` `<` to `<=` | `build_result` | a result takes an entry from past the last item | killed: `test_sn_writers_stop_at_the_items` (wb_survivors_nights.h) |
 | `signing.c:1502` `>=` to `>` | `build_result` | nothing | proven |
-| `signing.c:1553` `>` to `>=` | `gate_ran` | the last safety rule's check is not counted in its gate's record | killed: `test_sn_gate_range` (wb_survivors_nights.h) |
-| `signing.c:1553` `\|\|` to `&&` | `gate_ran` | a rule outside the safety range writes past the gate's bits | killed: `test_sn_gate_range` (wb_survivors_nights.h) |
+| `signing.c:1553` `>` to `>=` | `gate_ran` | the last safety rule's check is not counted in its gate's record | killed: `sn_retry` (wb_survivors_nights.h) |
+| `signing.c:1553` `\|\|` to `&&` | `gate_ran` | a rule outside the safety range writes past the gate's bits | killed: `sn_retry` (wb_survivors_nights.h) |
 | `signing.c:1561` `<=` to `<` | `gate_count` | nothing | proven |
-| `signing.c:1562` `&&` to `\|\|` | `gate_count` | the gate's record counts checks that did not run | pending |
-| `signing.c:1660` deleted | `member_begin_tier` | the nonce gate's record has no step to belong to | killed: `test_sn_steps_explained` (wb_survivors_nights.h) |
-| `signing.c:1661` `==` to `!=` | `member_begin_tier` | the nonce gate's record leaves out that the round was accepted | killed: `test_sn_steps_explained` (wb_survivors_nights.h) |
-| `signing.c:1662` deleted | `member_begin_tier` | the nonce gate's record leaves out that the key is held | killed: `test_sn_steps_explained` (wb_survivors_nights.h) |
+| `signing.c:1562` `&&` to `\|\|` | `gate_count` | the gate's record counts checks that did not run | killed: `test_sf_b_gate_explained` (wb_safety.h) |
+| `signing.c:1660` deleted | `member_begin_tier` | the nonce gate's record has no step to belong to | killed: `sn_visits` (wb_survivors_nights.h) |
+| `signing.c:1661` `==` to `!=` | `member_begin_tier` | the nonce gate's record leaves out that the round was accepted | killed: `sn_visits` (wb_survivors_nights.h) |
+| `signing.c:1662` deleted | `member_begin_tier` | the nonce gate's record leaves out that the key is held | killed: `sn_visits` (wb_survivors_nights.h) |
 | `signing.c:1667` deleted | `member_begin_tier` | nothing | proven |
 | `signing.c:1678` deleted | `member_begin_tier` | keys stay in memory after the signer refused a nonce | killed: `test_sn_port_nonce_refused` (wb_survivors_nights.h) |
 | `signing.c:1725` deleted | `member_fail` | a failed round's refusal has no step to belong to | killed: `test_sn_steps_explained` (wb_survivors_nights.h) |
 | `signing.c:1726` deleted | `member_fail` | a failed round leaves no record of its reason | killed: `test_sn_steps_explained` (wb_survivors_nights.h) |
 | `signing.c:1734` deleted | `member_fail` | an abort lost for want of room passes as "no key": the step is released without it | killed: `test_sn_lost_message_fails_the_step` (wb_survivors_nights.h) |
-| `signing.c:1808` deleted | `member_propose` | a proposal's checks have no step to belong to | killed: `test_sn_steps_explained` (wb_survivors_nights.h) |
-| `signing.c:1838` deleted | `member_propose` | a member with no free slot refuses in silence; the host waits out the step | pending |
-| `signing.c:1839` deleted | `member_propose` | keys stay in memory after a proposal refused for want of a slot | pending |
-| `signing.c:1848` deleted | `member_propose` | a proposal the signer refused is not counted | pending |
-| `signing.c:1877` `<` to `<=` | `exposure_record` | the exposure record takes an entry from past the last item | pending |
+| `signing.c:1808` deleted | `member_propose` | a proposal's checks have no step to belong to | killed: `test_sn_gate_range` (wb_survivors_nights.h) |
+| `signing.c:1838` deleted | `member_propose` | a member with no free slot refuses in silence; the host waits out the step | killed: `test_sf_b_proposal_answers` (wb_safety.h) |
+| `signing.c:1839` deleted | `member_propose` | keys stay in memory after a proposal refused for want of a slot | killed: `test_sn_keys_let_go` (wb_survivors_nights.h) |
+| `signing.c:1848` deleted | `member_propose` | a proposal the signer refused is not counted | killed: `test_port_refused` (test_signing.c) |
+| `signing.c:1877` `<` to `<=` | `exposure_record` | the exposure record takes an entry from past the last item | killed: `test_sn_exposure_record_items` (wb_survivors_nights.h) |
 | `signing.c:1878` `<` to `<=` | `exposure_record` | nothing | proven |
-| `signing.c:1930` `\|\|` to `&&` | `member_all_nonces` | a nonce set for a round that is over, or for another tier, is signed | pending |
-| `signing.c:1934` deleted | `member_all_nonces` | the signing gate's record has no step to belong to | pending |
-| `signing.c:1977` deleted | `member_all_nonces` | the signing gate's record leaves out the C7 check | pending |
-| `signing.c:1994` deleted | `member_all_nonces` | the signing gate's record leaves out the watch-budget check | pending |
-| `signing.c:2000` deleted | `member_all_nonces` | the signing gate's record leaves out the key check | pending |
-| `signing.c:2004` deleted | `member_all_nonces` | the signing gate's record leaves out the channel reservation | pending |
-| `signing.c:2014` deleted | `member_all_nonces` | the partial signatures are signed under a key that is not the member's entry | pending |
-| `signing.c:2018` `<` to `<=` | `member_all_nonces` | a member signs an entry from past the last item | pending |
-| `signing.c:2020` deleted | `member_all_nonces` | an earlier refusal of the signer's hides that the host's nonces were bad | pending |
-| `signing.c:2080` `<` to `<=` | `save_signed` | the saved result takes an entry from past the last item | pending |
+| `signing.c:1930` `\|\|` to `&&` | `member_all_nonces` | a nonce set for a round that is over, or for another tier, is signed | killed: `test_sf_a_ended_round_never_signs` (wb_safety.h) |
+| `signing.c:1934` deleted | `member_all_nonces` | the signing gate's record has no step to belong to | killed: `test_sf_b_gate_explained` (wb_safety.h) |
+| `signing.c:1977` deleted | `member_all_nonces` | the signing gate's record leaves out the C7 check | killed: `test_sf_b_gate_explained` (wb_safety.h) |
+| `signing.c:1994` deleted | `member_all_nonces` | the signing gate's record leaves out the watch-budget check | killed: `test_sf_b_gate_explained` (wb_safety.h) |
+| `signing.c:2000` deleted | `member_all_nonces` | the signing gate's record leaves out the key check | killed: `test_sf_b_gate_explained` (wb_safety.h) |
+| `signing.c:2004` deleted | `member_all_nonces` | the signing gate's record leaves out the channel reservation | killed: `test_sf_b_gate_explained` (wb_safety.h) |
+| `signing.c:2014` deleted | `member_all_nonces` | the partial signatures are signed under a key that is not the member's entry | killed: `test_sn_member_signs_its_items` (wb_survivors_nights.h) |
+| `signing.c:2018` `<` to `<=` | `member_all_nonces` | a member signs an entry from past the last item | killed: `test_sn_member_signs_its_items` (wb_survivors_nights.h) |
+| `signing.c:2020` deleted | `member_all_nonces` | an earlier refusal of the signer's hides that the host's nonces were bad | killed: `test_sf_a_unparsable_nonce` (wb_safety.h) |
+| `signing.c:2080` `<` to `<=` | `save_signed` | the saved result takes an entry from past the last item | killed: `test_sn_writers_stop_at_the_items` (wb_survivors_nights.h) |
 | `signing.c:2081` `>=` to `>` | `save_signed` | nothing | proven |
-| `signing.c:2099` `>=` to `>` | `member_result` | a result naming a tier past the last is judged against memory past the tiers | pending |
-| `signing.c:2148` deleted | `member_refuse_ack` | a round whose ack was refused is given up at once: its deadline counts from before | pending |
+| `signing.c:2099` `>=` to `>` | `member_result` | a result naming a tier past the last is judged against memory past the tiers | killed: `test_sf_b_member_small_rules` (wb_safety.h) |
+| `signing.c:2148` deleted | `member_refuse_ack` | a round whose ack was refused is given up at once: its deadline counts from before | killed: `test_sf_b_member_small_rules` (wb_safety.h) |
 | `signing.c:2221` `>=` to `>` | `member_complete` | nothing | proven |
-| `signing.c:2241` deleted | `member_complete` | an acked round's first resend comes early | pending |
-| `signing.c:2390` deleted | `host_send_results` | a lost message of the host's results passes as "no key": the step is released without it | pending |
-| `signing.c:2540` `==` to `!=` | `host_release_held` | early nonces of the next tier are not taken up, and the round waits for a resend | pending |
-| `signing.c:2574` `>=` to `>` | `exact_items` | a list one entry short is read past its end | pending |
+| `signing.c:2241` deleted | `member_complete` | an acked round's first resend comes early | killed: `test_sf_b_member_small_rules` (wb_safety.h) |
+| `signing.c:2390` deleted | `host_send_results` | a lost message of the host's results passes as "no key": the step is released without it | killed: `test_sn_lost_message_fails_the_step` (wb_survivors_nights.h) |
+| `signing.c:2540` `==` to `!=` | `host_release_held` | early nonces of the next tier are not taken up, and the round waits for a resend | killed: `test_sf_b_host_nonce_lists` (wb_safety.h) |
+| `signing.c:2574` `>=` to `>` | `exact_items` | a list one entry short is read past its end | killed: `test_sf_b_host_nonce_lists` (wb_safety.h) |
 | `signing.c:2626` `return 0;` to `return 1;` | `host_nonces_complete` | nothing | proven |
-| `signing.c:2718` `<` to `<=` | `excused_before` | memory past the last round is read as a round | pending |
-| `signing.c:2803` deleted | `host_message` | a lost abort passes as "no key": the step is released without it | pending |
-| `signing.c:2854` `&&` to `\|\|` | `kept_message` | a kept round answers nobody, or everybody, whatever the time | pending |
-| `signing.c:2854` `<` to `<=` | `kept_message` | a kept round's second answer comes a tick late | pending |
-| `signing.c:2854` `+ 1` to `- 1` | `kept_message` | a kept round answers again two ticks late | pending |
-| `signing.c:2870` deleted | `kept_message` | a kept failure is answered without its reason and its blamed members | pending |
-| `signing.c:2871` `+ 1` to `- 1` | `kept_message` | a kept round's last answer is dated two ticks back: a member can ask for it at every tick | pending |
-| `signing.c:2871` deleted | `kept_message` | a kept round answers every message: one member draws a whole result for each | pending |
-| `signing.c:2917` `>` to `>=` | `host_begin` | a funding transaction of exactly the ceiling is refused | pending |
-| `signing.c:2917` `\|\|` to `&&` | `host_begin` | one past the ceiling is taken, and every member refuses it | pending |
-| `signing.c:2918` `>=` to `>` | `host_begin` | an attempt is begun at the very end of its budget | pending |
-| `signing.c:2940` deleted | `host_begin` | the host's builder is not told the attempt | pending |
-| `signing.c:2944` deleted | `host_begin` | the definition of an earlier build shows through | pending |
+| `signing.c:2718` `<` to `<=` | `excused_before` | memory past the last round is read as a round | killed: `test_sf_b_kept_answers_paced` (wb_safety.h) |
+| `signing.c:2803` deleted | `host_message` | a lost abort passes as "no key": the step is released without it | killed: `test_sn_lost_message_fails_the_step` (wb_survivors_nights.h) |
+| `signing.c:2854` `&&` to `\|\|` | `kept_message` | a kept round answers nobody, or everybody, whatever the time | killed: `test_sf_b_kept_answers_paced` (wb_safety.h) |
+| `signing.c:2854` `<` to `<=` | `kept_message` | a kept round's second answer comes a tick late | killed: `test_sf_b_kept_answers_paced` (wb_safety.h) |
+| `signing.c:2854` `+ 1` to `- 1` | `kept_message` | a kept round answers again two ticks late | killed: `test_sf_b_kept_answers_paced` (wb_safety.h) |
+| `signing.c:2870` deleted | `kept_message` | a kept failure is answered without its reason and its blamed members | killed: `test_sf_b_kept_answers_paced` (wb_safety.h) |
+| `signing.c:2871` `+ 1` to `- 1` | `kept_message` | a kept round's last answer is dated two ticks back: a member can ask for it at every tick | killed: `test_sf_b_kept_answers_paced` (wb_safety.h) |
+| `signing.c:2871` deleted | `kept_message` | a kept round answers every message: one member draws a whole result for each | killed: `test_sf_b_kept_answers_paced` (wb_safety.h) |
+| `signing.c:2917` `>` to `>=` | `host_begin` | a funding transaction of exactly the ceiling is refused | killed: `test_sf_b_begin_bounds` (wb_safety.h) |
+| `signing.c:2917` `\|\|` to `&&` | `host_begin` | one past the ceiling is taken, and every member refuses it | killed: `test_sf_b_begin_bounds` (wb_safety.h) |
+| `signing.c:2918` `>=` to `>` | `host_begin` | an attempt is begun at the very end of its budget | killed: `test_sf_b_begin_bounds` (wb_safety.h) |
+| `signing.c:2940` deleted | `host_begin` | the host's builder is not told the attempt | killed: `test_sf_b_begin_bounds` (wb_safety.h) |
+| `signing.c:2944` deleted | `host_begin` | the definition of an earlier build shows through | killed: `test_sf_b_begin_bounds` (wb_safety.h) |
 | `signing.c:2961` deleted | `host_begin` | nothing | proven |
 | `signing.c:2964` `==` to `!=` | `host_begin` | nothing | proven |
-| `signing.c:2978` deleted | `host_begin` | a round the host's signer refused is not counted | pending |
-| `signing.c:2984` deleted | `host_begin` | the host's keys stay in memory after its begin | pending |
-| `signing.c:3019` deleted | `host_retry` | the retry hook is handed what was on the stack | pending |
-| `signing.c:3021` `==` to `!=` | `host_retry` | a retry that began is reported as not begun (a second outcome), one that did not as begun (none) | pending |
-| `signing.c:3042` `return 1;` to `return 0;` | `host_tick_due` | a round past its deadline is failed, and the same tick then resends for it | pending |
+| `signing.c:2978` deleted | `host_begin` | a round the host's signer refused is not counted | killed: `test_port_refused` (test_signing.c) |
+| `signing.c:2984` deleted | `host_begin` | the host's keys stay in memory after its begin | killed: `test_sn_keys_let_go` (wb_survivors_nights.h) |
+| `signing.c:3019` deleted | `host_retry` | the retry hook is handed what was on the stack | killed: `test_sf_b_begin_bounds` (wb_safety.h) |
+| `signing.c:3021` `==` to `!=` | `host_retry` | a retry that began is reported as not begun (a second outcome), one that did not as begun (none) | killed: `test_sn_saved_finals_are_the_results` (wb_survivors_nights.h) |
+| `signing.c:3042` `return 1;` to `return 0;` | `host_tick_due` | a round past its deadline is failed, and the same tick then resends for it | killed: `test_sf_b_one_round_a_step` (wb_safety.h) |
 | `signing.c:3079` `<` to `<=` | `host_tick_resend` | nothing | proven |
-| `signing.c:3126` deleted | `reset_rounds` | a second start keeps the identifiers of the first | pending |
-| `signing.c:3127` deleted | `reset_rounds` | a second start keeps the outpoints of the first | pending |
-| `signing.c:3128` deleted | `reset_rounds` | a second start keeps the states of the first's exposures | pending |
-| `signing.c:3130` deleted | `reset_rounds` | a second start says records are lost when none are: nothing is ever signed | pending |
-| `signing.c:3145` `<` to `<=` | `fail_engine` | memory past the last round is wiped as a round | pending |
-| `signing.c:3146` deleted | `fail_engine` | the round being loaded keeps its secrets after an error | pending |
-| `signing.c:3148` deleted | `fail_engine` | after an error and a new start no timer is asked for | pending |
-| `signing.c:3219` deleted | `replay` | a proposal refused at the start leaves its fields to the next one | pending |
+| `signing.c:3126` deleted | `reset_rounds` | a second start keeps the identifiers of the first | killed: `test_sn_start_forgets` (wb_survivors_nights.h) |
+| `signing.c:3127` deleted | `reset_rounds` | a second start keeps the outpoints of the first | killed: `test_sn_start_forgets` (wb_survivors_nights.h) |
+| `signing.c:3128` deleted | `reset_rounds` | a second start keeps the states of the first's exposures | killed: `test_sf_a_second_start_marks_nobody` (wb_safety.h) |
+| `signing.c:3130` deleted | `reset_rounds` | a second start says records are lost when none are: nothing is ever signed | killed: `test_sn_start_forgets` (wb_survivors_nights.h) |
+| `signing.c:3145` `<` to `<=` | `fail_engine` | memory past the last round is wiped as a round | killed: `test_sf_b_walks_past_count` (wb_safety.h) |
+| `signing.c:3146` deleted | `fail_engine` | the round being loaded keeps its secrets after an error | killed: `test_sn_pending_wiped` (wb_survivors_nights.h) |
+| `signing.c:3148` deleted | `fail_engine` | after an error and a new start no timer is asked for | killed: `test_sn_pending_wiped` (wb_survivors_nights.h) |
+| `signing.c:3219` deleted | `replay` | a proposal refused at the start leaves its fields to the next one | killed: `test_sn_replay_fields` (wb_survivors_nights.h) |
 | `signing.c:3227` `return 0;` to `return 1;` | `replay` | nothing | proven |
-| `signing.c:3239` `return 0;` to `return 1;` | `replay` | a saved start that lists other items than the member's is taken, and the rest of it skipped | pending |
-| `signing.c:3266` `>` to `>=` | `replay` | a saved message of exactly the largest size stops the start | pending |
-| `signing.c:3266` `>=` to `>` | `replay` | a saved exposure of a tier past the last writes past the tiers | pending |
-| `signing.c:3266` `\|\|` to `&&` | `replay` | a damaged exposure record is loaded | pending |
+| `signing.c:3239` `return 0;` to `return 1;` | `replay` | a saved start that lists other items than the member's is taken, and the rest of it skipped | killed: `test_sf_a_journal_not_the_round` (wb_safety.h) |
+| `signing.c:3266` `>` to `>=` | `replay` | a saved message of exactly the largest size stops the start | killed: `test_sn_replay_fields` (wb_survivors_nights.h) |
+| `signing.c:3266` `>=` to `>` | `replay` | a saved exposure of a tier past the last writes past the tiers | killed: `test_sf_a_journal_not_the_round` (wb_safety.h) |
+| `signing.c:3266` `\|\|` to `&&` | `replay` | a damaged exposure record is loaded | killed: `test_sf_a_journal_not_the_round` (wb_safety.h) |
 | `signing.c:3279` `>=` to `>` | `replay` | nothing | proven |
-| `signing.c:3284` `return 0;` to `return 1;` | `replay` | a saved result that does not verify stops the record half read, and the start goes on | pending |
-| `signing.c:3294` `return 0;` to `return 1;` | `replay` | a saved signature other than the result's own is passed over | pending |
-| `signing.c:3323` `<` to `<=` | `replay` | a round of four tiers is refused at the start, or memory past them is read | pending |
-| `signing.c:3323` `return 0;` to `return 1;` | `replay` | a round completed with a tier missing loads, half read | pending |
-| `signing.c:3337` `\|\|` to `&&` | `replay` | a host's record holding a member's field loads | pending |
-| `signing.c:3337` `return 0;` to `return 1;` | `replay` | the same, half read | pending |
-| `signing.c:3346` `<` to `<=` | `replay` | an ack of a participant past the last is taken | pending |
-| `signing.c:3363` `return 0;` to `return 1;` | `replay` | an unknown end of a round is taken for an end | pending |
-| `signing.c:3489` `!=` to `==` | `gz_sign_resume` | the start stops after a round that did nothing, and runs on past one that filled the list | pending |
-| `signing.c:3525` `\|\|` to `&&` | `gz_sign_init` | a signer given in part, with the key hook, is taken: the half is never used | pending |
-| `signing.c:3526` `\|\|` to `&&` | `gz_sign_init` | missing arguments are followed instead of refused | pending |
+| `signing.c:3284` `return 0;` to `return 1;` | `replay` | a saved result that does not verify stops the record half read, and the start goes on | killed: `test_sf_a_journal_not_the_round` (wb_safety.h) |
+| `signing.c:3294` `return 0;` to `return 1;` | `replay` | a saved signature other than the result's own is passed over | killed: `test_sn_saved_finals_are_the_results` (wb_survivors_nights.h) |
+| `signing.c:3323` `<` to `<=` | `replay` | a round of four tiers is refused at the start, or memory past them is read | killed: `test_sn_completed_tiers` (wb_survivors_nights.h) |
+| `signing.c:3323` `return 0;` to `return 1;` | `replay` | a round completed with a tier missing loads, half read | killed: `test_sn_completed_tiers` (wb_survivors_nights.h) |
+| `signing.c:3337` `\|\|` to `&&` | `replay` | a host's record holding a member's field loads | killed: `test_sn_replay_fields` (wb_survivors_nights.h) |
+| `signing.c:3337` `return 0;` to `return 1;` | `replay` | the same, half read | killed: `test_sn_replay_fields` (wb_survivors_nights.h) |
+| `signing.c:3346` `<` to `<=` | `replay` | an ack of a participant past the last is taken | killed: `test_sn_replay_fields` (wb_survivors_nights.h) |
+| `signing.c:3363` `return 0;` to `return 1;` | `replay` | an unknown end of a round is taken for an end | killed: `test_sf_b_unknown_end_refused` (wb_safety.h) |
+| `signing.c:3489` `!=` to `==` | `gz_sign_resume` | the start stops after a round that did nothing, and runs on past one that filled the list | killed: `test_sf_b_one_round_a_step` (wb_safety.h) |
+| `signing.c:3525` `\|\|` to `&&` | `gz_sign_init` | a signer given in part, with the key hook, is taken: the half is never used | killed: `test_sf_b_arguments` (wb_safety.h) |
+| `signing.c:3526` `\|\|` to `&&` | `gz_sign_init` | missing arguments are followed instead of refused | killed: `test_sf_b_arguments` (wb_safety.h) |
 | `signing.c:3537` deleted | `gz_sign_init` | nothing | proven |
-| `signing.c:3567` `\|\|` to `&&` | `funding_deadline` | a host, or a member with the deadline off, abandons acked rounds | pending |
-| `signing.c:3577` `<` to `<=` | `funding_deadline` | memory past the last exposure is read as one | pending |
-| `signing.c:3579` `\|\|` to `&&` | `funding_deadline` | every exposure, whatever its state, is abandoned past the tip | pending |
-| `signing.c:3624` deleted | `tick` | one tick abandons or fails several rounds: its records can outgrow the step | pending |
+| `signing.c:3567` `\|\|` to `&&` | `funding_deadline` | a host, or a member with the deadline off, abandons acked rounds | killed: `test_sf_a_deadline_gives_up_only_unfunded` (wb_safety.h) |
+| `signing.c:3577` `<` to `<=` | `funding_deadline` | memory past the last exposure is read as one | killed: `test_sf_b_walks_past_count` (wb_safety.h) |
+| `signing.c:3579` `\|\|` to `&&` | `funding_deadline` | every exposure, whatever its state, is abandoned past the tip | killed: `test_sf_a_deadline_gives_up_only_unfunded` (wb_safety.h) |
+| `signing.c:3624` deleted | `tick` | one tick abandons or fails several rounds: its records can outgrow the step | killed: `test_sf_b_one_round_a_step` (wb_safety.h) |
 | `signing.c:3641` `<` to `<=` | `tick` | nothing | proven |
-| `signing.c:3668` deleted | `gz_sign_handle` | after an error the list's length is what was on the stack | pending |
-| `signing.c:3703` deleted | `gz_sign_begin` | an old "no key" hides a message lost in the begin | pending |
-| `signing.c:3705` deleted | `gz_sign_begin` | the host's keys stay in memory after a begin | pending |
-| `signing.c:3734` `\|\|` to `&&` | `gz_sign_cancel` | a missing argument is followed instead of refused | pending |
-| `signing.c:3752` deleted | `gz_sign_cancel` | keys stay in memory after a cancel | pending |
-| `signing.c:3764` `\|\|` to `&&` | `gz_sign_member_left` | a missing argument is followed instead of refused | pending |
-| `signing.c:3777` deleted | `gz_sign_member_left` | keys stay in memory after a member left | pending |
-| `signing.c:3787` `\|\|` to `&&` | `gz_sign_commit0_stored` | a missing argument is followed instead of refused | pending |
-| `signing.c:3789` `\|\|` to `&&` | `gz_sign_commit0_stored` | no active round is followed instead of passed over | pending |
-| `signing.c:3852` deleted | `abandon_stale` | an abandoned exposure is saved without its reason | pending |
-| `signing.c:3853` deleted | `abandon_stale` | its deadline counts from before it was abandoned | pending |
-| `signing.c:3859` `\|\|` to `&&` | `gz_sign_drop_scope` | a host's rounds are dropped with a member's stale scope | pending |
-| `signing.c:3880` `\|\|` to `&&` | `gz_sign_drop_scope` | a dropped running round's exposure stays running for ever | pending |
-| `signing.c:3881` `<` to `<=` | `gz_sign_drop_scope` | memory past the last exposure is read as one | pending |
-| `signing.c:3886` deleted | `gz_sign_drop_scope` | the dropped round's nonces are cleared without the signer being told | pending |
-| `signing.c:3961` `\|\|` to `&&` | `gz_sign_resolve` | a missing argument is followed instead of refused | pending |
-| `signing.c:4013` `<` to `<=` | `gz_sign_archive_scope` | memory past the last exposure is read as one | pending |
-| `signing.c:4016` `\|\|` to `&&` | `gz_sign_archive_scope` | an exposure of another lobby, or archived already, is archived | pending |
+| `signing.c:3668` deleted | `gz_sign_handle` | after an error the list's length is what was on the stack | killed: `test_sf_a_failed_step_hands_out_nothing` (wb_safety.h) |
+| `signing.c:3703` deleted | `gz_sign_begin` | nothing | proven |
+| `signing.c:3705` deleted | `gz_sign_begin` | the host's keys stay in memory after a begin | killed: `test_sn_keys_let_go` (wb_survivors_nights.h) |
+| `signing.c:3734` `\|\|` to `&&` | `gz_sign_cancel` | a missing argument is followed instead of refused | killed: `test_sf_b_arguments` (wb_safety.h) |
+| `signing.c:3752` deleted | `gz_sign_cancel` | keys stay in memory after a cancel | killed: `test_sn_keys_let_go` (wb_survivors_nights.h) |
+| `signing.c:3764` `\|\|` to `&&` | `gz_sign_member_left` | a missing argument is followed instead of refused | killed: `test_sf_b_arguments` (wb_safety.h) |
+| `signing.c:3777` deleted | `gz_sign_member_left` | keys stay in memory after a member left | killed: `test_sn_keys_let_go` (wb_survivors_nights.h) |
+| `signing.c:3787` `\|\|` to `&&` | `gz_sign_commit0_stored` | a missing argument is followed instead of refused | killed: `test_sf_b_arguments` (wb_safety.h) |
+| `signing.c:3789` `\|\|` to `&&` | `gz_sign_commit0_stored` | no active round is followed instead of passed over | killed: `test_sf_b_arguments` (wb_safety.h) |
+| `signing.c:3852` deleted | `abandon_stale` | an abandoned exposure is saved without its reason | killed: `test_sf_b_walks_past_count` (wb_safety.h) |
+| `signing.c:3853` deleted | `abandon_stale` | nothing | proven |
+| `signing.c:3859` `\|\|` to `&&` | `gz_sign_drop_scope` | a host's rounds are dropped with a member's stale scope | killed: `test_sf_b_arguments` (wb_safety.h) |
+| `signing.c:3880` `\|\|` to `&&` | `gz_sign_drop_scope` | a dropped running round's exposure stays running for ever | killed: `test_sn_dropped_round_abandoned` (wb_survivors_nights.h) |
+| `signing.c:3881` `<` to `<=` | `gz_sign_drop_scope` | memory past the last exposure is read as one | killed: `test_sf_b_walks_past_count` (wb_safety.h) |
+| `signing.c:3886` deleted | `gz_sign_drop_scope` | the dropped round's nonces are cleared without the signer being told | killed: `test_sf_a_dropped_round_closed_in_signer` (wb_safety.h) |
+| `signing.c:3961` `\|\|` to `&&` | `gz_sign_resolve` | a missing argument is followed instead of refused | killed: `test_sf_b_arguments` (wb_safety.h) |
+| `signing.c:4013` `<` to `<=` | `gz_sign_archive_scope` | memory past the last exposure is read as one | killed: `test_sf_b_walks_past_count` (wb_safety.h) |
+| `signing.c:4016` `\|\|` to `&&` | `gz_sign_archive_scope` | an exposure of another lobby, or archived already, is archived | killed: `test_sf_b_walks_past_count` (wb_safety.h) |
 | `signing.c:4047` `>` to `>=` | `gz_sign_latest` | nothing | proven |
-| `signing.c:4053` `<` to `<=` | `gz_sign_wipe` | memory past the last round is wiped as a round | pending |
-| `signing.c:4054` deleted | `gz_sign_wipe` | the round being loaded keeps its secrets after the engine is wiped | pending |
+| `signing.c:4053` `<` to `<=` | `gz_sign_wipe` | memory past the last round is wiped as a round | killed: `test_sf_b_walks_past_count` (wb_safety.h) |
+| `signing.c:4054` deleted | `gz_sign_wipe` | the round being loaded keeps its secrets after the engine is wiped | killed: `test_sn_pending_wiped` (wb_survivors_nights.h) |
+
+The tool prints a proven survivor as `TRIAGED`, by a key that holds while the line's code does (`docs/TESTING.md`, "Guarded triage"). Three marks of the constant-time build (324, 1346 and the earlier 1350) count as proven there: the tool builds no such program, and in the one that has them `test_signing_ctime` reports each when it is gone. The rows **memory-tested** and **memory-only** of the table above are not in the tool's list: they still print `SURVIVOR`.
