@@ -41,7 +41,7 @@ foreach(variant release test)
   set_target_properties(${lib} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   target_include_directories(${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
                                     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-  target_link_libraries(${lib} PUBLIC gazpacho_core gazpacho_lobby gazpacho_signing gazpacho_funding gazpacho_tree gazpacho_exit
+  target_link_libraries(${lib} PUBLIC gazpacho_core gazpacho_lobby gazpacho_signing gazpacho_funding_pick gazpacho_tree_pick gazpacho_exit
                                       gazpacho_close gazpacho_channel gazpacho_payment gazpacho_lock)
   target_compile_options(${lib} PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
   if(variant STREQUAL "test")
@@ -55,24 +55,30 @@ add_library(gazpacho_node_test_off28 STATIC ${GZ_NODE_SOURCES_HERE})
 set_target_properties(gazpacho_node_test_off28 PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_node_test_off28 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
                                                    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(gazpacho_node_test_off28 PUBLIC gazpacho_core gazpacho_lobby gazpacho_signing gazpacho_funding
-                                                      gazpacho_tree gazpacho_exit gazpacho_close gazpacho_channel
+target_link_libraries(gazpacho_node_test_off28 PUBLIC gazpacho_core gazpacho_lobby gazpacho_signing gazpacho_funding_pick
+                                                      gazpacho_tree_pick gazpacho_exit gazpacho_close gazpacho_channel
                                                       gazpacho_payment gazpacho_lock)
 target_compile_options(gazpacho_node_test_off28 PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 target_compile_definitions(gazpacho_node_test_off28 PRIVATE GZ_TEST_KINDS GZ_CH_RULE_OFF=28 GZ_CH_TEST_RULE_OFF_BUILD)
 
 # The solo tree's channel (channel.md CN-1a; chanterms.c GZ_CT_SOLO), for the test test_node_solo alone: the test
-# library with the solo rebuild switched on. No program links it: until the switch (SOLO-TREE.md 6) every product
-# and test program refuses a solo-tree factory's channel ("solo_not_loaded").
+# library with the solo rebuild switched on. No installed program links it: every product refuses a solo-tree
+# factory's channel ("solo_not_loaded"); only the test builds' own program (gazpacho-test-solo) is built on it.
 add_library(gazpacho_node_test_solo STATIC ${GZ_NODE_SOURCES_HERE})
 set_target_properties(gazpacho_node_test_solo PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_node_test_solo PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
                                                   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(gazpacho_node_test_solo PUBLIC gazpacho_core gazpacho_lobby gazpacho_signing gazpacho_funding
-                                                     gazpacho_tree gazpacho_exit gazpacho_close gazpacho_channel
+target_link_libraries(gazpacho_node_test_solo PUBLIC gazpacho_core gazpacho_lobby gazpacho_signing gazpacho_funding_pick
+                                                     gazpacho_tree_pick gazpacho_exit gazpacho_close gazpacho_channel
                                                      gazpacho_payment gazpacho_lock)
 target_compile_options(gazpacho_node_test_solo PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 target_compile_definitions(gazpacho_node_test_solo PRIVATE GZ_TEST_KINDS GZ_CT_SOLO=1)
+# The switch (docs/design-2026-12/SOLO-SWITCHES.md 7, step 7; D-switch1-3 (b)): this library is the test builds' node
+# of the solo tree. It is compiled against the test builds' own copies (gz_solo_copies: gazpacho_tree_solo and
+# gazpacho_funding_solo, so GZ_SOLO_TEST_BUILD), under which its host proposes the solo tree at R_S(root), its member
+# takes no other new design-2 proposal, and the one shared rebuild has its solo branch (signslot.c). Whatever links
+# it is marked with gz_solo_copies too, or it does not link: gz_tree_solo_propose is in no other library.
+gz_solo_copies(gazpacho_node_test_solo)
 
 # For the isolation check: the core and the node in one archive each, so that
 # the node's calls into the core are calls inside the library.

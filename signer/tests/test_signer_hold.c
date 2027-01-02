@@ -30,6 +30,15 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+/* The test builds' own copy of the signer (GZ_SOLO_TEST_BUILD; the twin test_signer_hold_solocopy) holds a solo
+ * tree by its builder version, 3 (hold.c's GZ_SG_SOLO_HOLD): it runs RS-6 where the library people install runs
+ * the order rule. */
+#if defined(GZ_SOLO_TEST_BUILD) || GZ_SG_SOLO_HOLD
+#define T_HOLDS_SOLO 1
+#else
+#define T_HOLDS_SOLO 0
+#endif
+
 #define NM 4u                    /* members */
 #define TIP 290000u
 /* T1-D2 at 4 members, R = 100 sat/kvB, as the host's builder funds it since B0-3: spare rule 1 (terms.md
@@ -1492,7 +1501,7 @@ static void two_factories_two_delays(void)
     }
 }
 
-#if GZ_SG_SOLO_HOLD
+#if T_HOLDS_SOLO
 /* The member's commitment 0 of `st`: refused by both signers with the other
  * leaf form (nothing signed, no nonce used, no number taken), then signed
  * and completed with its own; the signature spends the bound outpoint and
@@ -2288,7 +2297,7 @@ int main(int argc, char **argv)
     two_factories_two_delays();
     two_processes_no_hold();
     two_processes();
-#if GZ_SG_SOLO_HOLD
+#if T_HOLDS_SOLO
     rs6();
     solo_hold_terms();
 #ifdef GZ_SWEEP_TEST_HOOK

@@ -13,7 +13,7 @@ set(GZ_CLOSE_SOURCES ${GZ_CLOSE_DIR}/close.c ${GZ_CLOSE_DIR}/close_member.c)
 add_library(gazpacho_close STATIC ${GZ_CLOSE_SOURCES})
 set_target_properties(gazpacho_close PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_close PUBLIC ${GZ_CLOSE_DIR}/include)
-target_link_libraries(gazpacho_close PUBLIC gazpacho_core gazpacho_tree gazpacho_signing)
+target_link_libraries(gazpacho_close PUBLIC gazpacho_core gazpacho_tree_pick gazpacho_signing)
 target_compile_options(gazpacho_close PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 
 string(JOIN " " GZ_CLOSE_SCAN_FLAGS ${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${GZ_BUILD_TYPE_UPPER}} -std=c11 ${GZ_CORE_FLAGS}

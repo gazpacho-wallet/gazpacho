@@ -13,8 +13,21 @@ uint64_t gz_fund_set_aside_sat(const gz_terms_outer_t *t)
     uint64_t most = 0;
     if (!t || t->minimum > t->target) return 0;
     for (uint32_t n = t->minimum; n <= t->target; n++) {
+#ifdef GZ_SOLO_TEST_BUILD
+        /* The test builds' own copy alone (docs/design-2026-12/SOLO-SWITCHES.md row 44): a design-2 lobby of the
+         * test builds' node starts a solo tree, funded at R_S(root) (terms.md 4.2b), so that is what its host
+         * agrees to; an INTERIM lobby's amount is unchanged. RULE:SOLO_SET_ASIDE */
+        if (gz_tree_member_profile(t) == GZ_TREE_PROFILE_D2) {
+            if (gz_tree_params_solo(t, n, &p) != GZ_TREE_P_OK) return 0;
+        } else
+#endif
         if (gz_tree_params(t, n, &p) != GZ_TREE_P_OK) return 0;
         if (p.funding_amount > most) most = p.funding_amount;
     }
     return most;
 }
+
+#ifdef GZ_SOLO_TEST_BUILD
+/* The mark of this copy (top-level CMakeLists.txt, "The solo tree's switch"): the tree copy's own. */
+uint32_t gz_fund_solo_copy(void) { return gz_tree_solo_copy(); }
+#endif

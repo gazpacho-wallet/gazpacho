@@ -765,6 +765,10 @@ gz_fund_scope_t gz_fund_scope_state(const gz_fund_t *f, const uint8_t scope[32],
  * Pure, from the outer terms alone; the node reads it for the host's view
  * and checks the start's echo against it (setaside.c). */
 uint64_t gz_fund_set_aside_sat(const gz_terms_outer_t *t);
+#ifdef GZ_SOLO_TEST_BUILD
+/* The test builds' own copy of this library alone: its mark, which the library people install does not have. */
+uint32_t gz_fund_solo_copy(void);
+#endif
 
 /* ---- fees (14.3) -------------------------------------------------------- */
 

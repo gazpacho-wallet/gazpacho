@@ -25,8 +25,17 @@ target_include_directories(gazpacho_tree PUBLIC ${GZ_TREE_DIR}/include)
 target_include_directories(gazpacho_tree PUBLIC ${PROJECT_SOURCE_DIR}/core/gazpacho/include)
 target_compile_options(gazpacho_tree PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 
+# The test builds' own copy (top-level CMakeLists.txt, "The solo tree's switch"): the same sources with
+# GZ_SOLO_TEST_BUILD, under which the host proposes the solo tree and a member requires it (terms.md 4.2b). PUBLIC:
+# what is compiled against this copy reads the same gazpacho/tree.h as it does. No program people install links it.
+add_library(gazpacho_tree_solo STATIC ${GZ_TREE_SOURCES})
+set_target_properties(gazpacho_tree_solo PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_tree_solo PUBLIC ${GZ_TREE_DIR}/include ${PROJECT_SOURCE_DIR}/core/gazpacho/include)
+target_compile_options(gazpacho_tree_solo PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
+target_compile_definitions(gazpacho_tree_solo PUBLIC GZ_SOLO_TEST_BUILD=1)
+
 add_library(gazpacho_tree_import STATIC import/tree_import.c)
-target_link_libraries(gazpacho_tree_import PUBLIC gazpacho_tree gazpacho_superscalar secp256k1)
+target_link_libraries(gazpacho_tree_import PUBLIC gazpacho_tree_pick gazpacho_superscalar secp256k1)
 target_compile_options(gazpacho_tree_import PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
 # The same isolation rules as the rest of the core (core_isolation): the
@@ -48,6 +57,14 @@ gz_tree_test(terms)
 gz_tree_test(exit)
 gz_tree_test(build ${PROJECT_SOURCE_DIR}/tests/reference/tree-from-terms-txids.txt)
 gz_tree_test(checks)
+# The switch (docs/design-2026-12/SOLO-SWITCHES.md 7, step 7): the member's checks and the host's proposal again, every
+# case, against the test builds' own copy of this library, and with them the solo proposal a host of that copy makes and
+# a member of it signs, at 4 and at 23 members, and each hostile change of one (test_tree_checks.c, solo_switch).
+add_executable(test_tree_checks_solocopy ${GZ_TREE_TESTS}/test_tree_checks.c)
+target_link_libraries(test_tree_checks_solocopy PRIVATE gazpacho_tree_import)
+target_compile_options(test_tree_checks_solocopy PRIVATE ${GZ_NEW_CODE_WARNINGS})
+gz_solo_copies(test_tree_checks_solocopy)
+add_test(NAME tree_checks_solocopy COMMAND test_tree_checks_solocopy)
 gz_tree_test(d2)
 gz_tree_test(r1)   # spare rule 1, the minimum spare (terms.md 4.2a, B0-3)
 # The solo tree (terms.md 4.2b; SOLO-TREE.md 6, solo-2): SOLO-X, SOLO-P, SOLO-RT,
