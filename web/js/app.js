@@ -153,6 +153,8 @@
     document.body.setAttribute("data-chrome", "app");
     api.startEvents();
     refreshStatus(false).then(function () { route(true); });
+    /* the links to the payments appear where the program serves them */
+    gz.payments.look("?limit=1").catch(function () { return null; });
   }
   app.startApp = startApp;
 
@@ -256,7 +258,8 @@
     [/^\/host$/, "host"], [/^\/host\/new$/, "hostNew"], [/^\/host\/lobby\/([A-Za-z0-9_-]{1,64})$/, "hostLobby"],
     [/^\/factory\/([A-Za-z0-9_-]{1,64})$/, "factory"], [/^\/factories$/, "factories"],
     [/^\/factory\/([A-Za-z0-9_-]{1,64})\/recover$/, "recover"], [/^\/factory\/([A-Za-z0-9_-]{1,64})\/leave$/, "leave"], [/^\/settings$/, "settings"], [/^\/settings\/words$/, "words"], [/^\/settings\/diagnostics$/, "diagnostics"], [/^\/settings\/chain$/, "chainSources"],
-    [/^\/about$/, "about"]
+    [/^\/payments$/, "payments"], [/^\/payment\/([A-Za-z0-9_-]{1,64})$/, "payment"], [/^\/pay$/, "pay"], [/^\/receive$/, "receive"],
+    [/^\/invoice\/([A-Za-z0-9_-]{1,64})$/, "invoice"], [/^\/about$/, "about"]
   ];
 
   function parse() {
