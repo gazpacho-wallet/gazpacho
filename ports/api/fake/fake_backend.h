@@ -31,7 +31,7 @@ enum gz_fake_scenario {
 /* One payment or invoice of the fake's channel (fake_pay.c). */
 #define GZ_FAKE_PAYS 64
 typedef struct {
-    char id[24], state[12], invoice[64];
+    char id[24], state[12], invoice[64], reason[32];
     int in;                           /* received: an invoice made here */
     int64_t amount, fee, at, expires;
 } gz_fake_pay;
@@ -151,7 +151,8 @@ typedef struct gz_fake {
     int sched_empty;                  /* the schedule: 1 lists nothing, 2 answers not_in_this_release */
     /* The payment calls (fake_pay.c), served with gz_api_config.payment_calls: one channel. */
     int64_t pay_balance, pay_room;
-    int pay_none, pay_offline, pay_n, reviews;
+    int pay_none, pay_hidden, pay_n, reviews;
+    char pay_state[24], pay_other[24], pay_factory[32];   /* the channel's state (17.2), a second channel's, its factory */
     char pay_reason[32], pay_refuse[32], review[40], review_invoice[200];
     gz_fake_pay pays[GZ_FAKE_PAYS];
 } gz_fake;

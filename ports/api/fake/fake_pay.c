@@ -3,6 +3,9 @@
  * and invoices in memory, for the server's tests, the fuzz target and the interface's tests. It is not a wallet and
  * moves nothing. Served only with gz_api_config.payment_calls (gz-api-fake --payments).
  *
+ * A story's lines (gz_fake_pay_cmd) put the channel and the newest payment in any state of 17.2, so that the page can be
+ * read against the table of docs/ux/PAYMENT-STATES.md.
+ *
  * An invoice here is "lntbs", an amount in satoshis, "n1fake" and letters or digits. */
 #include <ctype.h>
 #include <stdio.h>
@@ -44,39 +47,52 @@ static void back_by(gz_jw *w, int pending)
                              "\"provenance\":{\"code\":\"payment_deadline\",\"inputs\":{}},\"state\":\"ok\"}");
 }
 
-static void payment(gz_jw *w, const gz_fake_pay *p)
+/* It pays and receives, or will when its host is back (program/api_pay.c pays()). */
+static int pays(const gz_fake *f) { return strcmp(f->pay_state, "live") == 0 || strcmp(f->pay_state, "host_offline") == 0; }
+
+static int is_in(const gz_fake_pay *p, const char *a, const char *b) { return strcmp(p->state, a) == 0 || strcmp(p->state, b) == 0; }
+
+/* Nobody has paid it, or the last try came to nothing: it can be paid. */
+static int is_open(const gz_fake_pay *p) { return p->in && is_in(p, "open", "failed"); }
+
+static void payment(const gz_fake *f, gz_jw *w, const gz_fake_pay *p)
 {
-    const char *why = strcmp(p->state, "failed") == 0 ? "payment_failed" : NULL;
+    int failed = strcmp(p->state, "failed") == 0;
+    const char *why = !failed ? NULL : p->in ? "payment_not_received" : p->reason[0] ? p->reason : "payment_failed";
     gz_jw_obj(w);
     gz_jw_kstr(w, "id", p->id);
     gz_jw_kstr(w, "direction", p->in ? "received" : "sent");
     gz_jw_kstr(w, "state", p->state);
     gz_jw_kint(w, "amount_sat", p->amount);
-    if (p->in) gz_jw_knull(w, "fee_sat");
+    if (p->in || failed) gz_jw_knull(w, "fee_sat");
     else gz_jw_kint(w, "fee_sat", p->fee);
-    gz_jw_kint(w, "total_sat", p->amount + p->fee);
+    if (failed) gz_jw_knull(w, "total_sat");
+    else gz_jw_kint(w, "total_sat", p->amount + p->fee);
     gz_jw_kint(w, "at", p->at);
     back_by(w, strcmp(p->state, "pending") == 0 || strcmp(p->state, "stuck") == 0);
     gz_jw_kbool(w, "may_need_chain", strcmp(p->state, "stuck") == 0);
     gz_jw_kstr(w, "reason", why);
     gz_jw_kstr(w, "message", why ? gz_error_message(why) : NULL);
+    gz_jw_kstr(w, "channel_state", f->pay_state);
     gz_jw_end_obj(w);
 }
 
-static void invoice(gz_jw *w, const gz_fake_pay *p)
+static void invoice(const gz_fake *f, gz_jw *w, const gz_fake_pay *p)
 {
     char d[300];
     gz_jw_obj(w);
     gz_jw_kstr(w, "id", p->id);
     gz_jw_kstr(w, "invoice", p->invoice);
     gz_jw_kint(w, "amount_sat", p->amount);
-    gz_jw_kstr(w, "state", p->state);
+    gz_jw_kstr(w, "state", is_open(p) ? "open" : p->state);
     gz_jw_kint(w, "at", p->at);
     snprintf(d, sizeof d, "{\"kind\":\"invoice_expires\",\"due_height\":null,\"blocks_left\":null,\"due_at_estimate\":%lld,"
                           "\"at_zero\":{\"code\":\"invoice_unpayable\",\"needs\":[]},\"source\":\"worked_out\","
                           "\"provenance\":{\"code\":\"invoice_expiry\",\"inputs\":{}},\"state\":\"ok\"}", (long long)p->expires);
     gz_jw_kraw(w, "expires", d);
     gz_jw_kraw(w, "needs", "[\"app_running\"]");
+    gz_jw_kbool(w, "last_try_failed", strcmp(p->state, "failed") == 0);
+    gz_jw_kstr(w, "channel_state", f->pay_state);
     gz_jw_end_obj(w);
 }
 
@@ -101,11 +117,11 @@ static gz_fake_pay *add(gz_fake *f, int in, int64_t amount, const char *state)
     return p;
 }
 
-static int64_t on_the_way(const gz_fake *f)
+static int64_t on_the_way(const gz_fake *f, int in)
 {
     int64_t n = 0;
     for (int i = 0; i < f->pay_n; i++)
-        if (!f->pays[i].in && (strcmp(f->pays[i].state, "pending") == 0 || strcmp(f->pays[i].state, "stuck") == 0))
+        if (f->pays[i].in == in && is_in(&f->pays[i], "pending", "stuck"))
             n += f->pays[i].amount + f->pays[i].fee;
     return n;
 }
@@ -120,10 +136,12 @@ static void decode(gz_fake *f, const gz_api_call *c, gz_jw *w)
     else if (!amount || strlen(s) >= sizeof f->review_invoice) why = "not_an_invoice";
     else if (f->pay_reason[0]) why = f->pay_reason;
     else if (f->pay_none) why = "no_channel";
+    else if (!pays(f)) why = "not_live";
     else if (amount + fee > f->pay_balance) {
         why = "not_enough_balance";
         snprintf(params, sizeof params, "{\"needed_sat\":%lld,\"can_send_sat\":%lld}", (long long)(amount + fee), (long long)f->pay_balance);
     }
+    if (why && strcmp(why, "not_live") == 0) snprintf(params, sizeof params, "{\"channel_state\":\"%s\"}", f->pay_state);
     gz_jw_obj(w);
     gz_jw_kbool(w, "valid", amount > 0);
     gz_jw_kbool(w, "can_pay", !why);
@@ -150,7 +168,8 @@ static void decode(gz_fake *f, const gz_api_call *c, gz_jw *w)
     back_by(w, !why);
     if (amount) gz_jw_kint(w, "expires_at", NOW + 3600);
     else gz_jw_knull(w, "expires_at");
-    gz_jw_kint(w, "can_send_sat", f->pay_balance);
+    if (!f->pay_none && pays(f)) gz_jw_kint(w, "can_send_sat", f->pay_balance);
+    else gz_jw_knull(w, "can_send_sat");
     if (why) {
         gz_jw_knull(w, "review_id");
     } else {
@@ -178,7 +197,7 @@ static int pay(gz_fake *f, const gz_api_call *c, gz_jw *w, gz_api_error *err)
     if (!(p = add(f, 0, amount, "pending"))) return fail(err, 409, "records_full", NULL);
     p->fee = fee;
     f->pay_balance -= amount + fee;
-    payment(w, p);
+    payment(f, w, p);
     return 202;
 }
 
@@ -190,6 +209,10 @@ static int make(gz_fake *f, const gz_api_call *c, gz_jw *w, gz_api_error *err)
     if (!am || am->i < 1) return fail(err, 400, "bad_amount", "/amount_sat");
     if (!ex || (ex->i != 3600 && ex->i != 86400 && ex->i != 604800)) return fail(err, 400, "bad_value", "/expires_in_s");
     if (f->pay_none) return fail(err, 409, "no_channel", NULL);
+    if (!pays(f)) {
+        gz_api_err_set(err, "not_live", NULL, "{\"channel_state\":\"%s\"}", f->pay_state);
+        return 409;
+    }
     if (am->i > f->pay_room) {
         gz_api_err_set(err, "above_receivable", NULL, "{\"amount_sat\":%lld,\"can_receive_sat\":%lld}", (long long)am->i, (long long)f->pay_room);
         return 409;
@@ -197,7 +220,7 @@ static int make(gz_fake *f, const gz_api_call *c, gz_jw *w, gz_api_error *err)
     if (!(p = add(f, 1, am->i, "open"))) return fail(err, 409, "records_full", NULL);
     p->expires = NOW + ex->i;
     snprintf(p->invoice, sizeof p->invoice, "lntbs%lldn1fakequz%d", (long long)p->amount, f->pay_n);
-    invoice(w, p);
+    invoice(f, w, p);
     return 201;
 }
 
@@ -206,6 +229,29 @@ static const char *query(const gz_api_call *c, const char *k)
     for (int i = 0; i < c->nquery; i++)
         if (strcmp(c->query_name[i], k) == 0) return c->query_value[i];
     return NULL;
+}
+
+static void amount(gz_jw *w, const char *k, int64_t v, int shown)
+{
+    if (shown) gz_jw_kint(w, k, v);
+    else gz_jw_knull(w, k);
+}
+
+static void channel(const gz_fake *f, gz_jw *w, const char *id, const char *state, int64_t has, int first)
+{
+    int can = strcmp(state, "live") == 0 || strcmp(state, "host_offline") == 0, shown = !(first && f->pay_hidden);
+    gz_jw_obj(w);
+    gz_jw_kstr(w, "id", id);
+    gz_jw_kstr(w, "state", state);
+    gz_jw_kstr(w, "factory_id", first && f->pay_factory[0] ? f->pay_factory : NULL);
+    amount(w, "balance_sat", has, shown);
+    amount(w, "can_send_sat", has, shown && can);
+    amount(w, "can_receive_sat", f->pay_room, shown && can);
+    gz_jw_kint(w, "sending_sat", first ? on_the_way(f, 0) : 0);
+    gz_jw_kint(w, "receiving_sat", first ? on_the_way(f, 1) : 0);
+    gz_jw_kbool(w, "host_online", strcmp(state, "host_offline") != 0);
+    gz_jw_kbool(w, "live", can);
+    gz_jw_end_obj(w);
 }
 
 static int list(gz_fake *f, const gz_api_call *c, gz_jw *w, gz_api_error *err)
@@ -219,16 +265,12 @@ static int list(gz_fake *f, const gz_api_call *c, gz_jw *w, gz_api_error *err)
     if (f->pay_none) {
         gz_jw_null(w);
     } else {
-        gz_jw_obj(w);
-        gz_jw_kint(w, "balance_sat", f->pay_balance);
-        gz_jw_kint(w, "can_send_sat", f->pay_balance);
-        gz_jw_kint(w, "can_receive_sat", f->pay_room);
-        gz_jw_kint(w, "sending_sat", on_the_way(f));
-        gz_jw_kint(w, "receiving_sat", 0);
-        gz_jw_kbool(w, "host_online", !f->pay_offline);
-        gz_jw_kbool(w, "live", 1);
-        gz_jw_end_obj(w);
+        channel(f, w, "chn_fake1", f->pay_state, f->pay_balance, 1);
     }
+    gz_jw_key(w, "other_channels");
+    gz_jw_arr(w);
+    if (!f->pay_none && f->pay_other[0]) channel(f, w, "chn_fake2", f->pay_other, 7000, 0);
+    gz_jw_end_arr(w);
     gz_jw_key(w, "items");
     gz_jw_arr(w);
     for (i = f->pay_n - 1; i >= 0; i--) {
@@ -237,14 +279,14 @@ static int list(gz_fake *f, const gz_api_call *c, gz_jw *w, gz_api_error *err)
             on = strcmp(p->id, cur) == 0;
             continue;
         }
-        if (strcmp(p->state, "open") == 0 || (dir && strcmp(dir, p->in ? "received" : "sent") != 0) ||
+        if (is_in(p, "open", "expired") || (dir && strcmp(dir, p->in ? "received" : "sent") != 0) ||
             (state && strcmp(state, p->state) != 0))
             continue;
         if (n == limit) {
             next = last;
             break;
         }
-        payment(w, p);
+        payment(f, w, p);
         last = p->id;
         n++;
     }
@@ -254,7 +296,7 @@ static int list(gz_fake *f, const gz_api_call *c, gz_jw *w, gz_api_error *err)
     gz_jw_key(w, "open_invoices");
     gz_jw_arr(w);
     for (i = f->pay_n - 1; i >= 0; i--)
-        if (strcmp(f->pays[i].state, "open") == 0) invoice(w, &f->pays[i]);
+        if (is_open(&f->pays[i])) invoice(f, w, &f->pays[i]);
     gz_jw_end_arr(w);
     gz_jw_end_obj(w);
     return 200;
@@ -264,6 +306,7 @@ void gz_fake_pay_init(gz_fake *f)
 {
     f->pay_balance = 50000;
     f->pay_room = 150000;
+    snprintf(f->pay_state, sizeof f->pay_state, "live");
 }
 
 int gz_fake_pay_call(gz_fake *f, const gz_api_call *c, gz_jw *w, gz_api_error *err)
@@ -280,8 +323,8 @@ int gz_fake_pay_call(gz_fake *f, const gz_api_call *c, gz_jw *w, gz_api_error *e
     case GZ_API_C_PAYMENTS: return list(f, c, w, err);
     case GZ_API_C_PAYMENT:
         p = find(f, c->path_id);
-        if (!p || strcmp(p->state, "open") == 0) return fail(err, 404, "not_found", NULL);
-        payment(w, p);
+        if (!p || is_in(p, "open", "expired")) return fail(err, 404, "not_found", NULL);
+        payment(f, w, p);
         return 200;
     case GZ_API_C_INVOICE_MAKE:
         st = make(f, c, w, err);
@@ -289,7 +332,7 @@ int gz_fake_pay_call(gz_fake *f, const gz_api_call *c, gz_jw *w, gz_api_error *e
     case GZ_API_C_INVOICE:
         p = find(f, c->path_id);
         if (!p || !p->in) return fail(err, 404, "not_found", NULL);
-        invoice(w, p);
+        invoice(f, w, p);
         return 200;
     default: return -1;
     }
@@ -313,13 +356,30 @@ int gz_fake_pay_cmd(gz_fake *f, const char *line)
         f->pay_none = 1;
         return 1;
     }
-    if (strcmp(line, "pay-offline") == 0) {
-        f->pay_offline = 1;
+    if (strcmp(line, "pay-offline") == 0) line = "pay-channel host_offline";
+    if (strncmp(line, "pay-channel ", 12) == 0) {         /* the channel's state; "STATE hidden": its amount not known */
+        f->pay_hidden = strstr(line, " hidden") != NULL;
+        snprintf(f->pay_state, sizeof f->pay_state, "%.*s", (int)strcspn(line + 12, " "), line + 12);
+        return 1;
+    }
+    if (strncmp(line, "pay-other ", 10) == 0) {           /* a second channel, in this state */
+        snprintf(f->pay_other, sizeof f->pay_other, "%s", line + 10);
+        return 1;
+    }
+    if (strncmp(line, "pay-factory ", 12) == 0) {         /* the factory the channel is in; "-": not said */
+        snprintf(f->pay_factory, sizeof f->pay_factory, "%s", strcmp(line + 12, "-") == 0 ? "" : line + 12);
+        return 1;
+    }
+    if (strncmp(line, "pay-state ", 10) == 0 && f->pay_n) {   /* the newest payment or invoice; "failed REASON": why */
+        gz_fake_pay *p = &f->pays[f->pay_n - 1];
+        const char *why = strchr(line + 10, ' ');
+        snprintf(p->state, sizeof p->state, "%.*s", (int)strcspn(line + 10, " "), line + 10);
+        snprintf(p->reason, sizeof p->reason, "%s", why ? why + 1 : "");
         return 1;
     }
     for (i = f->pay_n - 1; i >= 0; i--) {
         gz_fake_pay *p = &f->pays[i];
-        int out = !p->in && (strcmp(p->state, "pending") == 0 || strcmp(p->state, "stuck") == 0);
+        int out = !p->in && is_in(p, "pending", "stuck");
         if (strcmp(line, "pay-done") == 0 && out) {
             snprintf(p->state, sizeof p->state, "done");
             return 1;
@@ -333,7 +393,7 @@ int gz_fake_pay_cmd(gz_fake *f, const char *line)
             f->pay_balance += p->amount + p->fee;
             return 1;
         }
-        if (strcmp(line, "pay-in") == 0 && strcmp(p->state, "open") == 0) {
+        if (strcmp(line, "pay-in") == 0 && is_open(p)) {
             snprintf(p->state, sizeof p->state, "done");
             f->pay_balance += p->amount;
             f->pay_room -= p->amount;

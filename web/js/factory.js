@@ -74,11 +74,26 @@
     return notLive(f);
   }
 
+  /* Where the program serves payments: the member's channel of this factory, by the factory_id of GET /payments. One
+     that names no factory may be this one's, so "nothing" is never said then. */
+  function channelHere(f, member, list) {
+    var mine = list.filter(function (c) { return c.factory_id === f.id; })[0], link = h("a", { href: "#/payments" }, "Payments");
+    if (!member) return h("p", {}, "You funded it. Your members pay and receive through it.");
+    if (mine) {
+      return h("p", { id: "factory-channel", "data-state": mine.state }, "Your channel is in this factory. ",
+        mine.balance_sat === null ? "Its amount cannot be shown now. " : "It holds " + u.sats(mine.balance_sat) + ". ",
+        mine.state === "live" ? "" : W.channelText(mine.state).join(" ") + " ", link);
+    }
+    if (list.some(function (c) { return !c.factory_id; })) return h("p", {}, "You have a channel, and Gazpacho cannot tell here whether it is in this factory. ", link);
+    return h("p", {}, "You have no channel in this factory, so nothing of yours is inside.");
+  }
+
   /* What is yours, and for a member of a live factory, the way out (SC-2, SC-7). */
-  function yours(f) {
+  function yours(f, pay) {
     var member = f.role !== "host", canLeave = member && f.state === "live" && !f.exit_progress;
     return h("section", { class: "card", id: "factory-yours" }, h("h2", {}, "What is yours here"),
       f.channel ? h("p", {}, "Channel of " + u.sats(f.channel.capacity_sat) + ".")
+        : pay ? channelHere(f, member, gz.payments.channels(pay))
         : h("p", {}, !member ? "You funded it. This build has no channels yet, so no payments run through it."
           : "Nothing of yours is inside: this build has no channels yet. You cannot pay or receive, and there is nothing to take out." +
             (f.state === "live" ? " At the end your host takes back its coins. You owe nothing and are owed nothing." : "")),
@@ -112,10 +127,10 @@
   }
 
   gz.screens.factory = {
-    title: "Factory", nav: "factories", topics: ["factory", "status", "activity", "chain"],
+    title: "Factory", nav: "factories", topics: ["factory", "status", "activity", "chain", "payments"],
     render: function (params) {
       var id = params[0];
-      return Promise.all([api.get("/factories/" + id), api.get("/factories/" + id + "/dates")]).then(function (r) {
+      return Promise.all([api.get("/factories/" + id), api.get("/factories/" + id + "/dates"), gz.payments.look("?limit=1")]).then(function (r) {
         var f = r[0], dates = r[1].dates || [], fu = f.funding || {}, live = f.state === "live";
         var doubt = f.state === "awaiting_funding" && inDoubt();
         return h("div", { id: "factory", "data-state": f.state },
@@ -127,7 +142,7 @@
           headline(f), trouble(f),
           f.role === "host" ? gz.exits.recoveryCard(f) : null,
           f.exit_progress ? gz.exits.leaveCard(f.id, f.exit_progress) : null,
-          yours(f),
+          yours(f, r[2]),
           exitCostCard(f),
           h("section", { class: "card", id: "factory-dates" }, h("h2", {}, "Dates"), dates.length ? ui.dates(dates) : h("p", { class: "mute" }, "No dates."),
             doubt ? h("p", { class: "small" }, "Dates are worked out from the clock while the servers disagree, so they may come early, never late.") : null),

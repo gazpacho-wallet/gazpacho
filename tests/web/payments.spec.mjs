@@ -52,6 +52,162 @@ test('the balance, on Home and with the payments', async ({ page }, info) => {
   await expect(page.getByText('Your host is not connected.')).toBeVisible();
   await fake.cmd('pay-none');
   await expect(page.getByText('You have no channel yet.')).toBeVisible();
+  await page.goto(fake.url + '#/home');
+  await expect(page.locator('#home-no-channel')).toContainText('You have no channel yet.');
+  await expect(page.locator('#view')).not.toContainText('This build has no channels yet');
+});
+
+test('a second channel is listed too, with its amount and its state', async ({ page }, info) => {
+  await open(page, info);
+  await fake.cmd('pay-other on_chain');
+  await page.goto(fake.url + '#/payments');
+  const other = page.locator('.other-channel');
+  await expect(other).toContainText('7,000 sats');
+  await expect(other).toContainText('Your channel is on the chain.');
+  await expect(page.locator('#channel-balance')).toHaveText('50,000 sats');
+  await page.goto(fake.url + '#/home');
+  await expect(page.locator('#home-channel')).toContainText('You have 1 other channel.');
+});
+
+// An answer held back: the payment is made in the fake, the page waits for it until `give` is called.
+async function heldBack(page) {
+  let give, asked;
+  const sent = new Promise((r) => { asked = r; });
+  const gate = new Promise((r) => { give = r; });
+  await page.route('**/api/v1/payments', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const answer = await route.fetch();
+    asked();
+    await gate;
+    return route.fulfill({ response: answer }).catch(() => {});
+  });
+  return { give, sent };
+}
+
+test('before Pay is pressed Cancel and Escape cancel: nothing is sent', async ({ page }, info) => {
+  await open(page, info);
+  await look(page, GOOD);
+  const posts = [];
+  page.on('request', (q) => { if (q.method() === 'POST' && q.url().endsWith('/payments')) posts.push(q.url()); });
+  for (const how of ['Cancel', 'Escape']) {
+    await page.getByRole('button', { name: 'Pay 2,500 sats' }).click();
+    const dlg = page.getByRole('dialog');
+    await dlg.getByLabel('Password').fill(PASS);
+    if (how === 'Escape') await page.keyboard.press('Escape');
+    else await dlg.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dlg).toHaveCount(0);
+    await expect(page.locator('#pay-asked .notice')).toHaveCount(0);
+    await expect(page.locator('#pay-msg')).toBeEmpty();
+    await expect(page.getByRole('button', { name: 'Pay 2,500 sats' })).toBeEnabled();
+  }
+  expect(posts).toEqual([]);
+  await page.goto(fake.url + '#/payments');
+  await expect(page.getByText('None yet.')).toBeVisible();
+});
+
+for (const how of ['Close', 'Escape']) {
+  test(`after Pay is pressed ${how} says that the payment goes on, and leads to it`, async ({ page }, info) => {
+    await open(page, info);
+    await look(page, GOOD);
+    const { give, sent } = await heldBack(page);
+    await page.getByRole('button', { name: 'Pay 2,500 sats' }).click();
+    await confirm(page);
+    await sent;
+    const dlg = page.getByRole('dialog');
+    await expect(dlg).toContainText('Closing this box does not stop it.');
+    await expect(dlg.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+    if (how === 'Escape') await page.keyboard.press('Escape');
+    else await dlg.getByRole('button', { name: 'Close' }).click();
+    await expect(dlg).toHaveCount(0);
+    await expect(page.locator('#pay-asked')).toHaveAttribute('data-state', 'going');
+    await expect(page.locator('#pay-asked')).toContainText('Your payment of 2,500 sats goes on.');
+    await expect(page.locator('#pay-now')).toBeDisabled();
+    give();
+    // the bill is still there: the page goes to the payment itself
+    await expect(page.locator('#payment-state')).toHaveAttribute('data-state', 'pending');
+    await page.goto(fake.url + '#/payments');
+    await expect(page.locator('#payment-list li')).toHaveCount(1);
+    await expect(page.locator('#pay-asked .notice')).toHaveCount(0);
+  });
+}
+
+test('a payment whose box was closed, left for another page: said there, with a way to it', async ({ page }, info) => {
+  await open(page, info);
+  await look(page, GOOD);
+  const { give, sent } = await heldBack(page);
+  await page.getByRole('button', { name: 'Pay 2,500 sats' }).click();
+  await confirm(page);
+  await sent;
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+  await page.goto(fake.url + '#/home');
+  await expect(page.locator('#pay-asked')).toContainText('goes on');
+  give();
+  await expect(page.locator('#pay-asked')).toHaveAttribute('data-state', 'made');
+  await page.locator('#asked-payment').click();
+  await expect(page.locator('#payment-state')).toBeVisible();
+  await page.goto(fake.url + '#/home');
+  await expect(page.locator('#money-channel')).toBeVisible();
+  await expect(page.locator('#pay-asked .notice')).toHaveCount(0);
+});
+
+for (const [code, state, says] of [['already_paid', 'refused', 'was not made'], ['node_busy', 'not_known', 'does not know yet']]) {
+  test(`a payment whose box was closed and that ends in ${code}: said as it is`, async ({ page }, info) => {
+    await open(page, info);
+    await look(page, GOOD);
+    let give;
+    const gate = new Promise((r) => { give = r; });
+    await page.route('**/api/v1/payments', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      await gate;
+      return route.fulfill({ status: code === 'node_busy' ? 503 : 409, contentType: 'application/json',
+        body: JSON.stringify({ code, message: 'A sentence.', params: {}, field: null }) });
+    });
+    await page.getByRole('button', { name: 'Pay 2,500 sats' }).click();
+    await confirm(page);
+    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+    await page.goto(fake.url + '#/payments');
+    give();
+    await expect(page.locator('#pay-asked')).toHaveAttribute('data-state', state);
+    await expect(page.locator('#pay-asked')).toContainText(says);
+    await page.locator('#pay-asked').getByRole('button', { name: 'OK' }).click();
+    await expect(page.locator('#pay-asked .notice')).toHaveCount(0);
+  });
+}
+
+test('a session that ends with a payment under way: said after the next sign-in', async ({ page }, info) => {
+  await open(page, info);
+  await look(page, GOOD);
+  const { give, sent } = await heldBack(page);
+  await page.getByRole('button', { name: 'Pay 2,500 sats' }).click();
+  await confirm(page);
+  await sent;
+  await page.evaluate(() => window.gz.api.signOut());      // as by another tab, or the wallet's own lock
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByLabel('Password', { exact: true })).toBeVisible();
+  give();
+  await page.waitForTimeout(1100);
+  await page.getByLabel('Password', { exact: true }).fill(PASS);
+  await page.getByRole('button', { name: /^(Unlock|Sign in)$/ }).click();
+  await expect(page.locator('#pay-asked')).toHaveAttribute('data-state', /made|not_known/);
+  await page.goto(fake.url + '#/payments');
+  await expect(page.locator('#pay-asked')).toContainText('2,500 sats');
+  await expect(page.locator('#payment-list li')).toHaveCount(1);
+});
+
+test('the factory its channel is in says so, and never that nothing is inside', async ({ page }, info) => {
+  await open(page, info);
+  await fake.cmd('s15');                     // its factories: a member's live one
+  await fake.cmd('pay-factory fac_m015');
+  await fake.cmd('pay-channel stopped');
+  await page.goto(fake.url + '#/factory/fac_m015');
+  await expect(page.locator('#factory-channel')).toContainText('It holds 50,000 sats.');
+  await expect(page.locator('#factory-channel')).toContainText('Your channel is stopped.');
+  await expect(page.locator('#factory-yours')).not.toContainText('no channels yet');
+  // one that may be this factory's, or another's: never "nothing"; and one that is another's
+  await fake.cmd('pay-factory -');
+  await expect(page.locator('#factory-yours')).toContainText('cannot tell here whether it is in this factory');
+  await fake.cmd('pay-factory fac_other');
+  await expect(page.locator('#factory-yours')).toContainText('You have no channel in this factory');
 });
 
 test('pay: look first, confirm with the password, then follow it', async ({ page }, info) => {
@@ -92,7 +248,7 @@ test('a payment that fails comes back, and says so', async ({ page }, info) => {
   await fake.cmd('pay-stuck');
   await expect(page.locator('#payment-state')).toContainText('longer than it should');
   await fake.cmd('pay-fail');
-  await expect(page.locator('#payment-state')).toContainText('The amount is back in your channel.');
+  await expect(page.locator('#payment-state')).toContainText('The amount is yours again.');
   await page.goto(fake.url + '#/payments');
   await expect(page.locator('#channel-balance')).toHaveText('50,000 sats');
 });
@@ -124,6 +280,11 @@ test('a payment refused at the last moment is said on the page', async ({ page }
   await page.getByRole('button', { name: 'Pay 2,500 sats' }).click();
   await confirm(page);
   await expect(page.locator('#pay-msg')).toContainText('never paid twice');
+  // the review is used: the way on is a new look, not the old button and not a word about its age (rev473a N-1)
+  await expect(page.locator('#pay-now')).toHaveCount(0);
+  await fake.cmd('pay-refuse -');
+  await page.getByRole('button', { name: 'Look at it again' }).click();
+  await expect(page.locator('#pay-now')).toBeEnabled();
   await expect(page).toHaveURL(/#\/pay$/);
 });
 
