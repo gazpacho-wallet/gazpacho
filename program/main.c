@@ -27,6 +27,9 @@
 
 #include "gazpacho/envelope.h"
 #ifdef GZ_SOLO_TEST_BUILD
+#ifndef GZP_TEST_BUILD
+#error "the solo tree's switch in the program people install"
+#endif
 #include "gazpacho/funding.h"
 #include "gazpacho/signer.h"
 #endif

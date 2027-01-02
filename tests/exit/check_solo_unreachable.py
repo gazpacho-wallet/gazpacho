@@ -17,7 +17,11 @@ the same sources compiled with GZ_SOLO_TEST_BUILD. This check reads every source
     signer's shape and rebuild, the node's rebuild, reservation and requirement, the three screens and the set-aside.
 The name GZ_SOLO_TEST_BUILD itself: no file defines or undefines it; outside the tests a source names it only as `#ifdef
 GZ_SOLO_TEST_BUILD`, whole; a build file names it, the copies, the mark gz_solo_copies or the solo test program only in the
-lines of SWITCH_LINES, each once. So no line gives the macro or a copy to a target people install. What this check cannot
+lines of SWITCH_LINES, each once. So no line gives the macro or a copy to a target people install. The macro comes with the
+copies' mark GZ_SOLO_COPY_NOT_A_RELEASE (D-switch8-1): each line of GUARDS, a compile error where the macro stands without the
+mark or in the release program, stands once in its file inside the macro's block, and the mark is asked nowhere else. In a
+public header the macro adds functions and changes constants, never a type (type_findings): the libraries between the copies
+are compiled once, without it. What this check cannot
 read in a build file, the build itself is asked: the ctest solo_copies_linked reads every link line the build made, and
 tests/program/release_build.py finds no mark of a copy in the release program.
 
@@ -86,8 +90,20 @@ OVER = re.compile(r"\bgz_chp_leaf_over\s*\(")
 OVER_WHOLE = re.compile(r"\bgz_chp_leaf_over\s*\(\s*c\s*,\s*([^,()]+)\.txid\s*,\s*\1\.vout\s*\)")
 # the switch in build files and scripts: the lines that make the test library and its one test program, each once
 # also within -DGZ_CT_SOLO; and the test builds' copies, their macro, their mark and the solo test program
-SWITCH = re.compile(r"GZ_CT_SOLO|GZ_SOLO_TEST_BUILD|GZ_SOLO_COPIES|gz_solo_copies|gazpacho[-_][A-Za-z0-9_${}-]*solo\b")
+SWITCH = re.compile(r"GZ_CT_SOLO|GZ_SOLO_TEST_BUILD|GZ_SOLO_COPY_NOT_A_RELEASE|GZ_SOLO_COPIES|gz_solo_copies|gz_solo_refuse_(?:flags|targets)\b|gazpacho[-_][A-Za-z0-9_${}-]*solo\b")
 MACRO = "GZ_SOLO_TEST_BUILD"
+MARK = "GZ_SOLO_COPY_NOT_A_RELEASE"    # what the copies alone are given beside the macro (core/tree/CMakeLists.txt)
+# the compile errors inside the macro's blocks: the macro by itself (in the tree's header, and in the two headers with a
+# block of it that a source may read without the tree's), and the macro in the release program
+GUARDS = (
+    ("core/tree/include/gazpacho/tree.h", "#ifndef GZ_SOLO_COPY_NOT_A_RELEASE #error \"the solo tree's switch outside the test "
+     "builds' own copies: the libraries people install refuse a solo tree\" #endif #define GZ_TREE_BUILDER_VERSION_MAX 3u"),
+    ("core/node/include/gazpacho/node_read.h", "#ifndef GZ_SOLO_COPY_NOT_A_RELEASE #error \"the solo tree's switch outside "
+     "the test builds' own copies\" #endif"),
+    ("program/factories.h", "#ifndef GZ_SOLO_COPY_NOT_A_RELEASE #error \"the solo tree's switch outside the test builds' "
+     "own copies\" #endif"),
+    ("program/main.c", "#ifndef GZP_TEST_BUILD #error \"the solo tree's switch in the program people install\" #endif"),
+)
 SWITCH_LINES = {
     'CMakeLists.txt': (
         "$<IF:$<BOOL:$<TARGET_PROPERTY:GZ_SOLO_COPIES>>,gazpacho_${it}_solo,gazpacho_${it}>)",
@@ -96,6 +112,17 @@ SWITCH_LINES = {
         "target_link_libraries(test_node_solo PRIVATE gazpacho_node_test_solo secp256k1 gazpacho_tree_import gazpacho_api)",
         "target_compile_definitions(test_node_solo PRIVATE GZ_TEST_KINDS GZ_CT_SOLO=1)",
         "gz_solo_copies(test_node_solo)",
+        "gz_solo_refuse_flags()",
+        "gz_solo_refuse_targets()",
+    ),
+    'tools/solo-flag-refusal.cmake': (
+        'set(GZ_SOLO_IN_FLAGS "GZ_SOLO_TEST_BUILD|GZ_SOLO_COPY_NOT_A_RELEASE|GZ_CT_SOLO|GZ_SG_SOLO_HOLD")',
+        'set(GZ_SOLO_ON_TARGETS "GZ_SOLO_TEST_BUILD|GZ_SOLO_COPY_NOT_A_RELEASE")',
+        "function(gz_solo_refuse_flags)",
+        "get_target_property(copy ${t} GZ_SOLO_COPIES)",
+        'if(copy OR t STREQUAL "gazpacho_tree_solo")',
+        "function(gz_solo_refuse_targets)",
+        "gz_solo_refuse_flags()      # again: a folder read since may have changed them",
     ),
     'core/funding/CMakeLists.txt': (
         "add_library(gazpacho_funding_solo STATIC ${GZ_FUNDING_SOURCES})",
@@ -120,7 +147,7 @@ SWITCH_LINES = {
         "set_target_properties(gazpacho_tree_solo PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)",
         "target_include_directories(gazpacho_tree_solo PUBLIC ${GZ_TREE_DIR}/include ${PROJECT_SOURCE_DIR}/core/gazpacho/include)",
         "target_compile_options(gazpacho_tree_solo PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})",
-        "target_compile_definitions(gazpacho_tree_solo PUBLIC GZ_SOLO_TEST_BUILD=1)",
+        "target_compile_definitions(gazpacho_tree_solo PUBLIC GZ_SOLO_TEST_BUILD=1 GZ_SOLO_COPY_NOT_A_RELEASE=1)",
         "gz_solo_copies(test_tree_checks_solocopy)",
     ),
     'program/CMakeLists.txt': (
@@ -155,17 +182,19 @@ SWITCH_LINES = {
 BUILD = re.compile(r"(?:^CMakeLists\.txt|^CMakePresets\.json|^(?:GNU)?[Mm]akefile|\.cmake|\.mk|\.sh|\.py|\.ya?ml|\.toml|\.in|^Dockerfile.*)$")
 SELF = "tests/exit/check_solo_unreachable.py"
 # the checks that name the copies and their marks to refuse them where they must not be
-KNOWS = (SELF, "tests/isolation/check_solo_copies.py", "tests/program/release_build.py")
+KNOWS = (SELF, "tests/isolation/check_solo_copies.py", "tests/isolation/check_solo_refused.py", "tests/program/release_build.py")
 ANY_VERSION = re.compile(r"^[ \t]*#[ \t]*define[ \t]+GZ_TREE_BUILDER_VERSION_MAX[ \t]+(.*?)[ \t]*$", re.M)
 CLOSED = re.compile(r"^2[uU]?$")
 VERSION_FILE = "core/tree/include/gazpacho/tree.h"
 NAMES_VERSION = re.compile(r"GZ_TREE_BUILDER_VERSION_MAX")
 SETS_SWITCH = re.compile(r"^[ \t]*(?:#|%:|\?\?=)[ \t]*(define|undef)[ \t]+"
-                         r"(GZ_TREE_BUILDER_VERSION_MAX|GZ_CT_SOLO|GZ_SG_SOLO_HOLD|GZ_SOLO_TEST_BUILD)\b", re.M)
+                         r"(GZ_TREE_BUILDER_VERSION_MAX|GZ_CT_SOLO|GZ_SG_SOLO_HOLD|GZ_SOLO_TEST_BUILD|GZ_SOLO_COPY_NOT_A_RELEASE)\b", re.M)
 SETS_IN = {"GZ_TREE_BUILDER_VERSION_MAX": "core/tree/include/gazpacho/tree.h", "GZ_CT_SOLO": SWITCH_FILE,
            "GZ_SG_SOLO_HOLD": "signer/hold.c"}
 HOLD = re.compile(r"GZ_SG_SOLO_HOLD")
-HOLD_LINES = {"signer/CMakeLists.txt": ("target_compile_definitions(test_signer_hold_solo PRIVATE GZ_SG_SOLO_HOLD=1)",)}
+HOLD_LINES = {"signer/CMakeLists.txt": ("target_compile_definitions(test_signer_hold_solo PRIVATE GZ_SG_SOLO_HOLD=1)",),
+              "tools/solo-flag-refusal.cmake": (    # which refuses it in a flag
+                  'set(GZ_SOLO_IN_FLAGS "GZ_SOLO_TEST_BUILD|GZ_SOLO_COPY_NOT_A_RELEASE|GZ_CT_SOLO|GZ_SG_SOLO_HOLD")',)}
 # the locks of SOLO-SWITCHES.md section 1, each as it stands while the switch is shut: once in its file, blanks aside
 LOCKS = (
     ("row 3", "core/tree/propose.c", "p->has_spare_rule = 1;"),
@@ -480,6 +509,61 @@ def test_findings(root, sources, tested):
     return out
 
 
+TYPE = re.compile(r"\b(?:typedef|(?:struct|union|enum)\s*\w*\s*\{)")
+
+
+def type_findings(root):
+    """The macro and its mark in the headers and sources outside the tests: each line of GUARDS once in its file, inside the
+    macro's block; the mark asked by that line alone; and no type that depends on the macro in a public header."""
+    out, marked = [], {}
+    for d, sub, names in os.walk(root):
+        rel = os.path.relpath(d, root).replace(os.sep, "/")
+        sub[:] = [s for s in sub if s not in SKIP and not os.path.exists(os.path.join(d, s, "CMakeCache.txt"))]
+        if "tests" in rel.split("/"):
+            continue
+        for n in sorted(names):
+            name = n if rel == "." else rel + "/" + n
+            if not C_FILE.search(n):
+                continue
+            with open(os.path.join(d, n), encoding="utf-8", errors="replace") as f:
+                text = code(f.read())
+            if MARK in text:
+                marked[name] = len(re.findall(r"\b%s\b" % MARK, text))
+            if MACRO not in text or not rel.endswith("include/gazpacho"):    # a folder's own header is compiled with it
+                continue
+            depth, block, clean = 0, [], re.sub(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', "", text)
+            clean = re.sub(r'\bextern\s*\{', "", clean)      # extern "C" {, its string gone: no type; its closing brace below
+            for i, line in enumerate(clean.split("\n"), 1):
+                m = ANY_IF.match(line)
+                if m:
+                    word = m.group(1)
+                    if SOLO_IF.match(line):
+                        block.append(True)
+                        if depth > 0:
+                            out.append("%s:%d: %s inside a type of a header: a library compiled without it would read the "
+                                       "type otherwise than the copies" % (name, i, MACRO))
+                    elif word.startswith("if"):
+                        block.append(False)
+                    elif word == "endif" and block:
+                        block.pop()
+                    continue
+                if any(block) and TYPE.search(line):
+                    out.append("%s:%d: a type under %s in a header: the macro adds functions and constants alone" % (name, i, MACRO))
+                depth = max(0, depth + line.count("{") - line.count("}"))
+    for name, line in GUARDS:
+        try:
+            with open(os.path.join(root, *name.split("/")), encoding="utf-8", errors="replace") as f:
+                test = code(release(f.read())[1])
+        except OSError:
+            test = ""
+        if " ".join(test.split()).count(line) != 1:
+            out.append("%s: the compile error for %s outside the copies is not there once, in its block: %s" % (name, MACRO, line))
+    want = {name: 1 for name, line in GUARDS if MARK in line}
+    if marked != want:
+        out.append("%s is asked elsewhere than in the compile error: %s" % (MARK, marked))
+    return out
+
+
 def until_findings(root):
     """The switch as D-switch1-3 (b) has it: the outcome test run by the solo test program with no option, every lock shut
     in the release view, every test line in the copies alone, the copies' names in the build files' known lines only."""
@@ -505,7 +589,7 @@ def until_findings(root):
         return ["%s is named in a build file: the option went with the switch, and no test passes at the old refusal" % UNTIL]
     how, sources, tested = opened(root)
     out = ["the release view: " + h for h in how]
-    return out + test_findings(root, sources, tested) + switch_findings(root)
+    return out + test_findings(root, sources, tested) + switch_findings(root) + type_findings(root)
 
 
 def self_test():
@@ -516,7 +600,7 @@ def self_test():
     noted = "# the option --until-the-switch went with the switch\n" + now
     repo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
     shut = {}
-    for name in {VERSION_FILE} | {lock[1] for lock in LOCKS} | {b[1] for b in BODIES} | set(USES) | {t[1] for t in TEST_LINES}:
+    for name in {VERSION_FILE} | {lock[1] for lock in LOCKS} | {b[1] for b in BODIES} | set(USES) | {t[1] for t in TEST_LINES} | {g[0] for g in GUARDS}:
         with open(os.path.join(repo, *name.split("/")), encoding="utf-8") as f:
             shut[name] = f.read()
     for name, lines in SWITCH_LINES.items():
@@ -645,7 +729,30 @@ def self_test():
         ("the release program links the signer's copy", add(UNTIL_FILE, "target_link_libraries(gazpacho PRIVATE gazpacho_signer_solo)\n")),
         ("the release program's library is the solo one", add(UNTIL_FILE, "target_link_libraries(gazpacho PRIVATE gazpacho_program_test_solo)\n")),
         ("a known line of the copies gone", swap("core/tree/CMakeLists.txt",
-         "target_compile_definitions(gazpacho_tree_solo PUBLIC GZ_SOLO_TEST_BUILD=1)\n", "")),
+         "target_compile_definitions(gazpacho_tree_solo PUBLIC GZ_SOLO_TEST_BUILD=1 GZ_SOLO_COPY_NOT_A_RELEASE=1)\n", "")),
+        # the macro by itself (rev472a M1), and a type that depends on it (L2)
+        ("the mark given to the library people install",
+         add("core/tree/CMakeLists.txt", "target_compile_definitions(gazpacho_tree PUBLIC GZ_SOLO_COPY_NOT_A_RELEASE=1)\n")),
+        ("the mark defined in a source", {"program/solo.h": "#define GZ_SOLO_COPY_NOT_A_RELEASE 1\n"}),
+        ("the mark asked elsewhere", {"program/solo.c": "#ifdef GZ_SOLO_COPY_NOT_A_RELEASE\nint solo;\n#endif\n"}),
+        ("the compile error gone from the tree", swap(VERSION_FILE, "#ifndef GZ_SOLO_COPY_NOT_A_RELEASE\n", "#if 0\n")),
+        ("the compile error gone from the node's header", swap("core/node/include/gazpacho/node_read.h",
+         "#ifndef GZ_SOLO_COPY_NOT_A_RELEASE\n", "#if 0\n")),
+        ("the compile error gone from the program's header", swap("program/factories.h",
+         "#ifndef GZ_SOLO_COPY_NOT_A_RELEASE\n", "#if 0\n")),
+        ("the tree's compile error a warning", swap(VERSION_FILE, "#error \"the solo", "#warning \"the solo")),
+        ("the compile error gone from the release program", swap("program/main.c", "#ifndef GZP_TEST_BUILD\n#error",
+         "#ifndef GZP_TEST_BUILD\n#warning")),
+        ("the flags not refused at the top", swap("CMakeLists.txt", "gz_solo_refuse_flags()\n", "")),
+        ("the targets not refused at the end", swap("CMakeLists.txt", "gz_solo_refuse_targets()\n", "")),
+        ("the macro taken from the names refused in flags", {"tools/solo-flag-refusal.cmake":
+         shut["tools/solo-flag-refusal.cmake"].replace("GZ_SOLO_TEST_BUILD|", "")}),
+        ("the macro inside a struct of a header", {"core/tree/include/gazpacho/solo.h":
+         "typedef struct {\n    int a;\n#ifdef GZ_SOLO_TEST_BUILD\n    int b;\n#endif\n} solo_t;\n"}),
+        ("a type under the macro in a header", {"core/tree/include/gazpacho/solo.h":
+         "#ifdef GZ_SOLO_TEST_BUILD\ntypedef struct { int b; } solo_t;\n#endif\n"}),
+        ("a struct under the macro's other branch in a header", {"core/funding/include/gazpacho/solo.h":
+         "#ifdef GZ_SOLO_TEST_BUILD\nstruct solo { int b; };\n#else\nstruct solo { int a; };\n#endif\n"}),
         ("the macro defined in a source", {"program/solo.h": "#define GZ_SOLO_TEST_BUILD 1\n"}),
         ("the macro defined in the locked header", add(VERSION_FILE, "#define GZ_SOLO_TEST_BUILD\n")),
         ("the macro undefined to ask it the other way", {"program/solo.h": "#undef GZ_SOLO_TEST_BUILD\n"}),
@@ -677,6 +784,11 @@ def self_test():
              ("a test that asks the macro its own way",
               {"tests/tree/t.c": "#if defined(GZ_SOLO_TEST_BUILD) && !defined(OTHER)\nint solo;\n#endif\n"}, now, 0),
              ("a lock in the release branch of a block of the copies", cut("row 6", "#ifdef GZ_SOLO_TEST_BUILD\n#else"), now, 0),
+             ("a function and a constant under the macro in a header", {"core/tree/include/gazpacho/solo.h":
+              "#ifdef __cplusplus\nextern \"C\" {\n#endif\ntypedef struct { int a; } solo_t;\n#ifdef GZ_SOLO_TEST_BUILD\n"
+              "int solo(const struct other *o);\n#define SOLO 1\n#endif\n#ifdef __cplusplus\n}\n#endif\n"}, now, 0),
+             ("a field under the macro in a folder's own header, which one library alone compiles", {"program/solo.h":
+              "typedef struct {\n    int a;\n#ifdef GZ_SOLO_TEST_BUILD\n    int b;\n#endif\n} solo_t;\n"}, now, 0),
              ("a locked function's comment changed", before("row 6", "/* a word */"), now, 0)]
     cases += [(name, change, now, 1) for name, change in opens]
     bad = 0

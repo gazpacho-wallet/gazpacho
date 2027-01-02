@@ -583,6 +583,12 @@ int gz_tree_saved_form(const gz_tree_proposal_t *p, uint8_t profile, uint8_t *fo
  * No library of a program people install is: each keeps 2 and every refusal
  * (tests/exit/check_solo_unreachable.py, ctest solo_copies_linked). */
 #ifdef GZ_SOLO_TEST_BUILD
+/* The macro by itself, as a flag gives it to a whole build, opens nothing:
+ * the copies have it with their mark, from one line of
+ * core/tree/CMakeLists.txt (D-switch8-1; ctest solo_flag_refused). */
+#ifndef GZ_SOLO_COPY_NOT_A_RELEASE
+#error "the solo tree's switch outside the test builds' own copies: the libraries people install refuse a solo tree"
+#endif
 #define GZ_TREE_BUILDER_VERSION_MAX 3u
 #else
 #define GZ_TREE_BUILDER_VERSION_MAX 2u

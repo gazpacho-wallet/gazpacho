@@ -7,6 +7,10 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# No flag opens the solo tree's locks in what people install (D-switch8-1): refused here, and at the end of this file.
+include(${CMAKE_CURRENT_SOURCE_DIR}/tools/solo-flag-refusal.cmake)
+gz_solo_refuse_flags()
+
 option(GZ_SANITIZE "Build everything (including secp256k1-zkp) with AddressSanitizer + UBSan" OFF)
 if(GZ_SANITIZE)
   add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -g)
@@ -138,6 +142,12 @@ target_compile_options(gazpacho_core PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_F
 # (gz_tree_solo_copy, gz_sg_solo_copy, gz_fund_solo_copy) which the code above it asks for, so a marked target that
 # reached a release library would not link; the ctest solo_copies_linked reads every link line of the build for the
 # other direction, and tests/program/release_build.py finds no marker in the release program.
+# The macro comes with the copies' mark GZ_SOLO_COPY_NOT_A_RELEASE, both on one line of core/tree/CMakeLists.txt: the
+# macro without the mark is a compile error (gazpacho/tree.h), and either in a flag stops the configure (D-switch8-1).
+# What the macro may do in a public header: add functions and change constants of the three libraries, never a type.
+# The libraries between (gazpacho_exit, gazpacho_lobby, gazpacho_close and others) are compiled once, without it, and
+# linked beside the copies: a field that only the copies had would be read at another place there. A header that puts
+# the macro inside a type, or a type inside its block, fails tests/exit/check_solo_unreachable.py.
 foreach(it tree signer funding)
   add_library(gazpacho_${it}_pick INTERFACE)
   target_link_libraries(gazpacho_${it}_pick INTERFACE
@@ -330,7 +340,10 @@ add_test(NAME node_solo_locked COMMAND test_node_lobby solo)
 # The zero-balance gate's last question (safety-rule.md 3a; tests/node/solo_gate.h sgn_walk): a credit only while the exit
 # engine holds the plan and the payouts of this funding. The same cases as hostile_solo_gate, over the library that can
 # make such a plan; over the one every program links, hostile_solo_gate finds no credit at all.
+# The one test of the gate that sees a credit given, so the hostile list requires it (HH-42; REQUIRED in
+# tools/check-hostile-cases.py): a gate that refused everybody would pass every other.
 add_test(NAME node_solo_gate_walk COMMAND test_node_solo solo-gate)
+set_tests_properties(node_solo_gate_walk PROPERTIES LABELS hostile)
 # Its member's end date in the whole node (exit.md 6.4a; tests/node/solo_walk.h): paid once at E over kills, a lying
 # source, a reorganisation, a full journal, a locked wallet and a second attempt; and that the library every program
 # links holds no payouts and no plan for a solo tree.
@@ -343,7 +356,6 @@ add_test(NAME node_solo_walk_locked COMMAND test_node_lobby solo-walk)
 add_test(NAME hostile_solo_switch COMMAND test_node_solo solo-switch)
 set_tests_properties(hostile_solo_switch PROPERTIES LABELS hostile)
 add_test(NAME node_solo_switch_locked COMMAND test_node_lobby solo-switch)
-set_tests_properties(node_solo_gate_walk PROPERTIES LABELS hostile)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)
@@ -1241,6 +1253,12 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/isolation/check_solo_copies.py ${CMAKE_BINARY_DIR})
   add_test(NAME solo_copies_linked_selftest
     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/isolation/check_solo_copies.py --self-test)
+  # The same macro given by a flag (rev472a M1; D-switch8-1): each way to give it to the whole build stops the
+  # configure, and every source of what people install that would read it stops the compiler. With its own faults.
+  add_test(NAME solo_flag_refused
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/isolation/check_solo_refused.py
+            ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_BINARY_DIR})
+  set_tests_properties(solo_flag_refused PROPERTIES TIMEOUT 900)
 endif()
 
 # Audit e2e, H1: the auditor's two-trees-on-one-outpoint scenario (tests/signing/test_c7_audit.c).
@@ -1303,3 +1321,6 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/tests/oracle/oracle_guard.cmake)
 if(GZ_TOWER_BENCH)
   add_subdirectory(tests/tower/bench)
 endif()
+
+# Last, when every folder and target is there: none but the test builds' copies has the solo tree's switch (D-switch8-1).
+gz_solo_refuse_targets()

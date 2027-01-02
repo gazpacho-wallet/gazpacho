@@ -285,7 +285,11 @@ With the host there, each member's balance is 0 and its wallet's total does not 
 
 ## 11. Step 7 as built (2027-01-01, job switch7)
 
-**One macro, three copies.** `GZ_SOLO_TEST_BUILD` is defined for the copies and for what links them, and for nothing else. Every line it adds sits between `#ifdef GZ_SOLO_TEST_BUILD` and its `#else` or `#endif`; with the macro undefined each file is the text before the switch, which `tests/exit/check_solo_unreachable.py` holds: the release view of every source, each function with a lock word for word, and each line of the switch in its place. The release libraries' objects are compared with the base's, object by object (`tools/compare-release-objects.py`).
+**One macro, three copies.** `GZ_SOLO_TEST_BUILD` is defined for the copies and for what links them, and for nothing else. Every line it adds sits between `#ifdef GZ_SOLO_TEST_BUILD` and its `#else` or `#endif`; with the macro undefined each file is the text before the switch, which `tests/exit/check_solo_unreachable.py` holds: the release view of every source, each function with a lock word for word, and each line of the switch in its place. The release libraries' objects are compared with the base's, object by object (`tools/compare-release-objects.py`: a measurement made once by hand, gcc Release; no CI job repeats it).
+
+**No flag is the switch (2027-01-02, D-switch8-1).** The macro given to a whole build by a flag would have compiled the libraries people install as the copies. It is refused twice. The configure stops when a flag, the environment or a folder's options name the macro, the copies' mark or the two older switches (`tools/solo-flag-refusal.cmake`, at the top and at the end of the top-level `CMakeLists.txt`). And the macro does not compile without the copies' mark `GZ_SOLO_COPY_NOT_A_RELEASE`, which one line of `core/tree/CMakeLists.txt` gives with it; the release program does not compile with the macro at all. The ctest `solo_flag_refused` tries each way.
+
+**What the macro may do in a public header:** add functions and change constants, never a type. The libraries between the copies are compiled once, without it (`check_solo_unreachable.py`, `type_findings`).
 
 | Row | In the copies |
 |---|---|
@@ -294,7 +298,7 @@ With the host there, each member's balance is 0 and its wallet's total does not 
 | 6, 12 | `GZ_TREE_BUILDER_VERSION_MAX` is 3 in the copy of `core/tree`, so a saved solo tree loads there; the lock's line stays in both |
 | 7, 9 | The node's one shared rebuild takes the solo branch from record 54; the reservation names the member's own output of the last transaction of its path |
 | 8, 11, 19, 20 | Open by the constant, in the copies alone |
-| 10 | The signer's copy knows the solo shape and rebuilds it by the hold's rebuild, for a design-2 proposal with record 54 and for no other: record 56 without record 54 goes on to the release's own lines and is refused where the release signer refuses it (D-switch7-13). It differs from the release signer in nothing else but `sg_solo_shape`, which shows the shape to the copy's test |
+| 10 | The signer's copy knows the solo shape and rebuilds it by the hold's rebuild, for a design-2 proposal with record 54 and for no other: record 56 without record 54 goes on to the release's own lines and is refused where the release signer refuses it (D-switch7-13). It differs from the release signer in nothing else but `sg_solo_shape`, which shows the shape to the copy's test. The host's signer puts no bound on the end height E, for a solo tree as for the leaf pair in the release: the members' signers and checks do |
 | 25 | `check_solo_unreachable.py`: "only the test build reaches it, and every release library and program still refuses by each lock"; `tests/isolation/check_solo_copies.py` (ctest `solo_copies_linked`): no release target links a copy, no copy links a release library of the three |
 | 32, 44, 45 | The lobby's view, the factory's shape and its exit cost by the form, in the test program alone |
 

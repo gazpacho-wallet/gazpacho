@@ -28,11 +28,12 @@ target_compile_options(gazpacho_tree PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_F
 # The test builds' own copy (top-level CMakeLists.txt, "The solo tree's switch"): the same sources with
 # GZ_SOLO_TEST_BUILD, under which the host proposes the solo tree and a member requires it (terms.md 4.2b). PUBLIC:
 # what is compiled against this copy reads the same gazpacho/tree.h as it does. No program people install links it.
+# The mark GZ_SOLO_COPY_NOT_A_RELEASE comes from here alone: the macro without it does not compile (D-switch8-1).
 add_library(gazpacho_tree_solo STATIC ${GZ_TREE_SOURCES})
 set_target_properties(gazpacho_tree_solo PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_tree_solo PUBLIC ${GZ_TREE_DIR}/include ${PROJECT_SOURCE_DIR}/core/gazpacho/include)
 target_compile_options(gazpacho_tree_solo PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
-target_compile_definitions(gazpacho_tree_solo PUBLIC GZ_SOLO_TEST_BUILD=1)
+target_compile_definitions(gazpacho_tree_solo PUBLIC GZ_SOLO_TEST_BUILD=1 GZ_SOLO_COPY_NOT_A_RELEASE=1)
 
 add_library(gazpacho_tree_import STATIC import/tree_import.c)
 target_link_libraries(gazpacho_tree_import PUBLIC gazpacho_tree_pick gazpacho_superscalar secp256k1)

@@ -12,7 +12,11 @@ Every object file and every linked program of BASE_BUILD (its fetched dependenci
 compared: the bytes of each section the program is made of (code, constants, data; not the debug or comment sections),
 its relocations, and the names it defines and asks for. --map OLD=NEW replaces the bytes OLD by NEW (of the same length)
 in the base's sections first: a source path the compiler wrote into a constant (__FILE__), where the two trees stand in
-folders of different names. An object of the base that the head does not have is a difference.
+folders of different names. Put the two source folders, and the two build folders, at paths of ONE LENGTH (base/ and head/,
+b-bas/ and b-rel/): a path of another length cannot be mapped, moves everything after it in the section, and the object and
+each program that holds it then differ for that alone. The commit in the build's own version text is of one length always:
+--map BASECOMMIT=HEADCOMMIT (12 figures each). No CI job runs this: it is a measurement, made once for a change that promises
+it, with one compiler and one build type, which the pull request names. An object of the base that the head does not have is a difference.
 
 Prints each object that differs with the sections that do, then the count. Exit 0 when none differs, or when those that
 do are exactly the lines of --expect FILE (one object path a line; `#` starts a comment): the differences a person has

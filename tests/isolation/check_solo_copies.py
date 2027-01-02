@@ -12,8 +12,8 @@ this check reads what the build made of them, every target of BUILD_DIR (its fla
 build.ninja):
 
   1. the macro GZ_SOLO_TEST_BUILD is given to the compiler for the targets of MAY alone: the copies, the solo node and
-     program, and the test programs over them (the solo test program, test_node_solo, and the signer tests' twins,
-     NAME_solocopy);
+     program, and the test programs over them (the solo test program, test_node_solo, and the tests' twins,
+     test_NAME_solocopy, each beside its test_NAME);
   2. a link line that names a copy, the solo node or the solo program is of a target of MAY;
   3. no link line names a library and its copy together (one program with two definitions of every function of it, of
      which the linker takes whichever comes first);
@@ -32,8 +32,18 @@ MACRO = "GZ_SOLO_TEST_BUILD"
 COPIES = {"gazpacho_tree_solo": "gazpacho_tree", "gazpacho_signer_solo": "gazpacho_signer",
           "gazpacho_signer_vectors_solo": "gazpacho_signer_vectors", "gazpacho_funding_solo": "gazpacho_funding"}
 OVER = ("gazpacho_node_test_solo", "gazpacho_program_test_solo")
-MAY = re.compile(r"^(?:%s|gazpacho-test-solo|test_node_solo|\w+_solocopy)$" % "|".join(list(COPIES) + list(OVER)))
+MAY = re.compile(r"^(?:%s|gazpacho-test-solo|test_node_solo)$" % "|".join(list(COPIES) + list(OVER)))
+# A twin: a test's own sources built once more over the copies (signer/CMakeLists.txt gz_signer_solo_twin;
+# test_tree_checks_solocopy). The ending _solocopy is theirs alone: the name is a twin's only when it is a test's and that
+# test is a target of the build too.
+TWIN = re.compile(r"^(test_\w+)_solocopy$")
 LIB = re.compile(r"(?:^|[\s/])lib([\w-]+)\.a(?=\s|$)")
+
+
+def is_copy(name, names):
+    """1 when the target `name` may have the macro and the copies, in a build whose targets are `names`."""
+    twin = TWIN.match(name)
+    return MAY.match(name) is not None or (twin is not None and twin.group(1) in names)
 
 
 def targets(build):
@@ -81,7 +91,7 @@ def findings(build):
         return ["%s: no target found (no flags.make, link.txt or build.ninja): not a build folder" % build]
     out, seen = [], 0
     for name, (defines, libs) in sorted(got.items()):
-        may = MAY.match(name) is not None
+        may = is_copy(name, got)
         if re.search(r"-D\s*%s\b" % MACRO, defines):
             seen += 1
             if not may:
@@ -125,6 +135,7 @@ def self_test():
                                "cc main.c.o -o gazpacho-test-solo libgazpacho_program_test_solo.a "
                                "../core/node/libgazpacho_node_test_solo.a ../core/tree/libgazpacho_tree_solo.a "
                                "../signer/libgazpacho_signer_solo.a ../core/funding/libgazpacho_funding_solo.a\n"),
+        "test_signer": ("C_DEFINES = \n", "cc t.c.o -o test_signer libgazpacho_signer.a ../core/tree/libgazpacho_tree.a\n"),
         "test_signer_solocopy": ("C_DEFINES = -DGZ_SOLO_TEST_BUILD=1\n",
                                  "cc t.c.o -o test_signer_solocopy libgazpacho_signer_solo.a ../core/tree/libgazpacho_tree_solo.a\n"),
     }
@@ -158,6 +169,9 @@ def self_test():
         ("the solo program links a library and its copy",
          with_("gazpacho-test-solo", link=solo[1].replace("\n", " ../core/tree/libgazpacho_tree.a\n")), 1),
         ("a test of the leaf pair named like a copy's", with_("test_tree_checks", link="cc t.o -o test_tree_checks libgazpacho_tree.a\n"), 0),
+        ("a program that only takes a twin's ending", with_("gazpacho-tower_solocopy",
+         link="cc t.o -o gazpacho-tower_solocopy /x/libgazpacho_signer_solo.a\n"), 1),
+        ("a twin of no test", with_("test_tower_solocopy", "C_DEFINES = -DGZ_SOLO_TEST_BUILD=1\n"), 1),
         ("no release program", {k: v for k, v in good.items() if k != "gazpacho"}, 1),
         ("no solo program", {k: v for k, v in good.items() if k != "gazpacho-test-solo"}, 1),
         ("nothing compiled with the macro", {k: (v[0].replace("-DGZ_SOLO_TEST_BUILD=1", ""), v[1]) for k, v in good.items()}, 1),

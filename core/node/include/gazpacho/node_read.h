@@ -29,6 +29,9 @@ int gz_node_funding_read(const gz_node_t *node, const uint8_t scope[32], const u
                          gz_node_funding_t *out);
 
 #ifdef GZ_SOLO_TEST_BUILD
+#ifndef GZ_SOLO_COPY_NOT_A_RELEASE
+#error "the solo tree's switch outside the test builds' own copies"
+#endif
 /* The test builds' node of the solo tree alone (docs/design-2026-12/SOLO-SWITCHES.md row 45): the form of the tree of
  * the factory of `scope` funded by `txid`, by the records of the proposal this node signed and saved (gz_tree_saved_form:
  * GZ_TREE_FORM_D2_RULE0, _D2_RULE1 or _SOLO), or 0 (GZ_TREE_FORM_NONE) when the node holds no such design-2 round or
