@@ -248,7 +248,7 @@ def restart_all(r):
     # outcome 5: the folders as they are while the factory is Live (nothing runs), kept for release_refuses
     for who in ("host", "m1"):
         shutil.rmtree(os.path.join(r.w.work, "live-" + who), ignore_errors=True)
-        shutil.copytree(os.path.join(r.w.work, who), os.path.join(r.w.work, "live-" + who))
+        copy_folder(os.path.join(r.w.work, who), os.path.join(r.w.work, "live-" + who))
     r.script, r.index = {}, {}
     forms = {}
     for who in ("host",) + MEMBERS:
@@ -437,7 +437,7 @@ def release_refuses(r, libs, release):
         if release:
             copy = os.path.join(r.w.work, "copy-release-%s-%s" % (when, who))
             shutil.rmtree(copy, ignore_errors=True)
-            shutil.copytree(src, copy)
+            copy_folder(src, copy)
             was = tree_hash(copy, ("lock",))
             # a test network by name, never the program's default: the folder's own (the local test chain) is one the
             # program people install does not have, so what refuses here is the folder's network, before any lock
@@ -452,7 +452,7 @@ def release_refuses(r, libs, release):
         if libs:
             copy = os.path.join(r.w.work, "copy-libs-%s-%s" % (when, who))
             shutil.rmtree(copy, ignore_errors=True)
-            shutil.copytree(src, copy)
+            copy_folder(src, copy)
             was = dump_journal(copy, r.w.exe)
             a = unlock_args([libs, "--data-dir", copy, "--role", role, "--name", who, "--test-regtest", "--no-chain",
                              "--no-interface", "--test-engines", "0", "--test-commands"] + conn)
@@ -471,6 +471,24 @@ def release_refuses(r, libs, release):
                  "its journal holds every record as it was and no new one: only the %d starts are counted" % (len(now) - len(was)))
 
 
+def at_node(r):
+    """The funding transaction as the node has it, its id then in r.funding; None, said as a failed check, when it does not
+    come. The host queues it when the round ends and sends it a moment later."""
+    tx, end = chain_tx(r.rt, r.funding), time.time() + 60
+    while not tx and time.time() < end and r.refusal() is None:
+        time.sleep(0.2)
+        tx = chain_tx(r.rt, r.funding)
+    if not r.ok(bool(tx), "the node has the funding the host sent (refused: %s)" % (r.refusal(),)):
+        return None
+    r.funding = tx.get("txid", r.funding)
+    return tx
+
+
+def copy_folder(src, to):
+    """A wallet folder of a program that is down, copied whole but for a socket it left behind (*.sock), which is no file."""
+    shutil.copytree(src, to, ignore=shutil.ignore_patterns("*.sock"))
+
+
 def case(exe, work, rt, name, folder, host_stays, libs=None, release=None):
     r = Run(exe, work, rt, name, folder)
     try:
@@ -479,13 +497,9 @@ def case(exe, work, rt, name, folder, host_stays, libs=None, release=None):
         if r.funding is None:
             stopped(r)
             return
-        tx, end = chain_tx(rt, r.funding), time.time() + 60
-        while not tx and time.time() < end and r.refusal() is None:   # queued at the host: sent a moment later
-            time.sleep(0.2)
-            tx = chain_tx(rt, r.funding)
-        if not r.ok(bool(tx), "the node has the funding the host sent (refused: %s)" % (r.refusal(),)):
+        tx = at_node(r)
+        if not tx:
             return
-        r.funding = tx.get("txid", r.funding)
         funded(r, tx)
         if not r.ok(bury(rt, [p for _, p in r.all()], r.t), "it is buried, and every party is Live by its own chain view"):
             return
