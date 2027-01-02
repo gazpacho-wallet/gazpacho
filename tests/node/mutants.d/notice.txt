@@ -1,0 +1,11 @@
+# What the member is shown of its host's notice (core/node/chanpart.c gz_chp_rec_hint, chan_notice). Each is killed by
+# node_lobby: tests/node/hostrec_chan.h, and hint-after-exit in tests/node/chan_ready.h. Format: tests/node/mutants.txt.
+hint-not-shown	core/node/chanpart.c	    return gz_view_attention_forcing(c, k->scope, name, from, by, why, 0, out);	    return GZ_OK;
+hint-said-twice	core/node/chanpart.c	if (k->hint.shown && k->hint.from == from && k->hint.by == by && k->hint.why == why) return GZ_OK;	if (0) return GZ_OK;
+hint-from-stale	core/node/chanpart.c	k->hint.shown && k->hint.from == from && k->hint.by == by	k->hint.shown && k->hint.by == by
+hint-by-stale	core/node/chanpart.c	k->hint.from == from && k->hint.by == by && k->hint.why == why	k->hint.from == from && k->hint.why == why
+hint-why-stale	core/node/chanpart.c	k->hint.by == by && k->hint.why == why) return	k->hint.by == by) return
+hint-stays	core/node/chanpart.c	if (k->hint.shown && hint_over(c, k)) {	if (0) {
+hint-after-end	core/node/chanpart.c	if (!k || hint_over(c, k)) return GZ_OK;	if (!k) return GZ_OK;
+hint-after-exit	core/node/chanpart.c	return k->on_chain || (x && x->ended);	return k->on_chain || (x && 0);
+hint-forgets-not	core/node/chanpart.c	            k->hint.shown = 0;	            k->hint.shown = 1;

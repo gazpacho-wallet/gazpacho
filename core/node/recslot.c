@@ -645,26 +645,35 @@ static int link_key(gz_node_t *c, const rec_t *f, uint32_t i, uint8_t out[33])
     return gz_chp_rec_link_key(c, f->plan.scope, f->key[i], &op, out);                 /* RULE-NODE:REC_NOTICE_LINK */
 }
 
-static gz_status_t send_note(gz_node_t *c, rec_t *f, uint32_t i, gz_action_list_t *out)
+gz_status_t gz_rec_send_notice(const gz_link_t *l, const uint8_t scope[32], uint32_t from, uint32_t by, uint8_t why, int *sent,
+                               gz_action_list_t *out)
 {
     gz_action_t a = { .kind = GZ_ACTION_SEND };
     uint8_t b[GZ_XF_NOTICE_MSG_LEN];
+    *sent = gz_xf_notice_msg_encode(from, by, why, b, sizeof b) == sizeof b;
+    if (!*sent) return GZ_OK;
+    a.u.send.link = *l;
+    a.u.send.kind = (uint16_t)GZ_XF_NOTICE_KIND;
+    memcpy(a.u.send.scope, scope, 32);
+    a.u.send.records.data = b;
+    a.u.send.records.len = sizeof b;
+    return gz_action_list_add(out, &a);
+}
+
+static gz_status_t send_note(gz_node_t *c, rec_t *f, uint32_t i, gz_action_list_t *out)
+{
     gz_link_t l;
-    int k;
+    gz_status_t st;
+    int k, sent;
     memset(&l, 0, sizeof l);
     if (!f->note[i].have || f->note[i].sent || !c->cfg.keys.host_pub(c->cfg.keys.ctx, l.local.key)) return GZ_OK;
     if (!link_key(c, f, i, l.remote.key)) return GZ_OK;
     k = np_conn_find(c, &l);
     if (k < 0 || !c->np.conns[k].connected || c->np.conns[k].closing) return GZ_OK;
-    if (gz_xf_notice_msg_encode(f->note[i].from, f->note[i].by, f->note[i].why, b, sizeof b) != sizeof b)
-        return gz_c_bug(c, ENG_EXIT);
-    a.u.send.link = l;
-    a.u.send.kind = (uint16_t)GZ_XF_NOTICE_KIND;
-    memcpy(a.u.send.scope, f->plan.scope, 32);
-    a.u.send.records.data = b;
-    a.u.send.records.len = sizeof b;
+    st = gz_rec_send_notice(&l, f->plan.scope, f->note[i].from, f->note[i].by, f->note[i].why, &sent, out);
+    if (!sent) return gz_c_bug(c, ENG_EXIT);
     f->note[i].sent = 1;
-    return gz_action_list_add(out, &a);
+    return st;
 }
 
 gz_status_t gz_rec_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out)
@@ -683,12 +692,14 @@ gz_status_t gz_rec_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *ou
     return st;
 }
 
-/* The member: a hint, on its own link with the host of a channel it holds there; a line and nothing else. */
+/* The member: a hint, on its own link with the host of a channel it holds there. A line, and the person is shown what
+ * the host said; no date, no exit, no payment and no record reads it (messages.md 15.1). */
 gz_status_t gz_rec_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out)
 {
     uint32_t from, by;
     uint8_t why;
     line_t t;
+    gz_status_t st;
     if (c->cfg.host || !gz_chp_rec_peer(c, ev->u.message.scope, &ev->u.message.link)) return np_log(c, out, "rec-notice-dropped");
     if (!gz_xf_notice_msg_decode(ev->u.message.records.data, ev->u.message.records.len, &from, &by, &why))
         return np_log(c, out, "rec-notice-bad");
@@ -698,7 +709,8 @@ gz_status_t gz_rec_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t 
     l_str(&t, " by=");
     l_u64(&t, by);
     l_str(&t, why == GZ_XF_WHY_CHANNEL_FAILED ? " why=channel_failed" : " why=end_of_life");
-    return np_log(c, out, t.s);
+    if ((st = np_log(c, out, t.s)) != GZ_OK) return st;
+    return gz_chp_rec_hint(c, ev->u.message.scope, &ev->u.message.link, from, by, why, out);
 }
 
 /* ---- a round ------------------------------------------------------------------------------ */

@@ -168,6 +168,7 @@ static uint64_t chp_fee_ceiling(const gz_node_t *c, const uint8_t scope[32])
 #define CHP_CMD_GATE 0x7e95u
 #define CHP_CMD_LEAVE 0x7e97u     /* S3-4: the towers, the watch disarmed, the stand-in plan's E (cmd_leave) */
 #define CHP_CMD_HOSTPAY 0x7e98u   /* the host pays a member's invoice (payment.md 15a; cmd_hostpay) */
+#define CHP_CMD_NOTICE 0x7e99u    /* the host sends force_notice (messages.md 15.1; cmd_notice) */
 #define CHP_CMD_RESERVE 0x7e96u   /* B9-4: chp_index_reserve, as the creation round will call it (B9-5) */
 
 static chp_t *P(gz_node_t *c) { return c->chp; }
@@ -4771,16 +4772,43 @@ int gz_chp_rec_link_key(gz_node_t *c, const uint8_t scope[32], const uint8_t key
     return 1;
 }
 
-int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t *link)
+static chp_chan_t *hint_chan(const gz_node_t *c, const uint8_t scope[32], const gz_link_t *link)
 {
-    if (!c->chp_on || c->cfg.host) return 0;
+    if (!c->chp_on || c->cfg.host) return NULL;
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
-        const chp_chan_t *k = &c->chp->ch[i];
+        chp_chan_t *k = &c->chp->ch[i];
         if (k->used && k->role == GZ_CH_SIDE_MEMBER && k->have_link && memcmp(k->scope, scope, 32) == 0 &&
             np_same_link(&k->link, link))
-            return 1;                                                                             /* RULE-NODE:REC_NOTICE_OWN_HOST */
+            return k;                                                                             /* RULE-NODE:REC_NOTICE_OWN_HOST */
     }
-    return 0;
+    return NULL;
+}
+
+int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t *link)
+{
+    return hint_chan(c, scope, link) != NULL;
+}
+
+/* Nothing is left of what the host announced: the channel's output was spent, or the factory's exit is over. */
+static int hint_over(gz_node_t *c, const chp_chan_t *k)
+{
+    const gz_xe_t *x = gz_xs_find(c, k->scope);
+    return k->on_chain || (x && x->ended);
+}
+
+gz_status_t gz_chp_rec_hint(gz_node_t *c, const uint8_t scope[32], const gz_link_t *link, uint32_t from, uint32_t by, uint8_t why,
+                            gz_action_list_t *out)
+{
+    chp_chan_t *k = hint_chan(c, scope, link);
+    uint8_t name[32];
+    if (!k || hint_over(c, k)) return GZ_OK;                                                      /* RULE-NODE:HINT_OVER */
+    if (k->hint.shown && k->hint.from == from && k->hint.by == by && k->hint.why == why) return GZ_OK;   /* said again */
+    k->hint.from = from;
+    k->hint.by = by;
+    k->hint.why = why;
+    k->hint.shown = 1;
+    chp_name(k, name);
+    return gz_view_attention_forcing(c, k->scope, name, from, by, why, 0, out);                   /* RULE-NODE:HINT_SHOWN */
 }
 #endif
 
@@ -5884,6 +5912,13 @@ static gz_status_t chan_notice(gz_node_t *c, gz_action_list_t *out)
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
         chp_chan_t *k = &p->ch[i];
         uint8_t why, name[32], code = chan_notice_of(c, k, &why);
+#ifdef GZ_TEST_KINDS
+        if (k->hint.shown && hint_over(c, k)) {
+            chp_name(k, name);
+            if ((st = gz_view_attention_forcing(c, k->scope, name, 0, 0, 0, 1, out)) != GZ_OK) break;   /* RULE-NODE:HINT_WITHDRAWN */
+            k->hint.shown = 0;
+        }
+#endif
         if (k->stop_due) continue;   /* channel.md 12.3: on record first; its save is a later step's: RULE-NODE:STOP_SHOWN_SAVED */
         if (code == k->att_code && why == k->att_why) continue;
         chp_name(k, name);
@@ -7922,6 +7957,22 @@ static gz_status_t cmd_leave(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out
     if (gz_rec_find(cmd, 22, &v) == 1 && v.len == 1) k->full = v.data[0] ? 1 : 0;
     return result(out, cmd, 200, NULL);
 }
+
+/* CHP_CMD_NOTICE {12 channel id, 14 force_from (u32), 16 force_by (u32), 18 why (one byte)}: the host's force_notice to
+ * that channel's member, by the recovery's own sender (recslot.c). For a program test of the message on the wire: the
+ * recovery sends it only for a funded solo tree. */
+static gz_status_t cmd_notice(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    const chp_chan_t *k = find_cmd(P(c), cmd);
+    gz_bytes_t f, b, w;
+    gz_status_t st;
+    int sent;
+    if (!k || !k->have_link || k->role != GZ_CH_SIDE_HOST) return result(out, cmd, 404, "no_channel");
+    if (!fix(cmd, 14, 4, &f) || !fix(cmd, 16, 4, &b) || !fix(cmd, 18, 1, &w)) return result(out, cmd, 400, "bad_value");
+    st = gz_rec_send_notice(&k->link, k->scope, gz_get_u32(f.data), gz_get_u32(b.data), w.data[0], &sent, out);
+    if (st != GZ_OK) return st;
+    return sent ? result(out, cmd, 200, NULL) : result(out, cmd, 400, "bad_value");
+}
 #endif
 
 static gz_status_t on_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
@@ -7945,6 +7996,7 @@ static gz_status_t on_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *ou
     case CHP_CMD_HOSTPAY: return cmd_hostpay(c, cmd, out);
     case CHP_CMD_GATE: return cmd_gate(c, cmd, out);
     case CHP_CMD_LEAVE: return cmd_leave(c, cmd, out);
+    case CHP_CMD_NOTICE: return cmd_notice(c, cmd, out);
     }
 #endif
     switch (code) {

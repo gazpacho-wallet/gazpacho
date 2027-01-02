@@ -529,6 +529,13 @@ typedef struct {
      * stop_early: the other side's came while the channel was not bound (not on record: it is said again once a connection) */
     uint8_t stop_why, stop_due, stop_told, stop_early;
     uint8_t att_code, att_why;      /* the attention item shown for this channel, 0 none (chan_notice) */
+#ifdef GZ_TEST_KINDS
+    /* force_notice, as the host last said it, this run (not saved: the host says it at every connection); shown only */
+    struct {
+        uint32_t from, by;
+        uint8_t why, shown;
+    } hint;
+#endif
 } chp_chan_t;
 
 /* ---- the payment part (chanpart.c; SL2-E2b): the payment engine over the
@@ -1592,6 +1599,9 @@ gz_status_t gz_view_attention_gate_failed(gz_node_t *c, const uint8_t scope[32],
  * of the name, with the factory's view id when one is kept. `gone`: withdrawn. */
 gz_status_t gz_view_attention_channel(gz_node_t *c, const uint8_t scope[32], const uint8_t name[32], uint8_t code, uint8_t why,
                                       int gone, gz_action_list_t *out);
+/* forcing_announced (local-api.md 11.4): what the host's force_notice said, "att_fn_"; `gone` withdraws it. */
+gz_status_t gz_view_attention_forcing(gz_node_t *c, const uint8_t scope[32], const uint8_t name[32], uint32_t from, uint32_t by,
+                                      uint8_t why, int gone, gz_action_list_t *out);
 /* A member's exit that is due and has not started (docs/notes/d2-open.md 6.5): the item exit_not_started (at_risk,
  * local-api.md 11.4), "att_xn_" and 16 hex digits of `id` (a funding txid of the lobby's; never the fingerprint),
  * naming the factory by its view id when one is kept. `gone`: withdrawn. */
@@ -1839,6 +1849,12 @@ gz_status_t gz_chp_rec_stop(gz_node_t *c, const uint8_t scope[32], const uint8_t
 /* The key that member's link has, its contribution key: what its host sends the notice to. 0 for no such channel. */
 int gz_chp_rec_link_key(gz_node_t *c, const uint8_t scope[32], const uint8_t key[33], const gz_outpoint_t *op, uint8_t out[33]);
 int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t *link);
+/* The person is shown what that host said (forcing_announced, local-api.md 11.4), and nothing else comes of it. */
+gz_status_t gz_chp_rec_hint(gz_node_t *c, const uint8_t scope[32], const gz_link_t *link, uint32_t from, uint32_t by, uint8_t why,
+                            gz_action_list_t *out);
+/* force_notice to one link (recslot.c): the recovery's, and the test command's. *sent 0: not three values it may have. */
+gz_status_t gz_rec_send_notice(const gz_link_t *l, const uint8_t scope[32], uint32_t from, uint32_t by, uint8_t why, int *sent,
+                               gz_action_list_t *out);
 #endif
 /* Design 2 (G2), the signing engine's commit0 hook (signing.h; docs/notes/d2-open.md 3.2 R6, SL2-B9 B9-5): has
  * commitment 0 been stored for round r's channels? Member: its own channel, the one its channel_index

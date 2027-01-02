@@ -398,6 +398,8 @@
     /* local-api.md 11.4; exit.md 6.7, channel.md 12.3 */
     restored_channel_at_risk: "This wallet came back from a backup, so what it knows of a channel may be old. The channel is stopped and Gazpacho asks the host to close it. Until that is on the chain, your balance in it is at risk. Keep Gazpacho running.",
     channel_not_usable: "A channel is stopped and no payment runs over it: one side came back from a backup, or this wallet could not set it up. What you hold in it stays yours and is paid out at the factory's end date, or earlier if you leave.",
+    /* local-api.md 11.4; messages.md 15.1: the host's word, with its blocks in forcingText */
+    forcing_announced: "The host of one of your factories says it will close your channel there itself, on the chain. This is only what the host says. Gazpacho has not checked it and changes nothing because of it. You need do nothing but keep Gazpacho running as usual: what you hold in the channel stays yours.",
     /* local-api.md 11.4; docs/notes/d2-open.md 6.5 */
     exit_not_started: "A factory is past its end date and Gazpacho has not started leaving it yet: it cannot tell which of the lobby's attempts was funded, or it holds no exit plan for the one that was. Nothing is lost by waiting. If this stays, check that this wallet can reach its chain sources.",
     funding_unwatched: "A factory you signed is not being watched for its funding. Gazpacho signs nothing more for it until it is.",
@@ -547,10 +549,21 @@
   /* The sign-in page (IL-6): waiting without a session, and the idle lock's end */
   var IDLE_WAITING_SIGNIN = "Gazpacho has not locked itself yet, because something of yours needs it unlocked. Sign in to see what.";
   function idleLockedText(afterS) { return "Locked after " + minutesOf(afterS) + " without use"; }
+  /* The host's force_notice (messages.md 15.1): the two blocks it named, as its word and not as a date of this wallet's */
+  function forcingText(p) {
+    var from = p && p.host_says_from_height, by = p && p.host_says_by_height;
+    if (typeof from !== "number" || typeof by !== "number") return attention.forcing_announced;
+    return "The host of one of your factories says it will close your channel there itself, on the chain, " +
+      (p.why === "channel_failed" ? "because the channel failed" : "because the factory nears its end") +
+      ". It says it starts at block " + u.number(from) + " at the earliest and block " + u.number(by) + " at the latest. " +
+      "This is only what the host says. Gazpacho has not checked it and changes nothing because of it. " +
+      "You need do nothing but keep Gazpacho running as usual: what you hold in the channel stays yours.";
+  }
   /* An attention item's sentence: from its params where the code needs them */
   function attentionText(a) {
     if (a && a.code === "idle_lock_waiting") return idleWaitingText(a.params);
     if (a && a.code === "lock_not_done") return lockNotDoneText(a.params);
+    if (a && a.code === "forcing_announced") return forcingText(a.params);
     return known(attention, a ? a.code : null);
   }
 

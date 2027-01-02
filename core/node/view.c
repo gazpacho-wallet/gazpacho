@@ -618,6 +618,30 @@ gz_status_t gz_view_attention_channel(gz_node_t *c, const uint8_t scope[32], con
     return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, gone, &last, 1, out);
 }
 
+gz_status_t gz_view_attention_forcing(gz_node_t *c, const uint8_t scope[32], const uint8_t name[32], uint32_t from, uint32_t by,
+                                      uint8_t why, int gone, gz_action_list_t *out)
+{
+    static const char H[] = "0123456789abcdef";
+    vw_t w = {c->view.body, sizeof c->view.body, 0, 0};
+    uint64_t last = 0;
+    char id[24];
+    const char *fid = gone ? NULL : gz_api_local_id(c, scope);
+    size_t k = 0;
+    for (const char *p = "att_fn_"; *p; p++) id[k++] = *p;
+    for (int i = 0; i < 8; i++) { id[k++] = H[name[i] >> 4]; id[k++] = H[name[i] & 15]; }
+    id[k] = 0;
+    if (!gone) {
+        put8(&w, GZ_VAT_CODE, GZ_ATT_FORCING_ANNOUNCED);
+        put64(&w, GZ_VAT_SINCE, wall(c));
+        put8(&w, GZ_VAT_WHY, why);
+        if (fid && fid[0]) put(&w, GZ_VAT_FACTORY_ID, fid, slen(fid));
+        put32(&w, GZ_VAT_FORCE_FROM, from);
+        put32(&w, GZ_VAT_FORCE_BY, by);
+        if (w.bad) return gz_c_bug(c, ENG_NODE);
+    }
+    return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, gone, &last, 1, out);
+}
+
 gz_status_t gz_view_attention_exit_waits(gz_node_t *c, const uint8_t scope[32], const uint8_t id8[8], int gone,
                                          gz_action_list_t *out)
 {
