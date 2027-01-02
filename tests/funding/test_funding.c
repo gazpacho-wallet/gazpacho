@@ -1761,7 +1761,7 @@ static void test_tree_profile_c4(void)
             CHECK(gz_rec_find(u->jrec[pr].bytes, 8, &f8) == 1 && f8.len == 20 && memcmp(f8.data, pin, 20) == 0);
             CHECK(gz_rec_find(u->jrec[pr].bytes, 10, &f10) == 1 && f10.len == 4 && gz_get_u32(f10.data) == GZ_FUND_BUILDER_VERSION);
             CHECK(gz_rec_find(u->jrec[pr].bytes, 12, &f12) == 1 && f12.len == 4 && gz_get_u32(f12.data) == 1005);
-            {   /* a start loads it, whatever it says; one that is not as written in its fields is refused */
+            {   /* a start loads it, whatever it says and whatever its shape */
                 ft_t *w = ft_restart(u);
                 gz_batch_id_t b = { 1, 1 };
                 uint8_t bad[256];
@@ -1791,13 +1791,22 @@ static void test_tree_profile_c4(void)
                     gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), ver == 5 ? UINT32_MAX : ver);
                     CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);       /* kills fund-version-judged */
                 }
-                r.bytes.len = L - 1;                                               /* cut short */
+                /* Its shape neither (rev474b H-1b; until then a short one was refused here, and with it the whole start):
+                 * the node names the factory of it and locks that one. */
                 memcpy(bad, u->jrec[pr].bytes.data, L);
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                for (size_t cut = 0; cut < L; cut++) {                             /* cut short anywhere, and empty */
+                    r.bytes.len = cut;
+                    CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);        /* kills fund-profile-shape-judged */
+                }
+                CHECK(L + 3 <= sizeof bad);
+                memcpy(bad + L, "\016\001\001", 3);                                 /* an even field more, 14 */
+                r.bytes.len = L + 3;
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);            /* kills fund-profile-field-judged */
+                CHECK(gz_fund_scope_state(&w->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
                 free(w);
-                w = ft_new(1, GZ_HOST_FUNDING_AUTO);                                /* a host has none */
+                w = ft_new(1, GZ_HOST_FUNDING_AUTO);                                /* a host writes none: a line of the node's */
                 r.bytes.len = L;
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);            /* kills fund-profile-host-judged */
                 free(w);
             }
         }

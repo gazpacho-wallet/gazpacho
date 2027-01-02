@@ -673,6 +673,7 @@ void gz_xs_want_plan(gz_node_t *c, const uint8_t scope[32])
 static gz_status_t xs_plan_scope(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out)
 {
     int lv = xs_live_find(c, scope), i = xs_find(c, scope);
+    if (gz_vs_dropped(c, scope)) return xs_pend_drop(c, scope), GZ_OK;   /* what it did before is not known: none anew */   /* RULE-NODE:VS_NOT_PLANNED_AGAIN */
     const gz_outpoint_t *funding = lv >= 0 && c->xs_live[lv].has_funding ? &c->xs_live[lv].funding : NULL;
     const xs_att_t *a;
     int sure;
@@ -1794,6 +1795,14 @@ int gz_xs_recovering(gz_node_t *c, const uint8_t scope[32])
 }
 
 /* ---- load, resume, handle ------------------------------------------------------- */
+
+void gz_xs_forget(gz_node_t *c, const uint8_t scope[32])
+{
+    const int i = gz_xs_on(c) ? xs_find(c, scope) : -1;
+    if (i >= 0) c->xs_used[i] = 0;
+    for (size_t k = 0; c->xs_mem && k < c->xs_att_cap; k++)
+        if (xs_att(c, k)->used && memcmp(xs_att(c, k)->held.scope, scope, 32) == 0) xs_att(c, k)->used = 0;
+}
 
 gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
 {

@@ -3137,6 +3137,7 @@ static void reset_rounds(gz_sign_t *e)
     e->next_seq = 0;
     e->attempts = 0;
     e->load_have_prop = 0;
+    e->load_bad_prop = 0;
     e->load_prop_len = 0;
     e->resume_at = 0;
     drop_keys(e);
@@ -3187,11 +3188,18 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
     case GZ_SIGN_REC_ROUND_PROPOSAL:
         /* kept until the round_started of its batch, which names its tier and our key */
         if (gz_rmsg_fields(b, len, T_PROPOSAL, NFIELDS(T_PROPOSAL), g, NULL) != GZ_RMSG_OK ||
-            !gz_sign_decode(g[1].v, g[1].len, &m) || m.kind != GZ_SIGN_MSG_PROPOSE || !same(m.round_id, g[0].v, 32)) return 0;
+            !gz_sign_decode(g[1].v, g[1].len, &m) || m.kind != GZ_SIGN_MSG_PROPOSE || !same(m.round_id, g[0].v, 32)) {
+            if (!e->cfg.damaged || e->cfg.damaged(e->cfg.hook_ctx, NULL, NULL, 0, NULL) != 1) return 0;   /* RULE:DAMAGED_ASKED */
+            e->load_bad_prop = 1;                   /* its round_started, next in the batch, says which round it was */
+            *pending_proposal = NULL;
+            return 1;
+        }
         *pending_proposal = g[1].v; *pending_len = g[1].len;
         return 1;
     case GZ_SIGN_REC_ROUND_STARTED: {
         const uint8_t *id;
+        const int bad = e->load_bad_prop;
+        e->load_bad_prop = 0;
         if (gz_rmsg_fields(b, len, T_STARTED, NFIELDS(T_STARTED), g, NULL) != GZ_RMSG_OK) return 0;
         id = g[0].v; t = g[4].v[0];
         r = find(e, id);
@@ -3201,6 +3209,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
              * (a restore), or of a scope whose keys the hook no longer gives: never derived, never resumed. */
             int current = 0, newer = 0;
             uint8_t pp;
+            if (!*pending_proposal && bad) return refuse_id(e, id);                      /* RULE:DAMAGED_REFUSED */
             if (!*pending_proposal) return is_known(e, id);   /* a later tier of a round that left memory or is refused */
             /* the key the way the saved proposal's purpose signs (via_port): a creation's if it does not decode */
             if (gz_sign_decode(*pending_proposal, *pending_len, &m)) {
@@ -3229,7 +3238,9 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
                  * A builder that no longer rebuilds it (the lobby's records changed, or are gone):
                  * refused, never resumed. So is one with a record this software does not know: newer
                  * software's, whose factory the node locks down (journal.md 9.4). */
-                return why == GZ_SIGN_WHY_BUILD || why == GZ_SIGN_WHY_IGNORE || newer ? refuse_id(e, id) : 0;   /* RULE:REPLAY_NEWER */
+                return why == GZ_SIGN_WHY_BUILD || why == GZ_SIGN_WHY_IGNORE || newer ||               /* RULE:REPLAY_NEWER */
+                       (e->cfg.damaged && e->cfg.damaged(e->cfg.hook_ctx, m.scope, m.records, m.records_len, id) == 1)   /* RULE:DAMAGED_READ */
+                           ? refuse_id(e, id) : 0;
             }
             *pending_proposal = NULL;
             if (!(r = adopt(e, 1))) return 0;
@@ -3425,12 +3436,12 @@ gz_status_t gz_sign_load(gz_sign_t *e, const gz_record_t *rec, gz_batch_id_t at)
     if (!e || !rec) return GZ_ERR_ARGUMENT;
     if ((rec->type >> 16) != GZ_SIGN_REC_AREA) return fail_engine(e, GZ_ERR_CORRUPT);
     /* A proposal without its round_started: the batch ended before it. */
-    if (e->load_have_prop && (at.incarnation != e->load_batch.incarnation || at.sequence != e->load_batch.sequence))
+    if ((e->load_have_prop || e->load_bad_prop) && (at.incarnation != e->load_batch.incarnation || at.sequence != e->load_batch.sequence))
         return fail_engine(e, GZ_ERR_CORRUPT);
     p = e->load_have_prop ? e->load_prop : NULL;
     plen = e->load_have_prop ? e->load_prop_len : 0;
     if (!replay(e, rec, &p, &plen)) return fail_engine(e, GZ_ERR_CORRUPT);
-    if (!p) { e->load_have_prop = 0; return GZ_OK; }
+    if (!p) { e->load_have_prop = 0; if (e->load_bad_prop) e->load_batch = at; return GZ_OK; }
     if (p != e->load_prop) {
         if (plen > sizeof e->load_prop) return fail_engine(e, GZ_ERR_CORRUPT);
         memcpy(e->load_prop, p, plen);
@@ -3457,7 +3468,7 @@ gz_status_t gz_sign_resume(gz_sign_t *e, gz_action_list_t *out, int *more)
     size_t count, used;
     emit_t em;
     if (!e || !out || !more) return GZ_ERR_ARGUMENT;
-    if (e->load_have_prop) return fail_engine(e, GZ_ERR_CORRUPT);    /* a proposal without its round_started */
+    if (e->load_have_prop || e->load_bad_prop) return fail_engine(e, GZ_ERR_CORRUPT);    /* a proposal without its round_started */
     count = out->count; used = out->used;
     em.out = out; em.st = GZ_OK; em.e = e;
     e->no_key = 0;

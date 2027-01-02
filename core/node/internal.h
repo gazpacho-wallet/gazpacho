@@ -1269,11 +1269,13 @@ typedef struct {
     uint8_t used, over, live;       /* over: its funding is dead or its exit ended; live: a live funding_status, or a tree_profile */
     uint8_t has_profile, profile;   /* the tree_profile saved at Live */
     uint8_t pin, doubled;           /* its builder pin is this software's; a second one says something else */
+    uint8_t unfit;                  /* one of it is not as this software writes them: a field short, missing or not known */
     uint8_t plan;                   /* an exit plan is saved, of a form this software reads */
     uint8_t unread, passed;         /* an exit record of it is of a newer form; the load passed its latest plan over */
     uint8_t has_tree, acked;        /* the tree digest acked; the round of it was found */
     uint8_t seen, newer, form;      /* a proposal of it was read: of newer software, or GZ_TREE_FORM_* (NONE: no proposal) */
     uint8_t finding, told;          /* verstart.c VS_*; its notice stands */
+    uint8_t no_exit;                /* a record of its exit is damaged: no exit of it runs here (gz_vs_drop_exit) */
     uint32_t version, records;      /* the version saved, and the one the proposal's records give */
     uint32_t seq, plan_seq;
     uint8_t scope[32], txid[32], tree[32], round[32];
@@ -1284,7 +1286,11 @@ typedef struct {
     uint32_t seq;
     uint64_t lost;                  /* records no place was left for; the first one's factory */
     int lost_said;
+    uint32_t stray;                 /* tree_profile records that name no factory, or are in a host's journal */
+    int stray_said;
     uint8_t lost_scope[32], lost_txid[32];
+    uint8_t dropped[GZ_NODE_EXIT_PLANS][32];   /* lobbies whose exit's records are damaged */
+    uint32_t n_dropped;
     size_t said;                    /* entries gz_vs_resume has taken */
 } vs_t;
 
@@ -1300,6 +1306,14 @@ uint32_t gz_vs_version(void *ctx, const uint8_t scope[32], const gz_outpoint_t *
 gz_status_t gz_vs_resume(gz_node_t *c, gz_action_list_t *out, int *done);
 /* While the exit engines load: 1 when this exit record is of an exit this software cannot read (passed over). */
 int gz_vs_pass_exit(gz_node_t *c, const gz_record_t *rec);
+/* A start: the exit engine refuses this record as damage. 1: a member's lobby is named by it; its exit is not run (every
+ * record of it is passed over, none is written), its factory is locked down. 0: the start is refused. */
+int gz_vs_drop_exit(gz_node_t *c, const gz_record_t *rec);
+int gz_vs_dropped(const gz_node_t *c, const uint8_t scope[32]);
+/* The signing engine's hook `damaged` (signing.h). */
+int gz_vs_round_damaged(void *ctx, const uint8_t *scope, const uint8_t *records, size_t len, const uint8_t *id);
+/* The exit of this lobby, its plan, payouts and steps, forgotten: nothing of it is acted on (exitslot.c). A start's. */
+void gz_xs_forget(gz_node_t *c, const uint8_t scope[32]);
 /* The exit of this factory ended: its notice, if one stands, is withdrawn. */
 gz_status_t gz_vs_over(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, gz_action_list_t *out);
 

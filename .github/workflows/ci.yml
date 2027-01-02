@@ -1656,7 +1656,7 @@ jobs:
   # 130 since the host's saved plan and the first payments are joined, the same
   # day: 2,717 mutants, 36.4 minutes at worst (61 %), the payments' mutants
   # measured; 120 would be at 39.0 (65 %). With the builder
-  # version at a start 2,795, 38.9 minutes (65 %): kept.
+  # version at a start 2,824, 39.9 minutes (66 %): kept.
   node-mutants-shard:
     name: node mutants (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04

@@ -232,7 +232,6 @@ repeated-first-corrupt ## funding.c ## return GZ_OK;                            
 repeated-first-any ## funding.c ## if (x->funding.vout == gz_get_u32(vo.data) && x->has_tree && memcmp(x->tree_digest, tr.data, 32) == 0 && ## if (1 || (x->funding.vout == gz_get_u32(vo.data) && x->has_tree && memcmp(x->tree_digest, tr.data, 32) == 0) ||
 c4-profile-unsaved ## funding.c ## if (version) { ## if (0) {
 c4-profile-first-status ## funding.c ## if (x->profile) put_u8(&e, T_PROFILE, x->profile); ## (void)0;
-c4-profile-load-host ## funding.c ## if (f->cfg.host || !fields_ok(s, allowed, sizeof allowed) ## if (!fields_ok(s, allowed, sizeof allowed)
 c4-profile-ack-range ## funding.c ## if (in->profile > 2) return GZ_ERR_ARGUMENT; ## (void)0;
 # The hostile suite's fund_late (safety-rule.md section 2, C11's late branch): Live late or funded, not live.
 late-seat-ignored ## funding.c ## if (!f->cfg.hooks.seat_open || f->cfg.hooks.seat_open(f->cfg.hooks.ctx, x->scope) != 1) ## if (0)

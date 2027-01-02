@@ -1516,21 +1516,6 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
     return GZ_OK;
 }
 
-/* tree_profile (C4): a member's, every field in the size save_status writes. What the fields say is not judged here: a
- * profile, a pin or a version that is not this software's is a factory that does not fit its proposal, which the node
- * has found before this load and locked down to its exit, that factory alone (journal.md 9.4; core/node/verstart.c).
- * Memory keeps nothing of it: the gate derives the profile again from the held set at every call (safety-rule.md 12). */
-static gz_status_t load_profile(gz_fund_t *f, gz_bytes_t s)
-{
-    static const uint8_t allowed[] = { 2, 4, 6, 8, 10, 12 };
-    gz_bytes_t sc, op, pr, pin, ver, tip;
-    if (f->cfg.host || !fields_ok(s, allowed, sizeof allowed) || !field(s, 2, 32, 0, &sc) || !field(s, 4, 36, 0, &op)
-        || !field(s, 6, 1, 0, &pr) || !field(s, 8, 20, 0, &pin) || !field(s, 10, 4, 0, &ver) || !field(s, 12, 4, 0, &tip))
-        return GZ_ERR_CORRUPT;
-    /* RULE:PROFILE_NOT_JUDGED */
-    return GZ_OK;
-}
-
 gz_status_t gz_fund_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
 {
     gz_fund_t *f = (gz_fund_t *)e;
@@ -1540,7 +1525,12 @@ gz_status_t gz_fund_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     case GZ_FUND_REC_PLAN: return load_plan(f, rec->bytes);
     case GZ_FUND_REC_SIGNED: return load_signed(f, rec->bytes);
     case GZ_FUND_REC_STATUS: return load_status(f, rec->bytes);
-    case GZ_FUND_REC_PROFILE: return load_profile(f, rec->bytes);
+    /* tree_profile (C4): nothing of it is judged here, neither what its fields say nor whether they are there. One that
+     * does not fit its factory's proposal, whatever its shape, was found by the node before this load, and keeps that
+     * factory to its exit, it alone (journal.md 9.4; core/node/verstart.c): a refusal here would stop the watch and the
+     * exits of every other one. Memory keeps nothing of it: the gate derives the profile again from the held set at every
+     * call (safety-rule.md 12). */
+    case GZ_FUND_REC_PROFILE: return GZ_OK;   /* RULE:PROFILE_NOT_JUDGED */
     case GZ_FUND_REC_GUARD: return load_guard(f, rec->bytes);
     default: return GZ_ERR_CORRUPT;   /* every type of the area is even: must be understood */
     }

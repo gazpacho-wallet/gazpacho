@@ -1859,6 +1859,7 @@ gz_status_t gz_sg_init(gz_node_t *c)
         sc.rebuilt_ack_on_keys = 1;                                                    /* RULE-NODE:PORT_REBUILT_ACK */
     }
     sc.may_ack = gz_sg_may_ack;
+    sc.damaged = gz_vs_round_damaged;   /* a start goes on, the factory is kept to its exit (journal.md 9.4) */   /* RULE-NODE:VS_DAMAGED_ROUND */
     sc.may_take = gz_sg_may_take;
     sc.guard = sg_guard;
     sc.outcome = sg_outcome;

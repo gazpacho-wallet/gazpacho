@@ -755,7 +755,9 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
      * Not a failed gate: nothing says its money is in danger, so it is not left on its own. Asked before the payments
      * are: no answer of the gate opens them over such a factory. */
     k->vs_only = 0;
+#ifdef GZ_TEST_KINDS
     k->pay_open = 0;
+#endif
     chp_factory(c, k, &op);
     if (k->role == GZ_CH_SIDE_MEMBER && gz_vs_locked(c, k->scope, &op)) {                /* RULE-NODE:VS_FREEZES */
         k->vs_only = !cfg->gate_failed;

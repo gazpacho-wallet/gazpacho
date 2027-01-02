@@ -218,7 +218,11 @@ RULES = {
     "ROUTE_PROPOSAL": ("purpose = dec ? e->prop.p.purpose : GZ_SIGN_PURPOSE_CREATION;", "purpose = GZ_SIGN_PURPOSE_CREATION;"),
     "ROUTE_REPLAY": ("pp = err == GZ_RMSG_OK ? e->prop.p.purpose", "pp = 0 ? e->prop.p.purpose"),
     # journal.md 9.4: a saved proposal of newer software is refused, not damage (test_restart_newer_proposal)
-    "REPLAY_NEWER": ("why == GZ_SIGN_WHY_IGNORE || newer ? refuse_id(e, id) : 0;", "why == GZ_SIGN_WHY_IGNORE ? refuse_id(e, id) : 0;"),
+    "REPLAY_NEWER": ("why == GZ_SIGN_WHY_IGNORE || newer ||", "why == GZ_SIGN_WHY_IGNORE || (0 && newer) ||"),
+    # a damaged one is refused and the start goes on only when the hook `damaged` answers for it (test_restart_damaged_proposal)
+    "DAMAGED_ASKED": ("if (!e->cfg.damaged || e->cfg.damaged(e->cfg.hook_ctx, NULL, NULL, 0, NULL) != 1) return 0;", "{}"),
+    "DAMAGED_READ": ("(e->cfg.damaged && e->cfg.damaged(e->cfg.hook_ctx, m.scope, m.records, m.records_len, id) == 1)", "(e->cfg.damaged && e->cfg.damaged(e->cfg.hook_ctx, m.scope, m.records, m.records_len, id) >= 0)"),
+    "DAMAGED_REFUSED": ("if (!*pending_proposal && bad) return refuse_id(e, id);", "(void)bad;"),
     "ROUTE_NEEDS_BOTH": ("if (cfg->close_on_keys && !(port && cfg->keys)) return GZ_ERR_ARGUMENT;", "{}"),
     "REVIVED_RELEASED": ("r->check_id, r->attempt, r, 1, em);", "r->check_id, r->attempt, r, 0, em);"),
     # review B of #137: H11 against another output of the same funding transaction; the funding input cap

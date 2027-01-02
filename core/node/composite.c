@@ -128,6 +128,13 @@ static int id_after(gz_batch_id_t a, gz_batch_id_t b)
     return b.incarnation > a.incarnation || (b.incarnation == a.incarnation && b.sequence > a.sequence);
 }
 
+/* One exit's damaged record keeps that factory from its exit, never the start from the others (journal.md 9.4). */
+static gz_status_t load_exit(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
+{
+    const gz_status_t st = gz_xs_load(c, rec, at);
+    return st == GZ_ERR_CORRUPT && gz_vs_drop_exit(c, rec) ? GZ_OK : st;                    /* RULE-NODE:VS_EXIT_DROPPED */
+}
+
 /* Give a record to the engines that read its area (7.3: one writer per
  * type; each engine reads its own area). An area no engine reads stops the
  * start: every Slice 1 type is even. */
@@ -142,7 +149,7 @@ static gz_status_t load_record(gz_node_t *c, const gz_record_t *rec, gz_batch_id
     if (area == GZ_AREA_ROUND && c->sign_on) return gz_sign_load(c->sign, rec, at);
     if (area == GZ_AREA_FUNDING && c->fund_on) return gz_fund_load(c->fund, rec, at);
     /* Exit and Watch records to the exit engines (P4); a node without them stops. */
-    if (area == GZ_AREA_EXIT || area == GZ_AREA_WATCH) return gz_xs_load(c, rec, at);
+    if (area == GZ_AREA_EXIT || area == GZ_AREA_WATCH) return load_exit(c, rec, at);
     if (area == GZ_AREA_CHANNEL && c->chp_on) return gz_chp_ops()->load(c, rec, at);
     /* The payment records: the channel part's payment engine (SL2-E2b). */
     if (area == GZ_AREA_PAYMENT && c->chp_on) return gz_chp_ops()->load(c, rec, at);

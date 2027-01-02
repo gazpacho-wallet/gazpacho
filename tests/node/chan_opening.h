@@ -1355,7 +1355,9 @@ static void op_saves(const ct_world_t *w, int old)
             memcpy((void *)(uintptr_t)h2->bytes.data, enc, n);     /* its own ack's batch, damaged */
             {
                 chp_chan_t *k;
-                CHECK(op_replay(1, N[1].n_batches, &k) == GZ_ERR_CORRUPT);   /* kills b9b3-plan-unfit */
+                /* journal.md 9.4: no start is refused for it: the lobby has no exit here, and is said to have none */
+                CHECK(op_replay(1, N[1].n_batches, &k) == GZ_OK && gz_vs_dropped(N[SCRATCH].n, w->scope) &&
+                      !gz_xs_find(N[SCRATCH].n, w->scope));   /* kills b9b3-plan-unfit */
                 op_replay_end();
             }
             h->member ^= 1;

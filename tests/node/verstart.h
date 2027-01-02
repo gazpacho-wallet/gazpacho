@@ -148,6 +148,40 @@ static void vj_profile(const uint8_t scope[32], const uint8_t txid[32], uint8_t 
     vj_u32(12, 1005);
     vj_shut();
 }
+/* The same record in a shape no writer of this software gives it (rev474b H-1b). Up to VTB_NAMES it still says whose it
+ * is, behind that it does not. VTB_ODD is as it should be: an odd field more is for who knows it. */
+enum { VTB_FIT = 0, VTB_ODD, VTB_NO_TIP, VTB_VERSION_SHORT, VTB_VERSION_LONG, VTB_NO_VERSION, VTB_PROFILE_LONG, VTB_NO_PROFILE, VTB_PIN_SHORT, VTB_NO_PIN,
+       VTB_TIP_SHORT, VTB_EVEN_MORE, VTB_EVEN_FIRST, VTB_CUT, VTB_TWICE, VTB_NAMES,
+       VTB_EMPTY = VTB_NAMES, VTB_NO_SCOPE, VTB_SCOPE_SHORT, VTB_NO_FUNDING, VTB_FUNDING_SHORT, VTB_CUT_SCOPE, VTB_N };
+static void vj_shape(int shape, const uint8_t scope[32], const uint8_t txid[32], uint8_t profile, uint32_t version)
+{
+    static const uint8_t pin[20] = {0x50, 0xf7, 0xfa, 0x13, 0x8b, 0x43, 0x7a, 0xf9, 0xb7, 0xa1,
+                                    0x0a, 0xca, 0xe8, 0xcd, 0x65, 0x98, 0x63, 0x56, 0x81, 0x0f};
+    uint8_t op[36] = {0}, two[2] = {0}, ver[5] = {0}, tip[4], *b;
+    size_t *n;
+    memcpy(op, txid, 32);
+    two[0] = profile;
+    gz_put_u32(ver, version);
+    gz_put_u32(tip, 1005);
+    vj_open(GZ_FUND_REC_PROFILE);
+    if (shape == VTB_EVEN_FIRST) vj_u8(0, 1);
+    if (shape != VTB_NO_SCOPE) gz_rmsg_put(&VW_R, 2, scope, shape == VTB_SCOPE_SHORT ? 31 : 32);
+    if (shape != VTB_NO_FUNDING) gz_rmsg_put(&VW_R, 4, op, shape == VTB_FUNDING_SHORT ? 35 : 36);
+    if (shape != VTB_NO_PROFILE) gz_rmsg_put(&VW_R, 6, two, shape == VTB_PROFILE_LONG ? 2 : 1);
+    if (shape != VTB_NO_PIN) gz_rmsg_put(&VW_R, 8, pin, shape == VTB_PIN_SHORT ? 19 : 20);
+    if (shape != VTB_NO_VERSION) gz_rmsg_put(&VW_R, 10, ver, shape == VTB_VERSION_SHORT ? 3 : shape == VTB_VERSION_LONG ? 5 : 4);
+    if (shape != VTB_NO_TIP) gz_rmsg_put(&VW_R, 12, tip, shape == VTB_TIP_SHORT ? 3 : 4);
+    if (shape == VTB_ODD) vj_u8(13, 1);
+    if (shape == VTB_EVEN_MORE) vj_u8(14, 1);
+    if (shape == VTB_TWICE) gz_rmsg_put(&VW_R, 14, tip, 4);
+    vj_shut();
+    n = &VJ.r[VJ.n - 1].bytes.len;
+    b = VJ.b + VJ.used - *n;
+    if (shape == VTB_CUT) *n -= 1;
+    if (shape == VTB_TWICE) { CHECK(b[*n - 6] == 14); b[*n - 6] = 12; }   /* the tip twice: all fields there, out of order */
+    if (shape == VTB_EMPTY) *n = 0;
+    if (shape == VTB_CUT_SCOPE) *n = 20;
+}
 static void vj_exit(uint32_t type, const uint8_t scope[32], const uint8_t txid[32])
 {
     vj_open(type);
@@ -507,6 +541,41 @@ static void vt_damaged(void)
         /* kills vs-last-record-wins, vs-doubled-passed, vs-doubled-profile, vs-doubled-version, vs-doubled-pin */
         CHECK(vt_alone(1) == two[i].locked);
     }
+    /* of a shape no writer gives it: it keeps its factory to its exit as a wrong number does, whether it is the only one or
+     * comes before or after a right one. kills vs-shape-order, vs-shape-cut,
+     * vs-shape-unknown, vs-shape-size, vs-shape-missing, vs-unfit-passed, vs-unfit-unmarked */
+    for (int s = 0; s < VTB_NAMES; s++)
+        for (int with = 0; with <= 2; with++) {
+            vj_new();
+            vj_form(0x11, VTF_RULE1);
+            vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
+            if (with == 1) vj_profile(VT_SCOPE, VT_TX, 2, 2);
+            vj_shape(s, VT_SCOPE, VT_TX, 2, 2);
+            if (with == 2) vj_profile(VT_SCOPE, VT_TX, 2, 2);
+            if (vt_alone(1) != (s > VTB_ODD)) { CHECK(0); printf("  vt_damaged: shape %d, beside %d\n", s, with); }
+            CHECK(N[1].n->vs.stray == 0);
+        }
+    /* and one alone, before its funding_status says Live: it is saved with that, so the factory is live by it */
+    vj_new();
+    vj_form(0x11, VTF_RULE1);
+    vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_ACKED, 1);
+    vj_shape(VTB_VERSION_SHORT, VT_SCOPE, VT_TX, 2, 2);
+    CHECK(vt_alone(1));                                                 /* kills vs-unfit-not-live */
+    /* One that does not say whose it is. A live factory with a record of its own is as that says; one with none may be the
+     * one it was: locked. It has a line, once. A factory not yet Live has no such record: not locked. */
+    for (int s = VTB_NAMES; s < VTB_N; s++)
+        for (int own = 0; own <= 2; own++) {
+            size_t mark;
+            vj_new();
+            vj_form(0x11, VTF_RULE1);
+            vj_status(VT_SCOPE, VT_TX, own == 2 ? GZ_FUND_ST_ACKED : GZ_FUND_ST_LIVE, 1);
+            if (own == 1) vj_profile(VT_SCOPE, VT_TX, 2, 2);
+            vj_shape(s, VT_SCOPE, VT_TX, 2, 2);
+            CHECK(vt_alone(1) == (own == 0) && N[1].n->vs.stray == 1);  /* kills vs-stray-passed, vs-stray-locks-all, vs-stray-unseen */
+            mark = h_mark(&N[1]);
+            CHECK(vt_resume(1) == 2 + (own == 0) && vt_resume(1) == 0);
+            CHECK(h_said(&N[1], mark, "builder-version-stray why=names_no_factory kept=passed_over"));   /* kills vs-stray-unsaid */
+        }
 }
 
 /* ---- newer software's --------------------------------------------------------------------------------------------------- */
@@ -589,6 +658,71 @@ static void vt_newer(void)
         vj_profile(VT_SCOPE, VT_TX, 2, 2);
         CHECK(vt_alone(1) == acked);
     }
+    /* A proposal that reads and that the signing engine refuses all the same: its hook. The factory of the round that was
+     * acked is locked; another round on its funding, one of a factory that is over and one of none change nothing. One
+     * that does not read at all says nothing of whose it is: a member's start goes on, a host's does not. */
+    for (int over = 0; over <= 1; over++) {
+        const uint8_t *scope, *recs;
+        uint16_t kind;
+        size_t len;
+        uint8_t acked[32], other[32];
+        memset(acked, 0x11, 32);
+        memset(other, 0x12, 32);
+        CHECK(gz_rmsg_open(VT_P[VTF_RULE1], VT_PL[VTF_RULE1], &kind, &scope, &recs, &len) == GZ_RMSG_OK);
+        vj_new();
+        vj_form(0x11, VTF_RULE1);
+        vj_exposure(0x11, VT_TREE);
+        vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
+        vj_profile(VT_SCOPE, VT_TX, 2, 2);
+        if (over) vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_DEAD, 0);
+        CHECK(!vt_alone(1));
+        CHECK(gz_vs_round_damaged(N[1].n, tx2, recs, len, acked) == 1 && !vt_locked(1, VT_SCOPE, VT_TX));
+        CHECK(gz_vs_round_damaged(N[1].n, VT_SCOPE, recs, len, other) == 1 && !vt_locked(1, VT_SCOPE, VT_TX));   /* kills vs-damaged-any-round */
+        CHECK(gz_vs_round_damaged(N[1].n, VT_SCOPE, recs, len, acked) == 1 && vt_locked(1, VT_SCOPE, VT_TX) == !over);   /* kills vs-damaged-unlocked */
+        CHECK(gz_vs_round_damaged(N[1].n, VT_SCOPE, recs, 3, acked) == 0);
+        CHECK(gz_vs_round_damaged(N[1].n, NULL, NULL, 0, NULL) == 1 && gz_vs_round_damaged(N[0].n, NULL, NULL, 0, NULL) == 0);   /* kills vs-damaged-host */
+    }
+    /* a plan this software reads and payouts it does not: at the end date nothing could go out, and the line says so */
+    vj_new();
+    vj_form(0x11, VTF_RULE1);
+    vj_status(VT_SCOPE, VT_TX, GZ_FUND_ST_LIVE, 1);
+    vj_profile(VT_SCOPE, VT_TX, 2, 2);
+    vj_exit(GZ_XE_REC_PLAN, VT_SCOPE, VT_TX);
+    vj_open(GZ_XE_REC_PAYOUTS_HELD);
+    gz_rmsg_put(&VW_R, 0, VT_SCOPE, 32);
+    vj_op(2, VT_TX);
+    gz_rmsg_put(&VW_R, 126, none, 1);
+    vj_shut();
+    CHECK(vt_alone(1));
+    {
+        const size_t mark = h_mark(&N[1]);
+        (void)vt_resume(1);
+        CHECK(h_said(&N[1], mark, "kept=exit_only exit=needs_newer_software"));   /* kills vs-held-unread-unsaid */
+    }
+    /* with every place taken by a live one, such an exit of a factory that found none is passed over too, its plan, its
+     * payouts and the steps of that plan; one this software reads is the exit engine's */
+    vj_new();
+    for (int k = 0; k < GZ_VS_MAX + 1; k++) {
+        memset(tx2, 0x40 + k, 32);
+        vj_status(tx2, tx2, GZ_FUND_ST_LIVE, 0);
+    }
+    for (int k = 0; k < 2; k++) {
+        vj_open(k ? GZ_XE_REC_PAYOUTS_HELD : GZ_XE_REC_PLAN);
+        gz_rmsg_put(&VW_R, 0, tx2, 32);
+        vj_op(k ? 2 : 4, tx2);
+        gz_rmsg_put(&VW_R, 126, none, 1);
+        vj_shut();
+    }
+    vj_exit(GZ_XE_REC_ENDED, tx2, tx2);
+    vj_exit(GZ_XE_REC_PLAN, tx2, tx2);
+    vj_scan(1);
+    CHECK(N[1].n->vs.lost > 0 && vt_locked(1, tx2, tx2));
+    for (int k = 0; k < 3; k++) CHECK(gz_vs_pass_exit(N[1].n, &VJ.r[GZ_VS_MAX + 1 + k]));   /* kills vs-pass-lost, vs-pass-lost-steps */
+    CHECK(!gz_vs_pass_exit(N[1].n, &VJ.r[GZ_VS_MAX + 4]));
+    memset(tx2, 0x40, 32);                                              /* a step of one that has its place */
+    vj_exit(GZ_XE_REC_ENDED, tx2, tx2);
+    CHECK(!gz_vs_pass_exit(N[1].n, &VJ.r[VJ.n - 1]));                   /* kills vs-pass-lost-any */
+    memset(tx2, 0x6e, 32);
     /* an exit this library cannot read: a plan or payouts with an even field of no form, or a solo tree's */
     for (int k = 0; k < 6; k++) {
         static const struct { uint32_t type; uint64_t funding, extra; int newer, solo; } x[6] = {
@@ -658,11 +792,12 @@ static void vt_taint(h_t *h)
     vt_add(h);
     VT.runs++;
 }
+static int VT_AT = SCRATCH;                             /* the node whose transactions are counted */
 static void vt_trace(const void *hv, const gz_action_t *a)
 {
     const h_t *h = hv;
     gz_bytes_t b = {NULL, 0};
-    if (h != &N[SCRATCH]) return;
+    if (h != &N[VT_AT]) return;
     if (a->kind == GZ_ACTION_BROADCAST) b = a->u.broadcast.tx;
     if (a->kind == GZ_ACTION_BROADCAST_PACKAGE) b = a->u.broadcast_package.txs;
     if (a->kind == GZ_ACTION_NOTIFY && a->u.notify.code == GZ_NOTIFY_LOG) {
@@ -720,7 +855,7 @@ static void vt_exits(void (*suite)(const ct_world_t *w), uint32_t seat, int form
 static int VT_LOCK_FORM;
 
 /* The journal edited as VE says: the factory's proposal as form `form`, its tree_profile (profile 0: none). */
-static struct { int form; uint8_t profile; uint32_t version; } VE;
+static struct { int form; uint8_t profile; uint32_t version; int shape; } VE;   /* shape: VTB_*, the record's */
 static void vt_edit(h_t *h)
 {
     static uint8_t msg[VT_MSG + 64];
@@ -736,6 +871,14 @@ static void vt_edit(h_t *h)
                 CHECK(gz_rec_find(r->bytes, 10, &v) == 1);
                 gz_put_u32((uint8_t *)(uintptr_t)v.data, VE.version);
                 drop = VE.profile == 0;
+                if (VE.shape != VTB_FIT) {
+                    vj_new();
+                    vj_shape(VE.shape, VT_SCOPE, VT_TX, VE.profile, VE.version);
+                    free((void *)(uintptr_t)r->bytes.data);
+                    r->bytes.len = VJ.r[0].bytes.len;
+                    r->bytes.data = malloc(r->bytes.len + 1);
+                    memcpy((void *)(uintptr_t)r->bytes.data, VJ.r[0].bytes.data, r->bytes.len);
+                }
             } else if (r->type == GZ_SIGN_REC_ROUND_PROPOSAL) {
                 vj_new();
                 vj_form(0x11, VE.form == VTF_NONE ? VTF_RULE1 : VE.form);
@@ -871,11 +1014,20 @@ static void vt_same_bytes(const h_t *now, const h_t *then, size_t want)
     CHECK(differ == want && slots == 1);
 }
 
+static void vt_chain(const gz_chain_event_t *c)
+{
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain = *c;
+    CHECK(w_event(VT_AT, &ev) == GZ_OK);
+}
 /* What the started node sends at the end date of its factory, as one number; 0: nothing. Its exit begins there by itself,
  * from the transactions its plan and its payouts hold. */
 static uint64_t vt_at_end(const ct_world_t *w)
 {
-    const gz_xe_t *x = gz_xs_find(N[SCRATCH].n, w->scope);
+    const gz_xe_t *x = gz_xs_find(N[VT_AT].n, w->scope);
+    gz_chain_event_t t;
     uint32_t e;
     if (!x || !x->have_plan) return 0;
     e = x->plan.end_height;
@@ -883,16 +1035,19 @@ static uint64_t vt_at_end(const ct_world_t *w)
     VT_SENT_N = 0;
     h_trace = vt_trace;
     for (uint32_t h = e - 1; h < e + 2; h++) {
-        const size_t mark = h_mark(&N[SCRATCH]);
-        ea_tip(h);
-        ea_answered(h);
-        for (size_t i = mark; i < N[SCRATCH].n_log; i++) {   /* the chain view's first answer to each watch of the exit: unspent */
+        const size_t mark = h_mark(&N[VT_AT]);
+        w_tip(VT_AT, h);
+        memset(&t, 0, sizeof t);
+        t.kind = GZ_CHAIN_TIP_SYNCED;
+        t.height = h;
+        vt_chain(&t);
+        for (size_t i = mark; i < N[VT_AT].n_log; i++) {   /* the chain view's first answer to each watch of the exit: unspent */
             gz_chain_event_t c;
-            if (N[SCRATCH].log[i].a.kind != GZ_ACTION_WATCH_OUTPOINT) continue;
+            if (N[VT_AT].log[i].a.kind != GZ_ACTION_WATCH_OUTPOINT) continue;
             memset(&c, 0, sizeof c);
             c.kind = GZ_CHAIN_WATCH_SYNCED;
-            c.outpoint = N[SCRATCH].log[i].a.u.watch_outpoint.outpoint;
-            ea_event(&c);
+            c.outpoint = N[VT_AT].log[i].a.u.watch_outpoint.outpoint;
+            vt_chain(&c);
         }
     }
     h_trace = NULL;
@@ -984,6 +1139,178 @@ static void vt_solo_kept(const ct_world_t *w)
     VT_BESIDE = 0;
 }
 
+/* ---- one record of one factory, damaged, beside a whole one (rev474b H-1b) ------------------------------------------------ */
+
+/* The node's own live folder, and behind it its tree again under another lobby: a second live factory. One record of the
+ * second is then damaged in one way, for every record a start reads of one factory and need not stop at. */
+enum { VTD_NONE = 0, VTD_PROFILE,                       /* tree_profile, a shape of VTB_* (`how`) */
+       VTD_PROPOSAL, VTD_PLAN, VTD_HELD,                /* round_proposal, exit_plan, payouts_held, a damage of VTH_* */
+       VTD_STEP, VTD_STARTED, VTD_ENDED, VTD_SPEND, VTD_SEEN,   /* a step of the exit with its lobby alone in it, behind the rest */
+       VTD_N };
+enum { VTH_CUT = 0, VTH_TAIL, VTH_SHORT, VTH_HALF, VTH_TWICE, VTH_UNFIT, VTH_N };   /* the last byte lost; one more; its scope or id and no more; half of
+                                                         * it; the record again; payouts of another member's path, or a proposal without its terms digest */
+static struct { int what, how; } VD;
+static void vd_set(gz_record_t *r, const uint8_t *b, size_t n)
+{
+    uint8_t *p = malloc(n + 1);
+    if (!p) abort();
+    memcpy(p, b, n);
+    free((void *)(uintptr_t)r->bytes.data);
+    r->bytes.data = p;
+    r->bytes.len = n;
+}
+static void vd_damage(h_t *h, size_t b, size_t i)
+{
+    gz_record_t *r = &h->batches[b].recs[i];
+    const size_t n = r->bytes.len;
+    uint8_t *p = malloc(n + 1);
+    size_t to = n;
+    if (!p) abort();
+    memcpy(p, r->bytes.data, n);
+    p[n] = 0;
+    if (VD.how == VTH_CUT) to = n - 1;
+    if (VD.how == VTH_TAIL) to = n + 1;
+    if (VD.how == VTH_SHORT) to = 34;
+    if (VD.how == VTH_HALF) to = n / 2;
+    if (VD.how == VTH_UNFIT && r->type == GZ_SIGN_REC_ROUND_PROPOSAL) {
+        gz_bytes_t m, rs, v;                            /* its terms digest under an odd number: a record it must have is gone */
+        const uint8_t *scope, *recs;
+        uint16_t kind;
+        size_t len;
+        CHECK(gz_rec_find(r->bytes, 4, &m) == 1 && gz_rmsg_open(m.data, m.len, &kind, &scope, &recs, &len) == GZ_RMSG_OK);
+        rs.data = recs;
+        rs.len = len;
+        CHECK(gz_rec_find(rs, 10, &v) == 1 && v.len == 32 && v.data[-2] == 10);
+        p[(size_t)(v.data - r->bytes.data) - 2] = 11;
+    } else if (VD.how == VTH_UNFIT) {
+        gz_bytes_t v;
+        CHECK(gz_rec_find(r->bytes, r->type == GZ_XE_REC_PLAN ? 8 : 6, &v) == 1 && v.len == 4);
+        p[(size_t)(v.data - r->bytes.data) + 3] ^= 1;
+    }
+    if (VD.how == VTH_TWICE) {
+        const gz_batch_id_t id = h->batches[h->n_batches - 1].id;
+        h_add_batch(h, id.incarnation, id.sequence + 1, r->type, p, n);
+    } else {
+        vd_set(r, p, to);
+    }
+    free(p);
+}
+static void vt_second(h_t *h)
+{
+    static uint8_t round[32], round2[32], b[40];
+    const size_t own = h->n_batches;
+    memset(round, 0x11, 32);
+    memset(round2, 0x12, 32);
+    for (size_t k = 0; k < own; k++)
+        for (size_t i = 0; i < h->batches[k].n; i++) {
+            const gz_record_t *r = &h->batches[k].recs[i];
+            const gz_batch_id_t id = h->batches[h->n_batches - 1].id;
+            const uint32_t t = r->type;
+            uint8_t *p;
+            if (t != GZ_SIGN_REC_EXPOSURE && t != GZ_XE_REC_PLAN && t != GZ_XE_REC_PAYOUTS_HELD && t != GZ_FUND_REC_STATUS && t != GZ_FUND_REC_PROFILE) continue;
+            p = malloc(r->bytes.len + 1);
+            if (!p) abort();
+            memcpy(p, r->bytes.data, r->bytes.len);
+            vt_rename(p, r->bytes.len, VT_SCOPE, VT_SCOPE2);
+            vt_rename(p, r->bytes.len, round, round2);
+            h_add_batch(h, id.incarnation, id.sequence + 1, t, p, r->bytes.len);
+            free(p);
+        }
+    vj_new();                                           /* its round, under a key this seat no longer has (vj_started) */
+    vj_form(0x12, VTF_RULE1);
+    vt_rename((uint8_t *)(uintptr_t)VJ.r[0].bytes.data, VJ.r[0].bytes.len, VT_SCOPE, VT_SCOPE2);
+    vj_started(0x12);
+    vt_add(h);
+    if (VD.what >= VTD_STEP) {
+        static const uint32_t type[] = {GZ_XE_REC_STEP, GZ_XE_REC_STARTED, GZ_XE_REC_ENDED, GZ_XE_REC_SPEND, GZ_XE_REC_SEEN};
+        const gz_batch_id_t id = h->batches[h->n_batches - 1].id;
+        b[0] = 0;
+        b[1] = 32;
+        memcpy(b + 2, VT_SCOPE2, 32);
+        b[34] = 2;                                      /* a field begun and not there */
+        h_add_batch(h, id.incarnation, id.sequence + 1, type[VD.what - VTD_STEP], b, 35);
+        return;
+    }
+    for (size_t k = own; VD.what && k < h->n_batches; k++)
+        for (size_t i = 0; i < h->batches[k].n; i++) {
+            gz_record_t *r = &h->batches[k].recs[i];
+            if (VD.what == VTD_PROFILE && r->type == GZ_FUND_REC_PROFILE) {
+                vj_new();
+                vj_shape(VD.how, VT_SCOPE2, VT_TX, 2, 2);
+                vd_set(r, VJ.r[0].bytes.data, VJ.r[0].bytes.len);
+                return;
+            }
+            if ((VD.what == VTD_PROPOSAL && r->type == GZ_SIGN_REC_ROUND_PROPOSAL) || (VD.what == VTD_PLAN && r->type == GZ_XE_REC_PLAN) ||
+                (VD.what == VTD_HELD && r->type == GZ_XE_REC_PAYOUTS_HELD)) {
+                vd_damage(h, k, i);
+                return;
+            }
+        }
+    CHECK(!VD.what);
+}
+/* Each of them: the wallet starts, that one is kept to its exit and said, the first works as before, and so again at the
+ * next start. At the end date the first's transactions go out, and the second's too wherever its exit can be read. */
+static void vt_beside(const ct_world_t *w)
+{
+    uint64_t both = 0, one;
+    chp_chan_t *k;
+    memset(VT_SCOPE2, 0x4a, 32);
+    CT_JOURNAL = NULL;
+    sw_ledger();
+    CHECK(op_replay(1, N[1].n_batches, &k) == GZ_OK);
+    one = vt_at_end(w);
+    CHECK(one != 0);
+    op_replay_end();
+    for (VD.what = 0; VD.what < VTD_N; VD.what++) {
+        const int hows = VD.what == VTD_PROFILE ? VTB_N : VD.what >= VTD_PROPOSAL && VD.what <= VTD_HELD ? VTH_N : 1;
+        for (VD.how = 0; VD.how < hows; VD.how++) {
+            const int fails = check_failures, no_exit = VD.what == VTD_PLAN || VD.what >= VTD_HELD;
+            const int bad = VD.what && !(VD.what == VTD_PROFILE && VD.how <= VTB_ODD);
+            const h_t *h = &N[SCRATCH];
+            gz_status_t st;
+            uint64_t ends;
+            if (VD.what == VTD_PLAN && VD.how == VTH_TWICE) continue;        /* a later plan replaces an earlier one: no damage */
+            if (VD.what == VTD_PROPOSAL && VD.how == VTH_TWICE) continue;    /* without its round_started: a broken batch, not a record */
+            CT_JOURNAL = vt_second;
+            sw_ledger();
+            st = op_replay(1, N[1].n_batches, &k);
+            CT_JOURNAL = NULL;
+            CHECK(st == GZ_OK);
+            if (st == GZ_OK) {
+                CHECK(vt_locked(SCRATCH, VT_SCOPE2, VT_TX) == bad && !vt_locked(SCRATCH, VT_SCOPE, VT_TX));   /* kills vs-drop-every-lobby */
+                CHECK(k && k->active && !gz_che_frozen(&k->e));
+                CHECK(h_said(h, 0, " scope=4a4a4a4a kept=exit_only") == bad);
+                CHECK(h_said(h, 0, "kept=exit_only exit=unreadable") == no_exit);
+                CHECK(h_said(h, 0, "exit-records-damaged") == no_exit);      /* kills vs-exit-not-dropped, vs-drop-unlocked */
+                CHECK(h_said(h, 0, "builder-version-no-records") == (VD.what == VTD_PROPOSAL));   /* kills vs-damaged-proposal-newer, vs-damaged-hook */
+                CHECK((view_of(SCRATCH, GZ_VIEW_ATTENTION, vt_att_id()) != NULL) == bad);
+                CHECK((gz_xs_find(N[SCRATCH].n, VT_SCOPE2) != NULL) == !no_exit);   /* kills vs-drop-keeps, vs-dropped-read */
+                sw_ledger();
+                ea_restart();
+                CHECK(vt_locked(SCRATCH, VT_SCOPE2, VT_TX) == bad && !vt_locked(SCRATCH, VT_SCOPE, VT_TX));
+                CHECK(gz_node_error_status(h->n) == GZ_OK);
+                {   /* two exits of one tree send the same transactions, which the ledger of acts (by txid) takes for one
+                     * act entered twice: not counted where both run, and there alone */
+                    const int lg = LG_ERRORS;
+                    if (!no_exit) LG_ERRORS = 1000;
+                    ends = vt_at_end(w);
+                    if (!no_exit) LG_ERRORS = lg;
+                }
+                if (!VD.what) { both = ends; CHECK(both != one); }
+                CHECK(ends == (no_exit ? one : both));
+                CHECK((gz_xs_find(N[SCRATCH].n, VT_SCOPE2) != NULL) == !no_exit);
+                CHECK(gz_node_error_status(h->n) == GZ_OK);
+            }
+            op_replay_end();
+            if (check_failures > fails) {
+                printf("  vt_beside: record %d, damage %d\n", VD.what, VD.how);
+                for (size_t i = 0; i < h->n_log; i++) if (strstr(h->log[i].text, "scope=4a4a")) printf("  | %s\n", h->log[i].text);
+            }
+        }
+    }
+    memset(&VD, 0, sizeof VD);
+}
+
 /* A host whose factory's proposal is newer software's: it starts, says so, and sets the channel over that tree not up. As
  * it was, the channel is there. Its funding is the member's, planned and awaited. */
 static int vw_plan(void *c, uint64_t a, const uint8_t sc[34], uint64_t fr, const gz_outpoint_t *ms, uint8_t *tx, size_t cap,
@@ -1040,7 +1367,32 @@ found:
     vj_shut();
     vj_form(0x11, VT.form);
     vj_started(0x11);
+    vj_profile(VT_SCOPE, VT_TX, 1, 1);                  /* no host writes one: a line, and nothing else */
     vt_add(h);
+}
+/* Whose exit a damaged record is, and whose start is refused all the same: a host's, a record that is not an exit's of a
+ * member, one that does not say its lobby, and one lobby more than the exits this node holds. Kills vs-drop-host. */
+static void vt_drops(void)
+{
+    uint8_t b[36] = {0, 32};
+    gz_record_t r = {GZ_XE_REC_STEP, {b, 35}};
+    static vs_t was[2];
+    for (int n = 0; n <= 1; n++) { was[n] = N[n].n->vs; memset(&N[n].n->vs, 0, sizeof N[n].n->vs); }
+    memset(b + 2, 0x70, 32);
+    CHECK(!gz_vs_drop_exit(N[0].n, &r));
+    r.type = GZ_XE_REC_RELEASE;
+    CHECK(!gz_vs_drop_exit(N[1].n, &r));
+    r.type = GZ_XE_REC_STEP;
+    r.bytes.len = 33;
+    CHECK(!gz_vs_drop_exit(N[1].n, &r));
+    r.bytes.len = 35;
+    for (int k = 0; k <= GZ_NODE_EXIT_PLANS; k++) {
+        b[2] = (uint8_t)k;
+        CHECK(gz_vs_drop_exit(N[1].n, &r) == (k < GZ_NODE_EXIT_PLANS) && gz_vs_dropped(N[1].n, b + 2) == (k < GZ_NODE_EXIT_PLANS));
+    }
+    b[2] = 0;
+    CHECK(gz_vs_drop_exit(N[1].n, &r) && gz_vs_pass_exit(N[1].n, &r) && N[1].n->vs.n_dropped == GZ_NODE_EXIT_PLANS);
+    for (int n = 0; n <= 1; n++) N[n].n->vs = was[n];
 }
 static void vt_host(void)
 {
@@ -1055,6 +1407,7 @@ static void vt_host(void)
         CT_JOURNAL = NULL;
         CHECK(vt_locked(SCRATCH, VT_SCOPE, VT_TX) == newer && k && k->active == !newer);   /* kills vs-host-set-up */
         CHECK(h_said(&N[SCRATCH], 0, "chan-terms-refused") == newer);
+        CHECK(h_said(&N[SCRATCH], 0, "builder-version-stray"));          /* kills vs-stray-host */
         CHECK(h_said(&N[SCRATCH], 0, "builder-version-newer") == newer);
         CHECK((view_of(SCRATCH, GZ_VIEW_ATTENTION, vt_att_id()) != NULL) == newer);
         CHECK(!h_said(&N[SCRATCH], 0, "needs_newer"));   /* its way out is its own recovery's records; kills vs-host-said-unread */
@@ -1251,6 +1604,31 @@ static void vt_live(const ct_world_t *w)
                 op_replay_end();
                 if (check_failures > fails) printf("  vt_live: proposal form %d, profile %u, version %u\n", f, (unsigned)p, (unsigned)v);
             }
+    /* and with that record in every shape no writer gives it (rev474b H-1b): started, the factory locked down, told, the
+     * same at the next start, and its end date the same. */
+    for (int s = VTB_ODD; s < VTB_N; s++) {
+        const int bad = s > VTB_ODD;
+        VE.form = form;
+        VE.profile = 2;
+        VE.version = own;
+        VE.shape = s;
+        fails = check_failures;
+        CT_JOURNAL = vt_edit;
+        sw_ledger();
+        CHECK(op_replay(1, n, &k) == GZ_OK);
+        CT_JOURNAL = NULL;
+        VE.shape = VTB_FIT;
+        CHECK(vt_locked(SCRATCH, VT_SCOPE, VT_TX) == bad && h_said(&N[SCRATCH], 0, "builder-version-mismatch") == bad);
+        CHECK(h_said(&N[SCRATCH], 0, "builder-version-stray") == (s >= VTB_NAMES));
+        CHECK((view_of(SCRATCH, GZ_VIEW_ATTENTION, vt_att_id()) != NULL) == bad);
+        CHECK(k && k->active && gz_che_frozen(&k->e) == bad && gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+        sw_ledger();
+        ea_restart();
+        CHECK(vt_locked(SCRATCH, VT_SCOPE, VT_TX) == bad && gz_node_error_status(N[SCRATCH].n) == GZ_OK);
+        CHECK(vt_at_end(w) == ends);
+        op_replay_end();
+        if (check_failures > fails) printf("  vt_live: record shape %d\n", s);
+    }
     /* a folder restored from a backup is compared as any other: one factory locked down and said, or none (its records are
      * the whole judgement). kills vs-restored-uncompared */
     for (int bad = 0; bad <= 1; bad++) {
@@ -1268,7 +1646,27 @@ static void vt_live(const ct_world_t *w)
         CHECK(!bad || (k && gz_che_frozen(&k->e)));
         op_replay_end();
     }
-    if (!ZD_SOLO) vt_host();
+    CT_JOURNAL = NULL;
+    if (!ZD_SOLO) {
+        vt_beside(w);
+        vt_drops();
+        vt_host();
+    }
+    /* an exit that was dropped is not planned again, at no tip: what it did before is not known. One that is only missing is
+     * tried (and here says that this world's round, placed by hand, lacks what a plan takes) */
+    for (int drop = 1; drop >= 0; drop--) {
+        static uint8_t b[35] = {0, 32};
+        const gz_record_t r = {GZ_XE_REC_STEP, {b, 35}};
+        memcpy(b + 2, VT_SCOPE, 32);
+        N[1].n->vs.n_dropped = 0;
+        if (drop) CHECK(gz_vs_drop_exit(N[1].n, &r));
+        else gz_xs_forget(N[1].n, VT_SCOPE);
+        CHECK(!gz_xs_find(N[1].n, VT_SCOPE));
+        mark = h_mark(&N[1]);
+        gz_xs_want_plan(N[1].n, VT_SCOPE);
+        for (uint32_t t = 1020; t < 1023; t++) w_tip(1, t + (drop ? 0 : 10));
+        CHECK(h_said(&N[1], mark, "exit-no-tree") == !drop && !gz_xs_find(N[1].n, VT_SCOPE));   /* kills vs-planned-again */
+    }
     CT_XSOLO = NULL;
     free(CT_XMEM);
     CT_XMEM = NULL;
@@ -1413,6 +1811,16 @@ static void vt_pays(const ct_world_t *w)
     CHECK(po_bal(PO_B) == (locked ? 0 : 20));
     /* its neighbour's channel over the same tree is whole */
     CHECK(po_give(PO_B, 30, "neighbour"));
+    /* and at the end date its saved payouts go out, the same bytes both times */
+    {
+        static uint64_t ends;
+        uint64_t sent;
+        VT_AT = PO_A;
+        sent = vt_at_end(w);
+        VT_AT = SCRATCH;
+        CHECK(sent != 0 && (!locked || sent == ends));
+        ends = sent;
+    }
     no_errors(0);
 }
 #endif

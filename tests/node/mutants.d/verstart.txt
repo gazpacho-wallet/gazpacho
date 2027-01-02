@@ -15,16 +15,11 @@ vs-over-keeps-place	core/node/verstart.c	if (!x->used || x->over) e = x;	if (!x-
 vs-live-let-go	core/node/verstart.c	else if (!x->live && (!old	else if ((!old
 vs-none-let-go	core/node/verstart.c	else if (!x->live && (!old	else if (0 && (!old
 vs-lost-uncounted	core/node/verstart.c	        if (!c->vs.lost++) {	        if (!c->vs.lost) {
-vs-pin-unread	core/node/verstart.c	return vs_field(b, TP_PIN, 20, &v) && memcmp(v.data, gz_fund_builder_pin(), 20) == 0;	return vs_field(b, TP_PIN, 20, &v);
 vs-ended-every-attempt	core/node/verstart.c	(!last || e == last)) e->over = 1;	1) e->over = 1;
 vs-ended-first-plan	core/node/verstart.c	(!last || e->plan_seq > last->plan_seq)) last = e;	(!last || e->plan_seq < last->plan_seq)) last = e;
 vs-ended-compared	core/node/verstart.c	(!last || e == last)) e->over = 1;	(!last || e == last)) (void)0;
 vs-ended-any-lobby	core/node/verstart.c	if (e->used && memcmp(e->scope, scope, 32) == 0 && (!last || e == last)) e->over = 1;	if (e->used && (!last || e == last)) e->over = 1;
 vs-dead-compared	core/node/verstart.c	if ((e = vs_find(c, sc.data, op.data)) != NULL) e->over = 1;	(void)0;
-vs-last-record-wins	core/node/verstart.c	(e->profile != p.data[0] || e->version != version || e->pin != pin)) e->doubled = 1;	(e->profile != p.data[0] || e->version != version || e->pin != pin)) (void)0;
-vs-doubled-profile	core/node/verstart.c	(e->profile != p.data[0] || e->version	(e->version
-vs-doubled-version	core/node/verstart.c	|| e->version != version || e->pin	|| e->pin
-vs-doubled-pin	core/node/verstart.c	 || e->pin != pin)) e->doubled	)) e->doubled
 vs-exit-read	core/node/verstart.c	if (!gz_xe_form_known(rec, GZ_CT_SOLO)) e->unread = 1;	if (0) e->unread = 1;
 vs-close-taken	core/node/verstart.c	if (!vs_field(r, PR_PURPOSE, 1, &v) || v.data[0] == GZ_SIGN_PURPOSE_CLOSE) return;	if (!vs_field(r, PR_PURPOSE, 1, &v)) return;
 vs-acked-round-replaced	core/node/verstart.c	 == NULL || e->acked) return;	 == NULL) return;
@@ -62,8 +57,6 @@ vs-ack-version-lost	core/node/verstart.c	        e->records = version;\n    }\n 
 vs-interim-unsaved	core/node/verstart.c	if (profile == GZ_PROFILE_INTERIM) return GZ_FUND_BUILDER_VERSION;	if (profile == GZ_PROFILE_INTERIM) return 0;
 vs-version-made-up	core/node/verstart.c	e->form == GZ_TREE_FORM_INTERIM) return 0;	e->form == GZ_TREE_FORM_INTERIM) return 2;
 vs-exit-unsaid	core/node/verstart.c	" kept=exit_only exit=needs_newer_software"	" kept=exit_only"
-vs-exit-said-unread	core/node/verstart.c	e->finding == VS_NEWER && !e->plan && !host	e->finding == VS_NEWER && !host
-vs-host-said-unread	core/node/verstart.c	e->finding == VS_NEWER && !e->plan && !host	e->finding == VS_NEWER && !e->plan
 vs-not-told	core/node/verstart.c	if (vs_locks(e->finding) && (st = gz_view_attention_exit_only	if (0 && (st = gz_view_attention_exit_only
 vs-lost-untold	core/node/verstart.c	if (c->vs.lost && !c->vs.lost_said) {	if (0) {
 vs-notice-stays	core/node/verstart.c	    return gz_view_attention_exit_only(c, scope, funding->txid, 1, out);	    return GZ_OK;
@@ -82,3 +75,39 @@ vs-host-closes	core/node/closeslot.c	if (gz_vs_locked(c, b->scope, &b->funding))
 vs-host-next-close	core/node/closeslot.c	if (gz_vs_locked(c, b->scope, &b->funding)) return host_cancel(c, e, GZ_CLOSE_C_NOT_READY, out);	(void)0;
 vs-solo-no-profile	core/node/fundslot.c	if (p == GZ_PROFILE_SOLO) in->profile = GZ_PROFILE_DESIGN2;	if (p == GZ_PROFILE_SOLO) (void)0;
 vs-solo-unsaved-live	core/node/fundslot.c	        return "fund-acked-no-profile"; 	        (void)0; 
+vs-last-record-wins	core/node/verstart.c	(e->profile != f[TP_PROFILE].data[0] || e->version != version || e->pin != pin)) e->doubled = 1;	(e->profile != f[TP_PROFILE].data[0] || e->version != version || e->pin != pin)) (void)0;
+vs-doubled-profile	core/node/verstart.c	(e->profile != f[TP_PROFILE].data[0] || e->version != version || e->pin != pin)) e->doubled = 1;	(e->version != version || e->pin != pin)) e->doubled = 1;
+vs-doubled-version	core/node/verstart.c	(e->profile != f[TP_PROFILE].data[0] || e->version != version || e->pin != pin)) e->doubled = 1;	(e->profile != f[TP_PROFILE].data[0] || e->pin != pin)) e->doubled = 1;
+vs-doubled-pin	core/node/verstart.c	(e->profile != f[TP_PROFILE].data[0] || e->version != version || e->pin != pin)) e->doubled = 1;	(e->profile != f[TP_PROFILE].data[0] || e->version != version)) e->doubled = 1;
+vs-pin-unread	core/node/verstart.c	pin = memcmp(f[TP_PIN].data, gz_fund_builder_pin(), 20) == 0;	pin = 1;
+vs-exit-said-unread	core/node/verstart.c	e->finding == VS_NEWER && (e->unread || !e->plan) && !host	e->finding == VS_NEWER && !host
+vs-held-unread-unsaid	core/node/verstart.c	e->finding == VS_NEWER && (e->unread || !e->plan) && !host	e->finding == VS_NEWER && !e->plan && !host
+vs-host-said-unread	core/node/verstart.c	e->finding == VS_NEWER && (e->unread || !e->plan) && !host	e->finding == VS_NEWER && (e->unread || !e->plan)
+vs-shape-order	core/node/verstart.c	 || (!first && type <= last)) return 0;	) return 0;
+vs-shape-cut	core/node/verstart.c	|| len > b.len - at - k) return 0;	|| len > b.len - at - k) return 1;
+vs-shape-unknown	core/node/verstart.c	if (type < 2 || type > 2 * TP_N) fit = 0;	if (type < 2 || type > 2 * TP_N) (void)0;
+vs-shape-size	core/node/verstart.c	else if (len != size[type / 2 - 1]) fit = 0;	else if (0) fit = 0;
+vs-shape-missing	core/node/verstart.c	if (!f[k].data) fit = 0;	if (0) fit = 0;
+vs-unfit-unmarked	core/node/verstart.c	        e->unfit = 1; 	        (void)0; 
+vs-unfit-passed	core/node/verstart.c	    if (e->unfit) return VS_MISMATCH; 	    (void)0; 
+vs-unfit-not-live	core/node/verstart.c	    e->live = 1;\n    if (!fit) {	    if (fit) e->live = 1;\n    if (!fit) {
+vs-stray-unseen	core/node/verstart.c	        c->vs.stray++;	        (void)0;
+vs-stray-passed	core/node/verstart.c	if (!e->has_profile && stray) return VS_MISMATCH;	(void)stray;
+vs-stray-locks-all	core/node/verstart.c	if (!e->has_profile && stray) return VS_MISMATCH;	if (stray) return VS_MISMATCH;
+vs-stray-unsaid	core/node/verstart.c	if (c->vs.stray && !c->vs.stray_said) {	if (0) {
+vs-stray-host	core/node/verstart.c	if (c->cfg.host || !f[TP_SCOPE].data	if (!f[TP_SCOPE].data
+vs-pass-lost	core/node/verstart.c	if (!e) return c->vs.lost != 0; 	if (!e) return 0; 
+vs-pass-lost-steps	core/node/verstart.c	return !x || !x->have_plan; 	return 0; 
+vs-pass-lost-any	core/node/verstart.c	if (placed || !c->vs.lost) return 0;	if (!c->vs.lost) return 0;
+vs-exit-not-dropped	core/node/composite.c	return st == GZ_ERR_CORRUPT && gz_vs_drop_exit(c, rec) ? GZ_OK : st;	return st;
+vs-drop-unlocked	core/node/verstart.c	if (!vs_locks(e->finding)) e->finding = VS_NO_EXIT;	(void)0;
+vs-drop-every-lobby	core/node/verstart.c	if (!e->used || e->over || memcmp(e->scope, sc.data, 32) != 0) continue;	if (!e->used || e->over) continue;
+vs-drop-keeps	core/node/verstart.c	    gz_xs_forget(c, sc.data); 	    (void)0; 
+vs-dropped-read	core/node/verstart.c	if (vs_exit_scope(rec, &sc) && gz_vs_dropped(c, sc.data)) return 1;	(void)0;
+vs-drop-host	core/node/verstart.c	if (c->cfg.host) return 0;  	(void)0;  
+vs-planned-again	core/node/exitslot.c	if (gz_vs_dropped(c, scope)) return xs_pend_drop(c, scope), GZ_OK;	(void)0;
+vs-damaged-proposal-newer	core/node/verstart.c	if (err != GZ_RMSG_OK && err != GZ_RMSG_E_UNKNOWN_EVEN) version = 0;	if (0) version = 0;
+vs-damaged-hook	core/node/signslot.c	sc.damaged = gz_vs_round_damaged;	(void)0;
+vs-damaged-any-round	core/node/verstart.c	 && e->acked && memcmp(e->round, id, 32) != 0)) return 1;	 && 0)) return 1;
+vs-damaged-unlocked	core/node/verstart.c	if (!vs_locks(e->finding)) e->finding = VS_NO_RECORDS;	(void)0;
+vs-damaged-host	core/node/verstart.c	if (!scope) return !c->cfg.host;	if (!scope) return 1;

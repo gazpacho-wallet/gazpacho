@@ -3,7 +3,10 @@
 fund-version-not-asked ## funding.c ## ? f->cfg.hooks.builder_version(f->cfg.hooks.ctx, x->scope, &x->funding, x->profile) ## ? GZ_FUND_BUILDER_VERSION
 fund-version-constant ## funding.c ## put_u32(&e, 10, version); ## put_u32(&e, 10, GZ_FUND_BUILDER_VERSION);
 fund-version-unknown-saved ## funding.c ##     if (version) {      ##     if (version || (!f->cfg.host && x->profile && (state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE))) {
-fund-version-judged ## funding.c ##     /* RULE:PROFILE_NOT_JUDGED */ ##     if (gz_get_u32(ver.data) > 2u) return GZ_ERR_CORRUPT;
-fund-version-zero-judged ## funding.c ##     /* RULE:PROFILE_NOT_JUDGED */ ##     if (gz_get_u32(ver.data) == 0) return GZ_ERR_CORRUPT;
-fund-profile-judged ## funding.c ##     /* RULE:PROFILE_NOT_JUDGED */ ##     if (pr.data[0] < 1 || pr.data[0] > 2) return GZ_ERR_CORRUPT;
-fund-pin-judged ## funding.c ##     /* RULE:PROFILE_NOT_JUDGED */ ##     if (memcmp(pin.data, BUILDER_PIN, 20) != 0) return GZ_ERR_CORRUPT;
+fund-version-judged ## funding.c ##     case GZ_FUND_REC_PROFILE: return GZ_OK;   /* RULE:PROFILE_NOT_JUDGED */ ##     case GZ_FUND_REC_PROFILE: { gz_bytes_t v; return field(rec->bytes, 10, 4, 0, &v) && gz_get_u32(v.data) > 2u ? GZ_ERR_CORRUPT : GZ_OK; }
+fund-version-zero-judged ## funding.c ##     case GZ_FUND_REC_PROFILE: return GZ_OK;   /* RULE:PROFILE_NOT_JUDGED */ ##     case GZ_FUND_REC_PROFILE: { gz_bytes_t v; return field(rec->bytes, 10, 4, 0, &v) && gz_get_u32(v.data) == 0 ? GZ_ERR_CORRUPT : GZ_OK; }
+fund-profile-judged ## funding.c ##     case GZ_FUND_REC_PROFILE: return GZ_OK;   /* RULE:PROFILE_NOT_JUDGED */ ##     case GZ_FUND_REC_PROFILE: { gz_bytes_t v; return field(rec->bytes, 6, 1, 0, &v) && (v.data[0] < 1 || v.data[0] > 2) ? GZ_ERR_CORRUPT : GZ_OK; }
+fund-pin-judged ## funding.c ##     case GZ_FUND_REC_PROFILE: return GZ_OK;   /* RULE:PROFILE_NOT_JUDGED */ ##     case GZ_FUND_REC_PROFILE: { gz_bytes_t v; return field(rec->bytes, 8, 20, 0, &v) && memcmp(v.data, BUILDER_PIN, 20) != 0 ? GZ_ERR_CORRUPT : GZ_OK; }
+fund-profile-shape-judged ## funding.c ##     case GZ_FUND_REC_PROFILE: return GZ_OK;   /* RULE:PROFILE_NOT_JUDGED */ ##     case GZ_FUND_REC_PROFILE: { gz_bytes_t v; return !field(rec->bytes, 12, 4, 0, &v) ? GZ_ERR_CORRUPT : GZ_OK; }
+fund-profile-field-judged ## funding.c ##     case GZ_FUND_REC_PROFILE: return GZ_OK;   /* RULE:PROFILE_NOT_JUDGED */ ##     case GZ_FUND_REC_PROFILE: { gz_bytes_t v; return gz_rec_find(rec->bytes, 14, &v) == 1 ? GZ_ERR_CORRUPT : GZ_OK; }
+fund-profile-host-judged ## funding.c ##     case GZ_FUND_REC_PROFILE: return GZ_OK;   /* RULE:PROFILE_NOT_JUDGED */ ##     case GZ_FUND_REC_PROFILE: { return f->cfg.host ? GZ_ERR_CORRUPT : GZ_OK; }
