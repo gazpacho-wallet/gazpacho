@@ -1,6 +1,8 @@
 # The solo tree's switch in the test builds' own copy of core/tree (docs/design-2026-12/SOLO-SWITCHES.md 7, step 7:
 # rows 3, 4 and 5; D-switch1-3 (b)). Every line mutated here is compiled only under GZ_SOLO_TEST_BUILD: the release
-# library does not hold it. Killed by test_tree_checks_solocopy (solo_switch, solo_records_refused).
+# library does not hold it. Killed by test_tree_checks_solocopy (solo_switch, solo_records_refused), or triaged
+# below: seven rows of the member's check are asked of the tree the member itself has just built from the terms, or are
+# asked again by that build, so no proposal can fail them alone (they are kept: the leaf pair's check has the same rows).
 solo-propose-52-left	core/tree/propose.c	    pp->has_spare_rule = 0;                     /* record 52: absent */	    pp->has_spare_rule = 1;                     /* record 52: absent */
 solo-propose-no-54	core/tree/propose.c	    pp->has_leaf_form = 1;                      /* record 54 = 1 (messages.md 7.2) */	    pp->has_leaf_form = 0;                      /* record 54 = 1 (messages.md 7.2) */
 solo-host-funding-any	core/tree/propose.c	    if (pp->funding_amount != sp.funding_amount) return GZ_D2H_FUNDING;                  /* RULE:SOLO_HOST_FUNDING */\n	
@@ -35,3 +37,10 @@ solo-place-end-tip0	core/tree/propose.c	    if (!o || !c || tip == 0 || c->B == 
 solo-place-end-no-f	core/tree/propose.c	end = (uint64_t)F + tip + o->lifetime_blocks	end = (uint64_t)tip + o->lifetime_blocks
 solo-place-end-unix	core/tree/propose.c	if (end >= 500000000u) return 0;	if (end > 500000000u) return 0;
 solo-host-floor-skipped	core/tree/propose.c	    if (!gz_tree_solo_floor_ok(sp.levels, sp.n_levels, nm, to->channel_sat, to->tree_feerate)) return GZ_D2H_TERMS;   /* RULE:SOLO_HOST_FLOOR */\n	
+# equivalent solo-member-levels-any: gz_tree_build refuses fixed_levels other than D with the same code (GZ_TREE_B_FIXED_LEVELS); the early row only saves the rebuild (as c8-fixed-levels of the leaf pair)
+# equivalent solo-member-floor-skipped: for three members or more (no terms have fewer, terms.c) the floor's binding term is R_S(root) at or above the import's minimum, which gz_tree_build asks again with the same code (GZ_TREE_B_IMPORT_MINIMUM); its other term (c' >= 546) never binds first: measured over every shape of 1 to 5 levels of 2 to 4, 3 to 64 members and rates from 100 to 1,000,000 sat/kvB. The host's row is killed (solo-host-floor-skipped): there the build's refusal has another name
+# equivalent solo-member-bytes-skipped: defence in depth; the row reads the tree the member's own gz_tree_build made one line above, which no field of the proposal can steer: it fails only if the builder is wrong
+# equivalent solo-member-own-channel-any: defence in depth; the member's own channel on its own rebuild is c by construction (gz_tree_build, leaf_form 1, capacity c); it fails only if the builder is wrong
+# equivalent solo-member-channel-terms-any: defence in depth; every channel of the member's own rebuild is c = channel_sat + P(R), so none is below channel_sat; asked from the terms alone as the leaf pair's row is
+# equivalent solo-member-channel-reserve-any: defence in depth; c - channel_sat is P(R) on the member's own rebuild; asked from the terms alone as the leaf pair's row is
+# equivalent solo-member-profile-any: defence in depth; gz_tree_zb_check reads the profile from the bytes of the member's own rebuild (core/tree/gate.c), which gz_tree_build made solo from record 54 = 1 and the row above it checked (RULE:SOLO_MEMBER_BYTES): it names another profile only if the builder or the gate is wrong

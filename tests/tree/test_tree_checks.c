@@ -2830,8 +2830,8 @@ static void solo_switch(void)
     S.p.funding_amount -= 1; refund();
     /* 4.2b's receipt floor for this member count (terms.md 4.2b; D-switch7-4): at the least channel that has it the
      * host proposes and the member signs; one satoshi below, the host proposes nothing and the member refuses the
-     * proposal made at the floor, its funding the lower terms'. Kills solo-host-floor-skipped and
-     * solo-member-floor-skipped. */
+     * proposal made at the floor, its funding the lower terms'. Kills solo-host-floor-skipped; the member's row
+     * is asked again by its rebuild with the same name (tests/tree/mutants.d/solo-switch.txt). */
     {
         uint64_t f;
         scenario_d2(4, 2);

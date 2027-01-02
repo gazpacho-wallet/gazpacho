@@ -856,7 +856,8 @@ static void solo_round(void)
     CHECK(gz_tree_params_solo(&TA.o, NM, &solo) == GZ_TREE_P_OK && solo.funding_amount < FUNDING_T1D2);
     /* Honest: the host and every member open the round of the solo tree and sign every item of it: 3 tree
      * transactions, the distribution, 2 tree payouts and 4 channel payouts. Kills sg-solo-shape-none,
-     * sg-solo-shape-not-d2 and sg-solo-rebuild-skipped. */
+     * sg-solo-shape-not-d2 and sg-solo-rebuild-skipped; and sg-solo-rebuild-any: the host's definition is made
+     * from the tree its rebuild builds, so a rebuild that builds nothing opens no round. */
     PROP_SOLO = 1;
     px_honest("funding solo 1");
     px_seal();

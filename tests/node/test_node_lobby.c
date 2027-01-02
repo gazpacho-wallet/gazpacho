@@ -7870,6 +7870,7 @@ static void solo_switch_in(int design)
         rv = ss_propose(c1, t.scope, ck, d2, 2, 0, &said_it);
         CHECK(rv != 0 && said_it == (on && d2) && (!(on && d2) || (rv == 9 && c1->sg_refused == refused + 1)));
         /* b: neither record */
+        /* the refusal is counted, once. Kills solo-required-uncounted. */
         refused = c1->sg_refused;
         rv = ss_propose(c1, t.scope, ck, d2, 0, 0, &said_it);
         CHECK(rv != 0 && said_it == (on && d2) && (!(on && d2) || (rv == 9 && c1->sg_refused == refused + 1)));
