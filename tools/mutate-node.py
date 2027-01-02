@@ -143,7 +143,11 @@ FIRST = {"rec-own-seat": [("node_solo", ["solo"])], "rec-own-stop": [("node_solo
          "pay-unbound-": [("core/payment/payment_hostpay", ["readd"])],
          "pay-over-": [("core/payment/payment_hostpay", ["readd"]), ("node_solo", ["pay-on"])],
          "pay-held-dates": [("node_solo", ["pay-on"])],
-         "pay-held-": [("core/payment/payment_back", []), ("core/payment/payment_extpay", []), ("node_solo", ["pay-on"])],
+         # a start without one channel at every action, a part each: these mutants' alone, no other waits for them
+         "pay-held-": [("core/payment/payment_back", []), ("core/payment/payment_back", ["held", "0", "0"]),
+                       ("core/payment/payment_back", ["held", "1", "0"]), ("core/payment/payment_back", ["held", "3", "0"]),
+                       ("core/payment/payment_extpay", []), ("node_solo", ["pay-on"])],
+         "pay-ended-": [("core/payment/payment_back", []), ("node_solo", ["pay-on"])],
          "open-slot-": [("node_solo", ["pay-on"])],
          "pay-pick-": [("node_solo", ["pay-on"])],
          "lv-since-": [("node_solo", ["pay-on"])],
