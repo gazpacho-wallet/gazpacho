@@ -541,12 +541,14 @@ static gzt_funding *by_txid(gzp_wport_t *w, const uint8_t txid[32])
     return NULL;
 }
 
-/* A plan of the journal that is not held yet stays: the engine releases a plan for the next attempt too, and takes it back
- * when that fails (adopt). Its factory's end is `forget`. */
+/* A plan of the journal that waits for the list stays: the engine releases a plan for the next attempt too, and takes it
+ * back when that fails (adopt). Its factory's end is `forget`. One the list refused goes: only a plan never sent is
+ * released, and when the next attempt makes another one nothing else ends this. */
 static void release_locked(void *ctx, const uint8_t *tx, size_t len)
 {
     gzp_wport_t *w = ctx;
-    int k;
+    int k = pend_of(w, tx, len);
+    if (k >= 0 && w->pend[k].used == 2) w->pend[k].used = 0;
     if (!by_tx(w, tx, len, &k)) return;
     unhold(w, k);
     gzt_funding_wipe(&w->plans[k]);
@@ -1119,14 +1121,16 @@ static size_t own_list_locked(const gzp_wport_t *w, own_t own[OWN_MAX])
     return n;
 }
 
-/* The read counts this output, in whichever figure. */
-static void own_seen(own_t *own, size_t n, const gz_chain_output *c)
+/* The read counts this output, in whichever figure. 1: one of these transactions made it. */
+static int own_seen(own_t *own, size_t n, const gz_chain_output *c)
 {
+    int made = 0;
     for (size_t k = 0; k < n; k++) {
-        if (memcmp(own[k].txid, c->txid, 32) == 0) own[k].found = 1;
+        if (memcmp(own[k].txid, c->txid, 32) == 0) made = own[k].found = 1;
         for (uint32_t i = 0; i < own[k].n_in; i++)
             if (same_out(own[k].in[i].txid, own[k].in[i].vout, c->txid, c->vout)) own[k].counted[i] = 1;
     }
+    return made;
 }
 
 /* How often a read counted each coin that the wallet's own transactions spend: as itself, or as what one of them made of
@@ -1173,7 +1177,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
     unsigned attempt, spends;
     static own_t own[OWN_MAX];
     size_t n_own;
-    int counts, torn;
+    int counts, torn, stranger = 0;
     gz_chain_result tr;
     memset(&waiting, 0, sizeof waiting);
     pthread_mutex_lock(&w->mu);
@@ -1392,7 +1396,9 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
                  * the next one goes past it, never reused (N-2) */
                 if (change == 1 && j + 1 > next_change) next_change = j + 1;
                 if (change == 0 && j + 1 > recv_next) recv_next = j + 1;   /* in the mempool too (10.5) */
-                own_seen(own, n_own, &outs[i]);
+                /* only the wallet's own transactions pay its change addresses. One in the mempool that is not known (a
+                 * spend-back the journal no longer has) may spend a coin that is counted too, as itself or as another's */
+                if (!own_seen(own, n_own, &outs[i]) && change == 1 && !outs[i].confirmed) stranger = 1;
                 /* confirmed coins only (review A of PR 56, M5), at the tip this read stands at; the others are told as a sum */
                 if (!outs[i].confirmed || outs[i].height == 0 || outs[i].height > tip.height) {
                     unconfirmed += outs[i].value;
@@ -1505,6 +1511,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
     w->overtaken = torn;
     if (torn) {
         set_coins_locked(w, GZP_COINS_SCANNING, "coin_spent", -1, -1, NULL);
+        w->coin_list.attempts = 0;   /* no server failed: nobody's attention (11.4) */
     } else {
         publish_locked(w, found, heights, nf, tip.height);
         if (left_out)
@@ -1513,7 +1520,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
             set_coins_locked(w, GZP_COINS_INCOMPLETE, "too_many_coins", -1, -1, NULL);
         else
             set_coins_locked(w, GZP_COINS_COMPLETE, NULL, -1, -1, NULL);
-        if (counts == OWN_MISSED) behind_locked(w, "coin_spent");   /* less than is owned, perhaps: told, not "complete" */
+        if (counts == OWN_MISSED || stranger) behind_locked(w, "coin_spent");   /* not what is owned, perhaps: told */
     }
     pthread_mutex_unlock(&w->mu);
     if (torn) {

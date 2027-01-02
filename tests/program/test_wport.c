@@ -3473,12 +3473,13 @@ static void test_figures_reorg_rescan(void)
     f.out[0].height = 0;
     f.tip_before = f.tip_later = 112;
     CHECK(gzp_wport_scan_view(&w, &view) == 1);
-    CHECK(row(&a, "its block taken back", (long long)ch.amount, 0, "complete", ""));
+    CHECK(row(&a, "its block taken back: the wallet has let that funding go, so its change is a stranger's", (long long)ch.amount, 0,
+              "scanning", "coin_spent"));
     f.out[0].confirmed = true;                       /* mined again */
     f.out[0].height = 113;
     f.tip_before = f.tip_later = 113;
     CHECK(gzp_wport_scan_view(&w, &view) == 1);
-    CHECK(row(&a, "mined again", (long long)ch.amount, (long long)ch.amount, "complete", ""));
+    CHECK(row(&a, "mined again", (long long)ch.amount, (long long)ch.amount, "complete", ""));   /* kills own-stranger-confirmed */
     w.th_on = 0;
     gzp_wport_close(&w);
 
@@ -3739,6 +3740,22 @@ static void test_overtaken_at_start(void)
     CHECK(ov_read(&w, &f, &view, ov_fell_out, 5) == 1);
     CHECK(row(&a, "started again, and the funding fell out", 0, 0, "scanning", "coin_spent"));   /* kills own-pend-pays */
     gzp_wport_close(&w);
+
+    /* the journal gives back the raised spend-back alone; the one before it is at the server still, a stranger, and gives
+     * way while the first read runs. Both are counted, and it is not called complete (D-fix466d-5) */
+    ov_open(&a, &w, &f, &view, &ms);
+    ov_make_back(0, 200);
+    ov_make_back(1, 250);
+    ov_back0(&f);
+    started_again(&w, &lost);
+    a.wport = &w;
+    ov_adopt();
+    w.port.note_tx(w.port.ctx, ov_sb[1], ov_sbl[1]);
+    CHECK(ov_read(&w, &f, &view, ov_back1, 7) == 1);
+    CHECK(row(&a, "a spend-back the journal no longer has", 499800 + 499750, 0, "scanning", "coin_spent"));   /* kills own-stranger, own-stranger-unsaid */
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(row(&a, "and read again", 499750, 0, "complete", ""));   /* kills own-stranger-always */
+    gzp_wport_close(&w);
 }
 
 /* The same in one run, and for every place a read counts the coin in: the list, not deep enough, not confirmed, or more
@@ -3774,7 +3791,7 @@ static void test_overtaken_wherever_counted(void)
             f.out[0].confirmed = false;
             f.out[0].height = 0;
         }
-        w.coin_list.attempts = 0;                    /* a read of its own, as gzp_wport_scan_until counts */
+        w.coin_list.attempts = 5;                    /* however often: no server failed, so no attention (figures()). Kills own-attention */
         CHECK(ov_read(&w, &f, &view, ov_sent, where == 1 ? 8 : 7) == 0);   /* after change 1 is read, before change 2. Kills own-coin-uncounted */
         CHECK(row(&a, "overtaken: the figures before it stand", 500000, 500000, "scanning", "coin_spent"));
         CHECK(gzp_wport_scan_view(&w, &view) == 1);
@@ -3782,15 +3799,19 @@ static void test_overtaken_wherever_counted(void)
         else CHECK(figures(&a).unconfirmed == 399984 && figures(&a).aside == more && figures(&a).free_sat == 0);
         gzp_wport_close(&w);
     }
-    /* three coins, one of them read before the funding is sent */
+    /* three coins, one of them read before the funding is sent: its last input, as the largest coin comes first */
     ev_open(&a, &w, &f, &view, &ms, 3);
     mid_w = &w;
+    f.out[2].value = 600000;
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    w.coin_list.attempts = 0;
     CHECK(plan_prev(&w, 1200000, mid_tx, &mid_len, ov_prev, &ov_np) == 1 && w.plans[0].priv_tx.n_in == 3);
     ov_plan = w.plans[0];
+    CHECK(ov_plan.priv_tx.in[0].prev_txid[0] == 0xd3);
     for (int at = 2; at < 5; at++) {
         fake_chain before = f;
         CHECK(ov_read(&w, &f, &view, ov_sent, at) == 0);   /* kills own-one-input, own-plan-inputs */
-        CHECK(row(&a, "some of its coins read before", 1500000, 1500000, "scanning", "coin_spent"));
+        CHECK(row(&a, "some of its coins read before", 1600000, 1600000, "scanning", "coin_spent"));
         f = before;
         CHECK(gzp_wport_scan_view(&w, &view) == 1);
         w.coin_list.attempts = 0;
@@ -4083,6 +4104,22 @@ static void test_journal_plan_ended_early(void)
     CHECK(gzp_wport_scan_view(&w, &view) == 1 && w.used[0] == 0);   /* kills pend-retried */
     ov_adopt();
     CHECK(w.used[0] == 1 && pends_kept(&w) == 0);    /* kills pend-held-twice */
+
+    /* refused, never sent, and its lobby's next attempt makes another plan: the engine only releases the first one */
+    started_again(&w, &lost);
+    a.wport = &w;
+    f.tip_before = f.tip_later = 109;
+    ov_adopt();
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    f.tip_before = f.tip_later = 110;
+    CHECK(gzp_wport_scan_view(&w, &view) == 1 && pends_kept(&w) == 1);
+    w.port.release(w.port.ctx, mid_tx, mid_len);
+    CHECK(plan(&w, 120000, t2, &l2) == 1);
+    c = fk_fund(&f, &w.plans[0], 111);
+    f.tip_before = f.tip_later = 113;
+    w.port.forget(w.port.ctx, t2, l2, ALL_SPENT, 1);
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(row(&a, "the next attempt's funding, and nothing of the first", (long long)c.amount, 0, "complete", ""));   /* kills pend-replaced-kept */
     gzp_wport_close(&w);
 }
 
@@ -4111,7 +4148,7 @@ static void test_overtaken_by_payments(void)
     ev_open(&a, &w, &f, &view, &ms, 1);
     mid_w = &w;
     CHECK(ov_read(&w, &f, &view, ov_paid, 2) == 1);      /* before its address is asked */
-    CHECK(row(&a, "paid out while it read, its address still to come", 507000, 0, "complete", "") && figures(&a).unconfirmed == 7000);
+    CHECK(row(&a, "paid out while it read, its address still to come", 507000, 0, "complete", "") && figures(&a).unconfirmed == 7000);   /* kills own-stranger-receive */
     f.n = 1;
     CHECK(ov_read(&w, &f, &view, ov_paid, 4) == 1);      /* and after */
     CHECK(row(&a, "paid out while it read, its address read before", 500000, 0, "complete", ""));
