@@ -51,11 +51,13 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gzp_harness import kill_all  # noqa: E402
 import d2_ready_regtest as D  # noqa: E402
+import pay_ledger as L  # noqa: E402
+import pay_wallet as PW  # noqa: E402
 from d2_open_regtest import P2A, lines, parse_tx  # noqa: E402
 from lobby import conditions, parse_tlv, started, state, tlv  # noqa: E402
 from mine_blocks import mine_blocks  # noqa: E402
 from regtest_kit import RunClock  # noqa: E402
-from slice1 import ACTIVE, TOOLS, ChainWorld, Regtest, Terms, bury, chain_tx, funding_txid, has  # noqa: E402
+from slice1 import ACTIVE, TOOLS, Regtest, Terms, bury, chain_tx, funding_txid, has  # noqa: E402
 
 check = D.check
 MEMBERS = ("m1", "m2", "m3")
@@ -115,7 +117,7 @@ def proposal(w, who, scope):
 class Run:
     def __init__(self, exe, work, rt, name, folder):
         self.rt, self.name = rt, name
-        self.w = ChainWorld(exe, work, folder, rt)
+        self.w = PW.World(exe, work, folder, rt)
         self.clock = RunClock(OneNode(rt))
         self.h, self.ms = None, {}
 
@@ -161,6 +163,9 @@ def form(r):
     """The lobby formed and the round run, until the funding is sent or something refuses: its txid, or None."""
     addr = r.w.host_address()
     if not r.ok(addr is not None, "the host's first receive address is a regtest one"):
+        return None
+    script = r.rt.cli("-rpcwallet=miner", "getaddressinfo", addr)["scriptPubKey"]
+    if not r.ok(script in PW.scripts("host"), "it is one the host's own words give: the coin goes to nobody else"):
         return None
     r.addr, r.coin = addr, r.rt.pay(addr, COIN_SAT)
     h = r.start_host()
@@ -237,7 +242,8 @@ def restart_all(r):
                                       for f in forms.values()),
                 "every party saved the solo tree's proposal: record 54 = 1, no record 52"):
         return False
-    r.E = int.from_bytes(p[P_END], "big")
+    r.ends = {who: int.from_bytes(f.get(P_END, b""), "big") for who, f in forms.items()}     # as each party saved it
+    r.E = r.ends["host"]
     s = p[P_SCRIPTS]
     r.order = [s[i:i + 34] for i in range(0, len(s), 34)]
     r.ok(sorted(r.order) == sorted(x or b"" for x in r.script.values()) and len(set(r.order)) == 3,
@@ -258,17 +264,20 @@ def restart_all(r):
 
 def funded(r, tx):
     """The funding transaction holds its amount; r.change is its other output, (script, sat), and r.fund_fee its fee:
-    the ledger starts at the host's coin, since --follow counts the transaction it starts from whole."""
+    the ledger starts at the host's coin, since --follow counts the transaction it starts from whole. Neither is taken
+    from the chain as it is: the change must be a script the host's own words give, the fee 0.1 sat/vB rounded up."""
     outs = [(o["scriptPubKey"]["hex"], round(o["value"] * 1e8)) for o in tx["vout"]]
     r.ok(outs[0][1] == FUNDING_SAT, "the funding output holds exactly %d sat" % FUNDING_SAT)
     r.change, r.fund_fee = outs[1], COIN_SAT - sum(v for _, v in outs)
-    r.ok(len(outs) == 2 and tx["vsize"] <= 10 * r.fund_fee < 2 * tx["vsize"] + 20,
-         "beside it the host's change alone; its fee is %d sat for %d vB: 0.1 sat/vB" % (r.fund_fee, tx["vsize"]))
+    r.ok(len(outs) == 2 and r.fund_fee == (tx["vsize"] + 9) // 10,
+         "beside it one output; its fee is %d sat for %d vB: 0.1 sat/vB, rounded up" % (r.fund_fee, tx["vsize"]))
+    r.ok(r.change[0] in PW.scripts("host", 1), "that output is the host's change, by its own words")
 
 
 def ledger(r, label, groups, expect):
     """tools/chain-ledger.py: the host's coin, the funding output followed through every spend, each group's total known.
-    `expect` names the fees after the funding; the change and the funding's own fee (funded) are added here."""
+    `expect` names the fees after the funding; the change and the funding's own fee (funded) are added here.
+    (every check passed, what it said, its report)."""
     a = [sys.executable, "-I", os.path.join(TOOLS, "chain-ledger.py"), "--one-server", "--server", r.rt.url,
          "--funding", str(COIN_SAT), "--no-tree", "--follow", "%s:0" % r.funding, "--json"]
     for g, script in list(groups) + [("change", r.change[0])]:
@@ -278,7 +287,7 @@ def ledger(r, label, groups, expect):
     q = subprocess.run(a, capture_output=True, text=True, timeout=300)
     with open(os.path.join(r.w.work, "ledger-%s.txt" % label), "w") as f:
         f.write(q.stdout + q.stderr)
-    return q.returncode == 0, q.stderr.strip()[-300:]
+    return q.returncode == 0, q.stderr.strip()[-300:], L.report(q.stdout)
 
 
 def end_with_host(r):
@@ -287,7 +296,7 @@ def end_with_host(r):
         paid = [(v, s) for v, s in outs if s != P2A]
         r.ok(len(paid) == 1 and paid[0][0] == CHANNEL_SAT, "commitment 0 of %s pays the host %d and the member nothing" % (ch, CHANNEL_SAT))
         host += [("host-%s" % ch, s) for _, s in paid]
-    ok, err = ledger(r, "host", host, [(g, CHANNEL_SAT) for g, _ in host] +
+    ok, err, _ = ledger(r, "host", host, [(g, CHANNEL_SAT) for g, _ in host] +
                      [("anchor", 5 * ANCHOR_SAT), ("fees", TREE_TXS * TREE_TX_FEE + 3 * COMMIT_FEE)])
     r.ok(ok, "every satoshi: %d = 3 x %d to the host, the members their balance of 0, 5 anchors, 73 of fees %s"
          % (FUNDING_SAT, CHANNEL_SAT, err))
@@ -304,7 +313,7 @@ def end_without_host(r):
     # pays its whole input as fee (exit.md 5.2): no anchor stays, and its 240 sat are fees.
     share, more = divmod(FUNDING_SAT - ANCHOR_SAT - DISTRIBUTION_FEE, 3)
     pay = [share + more, share, share]                          # the first member's has the remainder (exit.md 3.1a)
-    ok, err = ledger(r, "members", [("seat-%d" % i, x.hex()) for i, x in enumerate(r.order)],
+    ok, err, _ = ledger(r, "members", [("seat-%d" % i, x.hex()) for i, x in enumerate(r.order)],
                      [("seat-%d" % i, v) for i, v in enumerate(pay)] + [("anchor", 0), ("fees", DISTRIBUTION_FEE + ANCHOR_SAT)])
     r.ok(ok, "every satoshi: %d = %d + %d + %d to the members, no anchor left, %d of fees %s"
          % ((FUNDING_SAT,) + tuple(pay) + (DISTRIBUTION_FEE + ANCHOR_SAT, err)))

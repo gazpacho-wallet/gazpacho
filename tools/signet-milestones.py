@@ -140,6 +140,7 @@ import regtest_kit as rk  # noqa: E402
 import slice1  # noqa: E402
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import signet_host  # noqa: E402
+import signet_pay  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("chain_ledger", os.path.join(ROOT, "tools", "chain-ledger.py"))
 ledger_mod = importlib.util.module_from_spec(_spec)
@@ -189,6 +190,10 @@ MILESTONES = {
     "s9": Milestone("s9", 4, 100000, True, "", "F8 S9 abort after partials, host + 4"),
     "s10": Milestone("s10", 4, 100000, True, "", "F9 S10 an ack withheld, host + 4"),
     "close": Milestone("close", 4, 100000, True, "", "F10 S14 cooperative close, host + 4"),
+    # Signet: the change that opens the solo switch in the test build makes this one ready; until then the host's
+    # program refuses the funding by name (exit-plan-refused-tree), and the coin would be asked for in vain.
+    "pay": Milestone("pay", 3, signet_pay.S.COIN_SAT, False, "no build funds a solo factory yet (the switch is closed)",
+                     "a solo factory's payment life, host + 3"),
 }
 
 
@@ -230,7 +235,14 @@ class Record:
         tmp = self.path + ".tmp"
         with open(tmp, "w") as f:
             json.dump(self.state, f, indent=2, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())          # what is written ahead of a payment must outlive the machine's stop
         os.replace(tmp, self.path)
+        d = os.open(self.out, os.O_RDONLY)
+        try:
+            os.fsync(d)
+        finally:
+            os.close(d)
 
     def log(self, who, what, tip=None):
         t = utc_now()
@@ -1373,6 +1385,36 @@ class SignetBackend(Backend):
 
     def stop(self):
         pass
+
+
+class AttachedBackend(SignetBackend):
+    """--test-chain: the signet backend over a regtest chain somebody else keeps and mines, as signet is kept: the
+    driver makes no block, and a run of it resumes. FILE: {"servers": [[URL, operator], ...], "rpc", "cookie"}."""
+    name = "regtest"
+    backoff_s = (1, 2, 4, 8)
+
+    def __init__(self, path, *a, **k):
+        with open(path) as f:
+            self.test = json.load(f)
+        super().__init__(*a, servers=[tuple(x) for x in self.test["servers"]], genesis=GENESIS["regtest"], **k)
+
+    def fund_fields(self):
+        return {"rpc": self.test["rpc"], "cookie": self.test["cookie"]}
+
+    def program_args(self):
+        a = ["--test-regtest", "--chain-poll-ms", "250"]
+        for url, op in self.given():
+            a += ["--chain-url", url, "--chain-operator", op]
+        return a
+
+    def fast_args(self):
+        return ["--test-sign-tick-ms", "100"]
+
+    def tool_args(self):
+        return ["--test-regtest"] + super().tool_args()[2:]
+
+    def script_of(self, address):
+        return address_script(address, "bcrt")
 
 
 # ---------------------------------------------------------------- the parties
@@ -3039,7 +3081,7 @@ def run_s10(ctx):
 
 
 RUNNERS = {"s12": run_s12, "s5": run_s5, "s1": run_s1, "life": run_life, "wide": run_wide, "s6": run_s6,
-           "s9": run_s9, "s10": run_s10, "close": run_close}
+           "s9": run_s9, "s10": run_s10, "close": run_close, "pay": lambda ctx: signet_pay.run(ctx, sys.modules[__name__])}
 
 
 class Ctx:
@@ -3204,6 +3246,7 @@ def main():
                     help="signet: this host's settings (tools/signet_host.py; default $%s): the node's RPC, the "
                          "run area a bare --out NAME goes in, and the phrase file {phrase_file} in --fund-cmd "
                          "stands for; a flag given here wins" % signet_host.CONFIG_ENV)
+    signet_pay.options(ap)
     args = ap.parse_args()
     if args.list:
         listing(args.chain)
@@ -3211,8 +3254,16 @@ def main():
     host = host_settings(args, ap.error)
     if not (args.milestone and args.program and args.chain_tool and args.out):
         ap.error("--milestone, --program, --chain-tool and --out are needed")
-    if args.fee_rate != 0.1:
+    if args.milestone == "pay":
+        bad = signet_pay.argument_problem(args)
+        if bad:
+            ap.error("%s: %s" % bad)
+    elif args.fee_rate != 0.1:
         ap.error("the fee rate is 0.1 sat/vB (the owner's rule)")
+    if (args.test_chain or args.test_fault) and (args.chain != "regtest" or args.milestone != "pay"):
+        ap.error("--test-chain and --test-fault are for pay on regtest")
+    if args.milestone == "pay" and args.chain == "regtest" and not args.test_chain:
+        ap.error("pay on regtest needs --test-chain: nobody here mines its blocks")
     m = MILESTONES[args.milestone]
     args.program, args.chain_tool, args.out = (os.path.abspath(args.program), os.path.abspath(args.chain_tool),
                                                os.path.abspath(args.out))
@@ -3273,7 +3324,7 @@ def main():
         Record(args.out).log("driver", "%s skipped: %s (nothing started, no coin moved)" % (m.name, m.why))
         return 77
     resumed = os.path.exists(os.path.join(args.out, "state.json"))
-    if args.chain == "regtest" and resumed:
+    if args.chain == "regtest" and resumed and not args.test_chain:
         ap.error("a regtest run does not resume (its chain is gone): give a new --out")
     if not resumed and os.path.exists(args.out) and os.listdir(args.out):
         ap.error("--out must be new, empty, or a run to resume")
@@ -3284,8 +3335,8 @@ def main():
     rec.state.update(milestone=m.name, chain=args.chain)
     rec.save()
     prog_sha = hashlib.sha256(open(args.program, "rb").read()).hexdigest()
-    rec.log("driver", "%s %s on %s; program sha256 %s; fee rate 0.1 sat/vB" % ("resuming" if resumed else "starting", m.about, args.chain, prog_sha[:16]))
-    if args.chain == "regtest" and not os.path.exists(os.path.join(args.bitcoin_bin, "bitcoind")):
+    rec.log("driver", "%s %s on %s; program sha256 %s; fee rate %g sat/vB" % ("resuming" if resumed else "starting", m.about, args.chain, prog_sha[:16], args.fee_rate))
+    if args.chain == "regtest" and not args.test_chain and not os.path.exists(os.path.join(args.bitcoin_bin, "bitcoind")):
         ap.error("regtest needs --bitcoin-bin (or GZ_BITCOIN_BIN)")
     chain = None
     err = None
@@ -3293,7 +3344,10 @@ def main():
         # From here a SIGTERM (the operator's stop) ends the driver through main()'s cleanup: the
         # programs it started are stopped, not left running without it (F8, rev272 M1).
         signal.signal(signal.SIGTERM, on_sigterm)
-        if args.chain == "regtest":
+        if args.test_chain:
+            chain = AttachedBackend(args.test_chain, args.out, rec, args.fund_cmd, args.change_index, args.poll_s, args.net_patience_s or 600)
+            chain.prove_all()
+        elif args.chain == "regtest":
             # A node pair of its own; runs started together can race for a free port: up to three tries.
             for k in range(3):
                 try:
@@ -3363,7 +3417,7 @@ def main():
                 hooks(rec, chain, outages, "")
                 rec.log("driver", "resuming %s from state.json (test restart %d)" % (m.about, n))
     except Exception as e:  # noqa: BLE001 - recorded; the run fails
-        err = "%s: %s" % (type(e).__name__, e)
+        err = "%s: %s" % ("WRONG-CHAIN" if isinstance(e, NotSignet) else type(e).__name__, e)
         rec.failures.append(err)
         rec.log("driver", "STOPPED: %s" % err)
     except Terminated:

@@ -1188,6 +1188,72 @@ if(Python3_Interpreter_FOUND)
               --until-the-switch)
     set_tests_properties(program_solo_factory_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
   endif()
+  # The stage 1 run: payments over that factory, two ledgers (docs/design-2026-12/SOLO-PAYMENT-RUN.md). Each of its two
+  # endings is a test of its own: some 290 blocks, a quarter of an hour once it is open. Both stop at the same refusal
+  # today. The change that opens the switch puts --until-payments for the option here; the change that turns payments on
+  # takes that out. tests/exit/check_solo_unreachable.py knows both commands whole.
+  if(TARGET gazpacho_chain_curl)
+    add_test(NAME program_solo_payments_stays_regtest
+      COMMAND ${GZP_PY} ${GZP_T}/solo_payments_regtest.py $<TARGET_FILE:gazpacho-test>
+              ${CMAKE_CURRENT_BINARY_DIR}/solo_payments_stays --ending=stays --until-the-switch)
+    set_tests_properties(program_solo_payments_stays_regtest PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77)
+    add_test(NAME program_solo_payments_gone_regtest
+      COMMAND ${GZP_PY} ${GZP_T}/solo_payments_regtest.py $<TARGET_FILE:gazpacho-test>
+              ${CMAKE_CURRENT_BINARY_DIR}/solo_payments_gone --ending=gone --until-the-switch)
+    set_tests_properties(program_solo_payments_gone_regtest PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77)
+    # What the run asks of each party's own wallet, on a node and real programs, before such a factory exists.
+    add_test(NAME program_pay_wallet_regtest
+      COMMAND ${GZP_PY} ${GZP_T}/pay_wallet_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_wallet)
+    set_tests_properties(program_pay_wallet_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  endif()
+  # What of it can run today: its payment steps over the stand-in factory, its ledger against planted errors, its
+  # two endings over a made-up factory, its dates.
+  add_test(NAME program_solo_payments_rehearsal
+    COMMAND ${GZP_PY} ${GZP_T}/solo_payments_rehearsal.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/solo_rehearsal)
+  set_tests_properties(program_solo_payments_rehearsal PROPERTIES TIMEOUT 600)
+  # The two long ones in three tests each: their cases are many, and a slow machine took most of the limit for them.
+  add_test(NAME program_pay_ledger
+    COMMAND ${GZP_PY} ${GZP_T}/pay_ledger_test.py ${CMAKE_CURRENT_BINARY_DIR}/pay_ledger --part=payments)
+  set_tests_properties(program_pay_ledger PROPERTIES TIMEOUT 120)
+  add_test(NAME program_pay_ledger_keys
+    COMMAND ${GZP_PY} ${GZP_T}/pay_ledger_test.py ${CMAKE_CURRENT_BINARY_DIR}/pay_ledger_keys --part=keys)
+  set_tests_properties(program_pay_ledger_keys PROPERTIES TIMEOUT 120)
+  add_test(NAME program_pay_ledger_chain
+    COMMAND ${GZP_PY} ${GZP_T}/pay_ledger_test.py ${CMAKE_CURRENT_BINARY_DIR}/pay_ledger_chain --part=chain)
+  set_tests_properties(program_pay_ledger_chain PROPERTIES TIMEOUT 120)
+  add_test(NAME program_solo_payments_dry
+    COMMAND ${GZP_PY} ${GZP_T}/solo_payments_dry.py ${CMAKE_CURRENT_BINARY_DIR}/solo_dry --part=steps)
+  set_tests_properties(program_solo_payments_dry PROPERTIES TIMEOUT 120)
+  add_test(NAME program_solo_payments_dry_stays
+    COMMAND ${GZP_PY} ${GZP_T}/solo_payments_dry.py ${CMAKE_CURRENT_BINARY_DIR}/solo_dry_stays --part=stays)
+  set_tests_properties(program_solo_payments_dry_stays PROPERTIES TIMEOUT 120)
+  add_test(NAME program_solo_payments_dry_gone
+    COMMAND ${GZP_PY} ${GZP_T}/solo_payments_dry.py ${CMAKE_CURRENT_BINARY_DIR}/solo_dry_gone --part=gone)
+  set_tests_properties(program_solo_payments_dry_gone PROPERTIES TIMEOUT 120)
+  add_test(NAME program_run_dates COMMAND ${GZP_PY} ${GZP_T}/run_dates.py ${CMAKE_SOURCE_DIR})
+  set_tests_properties(program_run_dates PROPERTIES TIMEOUT 60)
+  # The driver of that run on signet (tools/signet_pay.py; docs/runbooks/signet-payment-run.md), on a regtest chain it does
+  # not mine. Its whole life over played programs (played_party.py), no build funding a solo factory yet: in one go, stopped
+  # at every step, the host gone, servers and blocks that go away, every refusal, run condition 8.
+  foreach(case life stops gone chain refusals condition8)
+    add_test(NAME program_signet_pay_${case}
+      COMMAND ${GZP_PY} ${GZP_T}/signet_pay_test.py ${case} ${CMAKE_CURRENT_BINARY_DIR}/signet_pay)
+    set_tests_properties(program_signet_pay_${case} PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
+  endforeach()
+  # A hostile case (tests/hostile/ctest-manifest.json): a member disappears in the middle, folder and all.
+  add_test(NAME hostile_signet_pay_missing
+    COMMAND ${GZP_PY} ${GZP_T}/signet_pay_test.py missing ${CMAKE_CURRENT_BINARY_DIR}/signet_pay)
+  set_tests_properties(hostile_signet_pay_missing PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77 LABELS "hostile")
+  # The same driver over the real program, as far as it goes: to the host's refusal of the funding; the payments over the
+  # stand-in factory.
+  if(TARGET gazpacho_chain_curl)
+    add_test(NAME program_signet_pay_opening
+      COMMAND ${GZP_PY} ${GZP_T}/signet_pay_real.py opening $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/signet_pay_real)
+    set_tests_properties(program_signet_pay_opening PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  endif()
+  add_test(NAME program_signet_pay_payments
+    COMMAND ${GZP_PY} ${GZP_T}/signet_pay_real.py payments $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/signet_pay_real)
+  set_tests_properties(program_signet_pay_payments PROPERTIES TIMEOUT 600)
   # The opt-in host reserve through the interface's own calls (terms.md 4.2a; tests 35 to 38 up to the opening), a host
   # and three members, setting on and off, in a design-2 lobby on regtest. Skipped without bitcoind.
   add_test(NAME program_host_reserve_regtest

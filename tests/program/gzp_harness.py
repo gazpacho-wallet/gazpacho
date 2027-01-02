@@ -45,6 +45,10 @@ def peer_id(key_hex):
     return hashlib.sha256(bytes.fromhex(key_hex)).hexdigest()[:16]
 
 
+# True: each program in a process group of its own, so a terminal's Ctrl-C reaches the driver alone (tools/signet_pay.py).
+OWN_GROUP = False
+
+
 class Proc:
     """A process whose output lines are kept, with a timestamp each."""
 
@@ -64,7 +68,7 @@ class Proc:
             args.append("--diagnostics=" + mode)
         self.p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                   stdin=subprocess.PIPE if stdin else subprocess.DEVNULL, text=True, bufsize=1,
-                                  pass_fds=pass_fds)
+                                  pass_fds=pass_fds, start_new_session=OWN_GROUP)
         self.eof = False
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
