@@ -60,24 +60,28 @@ def lines(path, encoding="utf-8"):
 # or as "not reachable" or "follow-up", still fails. A triage line naming no
 # mutant is an ORPHAN and fails a run of the whole list.
 HARMLESS = "# harmless "
+# The same form for a tool that makes its mutants itself (tools/signing-mutants.py mutants): "# proven KEY: why",
+# KEY naming the mutant by what it changes and not by its line number (that tool's generated_keys()).
+PROVEN = "# proven "
 
 
-def harmless(path, encoding=None, folder_only=False):
+def harmless(path, encoding=None, folder_only=False, mark=HARMLESS):
     """{name: why} from the "# harmless NAME: why" lines of the list at PATH
     and its folder (FOLDER_ONLY: the folder alone, for a tool whose PATH is
     its own source, tools/signing-mutants.py: a line there would be a hidden
-    second triage place). A malformed one stops the tool (SystemExit)."""
+    second triage place). MARK: the lines' form, HARMLESS or PROVEN. A
+    malformed one stops the tool (SystemExit)."""
     out = {}
     src = lines(path, encoding=encoding)
     if folder_only:
         src = ((w, l) for w, l in src if not w.startswith(path + ":"))
     for where, line in src:
-        if not line.startswith(HARMLESS):
+        if not line.startswith(mark):
             continue
-        name, sep, why = line[len(HARMLESS):].rstrip("\n").partition(":")
+        name, sep, why = line[len(mark):].rstrip("\n").partition(":")
         name, why = name.strip(), why.strip()
         if not sep or not name or " " in name or not why:
-            raise SystemExit("%s: expected '# harmless NAME: why'" % where)
+            raise SystemExit("%s: expected '%sNAME: why'" % (where, mark))
         if name in out:
             raise SystemExit("%s: %s is triaged twice" % (where, name))
         out[name] = why
@@ -104,7 +108,7 @@ def triage_report(listed, killed, survivors, triaged, whole, tool=None):
                 print("NOTE        %s is killed but still triaged harmless: drop its triage line" % n, flush=True)
     orphans = sorted(set(triaged) - set(listed)) if whole else []
     for n in orphans:
-        print("ORPHAN      %s (a '# harmless' line with no such mutant)" % n, flush=True)
+        print("ORPHAN      %s (a triage line with no such mutant)" % n, flush=True)
     return [s for s in survivors if s not in triaged], orphans + sorted(stale)
 
 
@@ -126,7 +130,8 @@ def triage_report(listed, killed, survivors, triaged, whole, tool=None):
 # reviewers have checked the reason. Anything else is refused: the runner
 # prints REFUSED and the survivor counts as a survivor; tools/check-mutant-
 # lists.py reports each as a PROBLEM without building anything.
-GUARDED = ("signing-rules", "signer", "keys", "s5s6")
+# "signing" is tools/signing-mutants.py's own operator mutants ("# proven KEY: why"); "signing-rules" its rules.
+GUARDED = ("signing-rules", "signing", "signer", "keys", "s5s6")
 ALLOWED = "tools/mutant-triage-allowed.txt"
 MIN_WORDS, MIN_CHARS = 8, 40
 WORD = re.compile(r"[A-Za-z0-9_]+")

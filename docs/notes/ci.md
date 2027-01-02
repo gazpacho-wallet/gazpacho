@@ -553,7 +553,7 @@ The workflow file and its helper, `tools/deep-checks.py`, are taken from the wor
 | `fuzz`, 60 s per target | 26 min | build + 22 | 4 targets at a time |
 | `msan` | 19 min | OpenSSL + 5 | OpenSSL built in the run (2 min), each shard checks it against the digest; measured 2026-12-07 |
 | `valgrind` | 60 min | 6 | full arguments, and the constant-time checks; measured before the split into 4 shards and the constant-time job |
-| `mutation`, `select=all` | 4 h 53 min | 68 | 6 shards at a time; the 16 `signing` shards are the long part (31 to 51 min each, up to 2 h when a mutant hangs until the tool's 90-minute limit); 615 survivors, 579 of them operator mutants of the signing engine, which the tool does not triage |
+| `mutation`, `select=all` | 4 h 53 min | 68 | 6 shards at a time; the 16 `signing` shards are the long part (31 to 51 min each, up to 2 h when a mutant hangs until the tool's 90-minute limit); 615 survivors, 579 of them operator mutants of the signing engine, which the tool did not triage then (since 2027-01-01 it reads proofs: `tools/signing-mutants.d/proven.txt`) |
 | `mutation -f tools=signing-rules` | 17 min | lists + 8 | the 141 rules, 7 to 12 min per shard (61 min on the build server with 3 workers) |
 | pull request smoke set | 50 min | lists + `exit` 2 + fuzz 22 + regtest | one job at a time; measured 2026-12-07 |
 

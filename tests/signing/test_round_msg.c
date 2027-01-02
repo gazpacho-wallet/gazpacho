@@ -1159,6 +1159,10 @@ static void test_safety_edges(void)
         gz_rmsg_wr_init(&w, out, sizeof out);
         gz_rmsg_put(&w, 2, in, 0xffff);
         CHECK(gz_rmsg_wr_ok(&w) && w.n == 1 + 3 + 0xffff && out[1] == 0xfd && out[2] == 0xff && out[3] == 0xff);   /* Kills core/signing/round_msg.c:71 <=->< */
+        /* and the largest type of four bytes takes five, never nine: a reader refuses the longer form */
+        gz_rmsg_wr_init(&w, out, sizeof out);
+        gz_rmsg_put(&w, 0xffffffffu, in, 1);
+        CHECK(gz_rmsg_wr_ok(&w) && w.n == 5 + 1 + 1 && out[0] == 0xfe);   /* Kills core/signing/round_msg.c:72 <=->< */
     }
 
     /* a proposal of the smallest funding transaction the format has, and one of its 1,001 participants, are
@@ -1167,6 +1171,11 @@ static void test_safety_edges(void)
     x.p.funding_tx_len = 60;
     CHECK(gz_rmsg_propose_encode(&x.in, out, sizeof out) != 0);   /* Kills core/signing/round_msg.c:296 (?<![<>=!-])<(?![<=])-><= */
     x.p.funding_tx_len = 59;
+    CHECK(gz_rmsg_propose_encode(&x.in, out, sizeof out) == 0);
+    /* and the largest, 100,000 bytes, not one more */
+    x.p.funding_tx = in; x.p.funding_tx_len = 100000;
+    CHECK(gz_rmsg_propose_encode(&x.in, out, sizeof out) > 100000);   /* Kills core/signing/round_msg.c:296 (?<![<>=-])>(?![>=])->>= */
+    x.p.funding_tx_len = 100001;
     CHECK(gz_rmsg_propose_encode(&x.in, out, sizeof out) == 0);
     {
         static gz_tree_participant_t many[1002];

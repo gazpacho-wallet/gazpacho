@@ -37,7 +37,8 @@ none:
      triage line passes only with a written reason and a row of the guarded
      allow list naming the rule's present hash; no row, a bare reason, a row
      for another text, a row with no triage line, a malformed row, an orphan
-     line and a line in the runner's own source each fail;
+     line and a line in the runner's own source each fail; the same for the
+     signing tool's own mutants ("# proven KEY: why");
   8. the real tree passes (every list of this repository applies).
 Standard library only; nothing is built.
 """
@@ -254,7 +255,9 @@ case("7. a stray file in a list's folder fails",
 # The signing tool's triage folder (tools/signing-mutants.d/, "# harmless NAME: why"): owned by the tool, and
 # every line names one of its rules. A stand-in tool with one rule, R_ONE.
 SIGNING_STANDIN = ('RULES = {"R_ONE": ("int a = 1;", "int a = 2;")}\n'
-                   'def rule_variants(src):\n    return [("R_ONE", "core/signing/signing.c", "int a = 2;\\n")]\n')
+                   'def rule_variants(src):\n    return [("R_ONE", "core/signing/signing.c", "int a = 2;\\n")]\n'
+                   'def generated_keys(src):\n    return {"signing.c:1 delete": "signing.c/f/00112233aabbccdd"}\n'
+                   'def key_ids(keys):\n    return {k: k.rsplit("/", 1)[1] for k in keys.values()}\n')
 
 
 def signing_triage(line, rows=None, script_extra=""):
@@ -304,7 +307,33 @@ case("7. a malformed signing triage line fails (the runner would stop)", signing
      ["signing-rules -: tools/signing-mutants.py: cannot read"])
 case("7. a '# harmless' line in the signing runner's own source fails, and is never a triage (review A of #383, L2)",
      signing_triage("# harmless R_ONE: %s\n" % WHY, ROW, "# harmless R_ONE: %s\n" % WHY),
-     ["signing-rules -: tools/signing-mutants.py:4: a '# harmless' line in the runner's own source"])
+     ["signing-rules -: tools/signing-mutants.py:8: a '# harmless' line in the runner's own source"])
+# The tool's own mutants: "# proven KEY: why" in tools/signing-mutants.d/proven.txt, guarded as tool "signing".
+KEY = "signing.c/f/00112233aabbccdd"
+PROVEN, KEY_ROW = "# proven %s: %s\n" % (KEY, WHY), "signing %s 00112233aabbccdd review A and B of #999\n" % KEY
+
+
+def signing_proof(line, rows, where="proven.txt"):
+    def change(tree):
+        signing_triage("", rows)(tree)
+        write(tree, "tools/signing-mutants.d/" + where, line)
+    return change
+
+
+case("7. a reasoned proof of a signing mutant with its allow-list row passes", signing_proof(PROVEN, KEY_ROW), [])
+case("7. a proof with no allow-list row fails", signing_proof(PROVEN, ""),
+     ["signing %s: tools/signing-mutants.d/proven.txt:1: no row in the guarded allow list" % KEY])
+case("7. a bare proof fails", signing_proof("# proven %s: equivalent\n" % KEY, KEY_ROW),
+     ["signing %s: tools/signing-mutants.d/proven.txt:1: a bare triage ('equivalent')" % KEY])
+case("7. a proof whose line changed fails (its key names no mutant any more)",
+     signing_proof(PROVEN.replace("aabb", "aabc"), KEY_ROW.replace("aabb", "aabc")),
+     ["signing signing.c/f/00112233aabcccdd: tools/signing-mutants.d/proven.txt:1: a triage line naming no mutant of signing"])
+case("7. a proof outside the tool's one proof file fails", signing_proof(PROVEN, KEY_ROW, "harmless.txt"),
+     ["signing %s: tools/signing-mutants.d/harmless.txt:1: a triage line outside tools/signing-mutants.d/proven.txt" % KEY])
+case("7. a row with no proof fails", signing_proof("", KEY_ROW),
+     ["signing %s: tools/mutant-triage-allowed.txt:2: a row of the guarded allow list with no triage line" % KEY])
+
+
 def new_note_form(tree):
     """The exit runner learns a note form the check does not know."""
     path = os.path.join(tree, "tools", "mutate-exit.py")

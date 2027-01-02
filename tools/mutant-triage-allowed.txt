@@ -1,6 +1,7 @@
 # The guarded allow list of mutant triage (tools/mutant_lists.py, GUARDED; review A of #383, H1 and M1).
 #
-# A survivor of a mutation run of the signing rules (tools/signing-mutants.py), the signer
+# A survivor of a mutation run of the signing rules (tools/signing-mutants.py; its own mutants of the engine,
+# tool "signing", are named by what they change, tools/signing-mutants.d/proven.txt), the signer
 # (tools/mutate-signer.py), the key handling (tools/mutate-keys.py) or the sealed journal and storage files
 # (tools/mutate-s5s6.py) is treated as triaged only if its triage line gives a written reason AND it has a row
 # here whose HASH is the mutant's present tools/mutant_lists.py identity() (its file, old text, new text and
@@ -76,3 +77,124 @@ signer         solo3-solo-any-form          203a54091cf5d0de  grandfathered 2026
 signer         solo3-tree-check-skipped     39a64ff820ae9d88  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
 signer         sweep-dest-reason            4b19b017a1c257d0  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
 signer         sweep-fee-over-total         e09fc6dc3ab110ce  grandfathered 2026-12-24 #383: equivalence note merged under signer/ (code-owned) before this list
+signing        signing.c/emit_send_r/4b30eec9411cec81  4b30eec9411cec81  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/take_keys/15886409cf0a193f  15886409cf0a193f  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/check_def/94fd155401097eeb  94fd155401097eeb  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/keep_clock/9349ae85484f4d60  9349ae85484f4d60  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/keep_clock/770abe6f2aa18316  770abe6f2aa18316  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/filter_positions/7800522d6951b097  7800522d6951b097  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/known_exactly/33c0f7504ab7e210  33c0f7504ab7e210  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/drop_exposure/698d60c4bc715ee7  698d60c4bc715ee7  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/keep_round/2d4cacc72d283bef  2d4cacc72d283bef  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/take_slot/bf54c7690d21065c  bf54c7690d21065c  job sigsurv, 2027-01-02 (the line is #462's); first review rev470a, 2027-01-02; second review pending
+signing        signing.c/take_slot/28fc30239d004189  28fc30239d004189  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/take_slot/6d312a4897d4f62d  6d312a4897d4f62d  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/adopt/556662be847991fe  556662be847991fe  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/add_exposure/11a10732aeceda53  11a10732aeceda53  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/exposure_meta/691b967d42ebd9b6  691b967d42ebd9b6  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/nonce_deadline/f4c60b226975adfd  f4c60b226975adfd  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/nonce_deadline/e919d15497e43712  e919d15497e43712  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/load_round/9291f2a5e2ba5abd  9291f2a5e2ba5abd  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/load_round/730933dc6debe611  730933dc6debe611  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/make_nonce/5f9f007fc57788d8  5f9f007fc57788d8  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/make_nonce/adfb8dbc9f428b09  adfb8dbc9f428b09  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/make_nonce/d11b00a6c78d7f3e  d11b00a6c78d7f3e  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/make_nonce/7d2bce694fb70adb  7d2bce694fb70adb  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/make_session/50ba26c470823fff  50ba26c470823fff  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/sign_item/19fc4c6ef8ad3c2d  19fc4c6ef8ad3c2d  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/sign_item/7711f6fe6c14ce15  7711f6fe6c14ce15  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/held_digest/5e74a7eddea1ce14  5e74a7eddea1ce14  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/build_abort/8ec7bd237a427de0  8ec7bd237a427de0  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/build_all_nonces/766ba0af36c42cfe  766ba0af36c42cfe  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/build_all_nonces/98e44b21acbf52ef  98e44b21acbf52ef  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/build_result/1eef6a41b8a0e2cf  1eef6a41b8a0e2cf  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/build_result/4c6b3fb27fd88ff3  4c6b3fb27fd88ff3  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/gate_count/19da2f70efc60e29  19da2f70efc60e29  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/skip_empty_tiers/d9fbaa5c4c1b4562  d9fbaa5c4c1b4562  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/started_record/705ee937b50bdb67  705ee937b50bdb67  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_begin_tier/19ed2cf66971336c  19ed2cf66971336c  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_begin_tier/866625a7c8f838a0  866625a7c8f838a0  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_begin_tier/48a3ddc465025bd5  48a3ddc465025bd5  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_fail/76fdee1e6221a61e  76fdee1e6221a61e  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/send_abort_for/7a5c8c4e0a860bc2  7a5c8c4e0a860bc2  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_answer_known/6c0f9ca2da561acb  6c0f9ca2da561acb  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_propose/9d05cec197f119e5  9d05cec197f119e5  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_propose/fd2a0000676cd2e9  fd2a0000676cd2e9  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_propose/1d6a1d8c90054bd9  1d6a1d8c90054bd9  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/exposure_record/8865b405da6a7508  8865b405da6a7508  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_all_nonces/43f0d3cf750dce56  43f0d3cf750dce56  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_all_nonces/1329d3b31c849c1c  1329d3b31c849c1c  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_all_nonces/bfe1dc5db41ffd7d  bfe1dc5db41ffd7d  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_all_nonces/03bb26702219f3d1  03bb26702219f3d1  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/check_result/40b37799374768bc  40b37799374768bc  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/check_result/1a0e5dc37d195d21  1a0e5dc37d195d21  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/save_signed/ae824409955e9527  ae824409955e9527  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/save_signed/4298822d704c9d7b  4298822d704c9d7b  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_result/d88db71dbff6ae19  d88db71dbff6ae19  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_complete/3a9ea7612f884f25  3a9ea7612f884f25  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_complete/6eb6e0e614c54377  6eb6e0e614c54377  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_complete/13a4019abd8cd7ff  13a4019abd8cd7ff  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_message/89e6b5b842def573  89e6b5b842def573  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/member_message/2fe0cd1f1aec49a4  2fe0cd1f1aec49a4  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/host_begin_tier/63edd3673e69d0a1  63edd3673e69d0a1  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/host_aborts/3da5347c13b034aa  3da5347c13b034aa  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/host_result_held/de64cb4002221098  de64cb4002221098  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/host_release_held/2683986c12fa4b18  2683986c12fa4b18  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/exact_items/189bd2853f6c8224  189bd2853f6c8224  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/host_nonces_complete/aae758dfdd4463b9  aae758dfdd4463b9  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/host_nonces_complete/a6da567a2956840c  a6da567a2956840c  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/host_nonces_complete/e472125c75e638d4  e472125c75e638d4  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/host_nonces_complete/856b89ada5fb31fc  856b89ada5fb31fc  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/holds_nonces_of/7a14b464e5ebb397  7a14b464e5ebb397  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/kept_message/b1334d5db6a03d3c  b1334d5db6a03d3c  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/kept_message/ba1f28c86ae206ee  ba1f28c86ae206ee  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/host_begin/de5145d7f400dfe3  de5145d7f400dfe3  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/host_begin/dfe393ecd56ab8c9  dfe393ecd56ab8c9  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/host_begin/3f56e8ae9bc6fc22  3f56e8ae9bc6fc22  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/report_of/3e14710afd636abf  3e14710afd636abf  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/host_tick_resend/0f1bd6c12de0a86b  0f1bd6c12de0a86b  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/host_tick_resend/e7631d67ec5c519c  e7631d67ec5c519c  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/replay/4826502f24af3018  4826502f24af3018  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/replay/907199a13cc5956c  907199a13cc5956c  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/replay/c9bc8bf91f317217  c9bc8bf91f317217  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/replay/d5504bed90931124  d5504bed90931124  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/replay/fb766b88a184ebb5  fb766b88a184ebb5  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/replay/bc911d1a016a7253  bc911d1a016a7253  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/gz_sign_init/3a609b50d148a342  3a609b50d148a342  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/tick/3677aabc65f49d39  3677aabc65f49d39  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/tick/31c11dcefe14786e  31c11dcefe14786e  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/envelope_of/3b7cb83507c3078a  3b7cb83507c3078a  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/gz_sign_handle/5a3e035d40cf0a93  5a3e035d40cf0a93  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/gz_sign_begin/0e04196936b217f1  0e04196936b217f1  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/gz_sign_begin/1e102f2f0c78adee  1e102f2f0c78adee  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/gz_sign_begin/f20fe6c8e6671b60  f20fe6c8e6671b60  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/gz_sign_cancel/bc258cb5dab05b16  bc258cb5dab05b16  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/gz_sign_member_left/b4d0d8ef259f1735  b4d0d8ef259f1735  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/gz_sign_commit0_stored/62ffd4bf12bfd783  62ffd4bf12bfd783  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        signing.c/abandon_stale/0dbbf496e3deeaae  0dbbf496e3deeaae  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        signing.c/gz_sign_latest/dbc6f405e9a228ea  dbc6f405e9a228ea  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/gz_sign_sha256_write/588100fbff0a4b0e  588100fbff0a4b0e  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/varint/387fc480472dfcd6  387fc480472dfcd6  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/gz_sign_tx_parse/6d15421ac229fa76  6d15421ac229fa76  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/gz_sign_tx_parse/ccf2bf060d46dad9  ccf2bf060d46dad9  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/gz_sign_tx_parse/e58e3189c600595a  e58e3189c600595a  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/gz_sign_tx_parse/ac5dfcc9ae7d5095  ac5dfcc9ae7d5095  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/gz_sign_tx_parse/e535ccc66b20b457  e535ccc66b20b457  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/gz_sign_tx_parse/c0f8b3db7423eebd  c0f8b3db7423eebd  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/gz_sign_tx_parse/b0470c1f8c700748  b0470c1f8c700748  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02 (its H1: the reason is corrected as it asks); second review pending
+signing        sign_tx.c/gz_sign_tx_output/8d3dc874ddd14179  8d3dc874ddd14179  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/gz_sign_tx_output/4ba7a70b58c9891d  4ba7a70b58c9891d  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/gz_sign_tx_output/832a1f0e2c373182  832a1f0e2c373182  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/gz_sign_tx_output/f31e205c1c4fdd78  f31e205c1c4fdd78  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/tx_scan/77b4e0f4a9be0cb8  77b4e0f4a9be0cb8  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/tx_scan/51517653352387a0  51517653352387a0  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/tx_scan/fad34638915b251b  fad34638915b251b  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/tx_scan/1331f347cfeef7c6  1331f347cfeef7c6  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/tx_scan/444c3c1c7894bdf5  444c3c1c7894bdf5  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        sign_tx.c/tx_scan/7fb95fa210634d44  7fb95fa210634d44  2027-01-02, found and called harmless by rev470a (its Nit), the proof written after it; both reviews of the proof pending
+signing        sign_tx.c/tx_scan/bb84d553a595175f  bb84d553a595175f  2027-01-01 signing-survivors: first review rev470a, 2027-01-02 (its L1: a false clause is gone); second review pending
+signing        sign_tx.c/tx_scan/06cc52e32c161e9a  06cc52e32c161e9a  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02 (*script_len is named since); second review pending
+signing        sign_tx.c/gz_sign_decode/c3adf52d032c6b50  c3adf52d032c6b50  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        round_msg.c/gz_rmsg_propose_decode/ab61be0662a49ccd  ab61be0662a49ccd  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        round_msg.c/gz_rmsg_propose_encode/e96f0e9a153ce01e  e96f0e9a153ce01e  from #419 (signing-survivors.md, fix round 1: re-read by two reads), renumbered 2027-01-01; first review rev470a, 2027-01-02; second review pending
+signing        round_msg.c/gz_rmsg_all_nonces_decode/4380777ed51388bd  4380777ed51388bd  2027-01-01 signing-survivors: first review rev470a, 2027-01-02; second review pending

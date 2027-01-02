@@ -31,6 +31,15 @@ throwaway trees:
      killed mutant still triaged fails (STALE); a tool not guarded keeps the
      old form. The signing runner's own triage_of() reads the folder alone
      (L2) and applies the guard.
+  6. the signing tool's own mutants (tools/signing-mutants.py mutants), on a
+     throwaway engine: a "# proven KEY: why" line prints its survivor
+     TRIAGED, and no other; a line that only moved (lines added above, in
+     its function or not; its indent or comment changed) keeps its proof; a
+     line whose code changed loses it, as does one that moved to another
+     function or got a twin in its own, and the same text elsewhere never
+     has it; an unproven survivor, a bare reason, no allow-list row, a row
+     for another hash, a killed mutant still proven and a proof of no mutant
+     each fail; the real proofs all name a mutant of today's engine.
 Standard library only; nothing is built.
 """
 import contextlib
@@ -347,6 +356,117 @@ with tempfile.TemporaryDirectory() as tmp:
     check(("REFUSED     %s triage: a bare triage" % rule) in log.getvalue(),
           "signing runner: review A's bogus '%s: equivalent; trust me' line is REFUSED" % rule)
     check("S1_SAVE_FIRST" not in got, "signing runner: a '# harmless' line in its own source is not read (L2)")
+
+# --- 6. the signing tool's own mutants: "# proven KEY: why" ---------------------------
+
+ENGINE_C = """int first(int a)
+{
+    if (a < 3) return 0;
+    return 1;
+}
+/* about second() */
+static int second(int a,
+                  int b)
+{
+    a = b;
+    if (a < 3) return 0;   /* the bound */
+    return 1;
+}
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    tool_tree(tmp, "tools/signing-mutants.py", "tools/signing-mutants.py")
+    shutil.rmtree(os.path.join(tmp, "tools", "signing-mutants.d"), ignore_errors=True)
+    sm = load(os.path.join(tmp, "tools", "signing-mutants.py"), "signing_mutants_t6")
+    for rel in sm.ENGINE:
+        write(os.path.join(tmp, rel), "")
+    SIG_C = os.path.join(tmp, "core/signing/signing.c")
+    LT = " (?<![<>=!-])<(?![<=])-><="
+
+    def mutants_run(engine, proven=None, rows=None, killed=(), argv=()):
+        """(exit code, log) of a whole `mutants` run over ENGINE, its builds replaced: a mutant in KILLED is killed."""
+        write(SIG_C, engine)
+        if proven is not None:
+            write(os.path.join(tmp, "tools", "signing-mutants.d", "proven.txt"), proven)
+            write(os.path.join(tmp, ml.ALLOWED), rows)
+        bytext = {v[2]: v[0] for v in sm.mutant_variants(tmp)}
+        sm.run_variant = lambda build, rel, text, args, timeout: (
+            ("killed", "t.c:1") if bytext[text] in killed else ("survived", ""))
+        saved, sys.argv = sys.argv, ["signing-mutants.py", "mutants", tmp, "b"] + list(argv)
+        rc = 0
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                sm.main()
+        except SystemExit as e:
+            rc = e.code or 0
+        finally:
+            sys.argv = saved
+        return rc, out.getvalue()
+
+    def survivors(log):
+        return dc.survivors_of("signing", log)
+
+    write(SIG_C, ENGINE_C)
+    N2 = "core/signing/signing.c:11" + LT
+    N1 = "core/signing/signing.c:3" + LT
+    keys = sm.generated_keys(tmp)
+    key = keys[N2]
+    hsh = key.rsplit("/", 1)[1]
+    check(key.startswith("signing.c/second/") and keys[N1].startswith("signing.c/first/")
+          and keys[N1].rsplit("/", 1)[1] != hsh, "keys: the same text in two functions gives two keys")
+    check(len(set(keys.values())) == len(keys) == len(sm.mutant_variants(tmp)), "keys: one of its own for every mutant")
+    LINE, ROWS = "# proven %s: %s\n" % (key, REASON), "signing %s %s who\n" % (key, hsh)
+    rc, log = mutants_run(ENGINE_C)
+    allnames = survivors(log)
+    check(rc == 0 and N2 in allnames and N1 in allnames and "TRIAGED" not in log, "no proof: every survivor is a SURVIVOR")
+    rc, log = mutants_run(ENGINE_C, LINE, ROWS)
+    check(rc == 0 and survivors(log) == [n for n in allnames if n != N2] and ("TRIAGED %s proven: " % N2) in log,
+          "a proven survivor prints TRIAGED, and only it")
+
+    def after(change, line, what, keeps):
+        """The run over the changed engine: LINE's mutant keeps its proof, or has lost it (and the proof is an orphan)."""
+        text = change(ENGINE_C)
+        name = "core/signing/signing.c:%d%s" % (line, LT)
+        rc, log = mutants_run(text, LINE, ROWS)
+        if keeps:
+            ok = text != ENGINE_C and rc == 0 and name not in survivors(log) and ("TRIAGED %s proven: " % name) in log
+        else:
+            ok = text != ENGINE_C and rc == 1 and name in survivors(log) and "TRIAGED" not in log and ("ORPHAN      " + key) in log
+        check(ok, what)
+
+    IF = "    if (a < 3) return 0;   /* the bound */\n"
+    after(lambda t: "int z;\n\n" + t, 13, "a line moved by lines above its function keeps its proof", True)
+    after(lambda t: t.replace("    a = b;\n", "    a = b;\n    b = 1;\n"), 12, "a line moved inside its function keeps its proof", True)
+    after(lambda t: t.replace(IF, "      if (a < 3) return 0;   /* said otherwise */\n"), 11,
+          "a line whose indent and comment alone changed keeps its proof", True)
+    after(lambda t: t.replace(IF, "    if (a < 4) return 0;   /* the bound */\n"), 11, "a CHANGED line loses its proof", False)
+    after(lambda t: t.replace(IF, "    if (b < 3) return 0;   /* the bound */\n"), 11, "a line testing another variable loses its proof", False)
+    after(lambda t: t.replace(IF, "    if (a < 3) return 1;   /* the bound */\n"), 11,
+          "a line changed beside the mutated place loses its proof", False)
+    after(lambda t: t.replace("static int second(", "static int third("), 11, "a line in another function loses its proof", False)
+    after(lambda t: t.replace("    a = b;\n", "    if (a < 3) return 0;\n"), 10,
+          "a twin put before the line does not take its proof", False)
+    after(lambda t: t.replace("    a = b;\n", "    if (a < 3) return 0;\n"), 11, "and the line itself loses it", False)
+    rc, log = mutants_run(ENGINE_C, "# proven %s: equivalent\n" % key, ROWS)
+    check(N2 in survivors(log) and "a bare triage" in log, "a bare 'equivalent' is REFUSED")
+    rc, log = mutants_run(ENGINE_C, LINE, "")
+    check(N2 in survivors(log) and "no row in the guarded allow list" in log, "a proof with no allow-list row is REFUSED")
+    rc, log = mutants_run(ENGINE_C, LINE, ROWS.replace(hsh + " who", "0123456789abcdef who"))
+    check(N2 in survivors(log) and "is for another text" in log, "a row with another hash is REFUSED")
+    rc, log = mutants_run(ENGINE_C, LINE, ROWS.replace("signing ", "signing-rules ", 1))
+    check(N2 in survivors(log), "a row of the signing rules does not count for the tool's own mutants")
+    rc, log = mutants_run(ENGINE_C, LINE.replace("# proven", "# harmless"), ROWS)
+    check(N2 in survivors(log), "a '# harmless' line (the rules' form) proves no mutant")
+    rc, log = mutants_run(ENGINE_C, LINE, ROWS, killed=(N2,))
+    check(rc == 1 and ("STALE mutant: " + N2) in log and ("STALE       " + key) in log, "a killed mutant still proven fails (STALE)")
+    write(os.path.join(tmp, "names"), N1 + "\n")
+    rc, log = mutants_run("int z;\n" + ENGINE_C.replace("a < 3) return 0;   /*", "a < 4) return 0;   /*"), LINE, ROWS,
+                          argv=("--names", os.path.join(tmp, "names")))
+    check(rc == 0 and "ORPHAN" not in log, "a run of some names does not count orphans")
+_sm_keys = _sm.generated_keys(ROOT)
+_sm_proven = ml.harmless(os.path.join(ROOT, "tools", "signing-mutants.py"), folder_only=True, mark=ml.PROVEN)
+check(_sm_proven and set(_sm_proven) <= set(_sm_keys.values()), "tools/signing-mutants.d: every proven line names a mutant")
+check(not dc.other_problems("".join("TRIAGED x proven: %s\n" % w for w in _sm_proven.values()), generated=True),
+      "deep-checks: no proof's words read as a failure of the run")
 
 if failures:
     print("%d FAILED" % len(failures))
