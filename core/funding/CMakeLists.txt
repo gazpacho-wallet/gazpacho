@@ -16,8 +16,18 @@ set(GZ_FUNDING_SOURCES ${GZ_FUNDING_DIR}/funding.c ${GZ_FUNDING_DIR}/txsize.c ${
 add_library(gazpacho_funding STATIC ${GZ_FUNDING_SOURCES})
 set_target_properties(gazpacho_funding PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_funding PUBLIC ${GZ_FUNDING_DIR}/include)
-target_link_libraries(gazpacho_funding PUBLIC gazpacho_core gazpacho_tree)
+target_link_libraries(gazpacho_funding PUBLIC gazpacho_core gazpacho_tree_pick)
 target_compile_options(gazpacho_funding PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
+
+# The test builds' own copy (top-level CMakeLists.txt, "The solo tree's switch"): the amount a host sets aside is the
+# solo tree's R_S(root) there (setaside.c; SOLO-SWITCHES.md row 44). No program people install links it.
+add_library(gazpacho_funding_solo STATIC ${GZ_FUNDING_SOURCES})
+set_target_properties(gazpacho_funding_solo PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_funding_solo PUBLIC ${GZ_FUNDING_DIR}/include)
+target_link_libraries(gazpacho_funding_solo PUBLIC gazpacho_core gazpacho_tree_pick)
+target_compile_options(gazpacho_funding_solo PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
+target_compile_definitions(gazpacho_funding_solo PRIVATE GZ_SOLO_TEST_BUILD=1)
+gz_solo_copies(gazpacho_funding_solo)
 
 string(JOIN " " GZ_FUNDING_SCAN_FLAGS ${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${GZ_BUILD_TYPE_UPPER}} -std=c11 ${GZ_CORE_FLAGS}
        -I${GZ_FUNDING_DIR}/include -I${PROJECT_SOURCE_DIR}/core/gazpacho/include -I${PROJECT_SOURCE_DIR}/core/tree/include)

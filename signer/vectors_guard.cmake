@@ -3,7 +3,8 @@
 # directory has been added.
 #
 # 1. Only the signer's own vectors test may link gazpacho_signer_vectors, the
-#    one build that accepts fixed aux_rand. Every target of every directory
+#    one build that accepts fixed aux_rand (and its twin the vectors build of
+#    the test builds' own copy, gazpacho_signer_vectors_solo). Every target of every directory
 #    is checked: its direct and interface link libraries, each entry compared
 #    as a substring, so a generator expression such as
 #    $<TARGET_FILE:gazpacho_signer_vectors> counts too. A library that links
@@ -34,7 +35,9 @@ function(gz_signer_vectors_guard dir)
     endif()
     foreach(l IN LISTS libs)
       string(FIND "${l}" "gazpacho_signer_vectors" at)
-      if(NOT at EQUAL -1 AND NOT t STREQUAL "test_signer_vectors")
+      # test_signer_vectors_solocopy: the same test on the vectors build of the test builds' own copy of the
+      # signer (signer/CMakeLists.txt, gazpacho_signer_vectors_solo), which nothing else links either.
+      if(NOT at EQUAL -1 AND NOT t STREQUAL "test_signer_vectors" AND NOT t STREQUAL "test_signer_vectors_solocopy")
         message(FATAL_ERROR "${t} links gazpacho_signer_vectors (${l}), the fixed-aux test build of the signer: "
                             "only test_signer_vectors may (docs/notes/signer.md, decision K20)")
       endif()

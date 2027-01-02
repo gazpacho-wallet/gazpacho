@@ -8,7 +8,9 @@ In OLD and NEW, \\n is a newline and \\\\ a backslash.
 
 The repository's tracked files are copied to WORK/src once and configured in
 WORK/build (Release). For each mutant the one file is changed, the tree's
-tests are rebuilt incrementally and run, and the file is restored. A mutant
+tests are rebuilt incrementally and run, and the file is restored. The test of
+the test builds' own copy of the library (test_tree_checks_solocopy) is asked
+only of a mutant of a line that copy alone compiles. A mutant
 that no test notices is a survivor; one that does not compile is reported
 apart (it says nothing about the tests). The source tree is never written.
 A survivor the list names in a line "# equivalent NAME: why" has been
@@ -25,7 +27,7 @@ import time
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
 import mutant_lists  # noqa: E402
 
-TARGETS = ["test_tree_solo", "test_tree_solo_e1", "test_tree_terms", "test_tree_exit", "test_tree_build", "test_tree_checks", "test_tree_crosscheck", "test_tree_d2", "test_tree_r1", "test_tree_gate", "tree_model_driver",
+TARGETS = ["test_tree_solo", "test_tree_solo_e1", "test_tree_terms", "test_tree_exit", "test_tree_build", "test_tree_checks", "test_tree_checks_solocopy", "test_tree_crosscheck", "test_tree_d2", "test_tree_r1", "test_tree_gate", "tree_model_driver",
            "fuzz_tree_terms", "fuzz_tree_tx", "gazpacho_tree"]
 
 
@@ -94,6 +96,28 @@ def replaced(text, old, new, nth):
     return text[:at] + new + text[at + len(old):], None
 
 
+def copy_tests(build):
+    """The same cases against the test builds' own copy of the library, and the solo proposal a host of that copy makes
+    and a member of it signs (SOLO-SWITCHES.md 7, step 7). Asked only of a mutant the release library does not compile
+    (release_view): a fault in what every program links is killed by a test of the library people install, or survives."""
+    return [("checks_solocopy", [os.path.join(build, "core", "tree", "test_tree_checks_solocopy")])]
+
+
+def release_view(src, text):
+    """`text` as the release libraries compile it (tests/exit/check_solo_unreachable.py's own reader; no bytecode is
+    written beside it: that check reads its folder)."""
+    import importlib.util
+    path = os.path.join(src, "tests", "exit", "check_solo_unreachable.py")
+    spec = importlib.util.spec_from_file_location("check_solo_unreachable", path)
+    mod = importlib.util.module_from_spec(spec)
+    was, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.dont_write_bytecode = was
+    return mod.release(text)[0]
+
+
 def run(cmd, cwd=None, timeout=600):
     try:
         p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, check=False)
@@ -137,8 +161,8 @@ def main():
     def build_all():
         return run(["cmake", "--build", build, "-j", jobs, "--target"] + TARGETS)
 
-    def run_tests():
-        for name, cmd in tests(src, build):
+    def run_tests(copy_only=True):
+        for name, cmd in tests(src, build) + (copy_tests(build) if copy_only else []):
             rc, out = run(cmd, timeout=300)
             if rc != 0:
                 return name
@@ -170,7 +194,7 @@ def main():
                 stillborn.append(name)
                 print(f"NO BUILD  {name}", flush=True)
                 continue
-            by = run_tests()
+            by = run_tests(release_view(src, mutated) == release_view(src, text))
             if by:
                 killed.append((name, by))
                 print(f"killed    {name} (by {by})", flush=True)

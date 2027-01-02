@@ -165,7 +165,11 @@ static gz_sg_err_t purpose_check(uint8_t purpose)
 }
 
 /* ---- the tree shape (5.12): only a builder version the signer has ---- */
-enum { SG_SHAPE_NONE = 0, SG_SHAPE_INTERIM, SG_SHAPE_LEAF_PAIR };
+enum { SG_SHAPE_NONE = 0, SG_SHAPE_INTERIM, SG_SHAPE_LEAF_PAIR
+#ifdef GZ_SOLO_TEST_BUILD
+       , SG_SHAPE_SOLO
+#endif
+};
 /* The shape a new creation proposal names, under the profile its outer terms name (term 40). The leaf
  * pair (shape A) is signed only under spare rule 1 (record 52 = 1, B0-3); rule 0 is for rebuilding saved
  * factories (the hold), never for a new one. The solo tree (shape B, record 54 of PR #309) is refused:
@@ -173,6 +177,14 @@ enum { SG_SHAPE_NONE = 0, SG_SHAPE_INTERIM, SG_SHAPE_LEAF_PAIR };
  * SG_SHAPE_NONE until its own checks (#295 RS-1 to RS-6) are built into the signer. */
 static int shape_of(const gz_tree_proposal_t *p, uint8_t profile)
 {
+#ifdef GZ_SOLO_TEST_BUILD
+    /* The test builds' own copy of the signer alone (docs/design-2026-12/SOLO-SWITCHES.md, row 10; D-switch1-3
+     * (b)): a design-2 proposal that names record 54 or 56 is the solo tree with exactly the records of terms.md
+     * 4.2b step 1, or nothing. The leaf pair's line below is not touched: this copy adds one shape and takes
+     * none away. RULE-SG:SOLO_SHAPE */
+    if (profile == GZ_TREE_PROFILE_D2 && (p->has_leaf_form || p->has_slot_kinds))
+        return gz_tree_solo_records(p) == GZ_CHK_OK ? SG_SHAPE_SOLO : SG_SHAPE_NONE;
+#endif
     if (profile == GZ_TREE_PROFILE_INTERIM) return p->has_spare_rule ? SG_SHAPE_NONE : SG_SHAPE_INTERIM;
     if (profile == GZ_TREE_PROFILE_D2)
         return p->has_spare_rule && p->spare_rule == GZ_TREE_SPARE_RULE_1 ? SG_SHAPE_LEAF_PAIR : SG_SHAPE_NONE;

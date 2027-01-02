@@ -17,7 +17,7 @@ set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c ${
 add_library(gazpacho_exit STATIC ${GZ_EXIT_SOURCES})
 set_target_properties(gazpacho_exit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_exit PUBLIC ${GZ_EXIT_DIR}/include)
-target_link_libraries(gazpacho_exit PUBLIC gazpacho_core gazpacho_tree)
+target_link_libraries(gazpacho_exit PUBLIC gazpacho_core gazpacho_tree_pick)
 target_compile_options(gazpacho_exit PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 
 string(JOIN " " GZ_EXIT_SCAN_FLAGS ${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${GZ_BUILD_TYPE_UPPER}} -std=c11 ${GZ_CORE_FLAGS}

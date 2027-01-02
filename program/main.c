@@ -26,6 +26,10 @@
 #include <secp256k1.h>
 
 #include "gazpacho/envelope.h"
+#ifdef GZ_SOLO_TEST_BUILD
+#include "gazpacho/funding.h"
+#include "gazpacho/signer.h"
+#endif
 #include "gazpacho/wallet_keys.h"
 #include "lnmsg.h"
 
@@ -1045,6 +1049,16 @@ int main(int argc, char **argv)
     int rc, i, restarts = 0, have_net = 0, have_dir = 0, stopped = 0, have_api = 0, chain_open = 1;
 
     no_dumps();
+
+#ifdef GZ_SOLO_TEST_BUILD
+    /* gazpacho-test-solo alone (docs/design-2026-12/SOLO-SWITCHES.md 7, step 7): this program means the test
+     * builds' own copies of the signer and of the funding library, and with them of core/tree. Each copy's mark
+     * is in no library people install, so this program links against none of those. */
+    if (gz_sg_solo_copy() != 3u || gz_fund_solo_copy() != 3u) {
+        fprintf(stderr, "gazpacho-test-solo: not the test copies of the libraries\n");
+        return 2;
+    }
+#endif
 
     /* The KDF helper (storage 8.4): this program, started by itself with a
      * socket on its standard input; it derives one key and exits. */

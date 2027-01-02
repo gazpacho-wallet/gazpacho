@@ -19,7 +19,10 @@ incrementally in WORK/build (configured once, Release, GZ_MUTATION_BUILD) and ru
 that tool's own test (tests/tools/test_check_*.py) on the copy. A mutant of
 core/channel/ (solo-3: CN-1b) runs the signer's tests and test_channel and
 test_channel_engine. The file is
-restored after each. A mutant that no test notices is a survivor; one that
+restored after each. Every signer test has a twin built against the test
+builds' own copy of the signer (<target>_solocopy; signer/CMakeLists.txt): a
+mutant is killed only when the release copy's tests kill it and the copy's
+tests kill it too, each alone. A mutant that no test notices, in either copy, is a survivor; one that
 does not compile is reported apart. A survivor the list names in a line
 "# equivalent NAME: why" has been triaged; the run exits 1 if any survivor is
 not triaged, or any mutant does not apply or compile.
@@ -76,6 +79,15 @@ CI_JOB = "signer-mutants-shard"
 # 25 minutes is not counted: no shard count helps against it).
 SLOW = 1.25
 SETUP = 2.3
+# Both copies (SOLO-SWITCHES.md 7 step 7): each mutant of the signer's sources is now built into the release signer
+# and into the test builds' copy, and both copies' tests run. The weights were measured with the release copy
+# alone. Until they are measured again from a run of this runner (tools/node-mutant-weights.py --signer), a mutant
+# counts BOTH times its weight, and the first build BOTH times SETUP: an upper bound, not a measurement (a copy's
+# tests now stop at the first that kills, which the bound does not count). A mutant of core/channel runs the
+# channel's own tests once, whatever the copy, so only the signer's share of its time is counted again: its weight
+# or a usual mutant's whole time (the default), whichever is less. A mutant of a tool runs the tool's test once.
+# Set BOTH to 1.0 in the change that refreshes the weights.
+BOTH = 2.0
 # The share of the list that may have no measured weight, and the least default_s such a mutant may be given (the
 # 95th percentile of the times measured 2026-12-29 is 22.7 s). In December 87 of 567 were unmeasured at 14.4 s and
 # took up to 23 s, so the plan said 19.6 minutes a shard and the jobs took 24 to 45.
@@ -139,17 +151,48 @@ def apply(text, old, new, n):
     return text[:at] + new + text[at + len(old):]
 
 
+def release_view(src, text):
+    """`text` as the release libraries compile it, without what the test builds' copies alone compile: read by
+    tests/exit/check_solo_unreachable.py's own reader, the check that holds that view to the text before the
+    switch. Loaded from its file, and no bytecode written beside it (that check reads its folder)."""
+    import importlib.util
+    path = os.path.join(src, "tests", "exit", "check_solo_unreachable.py")
+    spec = importlib.util.spec_from_file_location("check_solo_unreachable", path)
+    mod = importlib.util.module_from_spec(spec)
+    was, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.dont_write_bytecode = was
+    return mod.release(text)[0]
+
+
+def both_weights(mutants, weights, default):
+    """Each mutant's seconds with both copies (BOTH above), from the weights measured with one: every name, so
+    that no default is left to apply."""
+    out = {}
+    for m in mutants:
+        w = weights.get(m[0], default)
+        if m[1] in TOOL_TESTS:
+            out[m[0]] = w
+        elif m[1].startswith("core/channel/"):
+            out[m[0]] = w + (BOTH - 1) * min(w, default)
+        else:
+            out[m[0]] = BOTH * w
+    return out
+
+
 def pick(mutants, k, n, weights, default):
     """Shard K of N by measured time, in list order, and each shard's seconds. split() raises unless the N
     shards hold each mutant exactly once."""
-    shards, load_s = time_shards.split([m[0] for m in mutants], n, weights, default)
+    shards, load_s = time_shards.split([m[0] for m in mutants], n, both_weights(mutants, weights, default), default)
     mine = set(shards[k])
     return [m for m in mutants if m[0] in mine], load_s
 
 
 def worst_minutes(load_s):
     """The fullest shard's worst case in minutes (on the slowest runner seen, with setup)."""
-    return max(load_s) / 60 * SLOW + SETUP
+    return max(load_s) / 60 * SLOW + SETUP * BOTH
 
 
 def stale_weights(names, weights, default):
@@ -180,19 +223,20 @@ def ci_shards(ci=CI):
 def plan(mutants, n, limit, weights, default):
     """The text of --plan, the smallest shard count within TARGET of limit, and the worst case at n."""
     names = [m[0] for m in mutants]
-    _, load_s = time_shards.split(names, n, weights, default)
+    both = both_weights(mutants, weights, default)
+    _, load_s = time_shards.split(names, n, both, default)
     worst = worst_minutes(load_s)
     # One mutant alone can pass the target (a mutant its test notices only by its 600 s timeout): no shard
     # count helps then, and the search stops at one mutant a shard.
     need = 1
-    while need < len(names) and worst_minutes(time_shards.split(names, need, weights, default)[1]) > TARGET * limit:
+    while need < len(names) and worst_minutes(time_shards.split(names, need, both, default)[1]) > TARGET * limit:
         need += 1
     unweighed = [x for x in names if x not in weights]
-    out = ["%d signer mutants, %.0f minutes by the weights (%d not in %s, counted as %ss each)" % (
+    out = ["%d signer mutants, %.0f minutes by the weights for both copies (%d not in %s, counted as %ss a copy)" % (
                len(names), sum(load_s) / 60, len(unweighed), os.path.basename(WEIGHTS), default),
            "%d shards, minutes of mutant time: %s" % (n, " ".join("%.1f" % (t / 60) for t in load_s)),
-           "the fullest shard's worst case (x%.2f + %.1f): %.1f minutes, %.0f %% of the %d-minute limit "
-           "(alarm at %.0f %%)" % (SLOW, SETUP, worst, 100 * worst / limit, limit, 100 * ALARM),
+           "the fullest shard's worst case (x%.2f + %.1f): %.1f minutes, %.0f %% of the %d-minute "
+           "limit (alarm at %.0f %%)" % (SLOW, SETUP * BOTH, worst, 100 * worst / limit, limit, 100 * ALARM),
            "the smallest shard count within %.0f %% of the limit: %d" % (100 * TARGET, need)]
     return "\n".join(out), need, worst
 
@@ -350,13 +394,23 @@ def main(argv):
                              os.path.join(build, "signer", "test_signer_ctime")])
     else:
         print("note: no valgrind here; the constant-time test is not run (ctime-* mutants will survive)")
+    # The test builds' own copy of the signer (signer/CMakeLists.txt, gazpacho_signer_solo; SOLO-SWITCHES.md 7 step
+    # 7): every signer test has a twin built against it, <target>_solocopy, and every mutant of the signer's sources
+    # is in both copies at once, since they are one source. A mutant is killed only when the release copy's tests
+    # kill it and the test copy's tests kill it, each alone. test_signer_tower has no twin: gazpacho_signer_tower is
+    # one library, with no lock in it.
+    def twin(cmd):
+        at = [i for i, x in enumerate(cmd) if x.startswith(os.path.join(build, "signer", "test_signer"))][0]
+        return cmd[:at] + [cmd[at] + "_solocopy"] + cmd[at + 1:]
+    solo_tests = [twin(t) for t in signer_tests if os.path.basename(t[0]) != "test_signer_tower"]
+    targets += [x for t in targets if t != "--target" and t != "test_signer_tower" for x in ("--target", t + "_solocopy")]
     if need_build:
         # GZ_MUTATION_BUILD: a variable a fault leaves unused must not stop the build.
         subprocess.run(["cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DGZW_BREAK_CHECKS=OFF",
                         "-DGZ_VALGRIND_TESTS=OFF", "-DGZ_MUTATION_BUILD=ON"], check=True, stdout=subprocess.DEVNULL)
         subprocess.run(["cmake", "--build", build] + targets + channel_targets + ["-j", jobs], check=True,
                        stdout=subprocess.DEVNULL)
-        for t in signer_tests + channel_tests:
+        for t in signer_tests + solo_tests + channel_tests:
             r = subprocess.run(t, capture_output=True, text=True)
             if r.returncode != 0:
                 sys.exit("%s fails before any mutant:\n%s" % (t[0], r.stdout))
@@ -391,20 +445,40 @@ def main(argv):
                     print("BAD      %s (does not compile)" % name)
                     print(b.stdout[-2000:])
                     continue
-                cmds = signer_tests + (channel_tests if chan else [])
+                # the channel's own tests link neither copy: run once, first, they kill for both
+                suites = ([[channel_tests, channel_tests]] if chan else []) + [[signer_tests, solo_tests]]
+                # a change in what the test builds' copy alone compiles leaves the release signer's code as it
+                # was: no test of the release copy can see it, and the copy's tests alone must kill it
+                if release_view(src, changed) == release_view(src, original):
+                    suites = [[solo_tests]]
             elif rel in TOOL_TESTS:
-                cmds = [[sys.executable, "-I", os.path.join(src, TOOL_TESTS[rel])]]
+                suites = [[[[sys.executable, "-I", os.path.join(src, TOOL_TESTS[rel])]]]]
             else:
                 bad.append((name, "no test for " + rel))
                 print("BAD      %s (no test for %s)" % (name, rel))
                 continue
-            dead = False
-            for cmd in cmds:
-                try:
-                    r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-                    dead = dead or r.returncode != 0
-                except subprocess.TimeoutExpired:
+            # Killed: by one group of tests, in each of its copies alone. A copy's tests stop at the first that kills.
+            dead, ran = False, {}
+            for copies in suites:
+                alive = False
+                for cmds in copies:
+                    here = False
+                    for cmd in cmds:
+                        key = tuple(cmd)
+                        if key not in ran:
+                            try:
+                                ran[key] = subprocess.run(cmd, capture_output=True, text=True, timeout=600).returncode != 0
+                            except subprocess.TimeoutExpired:
+                                ran[key] = True
+                        here = ran[key]
+                        if here:
+                            break
+                    if not here:
+                        alive = True                           # this copy's tests all pass: not killed by this group
+                        break
+                if not alive:
                     dead = True
+                    break
             if dead:
                 killed.append(name)
                 print("killed   %s" % name)

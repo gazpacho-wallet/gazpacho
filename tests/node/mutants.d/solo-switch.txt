@@ -1,0 +1,7 @@
+# The switch at the member's node (docs/design-2026-12/SOLO-SWITCHES.md 7, step 7: row 4; THREAT-MODEL-2 HH-49), compiled
+# only into the test builds' node library (GZ_SOLO_TEST_BUILD). Killed by test_node_solo solo-switch (tests/node/test_node_lobby.c,
+# solo_switch_in).
+solo-required-skipped	core/node/signslot.c	    if (mi.profile == GZ_TREE_PROFILE_D2 && !(p->has_leaf_form && p->leaf_form == GZ_TREE_LEAF_FORM_SOLO)) {   /* RULE-NODE:SOLO_REQUIRED */	    if (0) {   /* RULE-NODE:SOLO_REQUIRED */
+solo-required-any-54	core/node/signslot.c	    if (mi.profile == GZ_TREE_PROFILE_D2 && !(p->has_leaf_form && p->leaf_form == GZ_TREE_LEAF_FORM_SOLO)) {   /* RULE-NODE:SOLO_REQUIRED */	    if (mi.profile == GZ_TREE_PROFILE_D2 && !(p->has_leaf_form)) {   /* RULE-NODE:SOLO_REQUIRED */
+solo-required-interim	core/node/signslot.c	    if (mi.profile == GZ_TREE_PROFILE_D2 && !(p->has_leaf_form && p->leaf_form == GZ_TREE_LEAF_FORM_SOLO)) {   /* RULE-NODE:SOLO_REQUIRED */	    if (!(p->has_leaf_form && p->leaf_form == GZ_TREE_LEAF_FORM_SOLO)) {   /* RULE-NODE:SOLO_REQUIRED */
+solo-required-uncounted	core/node/signslot.c	        c->sg_refused++;\n        if (c->sg_out && c->sg_line_st == GZ_OK)\n            c->sg_line_st = sg_line(c, c->sg_out, "sign-refused-not-solo"	        if (c->sg_out && c->sg_line_st == GZ_OK)\n            c->sg_line_st = sg_line(c, c->sg_out, "sign-refused-not-solo"

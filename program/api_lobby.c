@@ -709,8 +709,15 @@ void gzp_api_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row
      * pays nobody at the end date (INTERIM, rev2nd194 M1). The leaf pair's figures until the
      * switch: solo-6 passes GZ_TREE_LEAF_FORM_SOLO here when new proposals become solo trees
      * (exit.md 5.10a; the order rule, D-solospec-12). */
+#ifdef GZ_SOLO_TEST_BUILD
+    /* SOLO-SWITCHES.md row 32, gazpacho-test-solo alone: this program's new proposals are solo trees, so the cost
+     * shown before joining is the solo tree's (exit.md 5.10a) */
+    gzp_api_exit_cost_json(w, t.ok && gz_tree_member_profile(&t.o) == GZ_TREE_PROFILE_D2 ? &t.o : NULL,
+                           gzp_api_planning_feerate(a), 0, GZ_TREE_LEAF_FORM_SOLO, !row, lobby_reserve(a, o, &t));
+#else
     gzp_api_exit_cost_json(w, t.ok && gz_tree_member_profile(&t.o) == GZ_TREE_PROFILE_D2 ? &t.o : NULL,
                            gzp_api_planning_feerate(a), 0, GZ_TREE_LEAF_FORM_PAIR, !row, lobby_reserve(a, o, &t));
+#endif
     if (a->answer_replayed) gz_jw_kbool(w, "replayed", 1);
     gz_jw_end_obj(w);
 }

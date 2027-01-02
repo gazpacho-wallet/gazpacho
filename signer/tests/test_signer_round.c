@@ -248,6 +248,10 @@ static void prop_rid(prop_t *P, const terms_t *t)
 /* The proposal of terms `t` for host factory key `host_f` (contribution key
  * `host_c`) and member keys `mf` (contribution keys `mc`), its funding input
  * named by `fund`; round `rid`. Not yet encoded. */
+#ifdef GZ_SOLO_TEST_BUILD
+static int PROP_SOLO;   /* prop_build makes the solo tree's proposal (the test builds' own copy alone: solo_round) */
+#endif
+
 static void prop_build(prop_t *P, const terms_t *t, const uint8_t host_f[33], const uint8_t host_c[33],
                        const uint8_t (*mf)[33], const uint8_t (*mc)[33], const char *fund, const char *rid)
 {
@@ -266,8 +270,15 @@ static void prop_build(prop_t *P, const terms_t *t, const uint8_t host_f[33], co
         memcpy(keys[k], mf[k], 33);
         memcpy(P->scripts[k], PSCR[k], 34);   /* each member's own payout script (record 64): its wallet's at PIDX */
     }
-    CHECK(gz_tree_params_rule(&t->o, NM, GZ_TREE_PROFILE_D2, GZ_TREE_SPARE_RULE_1, &prm) == GZ_TREE_P_OK);
-    CHECK(prm.funding_amount == FUNDING_T1D2);
+#ifdef GZ_SOLO_TEST_BUILD
+    if (PROP_SOLO) {
+        CHECK(gz_tree_params_solo(&t->o, NM, &prm) == GZ_TREE_P_OK);
+    } else
+#endif
+    {
+        CHECK(gz_tree_params_rule(&t->o, NM, GZ_TREE_PROFILE_D2, GZ_TREE_SPARE_RULE_1, &prm) == GZ_TREE_P_OK);
+        CHECK(prm.funding_amount == FUNDING_T1D2);
+    }
     /* the funding output: BIP 86 of the MuSig2 key of every participant, host first */
     if (!CR.agg_tweak(CR.ctx, host_f, (const uint8_t(*)[33])keys, NM, NULL, internal, q)) abort();
     P->p.funding_script[0] = 0x51;
@@ -318,7 +329,11 @@ static void prop_build(prop_t *P, const terms_t *t, const uint8_t host_f[33], co
     h.buf = P->buf;
     h.buf_cap = sizeof P->buf;
     {
+#ifdef GZ_SOLO_TEST_BUILD
+        int e2 = (int)(PROP_SOLO ? gz_tree_solo_propose(&h, &P->p) : gz_tree_d2_propose(&h, &P->p));
+#else
         int e2 = (int)gz_tree_d2_propose(&h, &P->p);
+#endif
         if (e2 != GZ_D2H_OK) printf("  d2_propose: %d\n", e2);
         CHECK(e2 == GZ_D2H_OK);
     }
@@ -823,6 +838,132 @@ static void px_seal(void)
     prop_sign_host(&PX, &TA, &H);
     def_make(DX, &TA, &PX);
 }
+
+#ifdef GZ_SOLO_TEST_BUILD
+/* ---- the solo tree's creation round, in the test builds' own copy of the signer alone (SOLO-SWITCHES.md 7,
+ * step 7: row 10; D-switch1-3 (b)). The release signer refuses every case here, the honest one too: its own tests
+ * above say so (creation_checks, "funding X3c"), and they run against this copy as well. ---- */
+static void solo_round(void)
+{
+    static const uint8_t kinds[1] = {0};
+    gz_sg_round_in_t in;
+    gz_tree_params_t solo;
+    gz_sg_round_t hs[NM + 1];
+    uint16_t j, good = 0;
+    CHECK(gz_sg_solo_copy() == 3);
+    CHECK(gz_tree_params_solo(&TA.o, NM, &solo) == GZ_TREE_P_OK && solo.funding_amount < FUNDING_T1D2);
+    /* Honest: the host and every member open the round of the solo tree and sign every item of it: 3 tree
+     * transactions, the distribution, 2 tree payouts and 4 channel payouts. Kills sg-solo-shape-none,
+     * sg-solo-shape-not-d2 and sg-solo-rebuild-skipped. */
+    PROP_SOLO = 1;
+    px_honest("funding solo 1");
+    px_seal();
+    CHECK(PX.p.has_leaf_form && PX.p.leaf_form == GZ_TREE_LEAF_FORM_SOLO && !PX.p.has_spare_rule && !PX.p.has_slot_kinds);
+    CHECK(PX.p.funding_amount == solo.funding_amount && PX.tree->leaf_form == GZ_TREE_LEAF_FORM_SOLO && DX->n_items == 10);
+    in = rin(&TA, &PX, DX, TIP);
+    for (uint8_t k = 0; k <= NM; k++) CHECK(open_on(party_at(k), &in, &hs[k]) == GZ_SG_OK && hs[k] != 0);
+    for (j = 0; j < DX->n_items; j++) good += (uint16_t)sign_item(DX, PX.round_id, hs, j);
+    CHECK(good == DX->n_items);
+    for (uint8_t k = 0; k <= NM; k++) gz_sg_round_close(party_at(k)->sg, hs[k]);
+    /* A hacked program, each change alone on a fresh funding: record 52 beside record 54, of either value; record
+     * 56 beside it; record 54 of another value; another spare delay than the default. None is a tree (terms.md
+     * 4.2b step 1). Kills sg-solo-shape-any. */
+    px_honest("funding solo 2");
+    PX.p.has_spare_rule = 1; PX.p.spare_rule = 1;
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    REFUSED(&H, &in, GZ_SG_E_ROUND);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    px_honest("funding solo 3");
+    PX.p.has_spare_rule = 1; PX.p.spare_rule = 0;
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    REFUSED(&H, &in, GZ_SG_E_ROUND);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    px_honest("funding solo 4");
+    PX.p.has_slot_kinds = 1; PX.p.slot_kinds = kinds; PX.p.n_slot_kinds = 1;
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    REFUSED(&H, &in, GZ_SG_E_ROUND);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    PX.p.has_slot_kinds = 0; PX.p.slot_kinds = NULL; PX.p.n_slot_kinds = 0;
+    px_honest("funding solo 5");
+    PX.p.leaf_form = 2;
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    REFUSED(&H, &in, GZ_SG_E_ROUND);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    px_honest("funding solo 6");
+    PX.p.lstock_delay = 143;
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    REFUSED(&H, &in, GZ_SG_E_ROUND);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    /* the funding amount is not R_S(root): the leaf pair's for the same terms, then one satoshi more */
+    px_honest("funding solo 7");
+    PX.p.funding_amount = FUNDING_T1D2;
+    prop_refund(&PX);
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    REFUSED(&H, &in, GZ_SG_E_ROUND);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    px_honest("funding solo 8");
+    PX.p.funding_amount += 1;
+    prop_refund(&PX);
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    REFUSED(&H, &in, GZ_SG_E_ROUND);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    /* Step 6 for the solo tree: every record and amount is the solo tree's, and the definition the program hands
+     * over is not the signer's own rebuild of it: one bit of what an item spends, then of its transaction, for
+     * every item in turn. Nothing above refuses these; the comparison alone does. The honest definition then
+     * opens on the same round. */
+    px_honest("funding solo 8b");
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    for (j = 0; j < DX->n_items; j++) {
+        DX->items[j].spent_amount ^= 1;
+        REFUSED(&H, &in, GZ_SG_E_ROUND);
+        REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+        def_make(DX, &TA, &PX);
+        gz_sign_item_txw(DX, j)[DX->items[j].tx_len - 1] ^= 1;
+        REFUSED(&H, &in, GZ_SG_E_ROUND);
+        REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+        def_make(DX, &TA, &PX);
+    }
+    for (uint8_t k = 0; k <= NM; k++) {
+        CHECK(open_on(party_at(k), &in, &hs[k]) == GZ_SG_OK && hs[k] != 0);
+        gz_sg_round_close(party_at(k)->sg, hs[k]);
+    }
+    /* the leaf pair's tree, payouts and definition under record 54 alone: its funding amount is the leaf pair's,
+     * not R_S(root), and that refuses it (as case 7) */
+    PROP_SOLO = 0;
+    px_honest("funding solo 9");
+    PX.p.has_spare_rule = 0; PX.p.has_leaf_form = 1; PX.p.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    REFUSED(&H, &in, GZ_SG_E_ROUND);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    /* and the solo tree's, named the leaf pair's by record 52 = 1 with no record 54: its amount is not the leaf
+     * pair's R1(root) */
+    PROP_SOLO = 1;
+    px_honest("funding solo 10");
+    PX.p.has_leaf_form = 0; PX.p.leaf_form = 0; PX.p.has_spare_rule = 1; PX.p.spare_rule = 1;
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    REFUSED(&H, &in, GZ_SG_E_ROUND);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    PROP_SOLO = 0;
+    /* the leaf pair is still signed by this copy: it adds one shape and takes none away */
+    px_honest("funding solo 11");
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    for (uint8_t k = 0; k <= NM; k++) {
+        CHECK(open_on(party_at(k), &in, &hs[k]) == GZ_SG_OK && hs[k] != 0);
+        gz_sg_round_close(party_at(k)->sg, hs[k]);
+    }
+}
+#endif
 
 /* ---- P-2 kind 76 and C6: a member signs round_ack only for finals it verified itself (SP-10f) ---- */
 
@@ -2140,6 +2281,9 @@ int main(void)
     RUN_COUNTED(host_steps);
     RUN_COUNTED(row_170);
     RUN_COUNTED(one_tree_per_outpoint);
+#ifdef GZ_SOLO_TEST_BUILD
+    RUN_COUNTED(solo_round);      /* before the tip floor rises, and while every party still holds lobby A's slot */
+#endif
     RUN_COUNTED(floor_rises);
     RUN_COUNTED(claim_delay_round);
     RUN_COUNTED(interim_round);   /* last: it moves every party's slot to lobby I */

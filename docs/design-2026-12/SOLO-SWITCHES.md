@@ -10,7 +10,9 @@
 
 **2027-01-01, job landb (the landing round).** It opens nothing. #464 and #467 are joined here, on the head of #468 (with #410, #450, #463 and #465), and land together. Rows 35 and 36 are closed by their runs on the joined head.
 
-The test that says when it is done: `tests/program/solo_factory_regtest.py` (ctest `program_solo_factory_regtest`). Today it still stops at the check of row 13, by the same name: with row 3 shut the host proposes a leaf-pair tree, which no recovery is for.
+**2027-01-01, job switch7 (P5b, step 7: the switch, in test builds).** The owner answered D-switch1-3 on 2027-01-01: **(b)**. Test builds have their own copy of the three libraries that hold the locks (`gazpacho_tree_solo`, `gazpacho_signer_solo`, `gazpacho_funding_solo`), compiled from the same sources with `GZ_SOLO_TEST_BUILD`; the libraries of the programs people install are the text before the switch, and refuse a solo tree at every layer as before. Rows 3 to 12, 19, 20, 25, 32, 44 and 45 are built in that one change; section 11 says how, and what it leans on.
+
+The test that says it is done: `tests/program/solo_factory_regtest.py` (ctest `program_solo_factory_regtest`), on the program `gazpacho-test-solo`: the whole life of a solo factory on a real node, both endings, every satoshi, and each member's own wallet (section 10). The option `--until-the-switch` is gone.
 
 ## Where it stands: closed, left, and whose
 
@@ -30,15 +32,15 @@ The test that says when it is done: `tests/program/solo_factory_regtest.py` (cte
 | 37 | No credit without the exit engine's own plan | #464 |
 | 46 | The end-date walk and a channel that came with a backup | #464, by a tentative decision that is the owner's: D-fix464-1 [CRITICAL] |
 
-**Built and waiting behind the switch: the code is here, with tests in the test library that has it on; the switch alone opens it.** Row 8 (payouts held), 11 (the signer's hold), 12 (the channel's terms; #455), 19 (the end-date walk in the node; #460), 20 (the member's exit plan; #460), and `channel_ready` at Live with the host's payment address (#458), which the balance of rows 27 and 28 needs.
+**Open in the test builds' copies since step 7 (section 11), shut in every library a release links.** Row 8 (payouts held), 11 (the signer's hold), 12 (the channel's terms; #455), 19 (the end-date walk in the node; #460), 20 (the member's exit plan; #460), and `channel_ready` at Live with the host's payment address (#458), which the balance of rows 27 and 28 needs.
 
 **Left before or with the switch, each with its piece.**
 
 | Row | What is left | Piece |
 |---|---|---|
 | 22 | The builder version at a start; **a release runs it** | P5b, step 5, a pull request of its own; the owner answers D-switch2-2 first |
-| 3, 4, 5, 6, 7, 9, 10 | Proposing, accepting, loading, the shared rebuild, the reservation's name, the signer's shape | P5b, step 7, one change; the owner answers D-switch1-3 first |
-| 25, 32, 44, 45 | The two checks' lists, and the three figures a person sees | P5b, step 7, the same change |
+| 3, 4, 5, 6, 7, 9, 10 | Proposing, accepting, loading, the shared rebuild, the reservation's name, the signer's shape | **Done in test builds (step 7, section 11)**; a release has none of it |
+| 25, 32, 44, 45 | The two checks' lists, and the three figures a person sees | **Done (step 7, section 11)**; row 45's form leans on row 22 |
 | 41 | The four tests on a real saved factory | P5b, right after the switch |
 
 **Left after it.**
@@ -54,7 +56,7 @@ The test that says when it is done: `tests/program/solo_factory_regtest.py` (cte
 
 **Stay shut or stay as they are:** 17, 23, 24, 29, 42, 43.
 
-**Two answers only the owner can give, and P5b stands still without them:** D-switch1-3 (how a release is kept out) and D-switch2-2 (what a start does when a saved version and its records disagree).
+**Two answers only the owner can give:** D-switch1-3 (how a release is kept out), **answered 2027-01-01: (b)**, and D-switch2-2 (what a start does when a saved version and its records disagree), which step 5 waits for.
 
 ## 0. Before anything opens
 
@@ -154,7 +156,7 @@ Rows 3 to 11 open in **one change** (SOLO-TREE.md 6). Any one alone fails closed
 | 4 | 35, 36 | **Done (#464), closed by the two runs (#467).** No: `GZP_TEST_BUILD` only | Row 36: `tests/program/release_build.py` finds its line in no release build. No required job has a node, so `program_d2_open_regtest` (row 35) and `program_recovery` (row 36) were run by hand against a real node, three times each, on the head that joins #464 and #467; the results are in #467. A change of either row's code owes its run again. Row 35 has no line of its own: what it asks (`gz_node_payout_held`) is not in the node library a release links, so a release that called it would not link |
 | **5** | **22** | **YES, at every start, for every saved factory** | A start with every saved form of section 9, the exact outcome of each. **A start refused over a live INTERIM factory keeps a person from an exit** |
 | **6** | **13**, with 14 | **Done (job planfirst). YES: the branch is in `gz_xs_check`, which `sg_outcome` asks for every release funding before its signature.** In a release it only refuses | Every INTERIM funding test unchanged (`node_exit_host`, `node_lobby`), and mutants of the branch's condition both ways, `planfirst-asked-for-all` and `planfirst-never-asked`; `node_planfirst_release` |
-| 7 | 3 to 12, 19, 20, 25, 32, 44, 45 in one change, which takes `--until-the-switch` out of `program/CMakeLists.txt` | As D-switch1-3 is answered: with (b), no | `tests/exit/check_solo_unreachable.py`, which holds the option to every lock by each of D-switch1-3's three routes, each function with a lock word for word, every use of the three switches, and every file's defines (its `--self-test` opens the switch by each, in copies of the real files; what it cannot see is in its first lines); `program_solo_factory_regtest` run on that head with a node, not skipped (a run of `deep-checks.yml`, named in the pull request: no required job has a node); section 10 asserted in it |
+| 7 | 3 to 12, 19, 20, 25, 32, 44, 45 in one change, which takes `--until-the-switch` out of `program/CMakeLists.txt`. **Done (job switch7, section 11)** | As D-switch1-3 is answered: with (b), no | `tests/exit/check_solo_unreachable.py`, which holds the option to every lock by each of D-switch1-3's three routes, each function with a lock word for word, every use of the three switches, and every file's defines (its `--self-test` opens the switch by each, in copies of the real files; what it cannot see is in its first lines); `program_solo_factory_regtest` run on that head with a node, not skipped (a run of `deep-checks.yml`, named in the pull request: no required job has a node); section 10 asserted in it |
 | 8 | 41 | No | The four tests |
 | 9 | 26 on a real factory, 27, 28 | P6 | P6's own |
 | 10 | 34, 38, 39, 40 | Before a real run | - |
@@ -219,6 +221,21 @@ Rows 3 to 11 open in **one change** (SOLO-TREE.md 6). Any one alone fails closed
 - `D-fix467a-2 [OPTIONS] An attempt that must wait for a dead lobby's place — options: (a) refuse it while the view is silent; (b) let it wait as a lobby's second attempt does (D-planfirst-3), one hour at most — choice: (b): the answer comes with the block, and a refusal would kill a lobby that every member signed. Two attempts can wait; a third is refused, exit-plan-refused-recovery-full — revisit: with D-planfirst-3.`
 - `D-fix467a-3 [OPTIONS] Two plans that each replace one in a single event — one note of the replaced plan's watches was kept, so the first one's were never given back — options: (a) a note for each place; (b) the second attempt waits until the first's watches are given back, at the end of the same event, and is asked again at the next — choice: (b): no memory, and the wait is there — revisit: none planned.`
 
+**Decisions of 2027-01-01 (switch7).** Built on the owner's answer to D-switch1-3, (b); each for the owner to confirm.
+
+- `D-switch7-1 [DEVIATION] Which program is the test build that forms a solo tree — the answer says "test builds get their own copy" — options: (a) gazpacho-test itself links the copies; (b) a third program, gazpacho-test-solo, links them, and gazpacho-test keeps the libraries people install — choice: (b): every test of gazpacho-test (the leaf pair's real-node runs among them) goes on testing the code that ships, and gazpacho-test is the program that shows what a release does with a solo folder on its own chain — revisit: when the leaf pair is retired.`
+- `D-switch7-2 [DEVIATION] What the copies change — rows 3 and 4 say a new design-2 factory "is" the solo tree — options: (a) the copies of core/tree and the signer refuse the leaf pair; (b) they add the solo shape and keep the leaf pair's lines untouched, and the test builds' node makes the choice: its host proposes the solo tree and its member refuses any other new design-2 proposal with reason 9 (sign-refused-not-solo) before the rules — choice: (b): the signer's copy then differs from the release signer in the solo shape alone, and every test and mutant of both libraries runs on both copies as it is — revisit: with the leaf pair's retirement.`
+- `D-switch7-3 [CRITICAL] E for a solo tree (row 3) — exit.md 4.4a gives the bounds, not the host's placement — options: (a) the least, tip + F + lifetime + wind-down + (B - 1) + (D + 1) A + M_host; (b) the leaf pair's, with its spare delay S — choice: (a), the stricter for the members (the earliest end the member's check takes), and the host's recovery counts its start back from E by the same distance (D-planfirst-2) — revisit: with D-planfirst-2's answer.`
+- `D-switch7-4 [DEVIATION] Where 4.2b's receipt floor is asked — terms.md puts it at the receipt of the terms — options: (a) in the lobby at the join, release code; (b) by the host before it proposes and by every member at signing, in the copies alone — choice: (b): nothing a release compiles changes; a lobby below the floor fails at the round, by name, with nothing signed, not at the join — revisit: when the join's check may change in release code.`
+- `D-switch7-5 [UNCLEAR] The vector guard and the twin of the vector test — signer/vectors_guard.cmake lets one target link the signer's vector library — options: (a) no twin of test_signer_vectors; (b) the guard admits test_signer_vectors_solocopy by name — choice: (b): "all its tests run against both" includes the vectors; the guard still refuses every other target — revisit: the owner's yes for the signer covers it or not.`
+- `D-switch7-6 [UNCLEAR] The gate tree.checks on a solo proposal — the registry has the rows of design 2 and no solo profile — options: (a) a new profile in the registry (numbers, generated files, a release artefact); (b) the copy's check marks the design-2 rows it asks and not the three about the spare (its dust, rule 1's amount, its payout), which a solo tree has not — choice: (b): marking a row not asked would be false; the diagnostics' count is three short of design 2's in a test build, and the test names exactly those three — revisit: with the release's solo profile.`
+- `D-switch7-7 [OPTIONS] The reservation's channel id (row 9) — options: (a) gz_ct_leaf_id, which rebuilds the tree and cannot be called from the signing engine's own call; (b) gz_ct_place and gz_ct_channel_id on the tree the round rebuilt — choice: (b), the same two calls gz_ct_leaf_id makes — revisit: none.`
+- `D-switch7-8 [OPTIONS] The form a person is shown (rows 44, 45) — options: (a) from the saved builder version, which row 22 (step 5) writes; (b) from the saved proposal, through a call only the test builds' node has (gz_node_factory_form); a form it cannot tell shows no shape and no exit cost — choice: (b) until step 5 lands — revisit: with row 22: the saved profile then answers it.`
+- `D-switch7-9 [OPTIONS] When a signer mutant counts as killed — options: (a) by either copy's tests; (b) by the release copy's tests and by the test copy's, each alone; a mutant of a line only the copy compiles, by the copy's tests alone — choice: (b): (a) would let the copy ride on the release's tests — revisit: none.`
+- `D-switch7-10 [OPTIONS] CI time of the signer's mutants on both copies — options: (a) 12 shards as before: over the alarm; (b) the count tools/mutate-signer.py --plan names with every signer mutant counted twice (an upper bound until a run of the new runner measures it): 27 — choice: (b) — revisit: at the first measured run; BOTH then goes back to 1.0 with the new weights.`
+- `D-switch7-11 [UNCLEAR] "Refused cleanly, nothing written" for a folder that holds a solo factory (outcome 5) — the libraries people install must stay byte for byte what they are in this change — what they do today: the program people install refuses a local-test-chain folder whole and touches only its lock file; over the same libraries on the folder's own chain the start is refused by name (the member's as damage, the host's as another version), nothing is loaded, signed or sent, no record is saved, and each refused start is counted in the journal — options: (a) change the start in release code here; (b) assert exactly that, and leave the one name and "nothing at all written" to row 22 (section 9, row h), step 5 — choice: (b) — revisit: step 5 changes the two names in the outcome test (START_REFUSED) and the count of starts to none.`
+- `D-switch7-12 [OPTIONS] The anchors left when the host stays — the recovery gives a step a keyless child, which spends its anchor, when the step is a block late (D-hostrec-7); the test's own mining could race the step — options: (a) take the figure from the run; (b) mine each block only once what the programs sent is at the node, so no step is late by the test's doing, and assert the figure the rule gives: 5 anchors, 73 of fees — choice: (b) (section 10: derived before the run) — revisit: none.`
+
 ## 9. The builder version at a start: the design of row 22
 
 **Not built.** Release code: a pull request of its own, before the switch.
@@ -263,3 +280,25 @@ A host saves no `tree_profile` (one in a host's journal stays damage). Its versi
 4. The coin is spendable: the wallet sends it to an address of the test's node, and the node confirms it.
 
 With the host there, each member's balance is 0 and its wallet's total does not change. How each member's walk ended is asserted by name in both cases.
+
+## 11. Step 7 as built (2027-01-01, job switch7)
+
+**One macro, three copies.** `GZ_SOLO_TEST_BUILD` is defined for the copies and for what links them, and for nothing else. Every line it adds sits between `#ifdef GZ_SOLO_TEST_BUILD` and its `#else` or `#endif`; with the macro undefined each file is the text before the switch, which `tests/exit/check_solo_unreachable.py` holds: the release view of every source, each function with a lock word for word, and each line of the switch in its place. The release libraries' objects are compared with the base's, object by object (`tools/compare-release-objects.py`).
+
+| Row | In the copies |
+|---|---|
+| 3 | `gz_tree_solo_propose`, `gz_tree_solo_place_end` (`core/tree/propose.c`); the test builds' node proposes it with the funding R_S(root) (`core/node/signslot.c`) |
+| 4, 5 | `member_solo` (`core/tree/checks.c`): a design-2 proposal with record 54 goes to the solo tree's own checks, the cross-check on the solo form; the test builds' node refuses any other new design-2 proposal (`sign-refused-not-solo`) |
+| 6, 12 | `GZ_TREE_BUILDER_VERSION_MAX` is 3 in the copy of `core/tree`, so a saved solo tree loads there; the lock's line stays in both |
+| 7, 9 | The node's one shared rebuild takes the solo branch from record 54; the reservation names the member's own output of the last transaction of its path |
+| 8, 11, 19, 20 | Open by the constant, in the copies alone |
+| 10 | The signer's copy knows the solo shape and rebuilds it by the hold's rebuild; it differs from the release signer in nothing else |
+| 25 | `check_solo_unreachable.py`: "only the test build reaches it, and every release library and program still refuses by each lock"; `tests/isolation/check_solo_copies.py` (ctest `solo_copies_linked`): no release target links a copy, no copy links a release library of the three |
+| 32, 44, 45 | The lobby's view, the factory's shape and its exit cost by the form, in the test program alone |
+
+**What no build can do.** Link the wrong copy: each copy's mark names the next one's (`gz_fund_solo_copy`, `gz_sg_solo_copy`, `gz_tree_solo_copy`), `gazpacho-test-solo` checks them at its start, and `solo_copies_linked` reads every link line of the build. `program_release_build` finds no symbol or word of the copies in `gazpacho` or `gazpacho-test`.
+
+**What step 7 leans on in step 5 (row 22).** (1) The saved builder version: a test build's Live solo factory is still saved as today's writer saves it, and the start does not compare it; rows i to l of section 9 are step 5's. (2) Row 45's form comes from the saved proposal until the saved profile can answer. (3) A release's clean refusal of a solo folder, one name and nothing written (row h), is step 5's; today's refusal is asserted as it is (D-switch7-11). `GZ_FUND_BUILDER_VERSION_MAX` is not touched here.
+
+**Not asserted.** Section 10, item 4 (the member's wallet spends its payout): the member's program has no send yet.
+

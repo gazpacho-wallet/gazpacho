@@ -234,13 +234,36 @@ static int ran_has(const gz_tree_verdict_t *v, uint16_t r)
 static int ran_exactly(const gz_tree_verdict_t *v, uint8_t profile)
 {
     unsigned r;
+    int all = 1;
     for (r = GZ_RULES_TREE_FIRST; r <= GZ_RULES_TREE_LAST; r++)
         if (ran_has(v, (uint16_t)r) != (gz_rule_gate_has(GZ_RULE_TREE_CHECKS, profile, (uint16_t)r) != 0)) {
             printf("rule %u: ran %d, registered for profile %u %d\n", r, ran_has(v, (uint16_t)r), profile,
                    gz_rule_gate_has(GZ_RULE_TREE_CHECKS, profile, (uint16_t)r));
-            return 0;
+            all = 0;                                                  /* every one named, not the first alone */
         }
-    return v->ran_profile == profile && v->ran == gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, profile) && v->ran > 0;
+    return all && v->ran_profile == profile && v->ran == gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, profile) && v->ran > 0;
+}
+
+/* The test builds' copy, a solo proposal signed (solo_switch): the checks that ran are the ones registered for design
+ * 2 but the three rows about the spare, which a solo tree does not have (its dust, rule 1's amount, its payout), and
+ * `ran` is their count. Each is named here: a row dropped from the solo check, or one of the three asked, fails. */
+static int EXPECT_SOLO_RAN;
+static int ran_solo(const gz_tree_verdict_t *v)
+{
+    unsigned r, n = 0;
+    int all = 1;
+    for (r = GZ_RULES_TREE_FIRST; r <= GZ_RULES_TREE_LAST; r++) {
+        int spare = r == gz_rule_of_chk(GZ_CHK_C8_SPARE_DUST) || r == gz_rule_of_chk(GZ_CHK_C8_RULE1_AMOUNT)
+                    || r == gz_rule_of_chk(GZ_CHK_C2_SPARE_PAYOUT);
+        int reg = gz_rule_gate_has(GZ_RULE_TREE_CHECKS, GZ_TREE_PROFILE_D2, (uint16_t)r) != 0;
+        /* a check the registry does not list for design 2 (the solo amount's own row) may run: it is not counted */
+        if (reg && ran_has(v, (uint16_t)r) != !spare) {
+            printf("solo: rule %u ran %d, a spare row %d\n", r, ran_has(v, (uint16_t)r), spare);
+            all = 0;
+        }
+        n += reg && !spare;
+    }
+    return all && v->ran_profile == GZ_TREE_PROFILE_D2 && v->ran == n && n + 3 == gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, GZ_TREE_PROFILE_D2);
 }
 
 static int expect_at(gz_chk_t want, uint16_t reason, int line)
@@ -268,7 +291,8 @@ static int expect_at(gz_chk_t want, uint16_t reason, int line)
         } else
             ok = ok && v.ran == 0;
     } else
-        ok = ok && ran_exactly(&v, S.in.profile == GZ_TREE_PROFILE_D2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM);
+        ok = ok && (EXPECT_SOLO_RAN ? ran_solo(&v)
+                                    : ran_exactly(&v, S.in.profile == GZ_TREE_PROFILE_D2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM));
     check_count++;
     if (!ok) {
         printf("FAIL line %d: want %s (%u), got %s (%u) at %d\n", line, gz_chk_name(want), reason, gz_chk_name(v.check),
@@ -635,6 +659,7 @@ static int tampering_import(void *ctx, const gz_tree_build_in_t *in, gz_tree_imp
     case 7: out->node[0].is_ps_leaf = 1; break;
     case 8: out->node[1].parent_vout ^= 1; break;
     case 9: out->node[0].kind = GZ_NODE_LEAF_KICKOFF; break;
+    case 10: out->node[0].tx[10] ^= 1; break;   /* the root: in the solo tree's prefix too */
     }
     return ok;
 }
@@ -2133,8 +2158,16 @@ static void solo_records_refused(void)
     scenario_d2(4, 2);
     v = run();
     CHECK(v.check == GZ_CHK_OK && S.p.funding_amount == 407019);
+#ifdef GZ_SOLO_TEST_BUILD
+    /* the test builds' own copy: record 54 sends the proposal to the solo tree's checks, which refuse record 52
+     * beside it (C8, the tree form) and then this leaf-pair proposal's funding, which is not R_S(root). Every
+     * case of the lock below is still refused, none signed: solo_switch() has the proposals that pass. */
+    S.p.has_leaf_form = 1; S.p.leaf_form = GZ_TREE_LEAF_FORM_SOLO; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    S.p.has_spare_rule = 0; EXPECT(GZ_CHK_C8_FUNDING_RULE, 9);
+#else
     S.p.has_leaf_form = 1; S.p.leaf_form = GZ_TREE_LEAF_FORM_SOLO; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
     S.p.has_spare_rule = 0; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+#endif
     S.p.leaf_form = 0; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
     S.p.leaf_form = 2; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
     /* record 56, all zeros (every member solo) or not, with or without 54: refused */
@@ -2212,10 +2245,19 @@ static void solo_saved_form(void)
     CHECK(gz_tree_proposal_rule(&p, GZ_TREE_PROFILE_D2, &rule) == 1 && rule == GZ_TREE_SPARE_RULE_0);
     /* the builder version a start compares (journal.md 9.4): above this software's own (2 until solo-4) is
      * "needs newer software", 3 included; a version that disagrees with the saved records is a mismatch */
+#ifdef GZ_SOLO_TEST_BUILD
+    /* the test builds' own copy: version 3, its mark; 4 is newer software's */
+    CHECK(GZ_TREE_BUILDER_VERSION_MAX == 3 && gz_tree_solo_copy() == 3);
+    CHECK(gz_tree_builder_version_check(1, 1) == GZ_TREE_V_OK && gz_tree_builder_version_check(2, 2) == GZ_TREE_V_OK);
+    CHECK(gz_tree_builder_version_check(3, 3) == GZ_TREE_V_OK && gz_tree_builder_version_check(4, 4) == GZ_TREE_V_NEWER);
+    CHECK(gz_tree_builder_version_check(3, 1) == GZ_TREE_V_MISMATCH && gz_tree_builder_version_check(1, 3) == GZ_TREE_V_MISMATCH);
+    CHECK(gz_tree_builder_version_check(4, 3) == GZ_TREE_V_NEWER && gz_tree_builder_version_check(3, 4) == GZ_TREE_V_NEWER);
+#else
     CHECK(GZ_TREE_BUILDER_VERSION_MAX == 2);
     CHECK(gz_tree_builder_version_check(1, 1) == GZ_TREE_V_OK && gz_tree_builder_version_check(2, 2) == GZ_TREE_V_OK);
     CHECK(gz_tree_builder_version_check(3, 3) == GZ_TREE_V_NEWER && gz_tree_builder_version_check(4, 4) == GZ_TREE_V_NEWER);
     CHECK(gz_tree_builder_version_check(3, 1) == GZ_TREE_V_NEWER && gz_tree_builder_version_check(1, 3) == GZ_TREE_V_NEWER);
+#endif
     CHECK(gz_tree_builder_version_check(1, 2) == GZ_TREE_V_MISMATCH && gz_tree_builder_version_check(2, 1) == GZ_TREE_V_MISMATCH);
     CHECK(gz_tree_builder_version_check(0, 1) == GZ_TREE_V_MISMATCH && gz_tree_builder_version_check(1, 0) == GZ_TREE_V_MISMATCH);
     /* no saved version and records that name no row: never a match */
@@ -2583,6 +2625,256 @@ static void d2_c4_signing(void)
     S.in.opening_credit_sat = 0;
 }
 
+#ifdef GZ_SOLO_TEST_BUILD
+/* ---- the switch, in the test builds' own copy of core/tree alone (SOLO-SWITCHES.md 7, step 7: rows 3, 4 and 5) ---- */
+
+/* scenario_d2's lobby with the funding the solo tree asks, R_S(root), and every field the host sets wiped; then the
+ * host's solo builder. */
+static gz_d2h_err_t solo_propose(void)
+{
+    gz_tree_d2_host_in_t h = h1_in();
+    if (gz_tree_params_solo(&S.outer, S.n, &S.prm) != GZ_TREE_P_OK) return GZ_D2H_TERMS;
+    S.p.funding_amount = S.prm.funding_amount;
+    refund();
+    S.p.end_height = 0; S.p.fixed_levels = 0; S.p.tree_feerate = 0; S.p.lstock_delay = 0;
+    S.p.payout_scripts = NULL; S.p.n_payout_scripts = 0; S.p.has_distribution = 0; S.p.distribution = NULL;
+    S.p.distribution_len = 0; S.p.n_tiers = 0; S.p.tier_sizes[0] = 0;
+    S.p.has_spare_rule = 1; S.p.spare_rule = 1;   /* the host's to take away */
+    S.p.has_leaf_form = 0; S.p.leaf_form = 0;     /* and to set */
+    return gz_tree_solo_propose(&h, &S.p);
+}
+
+/* Every satoshi of the funding, by the payouts the host built: what the distribution pays member m. */
+static uint64_t solo_share(uint32_t m, uint64_t *fee)
+{
+    uint64_t sum = 0;
+    return h1_paid(h1_on(GZ_PAYOUT_DISTRIBUTION, -1, 0), m, &sum, fee);
+}
+
+static void solo_switch(void)
+{
+    static const uint8_t zeros[4] = {0, 0, 0, 0};
+    static gz_tree_t T2;
+    static uint8_t rec[GZ_PAYOUT_TX_MAX];
+    gz_tree_verdict_t v;
+    gz_tree_d2_host_in_t h;
+    gz_tree_params_t pair;
+    uint32_t me, k, E;
+    uint64_t fee = 0, c, paid;
+    uint8_t swap[34];
+    /* Honest, T1 at 4 members: the host proposes the solo tree and every member signs it. 10 items: 3 tree
+     * transactions, the distribution, 2 tree payouts and 4 channel payouts. Kills solo-propose-52-left,
+     * solo-propose-no-54, solo-member-not-reached and solo-cross-form-pair. */
+    EXPECT_SOLO_RAN = 1;
+    for (me = 1; me <= 4; me++) {
+        scenario_d2(4, me);
+        CHECK(solo_propose() == GZ_D2H_OK);
+        v = run();
+        if (v.check != GZ_CHK_OK) printf("solo T1-4 member %u: %s at %d\n", me, gz_chk_name(v.check), (int)v.at);
+        CHECK(v.check == GZ_CHK_OK && v.own_member == me - 1 && v.profile == GZ_PROFILE_SOLO);
+        CHECK(ran_solo(&v));                                   /* kills solo-member-ran-dropped */
+        CHECK(v.own_depth == S.prm.depth[me - 1] && v.leave_by == gz_exit_leave_by(S.p.end_height, v.own_depth, v.own_depth + 3u, &SIG));
+    }
+    CHECK(S.p.has_leaf_form == 1 && S.p.leaf_form == GZ_TREE_LEAF_FORM_SOLO && !S.p.has_spare_rule && !S.p.has_slot_kinds);
+    CHECK(S.p.lstock_delay == 144 && S.p.tree_feerate == 100 && S.p.fixed_levels == S.prm.D && S.p.n_payout_scripts == 4);
+    CHECK(HT.leaf_form == GZ_TREE_LEAF_FORM_SOLO && HT.n_nodes == 3 && HPAY.n == 7 && S.p.n_tiers == 1 && S.p.tier_sizes[0] == 10);
+    /* the funding is R_S(root), below the leaf pair's R1(root) for the same terms; every channel exactly c */
+    c = S.outer.channel_sat + gz_tree_payout_reserve(S.p.tree_feerate);
+    CHECK(gz_tree_params_rule(&S.outer, 4, GZ_TREE_PROFILE_D2, GZ_TREE_SPARE_RULE_1, &pair) == GZ_TREE_P_OK);
+    CHECK(S.p.funding_amount == S.prm.funding_amount && S.prm.capacity == c && S.p.funding_amount < pair.funding_amount);
+    for (k = 0; k < 4; k++) {
+        uint8_t txid[32];
+        uint32_t vout = 9;
+        uint64_t amount = 0;
+        CHECK(gz_tree_solo_channel(&HT, k, txid, &vout, &amount) && amount == c);
+    }
+    /* E: the least placement, tip + F + lifetime + wind-down + (B - 1) + (D + 1) A + M_host (exit.md 4.4a). Kills
+     * solo-place-end-d3 and solo-place-end-m. */
+    E = TIP + 36 + S.outer.lifetime_blocks + S.outer.winddown_blocks + (SIG.B - 1) + (S.prm.D + 1u) * SIG.A + SIG.M_host;
+    CHECK(S.p.end_height == E && gz_tree_solo_place_end(TIP, 36, &S.outer, S.prm.D, &SIG) == E);   /* kills solo-place-end-b and solo-place-end-no-f */
+    CHECK(gz_tree_solo_place_end(0, 36, &S.outer, S.prm.D, &SIG) == 0);                             /* kills solo-place-end-tip0 */
+    /* never a unix time: the last height below 500,000,000 is placed, the next is not. Kills solo-place-end-unix. */
+    CHECK(gz_tree_solo_place_end(500000000u - (E - TIP), 36, &S.outer, S.prm.D, &SIG) == 0);
+    CHECK(gz_tree_solo_place_end(500000000u - (E - TIP) - 1u, 36, &S.outer, S.prm.D, &SIG) == 499999999u);
+    /* the distribution pays the members the whole funding but its fee and the anchor; the host 0 */
+    paid = 0;
+    for (k = 0; k < 4; k++) paid += solo_share(k, &fee);
+    CHECK(paid + fee + 240 == S.p.funding_amount && solo_share(0, &fee) >= solo_share(1, &fee) && solo_share(3, &fee) >= c - 240);
+
+    /* Honest, a large lobby: 23 members, 67 items (22 tree transactions; the distribution, a tree payout on each
+     * of the 21 outputs into a node below the root's, and 23 channel payouts), the first, a middle and the last
+     * member. */
+    for (me = 1; me <= 23; me += 11) {
+        scenario_d2(23, me);
+        CHECK(solo_propose() == GZ_D2H_OK);
+        v = run();
+        if (v.check != GZ_CHK_OK) printf("solo 23 members, member %u: %s at %d\n", me, gz_chk_name(v.check), (int)v.at);
+        CHECK(v.check == GZ_CHK_OK && v.own_member == me - 1 && v.profile == GZ_PROFILE_SOLO);
+    }
+    CHECK(HT.n_nodes == 22 && HPAY.n == 45 && S.p.tier_sizes[0] == 67);
+
+    /* ---- the host's own refusals (row 3) ---- */
+    scenario_d2(4, 2);
+    CHECK(solo_propose() == GZ_D2H_OK);
+    h = h1_in();
+    /* the leaf pair's funding amount under the solo proposal: refused, nothing proposed. Kills solo-host-funding-any. */
+    S.p.funding_amount = pair.funding_amount; refund();
+    CHECK(gz_tree_solo_propose(&h, &S.p) == GZ_D2H_FUNDING);
+    S.p.funding_amount = S.prm.funding_amount + 1; refund();
+    CHECK(gz_tree_solo_propose(&h, &S.p) == GZ_D2H_FUNDING);
+    S.p.funding_amount = S.prm.funding_amount; refund();
+    CHECK(gz_tree_solo_propose(&h, &S.p) == GZ_D2H_OK);
+    /* another spare delay than the default; a rate below 100; three members' lobby of two */
+    h.lstock_delay = 143; CHECK(gz_tree_solo_propose(&h, &S.p) == GZ_D2H_ARGUMENT);   /* kills solo-host-lstock-any */
+    h.lstock_delay = 144; CHECK(gz_tree_solo_propose(&h, &S.p) == GZ_D2H_OK);
+    h.lstock_delay = 0;
+    S.outer.tree_feerate = 99; CHECK(gz_tree_solo_propose(&h, &S.p) == GZ_D2H_FEERATE);   /* kills solo-host-rate-any */
+    S.outer.tree_feerate = 100;
+    S.p.n_participants = 3; CHECK(gz_tree_solo_propose(&h, &S.p) == GZ_D2H_ARGUMENT);
+    S.p.n_participants = 5;
+    memcpy(swap, PSCR[1], 34); memcpy(PSCR[1], PSCR[0], 34);
+    CHECK(gz_tree_solo_propose(&h, &S.p) == GZ_D2H_SCRIPTS);             /* two equal payout scripts */
+    memcpy(PSCR[1], swap, 34);
+    CHECK(gz_tree_solo_propose(NULL, &S.p) == GZ_D2H_ARGUMENT && gz_tree_solo_propose(&h, NULL) == GZ_D2H_ARGUMENT);
+    CHECK(gz_tree_solo_propose(&h, &S.p) == GZ_D2H_OK);
+    OK();
+
+    /* ---- a hostile host against the member's check (rows 4 and 5): each change alone, then put back ---- */
+    /* record 52 beside record 54, of either value; record 56; record 54 of another value. Kills solo-records-skipped. */
+    S.p.has_spare_rule = 1; S.p.spare_rule = 1; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    S.p.spare_rule = 0; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    S.p.has_spare_rule = 0;
+    S.p.has_slot_kinds = 1; S.p.slot_kinds = zeros; S.p.n_slot_kinds = 4; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    S.p.has_slot_kinds = 0; S.p.slot_kinds = NULL; S.p.n_slot_kinds = 0;
+    S.p.leaf_form = 2; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    S.p.leaf_form = 0; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    S.p.leaf_form = GZ_TREE_LEAF_FORM_SOLO; OK();
+    /* the spare delay is not the default (a solo tree has none to delay) */
+    S.p.lstock_delay = 143; EXPECT(GZ_CHK_C8_LSTOCK_DELAY, 9);
+    S.p.lstock_delay = 144; OK();
+    /* the funding amount, the rate and the fixed levels are the frozen terms', never the proposal's own: one
+     * satoshi more or less, the leaf pair's amount, a rate a step above. Kills solo-member-funding-any,
+     * solo-member-rate-any and solo-member-levels-any. */
+    S.p.funding_amount += 1; refund(); EXPECT(GZ_CHK_C8_FUNDING_RULE, 9);
+    S.p.funding_amount -= 2; refund(); EXPECT(GZ_CHK_C8_FUNDING_RULE, 9);
+    S.p.funding_amount = pair.funding_amount; refund(); EXPECT(GZ_CHK_C8_FUNDING_RULE, 9);
+    S.p.funding_amount = S.prm.funding_amount; refund(); OK();
+    S.p.tree_feerate = 101; EXPECT(GZ_CHK_C8_FEE_RULE, 9);
+    S.p.tree_feerate = 100; OK();
+    S.p.fixed_levels++; EXPECT(GZ_CHK_C8_FIXED_LEVELS, 9);
+    S.p.fixed_levels--; OK();
+    /* E: none, a time, one too low and one too high for the member (the bounds themselves, to the block, are
+     * gz_tree_solo_end_height's own cases in test_tree_solo.c). Kills solo-member-end-skipped. */
+    S.p.end_height = 0; EXPECT(GZ_CHK_C8_END_ZERO, 9);
+    S.p.end_height = 500000000u; EXPECT(GZ_CHK_C8_END_LOCKTIME, 9);
+    S.p.end_height = TIP; EXPECT(GZ_CHK_C8_END_LOW, 9);
+    S.p.end_height = E + 100000; EXPECT(GZ_CHK_C8_END_HIGH, 9);
+    S.p.end_height = E;
+    /* the proposal's own E again, but record 44 and the tier still name the old payouts: they are E's */
+    OK();
+    /* record 44: another lock time, other amounts, another script, a shorter record. Kills
+     * solo-member-payouts-skipped. */
+    CHECK(S.p.distribution_len > 12 && S.p.distribution_len <= sizeof rec);
+    memcpy(rec, S.p.distribution, S.p.distribution_len);
+    S.p.distribution = rec;
+    rec[3] ^= 1; EXPECT(GZ_CHK_C2_PAYOUT_DIFFERS, 1);                               /* the lock time */
+    rec[3] ^= 1; OK();
+    rec[11] ^= 1; rec[11 + 43] ^= 1; EXPECT(GZ_CHK_C2_PAYOUT_DIFFERS, 1);           /* two members' amounts */
+    rec[11] ^= 1; rec[11 + 43] ^= 1; OK();
+    rec[4 + 9] ^= 1; EXPECT(GZ_CHK_C2_HOST_OUTPUT, 1);                              /* the first output's script */
+    rec[4 + 9] ^= 1; OK();
+    rec[S.p.distribution_len - 1] ^= 1; EXPECT(GZ_CHK_C2_HOST_OUTPUT, 1);           /* the anchor's script */
+    rec[S.p.distribution_len - 1] ^= 1; OK();
+    S.p.distribution_len -= 13; EXPECT(GZ_CHK_C2_PAYOUT_DIFFERS, 1);                /* the anchor left out */
+    S.p.distribution_len += 13; OK();
+    /* the member's own payout script is not the one its seat has in record 64; two seats' scripts exchanged */
+    memcpy(swap, PSCR[1], 34); memcpy(PSCR[1], PSCR[2], 34); memcpy(PSCR[2], swap, 34);
+    EXPECT(GZ_CHK_C2_OWN_SCRIPT, 128);
+    memcpy(PSCR[2], PSCR[1], 34); memcpy(PSCR[1], swap, 34); OK();
+    /* one tier of every item: one more, one fewer, two tiers. Kills solo-member-tier-any. */
+    S.p.tier_sizes[0]++; EXPECT(GZ_CHK_C6_TIERS, 9);
+    S.p.tier_sizes[0] -= 2; EXPECT(GZ_CHK_C6_TIERS, 9);
+    S.p.tier_sizes[0]++; S.p.n_tiers = 2; EXPECT(GZ_CHK_C6_TIERS, 9);   /* kills solo-member-tier-count */
+    S.p.n_tiers = 1; OK();
+    /* a member whose own minimum is above the terms' channel: it does not fit (4.2b, compared exactly). Kills
+     * solo-member-own-minimum. */
+    S.cond.min_own_channel_sat = S.outer.channel_sat + 1; EXPECT(GZ_CHK_C8_CHANNEL_OWN, 9);
+    S.cond.min_own_channel_sat = S.outer.channel_sat; OK();
+    /* the member's own fee ceiling and floor */
+    S.cond.max_tree_feerate = 99; EXPECT(GZ_CHK_C8_FEE_CEILING, 9);                          /* kills solo-member-fee-ceiling */
+    S.cond.max_tree_feerate = 1000; S.cond.min_tree_feerate = 101; EXPECT(GZ_CHK_C8_FEE_FLOOR, 9);   /* kills solo-member-fee-floor */
+    S.cond.min_tree_feerate = 0; OK();
+    /* another tree already signed on this funding output (C7) */
+    {
+        gz_tree_exposure_t x;
+        memset(&x, 0, sizeof x);
+        v = run();
+        memcpy(x.funding.txid, S.p.funding_txid, 32); x.funding.vout = S.p.funding_vout;
+        memcpy(x.tree_digest, v.tree_digest, 32);
+        S.in.exposures = &x; S.in.n_exposures = 1; OK();
+        x.tree_digest[5] ^= 1; EXPECT(GZ_CHK_C7_OTHER_TREE, 11);
+        S.in.exposures = NULL; S.in.n_exposures = 0; OK();
+    }
+    /* the import's prefix build differs from the rules' (terms.md 4.2b step 3). Kills solo-member-prefix-skipped. */
+    v = run_tampered(10);
+    CHECK(v.check == GZ_CHK_C1_IMPORT_DIFFERS && v.reason == gz_tree_reason(GZ_CHK_C1_IMPORT_DIFFERS));
+    v = run_tampered(5);
+    CHECK(v.check == GZ_CHK_C1_IMPORT_FAILED);
+    OK();
+    /* the signer's mode (no import): the same proposal passes, and the same refusals stand */
+    v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1);
+    CHECK(v.check == GZ_CHK_OK && v.profile == GZ_PROFILE_SOLO);
+    S.p.funding_amount += 1; refund();
+    v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1);
+    CHECK(v.check == GZ_CHK_C8_FUNDING_RULE);
+    S.p.funding_amount -= 1; refund();
+    /* 4.2b's receipt floor for this member count (terms.md 4.2b; D-switch7-4): at the least channel that has it the
+     * host proposes and the member signs; one satoshi below, the host proposes nothing and the member refuses the
+     * proposal made at the floor, its funding the lower terms'. Kills solo-host-floor-skipped and
+     * solo-member-floor-skipped. */
+    {
+        uint64_t f;
+        scenario_d2(4, 2);
+        CHECK(gz_tree_params_solo(&S.outer, 4, &S.prm) == GZ_TREE_P_OK);
+        for (f = 547; f < 100000 && !gz_tree_solo_floor_ok(S.prm.levels, S.prm.n_levels, 4, f, S.outer.tree_feerate); f++) {}
+        CHECK(f > 547 && f < 100000);
+        S.outer.channel_sat = f; S.cond.min_own_channel_sat = 546;
+        reseal();
+        CHECK(solo_propose() == GZ_D2H_OK);
+        OK();
+        S.outer.channel_sat = f - 1;
+        reseal();
+        CHECK(solo_propose() == GZ_D2H_TERMS);
+        S.outer.channel_sat = f;
+        reseal();
+        CHECK(solo_propose() == GZ_D2H_OK);
+        S.outer.channel_sat = f - 1;
+        reseal();
+        CHECK(gz_tree_params_solo(&S.outer, 4, &S.prm) == GZ_TREE_P_OK);
+        S.p.funding_amount = S.prm.funding_amount; refund();
+        EXPECT(GZ_CHK_C8_IMPORT_MINIMUM, 9);
+        v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1);
+        CHECK(v.check == GZ_CHK_C8_IMPORT_MINIMUM);
+    }
+    /* an INTERIM lobby's member is never sent to the solo checks: record 54 is refused there as before. Kills
+     * solo-member-interim-reached. */
+    EXPECT_SOLO_RAN = 0;
+    scenario(4, 2);
+    OK();
+    S.p.has_leaf_form = 1; S.p.leaf_form = GZ_TREE_LEAF_FORM_SOLO; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    /* the member's rebuild is the solo tree byte for byte with the host's, from the proposal alone */
+    EXPECT_SOLO_RAN = 1;
+    scenario_d2(4, 3);
+    CHECK(solo_propose() == GZ_D2H_OK);
+    memcpy(&T2, &HT, sizeof T2);
+    OK();
+    EXPECT_SOLO_RAN = 0;
+    CHECK(TREE.n_nodes == T2.n_nodes && TREE.leaf_form == GZ_TREE_LEAF_FORM_SOLO);
+    for (k = 0; k < T2.n_nodes; k++)
+        CHECK(TREE.node[k].tx_len == T2.node[k].tx_len && memcmp(TREE.node[k].tx, T2.node[k].tx, T2.node[k].tx_len) == 0);
+}
+#endif
+
 int main(void)
 {
     gz_tree_secp_crypto(test_ctx(), &CR);
@@ -2615,5 +2907,8 @@ int main(void)
     solo_saved_form();
     RUN_COUNTED(zero_balance_at_signing);
     names();
+#ifdef GZ_SOLO_TEST_BUILD
+    RUN_COUNTED(solo_switch);
+#endif
     return check_done();
 }

@@ -47,6 +47,10 @@
 static void sg_join_saves(gz_node_t *c, gz_action_list_t *out, size_t from);
 static int sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t);
 static int sg_exit_verify(void *ctx, const uint8_t *tx, size_t len, uint64_t amount, const uint8_t script[34]);
+#ifdef GZ_SOLO_TEST_BUILD
+static gz_zb_why_t sg_build_in_solo(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p,
+                                    gz_tree_params_t *prm, gz_tree_build_in_t *bi);
+#endif
 
 /* ---- small helpers -------------------------------------------------------- */
 
@@ -586,6 +590,11 @@ static int sg_reserve(void *ctx, const gz_sign_round_t *r, gz_action_list_t *out
     own = (uint32_t)r->me - 1u;
     for (uint16_t k = 0; k < c->sg_tree->n_nodes; k++)
         if (c->sg_tree->node[k].kind == GZ_NODE_LEAF_STATE && c->sg_tree->node[k].first == own) leaf = (int)k;
+#ifdef GZ_SOLO_TEST_BUILD
+    /* SOLO-SWITCHES.md row 9, the test builds' node alone: a solo tree has no leaf transaction; the member's channel
+     * is an output of the last transaction of its path, which is the item compared below */
+    if (sg_solo(c->sg_tree)) leaf = sg_last(c->sg_tree, own);                           /* RULE-NODE:SOLO_RESERVE_LAST */
+#endif
     /* the leaf the member signs is item `leaf` of the round, byte for byte (C1 at R1) */
     if (leaf < 0 || leaf >= r->def.n_items || r->def.items[leaf].tx_len != c->sg_tree->node[leaf].tx_len ||
         !sg_same(gz_sign_item_tx(&r->def, (uint16_t)leaf), c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len))
@@ -600,6 +609,20 @@ static int sg_reserve(void *ctx, const gz_sign_round_t *r, gz_action_list_t *out
         if (!held) return 0;   /* RULE-NODE:D2_HOLD_AT_R3 */
     }
     memset(&want, 0, sizeof want);
+#ifdef GZ_SOLO_TEST_BUILD
+    if (sg_solo(c->sg_tree)) {
+        /* CN-1a, CN-6 (D-solochan-5): the id of the member's own output, as gz_ct_leaf_id names it (the same two
+         * calls on the tree rebuilt above; gz_ct_leaf_id itself rebuilds, which the signing engine's own call
+         * does not allow). The transaction's id alone is its neighbour's too. */
+        uint8_t txid[32];
+        uint32_t vout = 0;
+        uint64_t amount = 0;
+        int node = -1;
+        if (!gz_ct_place(c->sg_tree, own, &node, txid, &vout, &amount) || node != leaf ||
+            !gz_ct_channel_id(txid, vout, want.channel_id))                             /* RULE-NODE:SOLO_RESERVE_OUTPUT */
+            return 0;
+    } else
+#endif
     gz_tx_txid(c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len, want.channel_id);   /* RULE-NODE:D2_RESERVE_LEAF */
     memcpy(want.scope, r->def.outer_digest, 32);
     memcpy(want.round_id, r->id, 32);
@@ -824,6 +847,14 @@ static int sg_build_in(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_pr
     uint8_t prof = p->has_distribution ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM;   /* RULE-NODE:D2_BUILD_FROM_44 */
     uint8_t rule;
     if (!sg_crypto(c) || p->n_participants < 2 || p->n_participants > GZ_NODE_MAX_PARTICIPANTS) return 0;
+#ifdef GZ_SOLO_TEST_BUILD
+    /* SOLO-SWITCHES.md row 7, the test builds' node alone: the solo branch of the one shared rebuild, for every
+     * user of it. A design-2 proposal that names record 54 or 56 is the solo tree by sg_build_in_solo (the records
+     * of terms.md 4.2b and nothing else; the rate, the fixed levels and the funding amount the frozen terms', row
+     * 1's comparisons), or no tree; it never falls through to the leaf pair's rule. */
+    if (p->has_distribution && (p->has_leaf_form || p->has_slot_kinds))                  /* RULE-NODE:SOLO_BUILD_FROM_54 */
+        return sg_build_in_solo(c, o, p, prm, bi) == GZ_ZBW_OK;
+#endif
     n = (uint32_t)p->n_participants - 1;
     /* B0-3: the spare rule from the saved, signed proposal's record 52 (absent: rule 0, a design-2 factory
      * saved before rule 1), never from a software default (terms.md 4.2a) */
@@ -1217,6 +1248,19 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
             mi.import_distribution = sg_import_dist;
         }
     }
+#ifdef GZ_SOLO_TEST_BUILD
+    /* SOLO-SWITCHES.md row 4, the test builds' node alone (D-switch7-2): a NEW design-2 proposal is the solo tree,
+     * record 54 = 1, or it is refused with reason 9 before any nonce and before the rules. (The rules refuse
+     * record 52 beside record 54, gz_tree_solo_records.) A round being replayed returned above: a leaf-pair
+     * factory signed before stays what it is. */
+    if (mi.profile == GZ_TREE_PROFILE_D2 && !(p->has_leaf_form && p->leaf_form == GZ_TREE_LEAF_FORM_SOLO)) {   /* RULE-NODE:SOLO_REQUIRED */
+        c->sg_refused++;
+        if (c->sg_out && c->sg_line_st == GZ_OK)
+            c->sg_line_st = sg_line(c, c->sg_out, "sign-refused-not-solo", scope, in->msg->check_id, " reason=", 9,
+                                    " record54=", (uint64_t)p->has_leaf_form);
+        return 9;
+    }
+#endif
     /* The join rule again, on the rate the host now asks to sign, before any nonce: what the member read when it
      * joined is not relied on (terms.md 9). A round being replayed returned above and is not judged. */
     if (!gz_join_rate_ok(h.terms->chain, p->tree_feerate)) {                    /* RULE-NODE:JOIN_MIN_RATE_SIGN */
@@ -1507,6 +1551,14 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
         return sg_refuse_begin(c, h, "sign-begin-refused-design2", out);
     /* B9b: a round whose channels could not all be opened would only cost its members their partial signatures */
     if (d2 && c->chp_on && gz_op_room(c, NULL) < n) return sg_refuse_begin(c, h, "sign-begin-refused-channels", out);   /* RULE-NODE:OP_ROOM */
+#ifdef GZ_SOLO_TEST_BUILD
+    /* SOLO-SWITCHES.md row 3, the test builds' node alone: a new design-2 factory is the solo tree, so its funding
+     * is R_S(root) (terms.md 4.2b), here and in the proposal below together */
+    if (d2) {
+        if (gz_tree_params_solo(o, (uint32_t)n, &prm) != GZ_TREE_P_OK)                   /* RULE-NODE:SOLO_HOST_FUNDING */
+            return sg_refuse_begin(c, h, "sign-begin-refused-terms", out);
+    } else
+#endif
     /* B0-3: a new design-2 factory is spare rule 1, so its funding is R1(root) (terms.md 4.2a) */
     if (gz_tree_params_rule(o, (uint32_t)n, d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM,
                             d2 ? GZ_TREE_SPARE_RULE_1 : GZ_TREE_SPARE_RULE_0, &prm) != GZ_TREE_P_OK)   /* RULE-NODE:R1_HOST_FUNDING */
@@ -1583,7 +1635,12 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
         di.payouts = &c->sg_d2->ps;
         di.rec44 = c->sg_d2->rec44; di.rec44_cap = sizeof c->sg_d2->rec44;
         di.buf = c->sg_d2->buf; di.buf_cap = sizeof c->sg_d2->buf;
+#ifdef GZ_SOLO_TEST_BUILD
+        if (gz_tree_solo_propose(&di, p) != GZ_D2H_OK)                                   /* RULE-NODE:SOLO_HOST_PROPOSES */
+            return sg_refuse_begin(c, h, "sign-begin-refused-tree", out);
+#else
         if (gz_tree_d2_propose(&di, p) != GZ_D2H_OK) return sg_refuse_begin(c, h, "sign-begin-refused-tree", out);
+#endif
         goto built;
     }
     p->n_tiers = 1;
