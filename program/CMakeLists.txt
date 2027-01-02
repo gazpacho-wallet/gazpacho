@@ -831,7 +831,7 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_pay_api
     COMMAND ${GZP_PY} ${GZP_T}/pay_api.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_api)
   set_tests_properties(program_pay_api PROPERTIES TIMEOUT 600)
-  # HH-49: a page, an invoice or a request sent again that would have the wallet pay without its person.
+  # HH-51: a page, an invoice or a request sent again that would have the wallet pay without its person.
   add_test(NAME hostile_pay_api
     COMMAND ${GZP_PY} ${GZP_T}/pay_api.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/hostile_pay_api hostile)
   set_tests_properties(hostile_pay_api PROPERTIES TIMEOUT 300 LABELS "hostile")

@@ -20,7 +20,7 @@ that a release program answers 501 to every one of these calls is release_paymen
   9. Malformed, huge and hostile invoices, notes and ids: an answer with a code, a sentence, and none of the text in
      any log or answer, except a note, cleaned and marked as the sender's.
 
-With "hostile" (HH-49, docs/design-2026-12/THREAT-MODEL-2.md 5.2; ctest hostile_pay_api): 1 and 9, and between them 3 to
+With "hostile" (HH-51, docs/design-2026-12/THREAT-MODEL-2.md 5.2; ctest hostile_pay_api): 1 and 9, and between them 3 to
 6 without the restart, so that what an outsider sent stands beside real payments. Without it: 2 to 8.
 
 Usage: pay_api.py <gazpacho-test> <workdir> [hostile]"""

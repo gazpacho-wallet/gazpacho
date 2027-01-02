@@ -4,7 +4,7 @@
 
 Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and the fixes of their round 2. Lane: SAFE (a threat document drives rules). It does not change a rule by itself: every rule it asks for goes through the specification it names.
 
-**Changes, 2027-01-01** (job payapi): new case HH-49, a page, an invoice or a repeated request that would have the wallet pay without its person, green in `hostile_pay_api`; its row in 5.5. The payment calls of the local API are served by test builds only. HH-48 is taken by an open pull request, so this one is 49.
+**Changes, 2027-01-01** (job payapi): new case HH-51, a page, an invoice or a repeated request that would have the wallet pay without its person, green in `hostile_pay_api`; its row in 5.5. The payment calls of the local API are served by test builds only. HH-48, 49 and 50 are taken by open branches, so this one is 51.
 
 **Changes, 2026-12-31** (job payon, piece P6): new case HH-47, a host that uses the first payments of a solo-tree factory against its members, green in `hostile_payments_on`; its row in 5.5. P6's fix round adds 47i, a dishonest member against its host, and 47j, a host that fills the member's round engine. Payments open in test builds only, by the zero-balance gate's answer. HH-46 is taken by an open pull request (one invoice handed out again), so this one is 47.
 
@@ -865,11 +865,11 @@ Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); `cap_m` is member m'
 - **HH-47i, the member is the dishonest one** (P6's fix round). Its commitment is on chain with its balance, and it pays that balance again through the host to its neighbour. Assert: once the host's own view has seen the output spent, the host takes and offers nothing on that channel, also after a start, and while that view has not answered, at a start or in the middle of a run; the neighbour's channel goes on. **The loss that is left, the host's:** a payment forwarded before the view spoke, and any payment made before a revoked commitment is published, which no host code answers: up to the cap for each closed channel. The case counts the first (16 of the 22 places of one payment). Defence off: `payon-spent-not-stopped`, `payon-spent-unsaved`, `payon-reest-no-watch`, `payon-watch-lost`.
 - **HH-47j, many rounds.** A host proposes nine more rounds to a member with a balance, so that its engine is full. Assert: the factory's round keeps its place, the gate says yes, and the balance moves. Defence off: `payon-keep-none`.
 
-**HH-49. A payment the person did not ask for.** Before balances (`spec/local-api.md` 4, 5, 7.4 and 17; added 2027-01-01, job payapi). The local API is how a person pays, so whoever can speak to it, or write what it reads, may try to have it pay: a page of another origin in the same browser, a program without the session, an invoice made to be misread, or the page's own request sent again. Running programs, a host and two members with a channel each, over real HTTP. In every case: no satoshi moves that was not reviewed and confirmed with the passphrase, and the amounts both members are shown are their channels' own.
-- **HH-49a, a stranger**: each of the six calls without a session, from a page of another origin, with no origin, and under another host name. Assert: refused, nothing made. Defence off: the origin and host mutants of `tests/api/mutants.txt`.
-- **HH-49b, a payment without its review**: a review made up, of another invoice, used, or too old; another amount or total than the one shown; no passphrase, a wrong one. Assert: each refused by its own code, nothing saved in the journal. Defence off: `payapi-review-any-invoice`, `payapi-review-kept`, `payapi-review-forever`, `payapi-amount-unasked`, `payapi-total-unasked`.
-- **HH-49c, the same request again**, at the same time and after the payment, with and without the passphrase, and a second request for the same invoice with a review from before. Assert: one payment. Defence off: `payapi-ask-known`; the one-invoice-once rule is HH-46's.
-- **HH-49d, a hostile invoice or note**: malformed, cut, huge, of another network, expired, with control characters, markup or a text that turns its direction. Assert: a reason and a sentence, the note cleaned and marked as the sender's, and none of the text in any log. Defence off: `payapi-tidy-anything`.
+**HH-51. A payment the person did not ask for.** Before balances (`spec/local-api.md` 4, 5, 7.4 and 17; added 2027-01-01, job payapi). The local API is how a person pays, so whoever can speak to it, or write what it reads, may try to have it pay: a page of another origin in the same browser, a program without the session, an invoice made to be misread, or the page's own request sent again. Running programs, a host and two members with a channel each, over real HTTP. In every case: no satoshi moves that was not reviewed and confirmed with the passphrase, and the amounts both members are shown are their channels' own.
+- **HH-51a, a stranger**: each of the six calls without a session, from a page of another origin, with no origin, and under another host name. Assert: refused, nothing made. Defence off: the origin and host mutants of `tests/api/mutants.txt`.
+- **HH-51b, a payment without its review**: a review made up, of another invoice, used, or too old; another amount or total than the one shown; no passphrase, a wrong one. Assert: each refused by its own code, nothing saved in the journal. Defence off: `payapi-review-any-invoice`, `payapi-review-kept`, `payapi-review-forever`, `payapi-amount-unasked`, `payapi-total-unasked`.
+- **HH-51c, the same request again**, at the same time and after the payment, with and without the passphrase, and a second request for the same invoice with a review from before. Assert: one payment. Defence off: `payapi-ask-known`; the one-invoice-once rule is HH-46's.
+- **HH-51d, a hostile invoice or note**: malformed, cut, huge, of another network, expired, with control characters, markup or a text that turns its direction. Assert: a reason and a sentence, the note cleaned and marked as the sender's, and none of the text in any log. Defence off: `payapi-tidy-anything`.
 
 ### 5.3 Harness
 
@@ -1085,7 +1085,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-45 | green | `hostile_solo_node` | before balances | — (green from its first commit: the walk in the node lands with it) |
 | HH-46 | green | `hostile_hh46_paid_twice` | before balances | — (green from its first commit: the rule lands with it) |
 | HH-47 | green | `hostile_payments_on` | before balances | between separate programs over a real funding, once a solo factory can form (P5's second half) |
-| HH-49 | green | `hostile_pay_api` | before balances | — (green from its first commit: the calls land with it) |
+| HH-51 | green | `hostile_pay_api` | before balances | — (green from its first commit: the calls land with it) |
 
 ## 6. The unknowns, as experiments
 
