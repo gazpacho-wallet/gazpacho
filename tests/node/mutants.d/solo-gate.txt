@@ -5,8 +5,8 @@
 zb-solo-verifier	core/node/zbgate.c	            if (d2 == GZ_SG_HELD_SOLO) in.design2_payouts = gz_tree_held_solo_payouts;   /* RULE-NODE:ZB_SOLO_VERIFIER */\n	
 zb-solo-form-agrees	core/node/zbgate.c	if (p != GZ_PROFILE_SOLO) {                                                 /* RULE-NODE:ZB_SOLO_FORM_AGREES */	if (0) {                                                 /* RULE-NODE:ZB_SOLO_FORM_AGREES */
 zb-solo-signed-ignored	core/node/zbgate.c	} else if (!zb_solo_signed(c, r, &w)) {	} else if (!(zb_solo_signed(c, r, &w) | 1)) {
-zb-solo-live-any	core/node/zbgate.c	} else if (r->state != GZ_SIGN_ROUND_LIVE) {	} else if (0) {
-zb-solo-live-complete	core/node/zbgate.c	} else if (r->state != GZ_SIGN_ROUND_LIVE) {	} else if (r->state != GZ_SIGN_ROUND_LIVE && r->state != GZ_SIGN_ROUND_COMPLETE) {
+zb-solo-live-any	core/node/zbgate.c	            } else if (!live) { 	            } else if (0) { 
+zb-solo-live-complete	core/node/zbgate.c	r->me, r->state == GZ_SIGN_ROUND_LIVE, 1, scope	r->me, r->state == GZ_SIGN_ROUND_LIVE || r->state == GZ_SIGN_ROUND_COMPLETE, 1, scope
 zb-solo-never-signed-live	core/node/zbgate.c	                solo_live = 1;	                solo_live = 0;
 zb-solo-decide-plain	core/node/zbgate.c	    if (p == GZ_PROFILE_SOLO) return gz_tree_zb_decide_solo(p, solo_live, owed_held, owed_new);\n	
 zb-solo-decide-forced	core/node/zbgate.c	return gz_tree_zb_decide_solo(p, solo_live, owed_held, owed_new);	return gz_tree_zb_decide_solo(p, 1, owed_held, owed_new);
@@ -28,7 +28,7 @@ zb-solo-terms-funding	core/node/chanterms.c	    if (funding_amount != prm->fundi
 zb-solo-terms-none	core/node/signslot.c	    case GZ_CT_TERMS_DIFFER: return GZ_ZBW_TERMS; 	    case GZ_CT_TERMS_DIFFER: break; 
 zb-solo-participants	core/node/signslot.c	        if (p->n_participants != r->def.n_participants) return sg_held_no(why, GZ_ZBW_RECORDS);   /* RULE-NODE:ZB_SOLO_PARTICIPANTS */\n	
 zb-solo-end-height	core/node/signslot.c	        if (p->end_height != r->def.end_height) return sg_held_no(why, GZ_ZBW_RECORDS);           /* RULE-NODE:ZB_SOLO_END_HEIGHT */\n	
-zb-solo-own-key	core/node/signslot.c	        if (!sg_same(p->participants[r->me].factory_key, s->lobby.m.factory_key, 33))\n            return sg_held_no(why, GZ_ZBW_OWN_KEY);                                     /* RULE-NODE:ZB_SOLO_OWN_KEY */\n	
+zb-solo-own-key	core/node/signslot.c	        if (!sg_same(p->participants[r->me].factory_key, s->host ? s->lobby.h.me.factory_key : s->lobby.m.factory_key, 33))\n            return sg_held_no(why, GZ_ZBW_OWN_KEY);                                     /* RULE-NODE:ZB_SOLO_OWN_KEY */\n	
 zb-why-unreadable	core/node/signslot.c	return sg_held_no(why, GZ_ZBW_RECORDS);                                         /* RULE-NODE:ZB_WHY_UNREADABLE */	return 0;
 zb-why-records-solo	core/node/signslot.c	&d->bi)) != GZ_ZBW_OK) return sg_held_no(why, w);	&d->bi)) != GZ_ZBW_OK) return 0;
 zb-why-records-pair	core/node/signslot.c	gz_tree_proposal_rule(p, GZ_TREE_PROFILE_D2, &rule) ? GZ_ZBW_REBUILD : GZ_ZBW_RECORDS);	GZ_ZBW_REBUILD);
@@ -42,7 +42,7 @@ zb-why-build	core/node/signslot.c	!= GZ_TREE_B_OK) return sg_held_no(why, GZ_ZBW
 # equivalent zb-solo-from-54: defence in depth: gz_tree_solo_records on the next line refuses every mix of records 52, 54 and 56 that gz_tree_saved_form refuses or names another tree for (54 not 1, 52 present, 56 present); test_solo_gate's record cases pass through both
 # M1 of the review of #459 (SOLO-SWITCHES.md row 37): the walk's plan and payouts of this funding, asked last
 # (core/node/exitslot.c gz_xs_solo_walk_held). Killed by test_node_solo solo-gate (sgn_walk).
-zb-solo-walk-unasked	core/node/zbgate.c	} else if (!gz_xs_solo_walk_held(c, scope, funding)) {	} else if (0) {
+zb-solo-walk-unasked	core/node/zbgate.c	} else if (walk && !gz_xs_solo_walk_held(c, scope, funding)) {	} else if (0) {
 zb-walk-any-place	core/node/exitslot.c	    int i = gz_xs_on(c) && !c->cfg.host ? xs_find(c, scope) : -1;                       /* RULE-NODE:WALK_ENGINE_ON */	    int i = 0;                       /* RULE-NODE:WALK_ENGINE_ON */
 zb-walk-no-plan	core/node/exitslot.c	    if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;	    if (!x || !x->plan.solo || x->ended) return 0;
 zb-walk-ended	core/node/exitslot.c	    if (!x || !x->have_plan || !x->plan.solo || x->ended) return 0;	    if (!x || !x->have_plan || !x->plan.solo) return 0;

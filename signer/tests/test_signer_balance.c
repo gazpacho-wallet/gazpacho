@@ -325,10 +325,15 @@ static void cap(void)
 {
     gz_ch_state_t st, up, down;
     gz_ch_paid_t p, q;
-    uint64_t n = funded(&st, 9000), room;
+    uint64_t n = funded(&st, 9000), room, capacity;
     up = st;
     pay(&up, 1001, 1, 0x51, &p);
     points(&up, n);
+    /* a channel whose 1 % is 30,000: the number itself, 10,000. 10,001 in all is refused, 10,000 is signed below */
+    capacity = chan(&W.member)->capacity;
+    chan(&W.member)->capacity = 3000000;
+    CHECK(side_all(1, &up, n, NULL, 0, GZ_SG_E_LIMIT));   /* Kills sg-a5-cap-number */
+    chan(&W.member)->capacity = capacity;
     CHECK(side_all(1, &up, n, NULL, 0, GZ_SG_E_LIMIT));   /* Kills sg-cap-skip, sg-a5-cap-code, sg-a5-cap-up */
     CHECK(chan(&W.member)->own_st.member_balance == 9000);
     up.htlcs[0].amount = p.amount = 1000;

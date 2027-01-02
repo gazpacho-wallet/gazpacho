@@ -802,8 +802,8 @@ ch-gate-open-ignored	core/channel/chan_engine.c	    if (!e->cfg.gate_passed || !
 ch-gate-host-add-skipped	core/channel/chan_engine.c	if (me(e) == GZ_CH_SIDE_HOST && !gate_credit(e, amount)) return GZ_CHE_E_REFUSED;	if (0) return GZ_CHE_E_REFUSED;
 ch-gate-member-in-skipped	core/channel/chan_engine.c	        if (!g) return fail(e, out);	        if (0) return fail(e, out);
 ch-gate-release-skipped	core/channel/chan_engine.c	if (!g || !expiry_ok(e, a) ||	if (!expiry_ok(e, a) ||
-chp-gate-call-removed	core/node/chanpart.c	    z = chp_zb(k->node, k, owed_held, owed_new);	    z = ((void)owed_held, (void)owed_new, GZ_ZB_OK);
-chp-zb-answer-ignored	core/node/chanpart.c	    return gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL);	    return (void)gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL), GZ_ZB_OK;
+chp-gate-call-removed	core/node/chanpart.c	    z = chp_zb(k->node, k, owed_held, owed_new, NULL);	    z = ((void)owed_held, (void)owed_new, GZ_ZB_OK);
+chp-zb-answer-ignored	core/node/chanpart.c	    return gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, profile);	    return (void)gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, profile), GZ_ZB_OK;
 chp-open-gate-ignored	core/node/chanpart.c	    cfg->gate_passed = z == GZ_ZB_OK;	    cfg->gate_passed = 1;
 chp-open-no-callback	core/node/chanpart.c	    cfg->gate = chp_gate;	    cfg->gate = NULL;
 # --- CN-18 (channel.md 14; safety-rule.md 12; register row 590): a member holding a balance whose factory fails the
@@ -938,7 +938,7 @@ guard-lost-host-side	core/node/fundslot.c	return c->cfg.host ? 0 : gz_chp_member
 guard-void-exit-not-ended	core/node/exitslot.c	st = gz_xe_end_void(xs_at(c, (size_t)i), out, &refused);	st = GZ_OK;
 guard-pay-call-open	core/node/chanpart.c	if (gz_fd_payments_stopped(c, k->scope)) return "not_live";	(void)0;
 guard-credit-open	core/node/chanpart.c	if (owed_new > owed_held && gz_fd_payments_stopped(k->node, k->scope)) return 0;	(void)0;
-guard-credit-at-start	core/node/chanpart.c	gz_outpoint_t op;\n#ifdef GZ_TEST_KINDS	gz_outpoint_t op;\n    if (gz_fd_payments_stopped(c, k->scope)) return 0;\n#ifdef GZ_TEST_KINDS
+guard-credit-at-start	core/node/chanpart.c	    if (profile) *profile = GZ_PROFILE_UNKNOWN;\n#ifdef GZ_TEST_KINDS	    if (profile) *profile = GZ_PROFILE_UNKNOWN;\n    if (gz_fd_payments_stopped(c, k->scope)) return 0;\n#ifdef GZ_TEST_KINDS
 guard-held-counts-host	core/node/chanpart.c	if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;	if (!k->used || !k->active || memcmp(k->scope, scope, 32) != 0) continue;
 guard-lost-skips-offered	core/node/chanpart.c	if (!k->e.p.own_state.htlcs[j].offered_by_host)	if (0)
 guard-stopped-view-not-kept	core/node/fundslot.c	if (!t->used) continue;	continue;
