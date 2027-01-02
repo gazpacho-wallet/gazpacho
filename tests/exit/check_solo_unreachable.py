@@ -229,7 +229,7 @@ TEST_LINES = (
     ("row 4", "core/tree/checks.c", "if (d2 && p->has_leaf_form) { member_solo(in, p, t, v, &ro, n, own); return; }"),
     ("row 5", "core/tree/checks.c", "x.leaf_form = p->has_leaf_form ? p->leaf_form : GZ_TREE_LEAF_FORM_PAIR;"),
     ("row 10, the shape", "signer/round.c", "return gz_tree_solo_records(p) == GZ_CHK_OK ? SG_SHAPE_SOLO : SG_SHAPE_NONE;"),
-    ("row 10, the rebuild", "signer/rebuild.c", "if (d2 && (p->has_leaf_form || p->has_slot_kinds)) return sg_rebuild_solo(sg, &r->o, p, n);"),
+    ("row 10, the rebuild", "signer/rebuild.c", "if (d2 && p->has_leaf_form) return sg_rebuild_solo(sg, &r->o, p, n);"),
     ("row 7", "core/node/signslot.c", "return sg_build_in_solo(c, o, p, prm, bi) == GZ_ZBW_OK;"),
     ("row 9", "core/node/signslot.c", "if (sg_solo(c->sg_tree)) leaf = sg_last(c->sg_tree, own);"),
     ("row 4, the node", "core/node/signslot.c",

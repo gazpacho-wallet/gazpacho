@@ -99,7 +99,7 @@ int sg_rebuild(gz_signer_t *sg, const sg_inputs_t *r, uint8_t profile)
 #ifdef GZ_SOLO_TEST_BUILD
     /* The test builds' own copy alone (SOLO-SWITCHES.md row 10): the host's rebuild of a solo tree is the hold's,
      * with its three equalities against the frozen terms (signer/hold.c). RULE-SG:SOLO_HOST_REBUILD */
-    if (d2 && (p->has_leaf_form || p->has_slot_kinds)) return sg_rebuild_solo(sg, &r->o, p, n);
+    if (d2 && p->has_leaf_form) return sg_rebuild_solo(sg, &r->o, p, n);
 #endif
     /* B0-3: the spare rule from the proposal's record 52 (absent: rule 0, a factory saved before rule 1) */
     if (!gz_tree_proposal_rule(p, profile, &rule) || gz_tree_params_rule(&r->o, n, profile, rule, &prm) != GZ_TREE_P_OK)

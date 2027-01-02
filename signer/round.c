@@ -179,10 +179,12 @@ static int shape_of(const gz_tree_proposal_t *p, uint8_t profile)
 {
 #ifdef GZ_SOLO_TEST_BUILD
     /* The test builds' own copy of the signer alone (docs/design-2026-12/SOLO-SWITCHES.md, row 10; D-switch1-3
-     * (b)): a design-2 proposal that names record 54 or 56 is the solo tree with exactly the records of terms.md
-     * 4.2b step 1, or nothing. The leaf pair's line below is not touched: this copy adds one shape and takes
-     * none away. RULE-SG:SOLO_SHAPE */
-    if (profile == GZ_TREE_PROFILE_D2 && (p->has_leaf_form || p->has_slot_kinds))
+     * (b)): a design-2 proposal that names record 54 is the solo tree with exactly the records of terms.md
+     * 4.2b step 1, or nothing. Nothing else is taken from the lines below: record 56 without record 54 goes on
+     * to them and is refused where the release signer refuses it (gz_tree_proposal_rule in the rebuild, the
+     * member's check), so every test and mutant of those lines reads this copy as it reads the release. This
+     * copy adds one shape and takes none away. RULE-SG:SOLO_SHAPE */
+    if (profile == GZ_TREE_PROFILE_D2 && p->has_leaf_form)
         return gz_tree_solo_records(p) == GZ_CHK_OK ? SG_SHAPE_SOLO : SG_SHAPE_NONE;
 #endif
     if (profile == GZ_TREE_PROFILE_INTERIM) return p->has_spare_rule ? SG_SHAPE_NONE : SG_SHAPE_INTERIM;
@@ -190,6 +192,17 @@ static int shape_of(const gz_tree_proposal_t *p, uint8_t profile)
         return p->has_spare_rule && p->spare_rule == GZ_TREE_SPARE_RULE_1 ? SG_SHAPE_LEAF_PAIR : SG_SHAPE_NONE;
     return SG_SHAPE_NONE;
 }
+
+#ifdef GZ_SOLO_TEST_BUILD
+/* For the copy's own test alone (signer/tests/test_signer_round.c, solo_round): the shape the round's open reads
+ * from a proposal, 0 none, 2 the solo tree's, 1 any other. The open itself only asks "none or not", and what
+ * this line refuses the rebuild and the member's check refuse again, so no round can show the line alone. */
+int sg_solo_shape(const gz_tree_proposal_t *p, uint8_t profile)
+{
+    int s = shape_of(p, profile);
+    return s == SG_SHAPE_NONE ? 0 : s == SG_SHAPE_SOLO ? 2 : 1;
+}
+#endif
 
 /* ---- state ---- */
 

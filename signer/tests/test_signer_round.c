@@ -843,6 +843,8 @@ static void px_seal(void)
 /* ---- the solo tree's creation round, in the test builds' own copy of the signer alone (SOLO-SWITCHES.md 7,
  * step 7: row 10; D-switch1-3 (b)). The release signer refuses every case here, the honest one too: its own tests
  * above say so (creation_checks, "funding X3c"), and they run against this copy as well. ---- */
+int sg_solo_shape(const gz_tree_proposal_t *p, uint8_t profile);    /* signer/round.c, this copy alone */
+
 static void solo_round(void)
 {
     static const uint8_t kinds[1] = {0};
@@ -865,9 +867,30 @@ static void solo_round(void)
     for (j = 0; j < DX->n_items; j++) good += (uint16_t)sign_item(DX, PX.round_id, hs, j);
     CHECK(good == DX->n_items);
     for (uint8_t k = 0; k <= NM; k++) gz_sg_round_close(party_at(k)->sg, hs[k]);
+    /* The shape itself, as the open reads it (sg_solo_shape: 0 none, 2 the solo tree's, 1 another). A round
+     * cannot show this line alone: what it refuses, the rebuild and the member's check refuse again. */
+    {
+        gz_tree_proposal_t q = PX.p;
+        CHECK(sg_solo_shape(&q, GZ_TREE_PROFILE_D2) == 2);
+        /* the same records under an INTERIM lobby are no solo tree. Kills sg-solo-shape-interim. */
+        CHECK(sg_solo_shape(&q, GZ_TREE_PROFILE_INTERIM) != 2);
+        /* record 52 beside record 54, of either value; record 56 beside it; record 54 of another value; another
+         * spare delay: no shape at all. Kills sg-solo-shape-any. */
+        q = PX.p; q.has_spare_rule = 1; q.spare_rule = 1; CHECK(sg_solo_shape(&q, GZ_TREE_PROFILE_D2) == 0);
+        q = PX.p; q.has_spare_rule = 1; q.spare_rule = 0; CHECK(sg_solo_shape(&q, GZ_TREE_PROFILE_D2) == 0);
+        q = PX.p; q.has_slot_kinds = 1; q.slot_kinds = kinds; q.n_slot_kinds = 1; CHECK(sg_solo_shape(&q, GZ_TREE_PROFILE_D2) == 0);
+        q = PX.p; q.leaf_form = 2; CHECK(sg_solo_shape(&q, GZ_TREE_PROFILE_D2) == 0);
+        q = PX.p; q.leaf_form = 0; CHECK(sg_solo_shape(&q, GZ_TREE_PROFILE_D2) == 0);
+        q = PX.p; q.lstock_delay = 143; CHECK(sg_solo_shape(&q, GZ_TREE_PROFILE_D2) == 0);
+        /* without record 54 the lines of the release decide, as they always did: nothing (no record 52), the
+         * leaf pair (record 52 = 1), and record 56 is not this line's to judge */
+        q = PX.p; q.has_leaf_form = 0; q.leaf_form = 0; CHECK(sg_solo_shape(&q, GZ_TREE_PROFILE_D2) == 0);
+        q.has_spare_rule = 1; q.spare_rule = 1; CHECK(sg_solo_shape(&q, GZ_TREE_PROFILE_D2) == 1);
+        q.has_slot_kinds = 1; q.slot_kinds = kinds; q.n_slot_kinds = 1; CHECK(sg_solo_shape(&q, GZ_TREE_PROFILE_D2) == 1);
+    }
     /* A hacked program, each change alone on a fresh funding: record 52 beside record 54, of either value; record
      * 56 beside it; record 54 of another value; another spare delay than the default. None is a tree (terms.md
-     * 4.2b step 1). Kills sg-solo-shape-any. */
+     * 4.2b step 1), and no party opens a round on it. */
     px_honest("funding solo 2");
     PX.p.has_spare_rule = 1; PX.p.spare_rule = 1;
     px_seal();
@@ -935,6 +958,15 @@ static void solo_round(void)
         CHECK(open_on(party_at(k), &in, &hs[k]) == GZ_SG_OK && hs[k] != 0);
         gz_sg_round_close(party_at(k)->sg, hs[k]);
     }
+    /* record 56 alone on the solo tree's proposal (no record 54, no record 52): no shape, as in the release */
+    px_honest("funding solo 8c");
+    PX.p.has_leaf_form = 0; PX.p.leaf_form = 0;
+    PX.p.has_slot_kinds = 1; PX.p.slot_kinds = kinds; PX.p.n_slot_kinds = 1;
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    REFUSED(&H, &in, GZ_SG_E_ROUND);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    PX.p.has_slot_kinds = 0; PX.p.slot_kinds = NULL; PX.p.n_slot_kinds = 0;
     /* the leaf pair's tree, payouts and definition under record 54 alone: its funding amount is the leaf pair's,
      * not R_S(root), and that refuses it (as case 7) */
     PROP_SOLO = 0;
