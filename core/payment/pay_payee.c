@@ -64,27 +64,37 @@ uint64_t pay_can_receive(const gz_pay_chan_t *c)
     return room > bal + pin ? room - bal - pin : 0;
 }
 
+static void in_free(gz_pay_in_t *r) { memset(r, 0, sizeof *r); }
+
 /* An invoice slot a new invoice may take (job invslots, #300's LP-2;
  * payment.md PM-3a): 0 a free slot; 1 an invoice that expired unpaid; 2 a
  * paid one (PM-17: credited, its fulfil's removal irrevocably committed);
  * -1 not to be taken. Never while any payment for its hash is on record: that
  * payment may still need the invoice (its secret for a fulfil sent again
  * after a reconnection, its checks, its failure's count, its state shown).
- * Never a held one (its secret released or about to be; CN-18's kept payment
- * included), never an open one before its expiry. A later payment of a taken
+ * 3, the last, a held one whose payment is over on a channel this run does not
+ * have (D-heldpay-7). Never another held one (its secret released or about to
+ * be; CN-18's kept payment included), never an open one before its expiry. A later payment of a taken
  * invoice's hash finds no invoice and is failed back
  * incorrect_or_unknown_payment_details, as a paid or expired one is (PM-14
  * check 3): never credited, the secret never sent. */
 static int inv_reuse_class(const gz_pay_t *p, const gz_pay_inv_t *v)
 {
     uint32_t k;
-    int cls;
+    int cls, ended = 0;
     if (!v->used) return 0;
     if (v->state == GZ_PAY_INV_OPEN && p->now >= v->expires_at) cls = 1;
     else if (v->state == GZ_PAY_INV_PAID) cls = 2;
+    else if (v->state == GZ_PAY_INV_HELD) cls = 3;
     else return -1;
-    for (k = 0; k < GZ_PAY_MAX_IN; k++)
+    for (k = 0; k < GZ_PAY_MAX_IN; k++) {
+        if (pay_in_ended(p, &p->p.in[k])) {    /* waits for nothing more (D-heldpay-7); a place not in use is never so */
+            ended |= p->p.in[k].ch == v->ch && p->p.in[k].id == v->held_id;
+            continue;
+        }
         if (p->p.in[k].used && p->p.in[k].ch == v->ch && memcmp(p->p.in[k].hash, v->hash, 32) == 0) return -1;
+    }
+    if (cls == 3 && !ended) return -1;
     return cls;
 }
 
@@ -98,14 +108,15 @@ static int inv_older(const gz_pay_inv_t *a, const gz_pay_inv_t *b, int cls)
 }
 
 /* The slot for a new invoice: a free one, else an expired unpaid invoice's,
- * else a paid one's, the oldest first (inv_older), so the newest stay shown;
- * NULL when every invoice is open or held. The table stays GZ_PAY_MAX_INV;
+ * else a paid one's, the oldest first (inv_older), so the newest stay shown,
+ * else one whose payment is over (class 3); NULL when every other is open or
+ * held. The table stays GZ_PAY_MAX_INV;
  * what leaves it is in the journal's earlier batches until the journal is
  * compacted (journal.md 9.2). */
 static gz_pay_inv_t *inv_slot(gz_pay_t *p)
 {
     gz_pay_inv_t *best = NULL;
-    int best_cls = 3;
+    int best_cls = 4;
     uint32_t i;
     for (i = 0; i < GZ_PAY_MAX_INV; i++) {
         gz_pay_inv_t *v = &p->p.inv[i];
@@ -125,6 +136,7 @@ gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint
     const gz_pay_chan_t *c;
     gz_pay_inv_t *r = NULL, n;
     uint64_t bal, pin, pout, amt, room;
+    uint32_t i;
     if (why) *why = GZ_PAY_WHY_NONE;
     if (!p || !inv || !out || p->cfg.role != GZ_CH_SIDE_MEMBER || ch >= p->cfg.n_ch || amount_msat == 0 ||
         amount_msat % 1000u != 0 || expires_in_s == 0)
@@ -176,6 +188,9 @@ gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint
         memset(&n, 0, sizeof n);
         return GZ_PAY_E_STATE;
     }
+    if (r->used)                                                   /* what was over goes with its invoice (D-heldpay-7) */
+        for (i = 0; i < GZ_PAY_MAX_IN; i++)
+            if (p->p.in[i].used && p->p.in[i].ch == r->ch && memcmp(p->p.in[i].hash, r->hash, 32) == 0) in_free(&p->p.in[i]);
     *r = n;
     memset(&n, 0, sizeof n);
     memcpy(inv->hash, r->hash, 32);
@@ -256,8 +271,6 @@ static uint16_t final_checks(gz_pay_t *p, const gz_pay_in_t *r, gz_pay_inv_t **m
     return 0;
 }
 
-static void in_free(gz_pay_in_t *r) { memset(r, 0, sizeof *r); }
-
 void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out)
 {
     uint32_t i;
@@ -272,7 +285,7 @@ void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out)
         gz_che_t *e;
         uint16_t code;
         gz_che_err_t ce;
-        if (!r->used || r->ch >= p->cfg.n_ch) continue;
+        if (!r->used || !pay_ch_known(p, r->ch)) continue;   /* D-heldpay-1: kept, its invoice and secret with it */
         e = p->cfg.ch[r->ch].e;
         if (!gz_che_htlc(e, GZ_CH_SIDE_HOST, r->id, &info) || info.refused) {
             /* gone: forgotten before any commitment, or its removal is

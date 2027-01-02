@@ -1647,7 +1647,20 @@ static void unbound(int member, int committed)
     CHECK(memcmp(&was, o, sizeof was) == 0 && nd->n_saves == saves);
     CHECK((member ? sp_pay(&S, 8, &inv, 1000000, &why) : sp_host_pay(&S, SP_B, 2, &inv, &why)) == GZ_PAY_OK);
     CHECK(why == GZ_PAY_WHY_ALREADY_PAID);
-    nd->pay->cfg.ch[ch].e = e;
+    {   /* D-heldpay-6: while nothing binds it, the record may be given up once the channel's output is spent and that is
+         * buried: a member's from the block after its own claim could be sent, the host's after its expiry */
+        gz_pay_wait_t w;
+        for (int over = 0; over < 2; over++) {
+            nd->pay->cfg.ch[ch].over = (uint8_t)over;
+            gz_pay_records_wait(nd->pay, &w);
+            CHECK(w.pending == (over ? 0u : 1u));
+            if (over) CHECK(w.block == (member ? was.h_in : was.h_out) + 1u && w.expires_at == inv.expires_at);   /* kills pay-over-at */
+        }
+        nd->pay->cfg.ch[ch].e = e;
+        gz_pay_records_wait(nd->pay, &w);
+        CHECK(w.pending == (member ? 1u : 0u));                    /* kills pay-over-known */
+        nd->pay->cfg.ch[ch].over = 0;
+    }
     CHECK(sp_sync(&S) == 0);
     CHECK(o->state == GZ_PAY_OUT_DONE && sp_bal(&S.payee, 0) == AMT && sp_sent(nd, ch, GZ_CHE_MSG_ADD) == 1);
     clean();

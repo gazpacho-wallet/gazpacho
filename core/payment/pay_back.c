@@ -98,6 +98,8 @@ void pay_back_step(gz_pay_t *p, gz_pay_out_t *out)
         ei = p->cfg.ch[f->ch_in].e;
         if (p->late_pre[i] == 1 && eo->p.own_n != p->late_own_n[i]) p->late_pre[i] = 2;
         if (!f->down_failed && !f->has_preimage) {
+            /* D-heldpay-1: what became of it there is not known */
+            if (!pay_ch_known(p, f->ch_out)) continue;
             /* pending on ch_out: the add under f's id, for f's hash (an id
              * reused by another forward is not f's, rule 12) */
             if (gz_che_htlc(eo, GZ_CH_SIDE_HOST, f->id_out, &io) &&
@@ -123,7 +125,8 @@ void pay_back_step(gz_pay_t *p, gz_pay_out_t *out)
             }
             pay_fwd_lost(f);   /* no longer in ch_out's log */
         }
-        /* upstream, on ch_in */
+        /* upstream, on ch_in; not known while that channel has no engine (D-heldpay-1) */
+        if (!pay_ch_known(p, f->ch_in)) continue;
         if (!gz_che_htlc(ei, GZ_CH_SIDE_MEMBER, f->id_in, &ii)) {
             gz_pay_in_t *r = pay_in_find(p, f->ch_in, f->id_in);
             f->state = GZ_PAY_FWD_DONE;   /* P7: forward_resolved */
@@ -171,6 +174,8 @@ static void force(gz_pay_out_t *out, uint32_t ch)
  *   go_on_chain_by(h_out) at the payee's depth and M_host;
  * - ch_in: a forward whose secret the host holds and that the payer has
  *   not removed, at go_on_chain_by(h_in) at the payer's depth and M_host.
+ * A payment of a channel with no engine in this run is taken to be there still, whatever the record says of its
+ * commitment (D-heldpay-2): the date is the same, and only the caller can do something about the channel.
  * A pending failure on ch_out does not stop the signal (fail closed: until
  * it is irrevocable the payee can still go on chain with the payment). */
 void pay_back_deadlines(gz_pay_t *p, gz_pay_out_t *out)
@@ -181,12 +186,13 @@ void pay_back_deadlines(gz_pay_t *p, gz_pay_out_t *out)
         const gz_pay_fwd_t *f = &p->p.fwd[i];
         gz_che_htlc_t h;
         if (!f->used || f->state != GZ_PAY_FWD_OUT || f->ch_in >= p->cfg.n_ch || f->ch_out >= p->cfg.n_ch) continue;
-        if (!f->down_failed && !f->has_preimage && f->out_committed &&
-            p->tip >= go_on_chain_by(&p->cfg.ch[f->ch_out], f->h_out) &&
-            gz_che_htlc(p->cfg.ch[f->ch_out].e, GZ_CH_SIDE_HOST, f->id_out, &h) && memcmp(h.hash, f->hash, 32) == 0)
+        if (!f->down_failed && !f->has_preimage && p->tip >= go_on_chain_by(&p->cfg.ch[f->ch_out], f->h_out) &&
+            (!pay_ch_known(p, f->ch_out) ||
+             (f->out_committed && gz_che_htlc(p->cfg.ch[f->ch_out].e, GZ_CH_SIDE_HOST, f->id_out, &h) &&
+              memcmp(h.hash, f->hash, 32) == 0)))
             force(out, f->ch_out);
         if (f->has_preimage && p->tip >= go_on_chain_by(&p->cfg.ch[f->ch_in], f->h_in) &&
-            gz_che_htlc(p->cfg.ch[f->ch_in].e, GZ_CH_SIDE_MEMBER, f->id_in, &h))
+            (!pay_ch_known(p, f->ch_in) || gz_che_htlc(p->cfg.ch[f->ch_in].e, GZ_CH_SIDE_MEMBER, f->id_in, &h)))
             force(out, f->ch_in);
     }
 }

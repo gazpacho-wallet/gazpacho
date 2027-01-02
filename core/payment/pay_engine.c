@@ -114,6 +114,30 @@ int pay_ch_known(const gz_pay_t *p, uint32_t ch)
     return ch < p->cfg.n_ch && p->cfg.ch[ch].e && p->cfg.ch[ch].e->p.own_n != GZ_CHE_NONE;
 }
 
+int pay_in_ended(const gz_pay_t *p, const gz_pay_in_t *r)
+{
+    const gz_pay_chan_t *c;
+    if (!r->used || p->cfg.role != GZ_CH_SIDE_MEMBER || r->ch >= p->cfg.n_ch || pay_ch_known(p, r->ch)) return 0;
+    c = &p->cfg.ch[r->ch];
+    return c->over && gz_pay_ended(r->cltv, p->tip, c->over_at, c->A, c->B);
+}
+
+/* The place of a record that is over, when no other is free: its invoice's goes with it, if that waits for it. */
+static gz_pay_in_t *in_ended_place(gz_pay_t *p)
+{
+    uint32_t i, k;
+    for (i = 0; i < GZ_PAY_MAX_IN; i++) {
+        gz_pay_in_t *r = &p->p.in[i];
+        if (!pay_in_ended(p, r)) continue;
+        for (k = 0; k < GZ_PAY_MAX_INV; k++) {
+            gz_pay_inv_t *v = &p->p.inv[k];
+            if (v->used && v->state == GZ_PAY_INV_HELD && v->ch == r->ch && v->held_id == r->id) memset(v, 0, sizeof *v);
+        }
+        return r;
+    }
+    return NULL;
+}
+
 static int attach(gz_pay_t *p, uint32_t ch, gz_pay_wire_t *w)
 {
     w->has_onion = 1;
@@ -365,6 +389,7 @@ static void on_add(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w)
         return;
     for (i = 0; !r && i < GZ_PAY_MAX_IN; i++)
         if (!p->p.in[i].used) r = &p->p.in[i];
+    if (!r) r = in_ended_place(p);                                 /* D-heldpay-7 */
     if (!r) return;   /* full: no record, so it is failed back (pay_*_step) */
     memset(r, 0, sizeof *r);
     r->used = 1;

@@ -155,7 +155,7 @@ void pay_forward_step(gz_pay_t *p, gz_pay_out_t *out)
         uint8_t next[GZ_PAY_ONION_LEN];
         gz_che_htlc_t info;
         uint16_t code;
-        if (!r->used || r->ch >= p->cfg.n_ch) continue;
+        if (!r->used || !pay_ch_known(p, r->ch)) continue;   /* D-heldpay-1 */
         if (r->state == GZ_PAY_IN_FAILING) {   /* failed back here, never forwarded */
             if (!gz_che_htlc(p->cfg.ch[r->ch].e, GZ_CH_SIDE_MEMBER, r->id, &info)) memset(r, 0, sizeof *r);
             else if (!info.removal) pay_fail_back(p, r->ch, r->id, r->fail_code, out);   /* forgotten: again */

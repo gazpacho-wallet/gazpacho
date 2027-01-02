@@ -98,3 +98,52 @@ pay-unbound-payer	core/payment/pay_payer.c	o->state != GZ_PAY_OUT_PENDING || !pa
 pay-unbound-payer-id	core/payment/pay_payer.c	pay_ch_known(p, o->ch) && !o->committed && !present(p, o, &info))	o->ch < p->cfg.n_ch && !o->committed && !present(p, o, &info))
 pay-unbound-host	core/payment/pay_hostpay.c	o->state != GZ_PAY_OUT_PENDING || !pay_ch_known(p, o->ch)) continue;	o->state != GZ_PAY_OUT_PENDING || o->ch >= p->cfg.n_ch) continue;
 pay-unbound-host-id	core/payment/pay_hostpay.c	pay_ch_known(p, o->ch) && !o->committed && !present(p, o, &info))	o->ch < p->cfg.n_ch && !o->committed && !present(p, o, &info))
+# D-heldpay-1, -2, -5: every other record of a channel not bound again is kept the same way, with its dates (test_payment_back held_*,
+# test_payment_extpay hold_unbound, ext_unbound, unbound_dates; po_held_host, po_held_payee)
+pay-held-out	core/payment/pay_back.c	            if (!pay_ch_known(p, f->ch_out)) continue;	            (void)0;
+pay-held-in	core/payment/pay_back.c	        if (!pay_ch_known(p, f->ch_in)) continue;	        (void)0;
+pay-held-date-out	core/payment/pay_back.c	(!pay_ch_known(p, f->ch_out) ||	(0 ||
+pay-held-date-out-signed	core/payment/pay_back.c	(!pay_ch_known(p, f->ch_out) ||	((f->out_committed && !pay_ch_known(p, f->ch_out)) ||
+pay-held-date-in	core/payment/pay_back.c	(!pay_ch_known(p, f->ch_in) ||	(0 ||
+pay-held-new	core/payment/pay_forward.c	if (!r->used || !pay_ch_known(p, r->ch)) continue;	if (!r->used || r->ch >= p->cfg.n_ch) continue;
+pay-held-payee	core/payment/pay_payee.c	if (!r->used || !pay_ch_known(p, r->ch)) continue;	if (!r->used || r->ch >= p->cfg.n_ch) continue;
+pay-held-view	core/payment/pay_state.c	        if (pay_ch_known(p, x->ch) &&\n	        if (1 &&\n
+pay-held-ext	core/payment/pay_extpay.c	    if (!pay_ch_known(p, x->ch)) return;	    (void)0;
+pay-held-date-ext	core/payment/pay_extpay.c	(!pay_ch_known(p, x->ch) ||	(0 ||
+pay-held-hold	core/payment/pay_extpay.c	            if (!pay_ch_known(p, h->ch)) {	            if (0) {
+pay-held-date-hold	core/payment/pay_extpay.c	p->tip >= go_on_chain_by(c, h->h_out)) force(out, h->ch);\n                break;\n            }\n            if (gz_che	0) force(out, h->ch);\n                break;\n            }\n            if (gz_che
+pay-held-dates	core/node/chanpart.c	            pay_times(k, &p->pcfg.ch[i]);	            p->pcfg.ch[i].A = PAY_A, p->pcfg.ch[i].B = PAY_B;
+# D-heldpay-6: a record pending on a channel that is not bound goes once the channel's end is buried (test_payment_hostpay readd;
+# po_pending_over, po_restored)
+pay-over-known	core/payment/pay_hostpay.c	return pay_ch_known(p, o->ch) ? 0 : o->h_in;	return o->h_in;
+pay-over-at	core/payment/pay_hostpay.c	return pay_ch_known(p, o->ch) ? 0 : o->h_in;	return pay_ch_known(p, o->ch) ? 0 : o->h_out;
+pay-over-bound	core/node/chanpart.c	        if (p->pay_ready && (host_watches(&p->ch[i]) ||	        if (p->pay_ready && ((host_watches(&p->ch[i]) && paid_slot(p, &p->ch[i])) ||
+pay-over-member	core/node/chanpart.c	p->ch[i].role == GZ_CH_SIDE_MEMBER && !paid_slot(p, &p->ch[i]))))	0)))
+pay-over-early	core/node/chanpart.c	            k->spent_deep = k->fund_conf >= CHP_BURY;	            k->spent_deep = 1;
+pay-over-gone	core/node/chanpart.c	            k->spent_deep = 0;   /* whichever	            (void)0;   /* whichever
+pay-held-dates-host	core/node/chanpart.c	cc->M_host = k->ct.n ? k->ct.M_host : PAY_M_HOST;	cc->M_host = PAY_M_HOST;
+pay-over-refused	core/node/chanpart.c	(k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO || k->was_solo);	(k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO);
+# D-heldpay-7: a payee's record on a channel that never comes back is over at last (test_payment_back; pay-on's po_held_ends)
+pay-ended-never	core/payment/pay_engine.c	return c->over && gz_pay_ended(	return 0 && gz_pay_ended(
+pay-ended-unburied	core/payment/pay_engine.c	return c->over && gz_pay_ended(	return gz_pay_ended(
+pay-ended-known	core/payment/pay_engine.c	r->ch >= p->cfg.n_ch || pay_ch_known(p, r->ch)) return 0;	r->ch >= p->cfg.n_ch) return 0;
+pay-ended-unknown	core/payment/pay_state.c	return over_at && (uint64_t)tip	return (uint64_t)tip
+pay-ended-expiry	core/payment/pay_state.c	(over_at > h ? over_at : h) + A + B	(over_at) + A + B
+pay-ended-spend	core/payment/pay_state.c	(over_at > h ? over_at : h) + A + B	(h) + A + B
+pay-ended-margin-a	core/payment/pay_state.c	(over_at > h ? over_at : h) + A + B	(over_at > h ? over_at : h) + B
+pay-ended-margin-b	core/payment/pay_state.c	(over_at > h ? over_at : h) + A + B	(over_at > h ? over_at : h) + A
+pay-ended-hold	core/payment/pay_state.c	        if (pay_in_ended(p, r)) continue;      /* D-heldpay-7 */	        (void)0;
+pay-ended-unreleased	core/payment/pay_state.c	r->state != GZ_PAY_IN_RELEASED && !pay_in_ended(p, r)) n++;	r->state != GZ_PAY_IN_RELEASED) n++;
+pay-ended-view	core/payment/pay_state.c	        if (pay_in_ended(p, r)) {	        if (0) {
+pay-ended-place-early	core/payment/pay_payee.c	    if (cls == 3 && !ended) return -1;	    (void)ended;
+pay-ended-place-never	core/payment/pay_payee.c	else if (v->state == GZ_PAY_INV_HELD) cls = 3;	else if (0) cls = 3;
+pay-ended-place-first	core/payment/pay_payee.c	    if (cls == 3 && !ended) return -1;\n    return cls;	    if (cls == 3 && !ended) return -1;\n    return cls == 3 ? 1 : cls;
+pay-ended-place-record	core/payment/pay_payee.c	if (p->p.in[i].used && p->p.in[i].ch == r->ch && memcmp(	if (0 && p->p.in[i].used && p->p.in[i].ch == r->ch && memcmp(
+pay-ended-in-any	core/payment/pay_engine.c	        if (!pay_in_ended(p, r)) continue;\n        for (k	        for (k
+pay-ended-in-never	core/payment/pay_engine.c	if (!r) r = in_ended_place(p);	if (!r && 0) r = in_ended_place(p);
+pay-ended-in-invoice	core/payment/pay_engine.c	v->held_id == r->id) memset(v, 0, sizeof *v);	v->held_id == r->id) (void)v;
+pay-ended-at	core/node/chanpart.c	c->tip - k->fund_conf + 1u : 0;	c->tip - k->fund_conf : 0;
+pay-ended-untold	core/node/chanpart.c	.over_at = p->ch[i].spent_deep ? p->ch[i].spent_at : 0;	.over_at = 0;
+pay-ended-no-engine	core/node/chanpart.c	r->state != GZ_PAY_IN_RELEASED || claim_ended(c, r->ch, r->cltv)) continue;	r->state != GZ_PAY_IN_RELEASED) continue;
+pay-ended-record	core/node/chanpart.c	r.state != GZ_PAY_IN_RELEASED || claim_ended(c, r.ch, r.cltv) ||	r.state != GZ_PAY_IN_RELEASED ||
+pay-ended-active	core/node/chanpart.c	k->role != GZ_CH_SIDE_MEMBER || k->active || !k->spent_deep	k->role != GZ_CH_SIDE_MEMBER || !k->spent_deep

@@ -2078,6 +2078,139 @@ static void hold_beside_own(void)
     xs_free();
 }
 
+/* D-heldpay-1 for the wider network: the host stops at each of its actions of a wider payment, starts without the
+ * member's channel (a signer may refuse one), runs, hears of two blocks, and starts again with it. An outside payer's
+ * payment held for the member is neither given back while the member may still take it, nor settled without it; and what
+ * the node has paid for a member is never given back to that member. */
+static void host_without(uint32_t ch)
+{
+    sp_t *S = &X->S;
+    CHECK(sp_restart_without(S, &S->host, 1u << ch) && sp_sync(S) == 0);
+    set_tip(S->tip + 1u);
+    X->f.info.tip = S->tip;
+    CHECK(sp_sync(S) == 0);
+    set_tip(S->tip + 1u);
+    X->f.info.tip = S->tip;
+    CHECK(sp_sync(S) == 0);
+}
+
+static void hold_unbound(void)
+{
+    int k, ended = 0, offered = 0, paid = 0;
+    for (k = 0; !ended && k < 200; k++) {
+        gz_pw_hold_req_t req;
+        const int before = check_failures;
+        const gz_pay_xhold_t *h;
+        uint64_t got;
+        CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+        received(&req);
+        X->S.host.crash_at = X->S.host.acts + k;
+        CHECK(sp_sync(&X->S) == 0);
+        ended = !X->S.host.crashed;
+        if (!ended) {
+            gz_pay_xhold_t was;
+            h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
+            was = X->S.host.jp->xhold[h - X->S.host.pay->p.xhold];
+            host_without(SP_B);
+            h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
+            if (was.state == GZ_PAY_XH_OFFERED && !was.has_preimage) {
+                CHECK(h && memcmp(h, &was, sizeof was) == 0);      /* kills pay-held-hold */
+                CHECK(fn_hold(&X->f, req.payment_hash)->state == GZ_HN_HELD_ACCEPTED);
+                offered++;
+            }
+            CHECK(host_restart() && sp_sync(&X->S) == 0);
+        }
+        h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
+        got = sp_bal(&X->S.payee, 0);
+        CHECK(h && h->state == GZ_PAY_XH_END && (got == RECV_SAT || got == 0));
+        if (got) settled_once(&req);
+        else CHECK(fn_hold(&X->f, req.payment_hash)->state == GZ_HN_HELD_CANCELLED && X->f.payer == 0 && X->f.node == 0);
+        paid += got != 0;
+        CHECK(no_violation());
+        if (check_failures != before) printf("  (the host without the payee's channel from action %d)\n", k);
+        xs_free();
+    }
+    CHECK(ended && offered > 2 && paid > 2);
+}
+
+static void ext_unbound(void)
+{
+    int k, ended = 0, held = 0, paid = 0;
+    for (k = 0; !ended && k < 200; k++) {
+        const int before = check_failures;
+        const gz_pay_outp_t *o;
+        gz_pw_quote_t q;
+        uint8_t refusal = 0, why = 0;
+        CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+        CHECK(host_quote(&q, &refusal));
+        X->S.host.crash_at = X->S.host.acts + k;
+        CHECK(member_pay(1, &q, &why) == GZ_PAY_OK && sp_sync(&X->S) == 0);
+        ended = !X->S.host.crashed;
+        if (!ended) {
+            const gz_pay_ext_t was = X->S.host.jp->ext[0];
+            const gz_pay_ext_t *x = &X->S.host.pay->p.ext[0];
+            host_without(SP_A);
+            if (was.used && !was.resolved) {
+                CHECK(x->used && !x->resolved && x->id == was.id && memcmp(x->q.payment_hash, was.q.payment_hash, 32) == 0);   /* kills pay-held-ext */
+                CHECK(!fn_paid_count(&X->f, X->hash) || (x->state == GZ_PAY_EXT_DONE && memcmp(x->preimage, X->pre, 32) == 0));   /* asked and saved meanwhile */
+                held++;
+            }
+            CHECK(host_restart() && sp_sync(&X->S) == 0);
+        }
+        o = payment(1);
+        CHECK(o && o->state != GZ_PAY_OUT_FAILED);
+        /* the node has paid: the member has, once. It has not: the host waits until the request cannot arrive any more */
+        if (fn_paid_count(&X->f, X->hash)) { paid_once(); paid++; }
+        else CHECK(o && o->state == GZ_PAY_OUT_PENDING && X->f.node == 0);
+        CHECK(no_violation());
+        if (check_failures != before) printf("  (the host without the payer's channel from action %d)\n", k);
+        xs_free();
+    }
+    CHECK(ended && held > 1 && paid > 2);
+}
+
+/* D-heldpay-2 for both: the member's channel is called for at the host's own date although it is not bound. */
+static void unbound_dates(void)
+{
+    gz_pw_hold_req_t req;
+    const gz_pay_xhold_t *h;
+    const gz_pay_ext_t *x;
+    uint32_t by, d = gz_pay_final_delta(SP_N, SP_A_, SP_B_, SP_MH);
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    received(&req);
+    X->S.crash_rec = GZ_PAY_REC_PAYMENT_IN;       /* the member takes the offer and does not answer */
+    X->S.crash_rec_nd = &X->S.payee;
+    CHECK(sp_sync(&X->S) == 0 && X->S.payee.crashed);
+    X->S.payee.silent = 1;
+    CHECK(sp_sync(&X->S) == 0);
+    host_crash();
+    CHECK(sp_restart_without(&X->S, &X->S.host, 1u << SP_B));
+    h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
+    CHECK(h && h->state == GZ_PAY_XH_OFFERED && h->out_committed && h->h_out > d);
+    by = h->h_out - d;
+    set_tip(by - 1u);
+    CHECK(sp_tick(&X->S, &X->S.host) == 0 && X->S.host.forced[SP_B] == 0);
+    set_tip(by);
+    CHECK(sp_tick(&X->S, &X->S.host) == 0);
+    CHECK(X->S.host.forced[SP_B] == 1 && X->S.host.forced[SP_A] == 0 && h->state == GZ_PAY_XH_OFFERED);   /* kills pay-held-date-hold */
+    xs_free();
+    CHECK(xs_init(FN_IN_FLIGHT, ROUTE_FEE));
+    CHECK(pay_out(1));
+    host_crash();
+    CHECK(sp_restart_without(&X->S, &X->S.host, 1u << SP_A));
+    x = gz_pay_ext_find(X->S.host.pay, X->hash);
+    CHECK(x && x->state == GZ_PAY_EXT_PAYING && x->h_in > d);
+    by = x->h_in - d;
+    set_tip(by - 1u);
+    X->f.info.tip = by - 1u;
+    CHECK(sp_tick(&X->S, &X->S.host) == 0 && X->S.host.forced[SP_A] == 0);
+    set_tip(by);
+    X->f.info.tip = by;
+    CHECK(sp_tick(&X->S, &X->S.host) == 0);
+    CHECK(X->S.host.forced[SP_A] == 1 && X->S.host.forced[SP_B] == 0 && !x->resolved);   /* kills pay-held-date-ext */
+    xs_free();
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -2129,6 +2262,9 @@ int main(int argc, char **argv)
         RUN_COUNTED(hold_fee_all);
         RUN_COUNTED(own_beside_hold);
         RUN_COUNTED(hold_beside_own);
+        RUN_COUNTED(hold_unbound);
+        RUN_COUNTED(ext_unbound);
+        RUN_COUNTED(unbound_dates);
         RUN_COUNTED(hh16_external_timing);
     }
     if (FOR_RULE(GZ_PAY_RULE_P8)) RUN_COUNTED(sim_w3);

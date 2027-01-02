@@ -332,6 +332,7 @@ static void ext_resolve(gz_pay_t *p, gz_pay_ext_t *x, gz_pay_out_t *out)
     gz_che_t *e = p->cfg.ch[x->ch].e;
     gz_che_htlc_t info;
     gz_pay_in_t *r = pay_in_find(p, x->ch, x->id);
+    if (!pay_ch_known(p, x->ch)) return;   /* D-heldpay-1: the answer stays on record until the channel is back */
     if (!gz_che_htlc(e, GZ_CH_SIDE_MEMBER, x->id, &info) || memcmp(info.hash, x->q.payment_hash, 32) != 0) {
         x->resolved = 1;
         if (r && r->state == GZ_PAY_IN_EXT) memset(r, 0, sizeof *r);
@@ -420,10 +421,11 @@ static void ext_run(gz_pay_t *p, gz_pay_out_t *out)
             ext_resolve(p, x, out);
         }
         /* PW-9 step 6, PM-13: the member's payment still on its channel at
-         * go_on_chain_by(h_in): the host goes on chain (rule 13's signal) */
+         * go_on_chain_by(h_in), or its channel not known in this run
+         * (D-heldpay-2): the host goes on chain (rule 13's signal) */
         if (GZ_PAY_RULE(GZ_PAY_RULE_DEADLINE) && !x->resolved &&
             p->tip >= go_on_chain_by(&p->cfg.ch[x->ch], x->h_in) &&
-            gz_che_htlc(p->cfg.ch[x->ch].e, GZ_CH_SIDE_MEMBER, x->id, &info))
+            (!pay_ch_known(p, x->ch) || gz_che_htlc(p->cfg.ch[x->ch].e, GZ_CH_SIDE_MEMBER, x->id, &info)))
             force(out, x->ch);
     }
 }
@@ -599,7 +601,7 @@ static void xh_run(gz_pay_t *p, gz_pay_out_t *out)
         const gz_pay_chan_t *c;
         gz_hn_held_t st;
         gz_che_htlc_t io;
-        char buf[GZ_PAY_INV_STR];
+        char buf[GZ_PAY_INV_STR] = {0};  /* the whole of it goes into the record */
         uint8_t s;
         if (!h->used || h->ch >= p->cfg.n_ch || p->xh_fresh[i]) continue;
         c = &p->cfg.ch[h->ch];
@@ -651,6 +653,11 @@ static void xh_run(gz_pay_t *p, gz_pay_out_t *out)
                     pay_save(p, out, h->ch, 0);
                 }
                 break;   /* no answer, or not proved current: settled again later */
+            }
+            if (!pay_ch_known(p, h->ch)) {
+                /* D-heldpay-1: the member may have it, or have taken it: neither offered again nor cancelled */
+                if (GZ_PAY_RULE(GZ_PAY_RULE_DEADLINE) && p->tip >= go_on_chain_by(c, h->h_out)) force(out, h->ch);
+                break;
             }
             if (gz_che_htlc(c->e, GZ_CH_SIDE_HOST, h->id, &io) && memcmp(io.hash, h->hash, 32) == 0) {
                 if (io.other_signed) h->out_committed = 1;

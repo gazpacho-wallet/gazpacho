@@ -48,7 +48,8 @@ static int present(const gz_pay_t *p, const gz_pay_outp_t *o, gz_che_htlc_t *inf
  * (D-fix462b-2): that channel takes no part in any payment again, and a
  * host pays many members, so each one that closed would take a place for
  * good. Whether the member took the money is then told by the chain alone;
- * the mark holds all the same. `over` is read by the record's slot: in a
+ * the mark holds all the same. A member's own goes so too where its channel
+ * has no engine in this run, past h_in (D-heldpay-6). `over` is read by the record's slot: in a
  * journal from before channel_open's field 35 (test builds) that slot may
  * hold another channel than the one that was paid over, and a payment still
  * pending on a live channel may then lose its record early. Its invoice is
@@ -106,8 +107,11 @@ uint8_t pay_once_why(const gz_pay_t *p, uint64_t expires_at)
 static uint32_t kept_through(const gz_pay_t *p, const gz_pay_outp_t *o)
 {
     if (expiry_of(o) == 0) return 0;   /* not known: an older build's record */
-    if (o->state == GZ_PAY_OUT_PENDING && p->cfg.role == GZ_CH_SIDE_HOST && o->ch < p->cfg.n_ch && p->cfg.ch[o->ch].over)
+    if (o->state == GZ_PAY_OUT_PENDING && o->ch < p->cfg.n_ch && p->cfg.ch[o->ch].over) {
+        /* D-heldpay-6: a member's, only on a channel with no engine in this run, and not before its own claim could be sent */
+        if (p->cfg.role == GZ_CH_SIDE_MEMBER) return pay_ch_known(p, o->ch) ? 0 : o->h_in;
         return o->h_out;               /* D-fix462b-2 */
+    }
     return o->state == GZ_PAY_OUT_DONE ? o->h_out : 0;
 }
 
