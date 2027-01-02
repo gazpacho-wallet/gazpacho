@@ -373,7 +373,7 @@ def wallet_answers():
     none = dict.fromkeys(("free_sat", "unconfirmed_sat", "set_aside_sat", "as_of_height"))
     old = {k: v for k, v in right.items() if k != "state"}
     check(PW.says(right, status, coin, True) and PW.says(right, status, coin, False), "a wallet that has read its coins and shows that one: taken")
-    check(PW.says(old, {}, coin, False) and not PW.says(old, status, coin, True), "an answer with no state: a host's today, never a member's")
+    check(not PW.says(old, {}, coin, False) and not PW.says(old, status, coin, True), "an answer with no state: neither a host's nor a member's")
     for what, w, s in (("not open, no figure", dict(right, state="not_open", coins=[], **none), {"coins": None, "money": {"on_chain_free_sat": None}}),
                        ("0 and no coin, as a member answers today", dict(old, free_sat=0, coins=[]), status),
                        ("still reading, no figure", dict(right, state="scanning", coins=[], **none), status),

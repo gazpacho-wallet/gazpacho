@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """program_solo_payments_rehearsal: the payment steps of the stage 1 run (pay_steps.py) over the stand-in factory of
-payments_harness.py, so that the steps are known to work before a real factory exists.
+payments_harness.py, so that the steps are known to work without a node, in every run of CI.
 
     python3 -I solo_payments_rehearsal.py GAZPACHO_TEST WORK_DIR
 

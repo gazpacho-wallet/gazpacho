@@ -245,17 +245,17 @@ def says(wallet, status, coins, member):
     """Whether these answers show exactly `coins`, {(txid, vout): sat}, and their sum.
 
     A host's: that list, and free, set aside and unconfirmed together the sum. A member's (local-api.md 18, "A member's own
-    wallet", branch member-wallet-shown): the wallet says by name that it has read its coins (state complete), all of it is
-    free and nothing stands beside it, and the status says the same. `not_open`, `scanning`, a figure that is null and a 0
-    with no state, which is what a member's program answers before that branch, are all no."""
+    wallet"): the wallet says by name that it has read its coins (state complete), all of it is
+    free and nothing stands beside it, and the status says the same. `not_open`, `scanning`, a figure that is null and an
+    answer with no state, a host's or a member's, are all no."""
     total = sum(coins.values())
     figures = [(wallet or {}).get(k) for k in ("free_sat", "set_aside_sat", "unconfirmed_sat")]
-    if any(type(v) is not int for v in figures) or wallet.get("state", "complete") != "complete":
+    if any(type(v) is not int for v in figures) or wallet.get("state") != "complete":
         return False
     if {(c["txid"], c["vout"]): c["amount_sat"] for c in wallet["coins"]} != coins or sum(figures) != total:
         return False
     st = status or {}
-    return not member or ("state" in wallet and figures == [total, 0, 0] and (st.get("coins") or {}).get("state") == "complete" and
+    return not member or (figures == [total, 0, 0] and (st.get("coins") or {}).get("state") == "complete" and
                           (st.get("money") or {}).get("on_chain_free_sat") == total)
 
 

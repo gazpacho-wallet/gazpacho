@@ -1,7 +1,7 @@
 """A side's own commitment, read from its own journal and built again by other code.
 
-Test side only, standard library only. No program prints the member's own commitment (chan-own-raw is the host's), so
-the run could name it by txid and never say what it pays. Here the newest channel record of the party's journal is
+Test side only, standard library only. The member's own commitment is read here without the program's account of it
+(test builds print that too, chan-own-raw; the two are not compared yet). Here the newest channel record of the party's journal is
 decoded with a mirror of the engine's saved state (gz_che_persist_t, core/channel/include/gazpacho/channel_engine.h),
 and the commitment is built from it by tools/channel_ref.py, the reference the channel's vectors come from: no code of
 the program. The caller compares its txid with the one the running program names, so a mirror that no longer fits the

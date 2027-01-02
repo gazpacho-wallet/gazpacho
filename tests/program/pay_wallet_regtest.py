@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """program_pay_wallet_regtest: the questions the stage 1 run asks of each party's own wallet (pay_wallet.py), on a node and
-on real programs, before a real factory exists.
+on real programs, with no factory.
 
     python3 -I pay_wallet_regtest.py GAZPACHO_TEST WORK_DIR BITCOIN_BIN_DIR
 
@@ -11,9 +11,8 @@ on real programs, before a real factory exists.
      time 300 times shorter; one that is not told locks itself, and the run's steps say so by name (pay_steps.py).
   4. Bitcoin Core spends that coin from the host's words alone, and a member's coin from the member's; from another
      party's words it cannot. The host's wallet then shows nothing.
-A member's own API: asked as the run asks it, the same question says no, since no round has opened the wallet here (today it
-answers 0 and no coin whatever it owns; with branch member-wallet-shown, not_open), and POST /wallet/address is refused by
-name, with no index taken. The run's own check for it fails until that branch is in. Exits 77 (skipped) without bitcoind. Test builds only."""
+A member's own API: asked as the run asks it, the same question says no, since no round has opened the wallet here
+(not_open, no figure), and POST /wallet/address is refused by name, with no index taken. Exits 77 (skipped) without bitcoind. Test builds only."""
 import os
 import sys
 import time
@@ -84,7 +83,7 @@ def run(exe, work, rt):
             return
         mine = pay(rt, line.group(1), MEMBER_SAT)
         ok, said = PW.shows(w.ports["m1"], {mine: MEMBER_SAT}, timeout=5, member=True)
-        check(not ok and not PW.shows(w.ports["m1"], {}, timeout=1, member=True)[0],
+        check(not ok and (said or {}).get("state") == "not_open" and not PW.shows(w.ports["m1"], {}, timeout=1, member=True)[0],
               "MEMBER-WALLET-API a member with no round owns %d sat; its API is taken neither for that nor for nothing (%s)" % (MEMBER_SAT, said))
         got = PW.Api(w.ports["m1"]).address()
         check(got == (501, "not_in_this_release") and not m.count(r"payout-index-take|wallet-address"),

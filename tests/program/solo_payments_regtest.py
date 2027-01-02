@@ -218,9 +218,8 @@ def the_dates(r, f):
 
 def wallets(r, f, paid):
     """Each member's OWN wallet, all started again. paid: {member: (txid, vout, sat, script)}, the coin the end gave it.
-    The API's answer is a named check of its own, as branch member-wallet-shown writes it (spec/local-api.md 18): state
-    complete, the coin, its amount free, the status the same. Before that branch a member's GET /wallet is 0 and empty
-    whatever it owns, and THIS RUN FAILS HERE. An address asked of a member is refused by name, there too."""
+    The API's answer is a named check of its own (spec/local-api.md 18, "A member's own wallet"): state complete, the
+    coin, its amount free, the status the same. An address asked of a member is refused by name."""
     for n in f.members:
         if n not in f.gone and f.up(n):
             f.stop(f.members[n])
