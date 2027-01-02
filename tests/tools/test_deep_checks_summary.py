@@ -9,16 +9,21 @@ and its summary job passed (D-380-13).
 
 1. Recorded runs (tests/tools/data/deep-runs/RUN.json: the summary job's own
    needs context, less the plan's shard matrix, and the run's jobs with their
-   failed steps, as GitHub gave them): every red one now fails the summary,
-   which names each red job and lists the suites that were not due; the green
-   one of 2026-12-23 passes.
+   failed steps, as GitHub gave them): every one with a real failure fails the
+   summary, which names each red job, tells apart the jobs the deadline kept
+   from running, and lists the suites that were not due; the green one of
+   2026-12-23 passes. They are older than the nightly turn, so each is given
+   the turn it would have had (nightly.json), every suite finished the night
+   before. The nights of 2026-12-30, 12-31 and 2027-01-01 have their results
+   too: the jobs the deadline kept from running or cut short end the night red
+   under their own heading, apart from the one that failed, whether GitHub shows
+   a failed job as failed or (continue-on-error) as green.
 2. Made from those: a due job that failed, was cancelled, timed out or was
    skipped fails the summary; so do a failed plan, a missing plan output and a
    jobs list that could not be read; a job not due does not.
 3. The workflow: the summary waits for every other job, and SUMMARY_JOBS names
    each as the workflow does.
-4. The nightly run's share by day: regtest at least every second night, and
-   both mutation shares in each cycle.
+The nightly run's turn has a test of its own: test_deep_checks_nightly.py.
 Standard library only; nothing is built and GitHub is not called.
 """
 import copy
@@ -53,15 +58,51 @@ def recorded(run):
         return json.load(f)
 
 
-def summary(d, jobs=True, results=()):
-    """The summary's exit code, standard output and summary.md on the run D."""
+def turn_of(d):
+    """The nightly.json run D would have had: what its jobs are, all of it finished the night before."""
+    picked = []
+    for u in dc.units():
+        tool, _, shard = u.partition(" ")
+        names = [j["name"] for j in d["jobs"] if j.get("conclusion") != "skipped"]
+        if ("mutation (%s %s)" % (tool, shard.split("/")[0]) in names) if shard else \
+                any(dc.job_id(n) in dc.SUITES[u][2] for n in names):
+            picked.append(u)
+    before = {"night": 19999, "run": 1, "ok": True, "minutes": 1}
+    last = {u: dict(before) for u in dc.units()}
+    for suite, (_, _, jids) in dc.SUITES.items():   # each of its jobs, the msan shards too if none was listed
+        names = {j["name"] for j in d["jobs"] if dc.job_id(j["name"]) in jids and "$" not in j["name"]} or {suite}
+        last[suite].update(listed=True, parts={n: dict(before) for n in names})
+    return {"night": 20000, "sha": "0" * 40, "picked": picked, "units": dc.units(), "covered": {}, "problems": [], "last": last}
+
+
+def artifact_of(name):
+    """The artifact the job NAME uploads its result.json in, or None."""
+    jid = dc.job_id(name)
+    if jid in dc.NO_RESULT or jid is None:
+        return None
+    return {"valgrind-ctime": "deep-valgrind-ctime", "regtest": "deep-regtest/tests", "onion-diff": "deep-onion-diff"}.get(
+        jid, "deep-%s-%s" % (jid, name[name.find("(") + 1:-1].replace(" ", "-")))
+
+
+def summary(d, jobs=True, results=(), turn=None):
+    """The summary's exit code, standard output and summary.md on the run D, with RESULTS or D's own; a green job of a
+    nightly run that has neither gets a result that is ok."""
+    results = [dict(r, artifact=r.get("artifact") or artifact_of("mutation (%s %d)" % (r["tool"], r["shard"]))) for r in results or d.get("results", [])]
+    if d["event"] == "schedule" and not d.get("results"):
+        have = {r["artifact"] for r in results}
+        results += [dict(artifact=a, name=j["name"], kind="run", status="ok") for j in d["jobs"] if j["conclusion"] == "success"
+                    for a in [artifact_of(j["name"])] if a and a not in have]
     with tempfile.TemporaryDirectory() as t:
         res, out = os.path.join(t, "results"), os.path.join(t, "out")
         os.mkdir(res)
-        for i, r in enumerate(results):
-            os.mkdir(os.path.join(res, "r%d" % i))
-            with open(os.path.join(res, "r%d" % i, "result.json"), "w") as f:
+        for r in results:
+            os.makedirs(os.path.join(res, r["artifact"]))
+            with open(os.path.join(res, r["artifact"], "result.json"), "w") as f:
                 json.dump(r, f)
+        if d["event"] == "schedule":
+            os.mkdir(os.path.join(res, "deep-nightly"))
+            with open(os.path.join(res, "deep-nightly", "nightly.json"), "w") as f:
+                json.dump(turn or turn_of(d), f)
         with open(os.path.join(t, "needs.json"), "w") as f:
             json.dump(d["needs"], f)
         with open(os.path.join(t, "jobs.jsonl"), "w") as f:
@@ -84,6 +125,14 @@ def red_of(md):
     return got
 
 
+def not_run_of(md):
+    """{name: why} of summary.md's list of jobs the night had no time for."""
+    m = re.search(r"\*\*NOT RUN: (\d+) jobs.*?\n\n((?:- .*\n)+)", md)
+    got = dict(l[2:].split(": ", 1) for l in m.group(2).splitlines()) if m else {}
+    check(not m or len(got) == int(m.group(1)), "the not-run count is the list's length (%d)" % len(got))
+    return got
+
+
 # --- 1. recorded runs ----------------------------------------------------------------
 sig = recorded(52104295757)
 rc, out, md = summary(sig, results=[dict(kind="mutation", tool="signing", shard=14, status="survivors", survivors=24,
@@ -92,28 +141,56 @@ rc, out, md = summary(sig, results=[dict(kind="mutation", tool="signing", shard=
                                          mutants=175, name="signing 1/16")])
 red = red_of(md)
 check(rc == 1, "2026-12-27: the summary fails (exit %d)" % rc)
-check(set(red) == {"mutation (signing %d)" % i for i in range(16)}, "2026-12-27: it names all 16 signing jobs, only them")
-check(all(red.get("mutation (signing %d)" % i, "").startswith("did not start: the nightly deadline") for i in range(2, 10)),
-      "2026-12-27: shards 2 to 9 did not start (the deadline)")
+late = not_run_of(md)
+check(set(red) == {"mutation (signing %d)" % i for i in (0, 1, *range(10, 16))} and not set(red) & set(late),
+      "2026-12-27: it names the 8 signing jobs that failed as red, only them: %s" % sorted(red))
+check(set(late) == {"mutation (signing %d)" % i for i in range(2, 10)}
+      and all(w.startswith("did not start: the nightly deadline") for w in late.values()),
+      "2026-12-27: shards 2 to 9 did not start (the deadline): not run, apart from the red ones")
 check(red.get("mutation (signing 14)") == "failed: 24 of 174 mutants survived", "2026-12-27: shard 14's survivors are told")
 check("time budget ran out" in red.get("mutation (signing 0)", ""), "2026-12-27: shard 0's time ran out")
-check("::error title=16 due jobs did not succeed::" in out, "2026-12-27: an error annotation")
+check("::error title=8 due jobs did not succeed::" in out, "2026-12-27: an error annotation")
 check("Not due tonight: " in md and "regtest" in md.split("Not due tonight: ")[1].split("\n")[0],
       "2026-12-27: regtest is listed as not due tonight")
 
 rc, out, md = summary(recorded(51942943341))
 red = red_of(md)
-check(rc == 1 and set(red) == {"valgrind (5)", "msan (OpenSSL)", "regtest (Bitcoin Core 29.2)", "msan"},
-      "2026-12-26: valgrind 5, OpenSSL, regtest and the msan shards that never ran are named: %s" % sorted(red))
-check(red.get("msan", "").startswith("did not start"), "2026-12-26: msan was due and did not start")
+late = not_run_of(md)
+check(rc == 1 and set(red) == {"valgrind (5)", "regtest (Bitcoin Core 29.2)"},
+      "2026-12-26: valgrind 5 and regtest failed: %s" % sorted(red))
+check(set(late) == {"msan (OpenSSL)", "msan"} and late["msan"] == "did not start: openssl-msan did not run",
+      "2026-12-26: OpenSSL did not start and the msan shards behind it did not: not run")
 check("Not due tonight: mutation." in md, "2026-12-26: only mutation was not due")
 
 rc, out, md = summary(recorded(51784012129))
-check(rc == 1 and len(red_of(md)) == 49, "2026-12-25: 49 red mutation jobs named (%d)" % len(red_of(md)))
+n = sum(1 for j in recorded(51784012129)["jobs"] if any(f.startswith(dc.DEADLINE_STEP) for f in j["failed"]))
+check(rc == 1 and len(red_of(md)) + len(not_run_of(md)) == 49 and len(not_run_of(md)) == n > 0,
+      "2026-12-25: all 49 mutation jobs named, %d red and %d not run" % (len(red_of(md)), len(not_run_of(md))))
 
 rc, out, md = summary(recorded(52176292154))
 check(rc == 1 and set(red_of(md)) == {"regtest (Bitcoin Core 29.2)"} and "Not due in this run: " in md,
       "a dispatch of regtest alone: its failure is named, the rest not due in this run")
+
+# The three nights rev469a replayed: each was green with jobs not run.
+for run, day, failed, waited in (
+        (52754206869, "2026-12-30", set(), {"valgrind (4)", "valgrind (5)", "msan (OpenSSL)", "msan"}),
+        (52970889969, "2026-12-31", {"mutation (tree 0)"}, 55),
+        (53146922451, "2027-01-01", set(), {"valgrind (%d)" % i for i in (0, 2, 3, 4, 5)} | {"msan (OpenSSL)", "msan"})):
+    for shown in ("failed", "green"):
+        d = recorded(run)
+        for r in d["results"]:   # none of these recorded yet that the deadline stopped it; each ended at it
+            if r["status"] == "timeout":
+                r.update(cut=True, found=False)
+        if shown == "green":
+            for j in d["jobs"]:
+                j["conclusion"] = "success" if j["conclusion"] == "failure" else j["conclusion"]
+            for v in d["needs"].values():
+                v["result"] = "success" if v["result"] == "failure" else v["result"]
+        rc, out, md = summary(d)
+        red, late = set(red_of(md)), set(not_run_of(md))
+        check(rc == 1 and "STALE" not in md and red == failed and (len(late) == waited if isinstance(waited, int) else late == waited),
+              "%s, failed jobs shown %s: exit %d, red %s, %d not run" % (day, shown, rc, sorted(red) or "none", len(late)))
+        check("::error title=%d jobs not run (no check of these failed)::" % len(late) in out, "%s: and an annotation that says no check of those failed" % day)
 
 good = recorded(51331571948)
 rc, out, md = summary(good)
@@ -145,7 +222,10 @@ check(summary(d)[0] == 1, "a plan output that is missing counts as due")
 d["needs"]["plan"]["outputs"]["run_regtest"] = "false"
 check(summary(d)[0] == 0, "the same job, not due: not red")
 rc, _, md = summary(sig, jobs=False)
-check(rc == 1 and red_of(md) == {"mutation": "failed"}, "no jobs list: still red, by the job's id")
+check(rc == 1 and red_of(md).get("mutation") == "failed", "no jobs list: still red, by the job's id")
+d = copy.deepcopy(good)
+rc, _, md = summary(d, turn=dict(turn_of(good)), jobs=False)
+check(rc == 1 and "valgrind" in red_of(md), "no jobs list and every job green to its dependents (continue-on-error): red")
 d = copy.deepcopy(good)
 d["needs"] = {k: {"result": "failure" if k == "plan" else "skipped", "outputs": {}} for k in d["needs"]}
 d["jobs"] = [dict(name="plan", conclusion="failure", failed=["Check the inputs"])]
@@ -178,19 +258,6 @@ reg = body[body.index("\n  regtest:\n"):body.index("\n  diag-overhead:\n")]
 check(0 < reg.find('ci-sources/apt.sh" --playwright chromium') < reg.find("npx playwright install chromium") < reg.find("none may skip"),
       "the regtest job installs the browser's packages, then the browser, before the tests that may not skip")
 check(reg.count('grep -q "\\*\\*\\*Skipped"') == 2, "both of its skip checks stand")
-
-# --- 4. the nightly share ---------------------------------------------------------------
-m = re.search(r"night=\$\(\( due / 86400 % (\d+) \)\)\n(?:.*\n)*?( +case \$night in\n(?:.*\n)*? +esac\n)", wf)
-cycle = int(m.group(1))
-script = "for night in $(seq 0 %d); do\n%s echo $SUITE $TOOLS\ndone" % (cycle - 1, m.group(2))
-nights = [tuple(l.split()) for l in subprocess.run(["bash", "-c", script], capture_output=True, text=True,
-                                                   check=True).stdout.splitlines()]
-check(len(nights) == cycle and "CYCLE=$(( due / 86400 / %d ))" % cycle in wf, "a cycle of %d nights: %s" % (cycle, nights))
-check(all("checks" in (nights[i][0], nights[(i + 1) % cycle][0]) for i in range(cycle)),
-      "the checks share, regtest included, is due at least every second night")
-check(all("mutation" in (nights[i][0], nights[(i + 1) % cycle][0]) for i in range(cycle)),
-      "a mutation share is due at least every second night")
-check({("mutation", "signing"), ("mutation", "except-signing")} <= set(nights), "both mutation shares are in the cycle")
 
 print("%d failed" % len(failures) if failures else "PASS: deep-checks summary")
 sys.exit(1 if failures else 0)

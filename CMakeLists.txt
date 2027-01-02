@@ -842,6 +842,10 @@ if(Python3_FOUND)
   # The deep checks' summary fails when any job that was due failed, was cancelled, timed out or did not start, and names
   # it; a suite not due that night is listed as such: on recorded runs (2026-12-27: 16 red signing shards), nothing built
   add_test(NAME deep_checks_summary COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_summary.py)
+  # The nightly deep checks' turn (tools/deep-checks.py nightly): each suite every second night, the mutation shards
+  # finished longest ago first, none starved with the recorded waits for runners and random losses, no mutant losing its shard; the summary is
+  # red for anything not run, under its own heading; planted nights and a stand-in gh, nothing built
+  add_test(NAME deep_checks_nightly COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_nightly.py)
   # The deep checks' regtest selection (tools/deep-checks.py regtest-tests): a test needs a node when its script, or a
   # module it imports from its folder, reads GZ_BITCOIN_BIN (tower_regtest_late); never an opt-in live test
   add_test(NAME deep_checks_regtest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_regtest.py)
