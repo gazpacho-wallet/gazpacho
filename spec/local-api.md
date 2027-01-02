@@ -3252,6 +3252,7 @@ Tentative:
 - **[OPTIONS] D-473-2, a payment nothing follows is `unknown`,** shown from the saved record. Other option: no list and a `503` while the engine is held, which hides what was paid.
 - **[OPTIONS] D-473-3, the page after Pay was pressed.** Closing the box does not stop the payment; the page says that it goes on and leads to it, and keeps this in memory only, so a page loaded again shows the list of payments alone. Other option: no way to close the box until the answer, about 5 s in a Release build.
 - **[UNCLEAR] D-473-4, an attempt that never came to be** (`GZ_CST_OVER`): its channel never held anything and is not shown at all. Other option: a past channel in `other_channels`.
+- **[OPTIONS] D-473-5, the balance of a channel back from a backup** is `null`, for the backup's number may be an old one. Other option: the backup's number, marked as maybe old.
 
 `POST /payments/decode` answers `200` with `can_pay: false`, the `reason`, its `message` and `params` (both numbers where there are two) for an invoice that cannot be paid. The same codes are errors of `POST /payments`.
 
