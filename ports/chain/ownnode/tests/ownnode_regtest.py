@@ -40,6 +40,9 @@ import subprocess
 import sys
 import time
 
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "tests", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
+
 
 def free_port():
     s = socket.socket()
@@ -130,7 +133,7 @@ def reorg_injection(exe, bindir, work):
         w = "r"
         n.rpc("createwallet", w)
         mine_to = n.rpc("getnewaddress", "", "bech32", wallet=w)
-        n.rpc("generatetoaddress", 1200, mine_to)
+        mine_blocks(n.rpc, 1200, mine_to)
         # regtest halves the subsidy every 150 blocks: any mature coin of 0.01 or more
         coins = sorted((u for u in n.rpc("listunspent", 101, 99999, wallet=w) if u["amount"] >= 0.01),
                        key=lambda u: -u["confirmations"])
@@ -198,7 +201,7 @@ def main():
         w = "w"
         n.rpc("createwallet", w)
         mine_to = n.rpc("getnewaddress", "", "bech32", wallet=w)
-        n.rpc("generatetoaddress", 110, mine_to)
+        mine_blocks(n.rpc, 110, mine_to)
         t = probe(exe, n, 0, "tip")
         check(t["result"] == "ok" and t["height"] == "110" and t["hash"] == n.rpc("getbestblockhash"), "tip")
         check(t["pruned"] == "0" and t["txindex"] == "0", "a full node without -txindex")
@@ -320,7 +323,7 @@ def main():
         w = "p"
         pn.rpc("createwallet", w)
         mine_to = pn.rpc("getnewaddress", "", "bech32", wallet=w)
-        pn.rpc("generatetoaddress", 110, mine_to)
+        mine_blocks(pn.rpc, 110, mine_to)
         dest = pn.rpc("getnewaddress", "", "bech32", wallet=w)
         spk = pn.rpc("getaddressinfo", dest, wallet=w)["scriptPubKey"]
         coin = [u for u in pn.rpc("listunspent", 1, 9999, wallet=w) if u["amount"] == 50][0]
