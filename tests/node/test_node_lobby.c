@@ -14514,8 +14514,11 @@ int main(int argc, char **argv)
         return check_done();
     }
 #if SC_ON
-    if (argc > 1 && !strcmp(argv[1], "pay-on")) {   /* the ctest hostile_payments_on (HH-47) */
-        RUN_COUNTED(test_pay_on);
+    if (argc > 1 && !strcmp(argv[1], "pay-on")) {   /* the ctests hostile_payments_on and _lost (HH-47), a part each */
+        const int part = argc > 2 ? atoi(argv[2]) : 0;   /* 0: both */
+        CHECK(part >= 0 && part <= 2);
+        if (part != 2) RUN_COUNTED(test_pay_on);
+        if (part != 1) RUN_COUNTED(test_pay_on_lost);
         CHECK(LG_ERRORS == 0);
         return check_done();
     }

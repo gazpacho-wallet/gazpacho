@@ -307,8 +307,10 @@ add_test(NAME hostile_solo_channel COMMAND test_node_solo solo)
 set_tests_properties(hostile_solo_channel PROPERTIES LABELS hostile)
 # Payments on, opened by the zero-balance gate alone (docs/notes/d2-open.md 10; tests/node/chan_pay_on.h; HH-47): the same
 # library, two members' channels of one transaction, killed at every record of a payment.
-add_test(NAME hostile_payments_on COMMAND test_node_solo pay-on)
-set_tests_properties(hostile_payments_on PROPERTIES LABELS hostile)
+# In two halves, each well under the longest test's time in memcheck.
+add_test(NAME hostile_payments_on COMMAND test_node_solo pay-on 1)
+add_test(NAME hostile_payments_on_lost COMMAND test_node_solo pay-on 2)
+set_tests_properties(hostile_payments_on hostile_payments_on_lost PROPERTIES LABELS hostile)
 # The host's plan and the member's end-date walk, each asked once and in this order, on the two sides of one round
 # (tests/node/test_node_planfirst.c, built into the program that loads a solo tree).
 add_test(NAME node_plan_and_walk COMMAND test_node_solo plan-and-walk)

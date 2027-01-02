@@ -13,7 +13,7 @@
  * (the real one holds no solo tree: GZ_SG_SOLO_HOLD). The onion and its keys are real. Each member's payouts and exit
  * plan are saved at its ack by the node's own code (po_ack), and a start reads them back from its journal.
  *
- * test_node_solo runs it ("pay-on", the ctest hostile_payments_on). In the library every program links a solo-tree
+ * test_node_solo runs it ("pay-on", the ctests hostile_payments_on and hostile_payments_on_lost). In the library every program links a solo-tree
  * factory gives a channel no terms, so none of this world exists there (node_solo_locked). */
 
 enum { PO_H = 0, PO_A = 1, PO_B = 3 };
@@ -1774,7 +1774,7 @@ static void po_host_watch(const ct_world_t *w)
     CHECK(po_asked(mark) == 2);                                    /* kills payon-watch-at-live */
     po_turns();
     CHECK(po_give(PO_A, 10, "a"));
-    mark = 0;                                                      /* a new node's log begins at its start */
+    mark = h_mark(&N[PO_H]);                                       /* the log goes on over a start */
     CHECK(po_restart(PO_H, N[PO_H].n_batches));
     CHECK(po_asked(mark) == 2);                                    /* kills payon-watch-at-start */
     /* an attempt that is over gives its channels' watches back, or later ones would find no room */
@@ -2273,6 +2273,12 @@ static void test_pay_on(void)
     PO_UNBOUND = 0;
     for (PO_SPENT = 0; PO_SPENT < 2; PO_SPENT++) po_run(po_cheats_host_down);
     for (PO_SPENT = 0; PO_SPENT < 2; PO_SPENT++) po_run(po_watch_lost);
+}
+
+/* The second half of the same, a ctest of its own (under memcheck the two together outlast every other test): a side that
+ * loses its watch at every place, then the flags, the rounds, the small channel, and each side stopped or killed. */
+static void test_pay_on_lost(void)
+{
     for (int i = 1; i < 3; i++) {
         PO_WHO_LOST = PO_NODE[i];
         PO_ENDED = PO_LOST_PAID = PO_LOST_BACK = 0;

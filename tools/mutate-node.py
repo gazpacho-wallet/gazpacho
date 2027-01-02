@@ -115,12 +115,16 @@ TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 # holds the hostile cases of the member's close request as a mode of its own (the ctest hostile_leave), and
 # some of leave.c's mutants are killed only there.
 # test_channel_feechange holds its random histories as a mode of its own (the ctests channel_feechange_histories_*).
-MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"], ["solo-gate"], ["pay-on"], ["plan-and-walk"]],
+MODES = {"node_leave": [[], ["hostile"]], "node_solo": [["solo"], ["solo-walk"], ["solo-gate"], ["plan-and-walk"]],
          "core/channel/channel_feechange": [[], ["histories", "40", "0"]],
          # test_payment_hostpay part by part, the quick ones first (its random histories and the member's kill
          # matrix kill no listed mutant the other parts do not)
          "core/payment/payment_hostpay": [["zero"], ["cap"], ["twice"], ["expired"], ["other"], ["two"], ["beside"],
                                           ["locks"], ["hostile"], ["readd"], ["full"], ["kill-host"]]}
+
+# Runs of a mode after every other test: payments on (tests/node/chan_pay_on.h) takes longer than all before it that
+# these mutants would wait for; its own mutants reach it first (FIRST).
+LATE = [("node_solo", ["pay-on"])]
 
 
 # Mutants whose own tests come late in TESTS: these runs go first for them, and only the order changes: one they let
@@ -151,6 +155,8 @@ def test_runs(build, name=""):
     for t in TESTS:
         for extra in MODES.get(t, [[]]):
             yield " ".join([t] + extra), [test_exe(build, t)] + extra
+    for t, extra in LATE:
+        yield " ".join([t] + extra), [test_exe(build, t)] + extra
 
 # Mutants no node unit test can reach are run against a program test as well, once the unit tests have let them
 # through: {name prefix: (the ctest's name, the build target, the script)}. The script is run as

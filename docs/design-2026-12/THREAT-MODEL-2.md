@@ -1086,7 +1086,7 @@ The threat-coverage check (`tools/check-hostile-cases.py`) reads this table: one
 | HH-44 | green | `hostile_solo_channel` | before balances | — (green from its first commit: the channel's own output lands with it) |
 | HH-45 | green | `hostile_solo_node` | before balances | — (green from its first commit: the walk in the node lands with it) |
 | HH-46 | green | `hostile_hh46_paid_twice` | before balances | — (green from its first commit: the rule lands with it) |
-| HH-47 | green | `hostile_payments_on` | before balances | between separate programs over a real funding, once a solo factory can form (P5's second half) |
+| HH-47 | green | `hostile_payments_on`, `hostile_payments_on_lost` | before balances | between separate programs over a real funding, once a solo factory can form (P5's second half) |
 | HH-48 | green | `node_planfirst`, `node_planfirst_release` | before balances | — (green from its first commit); between separate programs, with the switch (`program_solo_factory_regtest`) |
 
 ## 6. The unknowns, as experiments
