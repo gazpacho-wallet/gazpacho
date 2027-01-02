@@ -2017,7 +2017,7 @@ static void own_beside_hold(void)
 {
     gz_pw_hold_req_t req;
     gz_pw_hold_inv_t hi;
-    gz_pay_invoice_t inv;
+    gz_pay_invoice_t inv, theirs;
     uint8_t why = 0;
     uint32_t saves;
     CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
@@ -2030,6 +2030,12 @@ static void own_beside_hold(void)
     CHECK(sp_host_pay(&X->S, SP_B, 9, &inv, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ALREADY_PAID);   /* Kills hostpay-one-hold-own */
     CHECK(X->S.out->n == 0 && X->S.host.n_saves == saves && !sp_host_payment(&X->S, 9));
     CHECK(sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 0);
+    /* toward another member it is no second payment of the hash: what refuses it there is the next check, that
+     * member's cap (the payer of this world opens far above it). Kills hostpay-one-hold-any-member */
+    CHECK(sp_invoice_of(&X->S, &X->S.payer, HP_SAT * 1000ull, &theirs, &why) == GZ_PAY_OK);
+    memcpy(theirs.hash, req.payment_hash, 32);
+    CHECK(sp_host_pay(&X->S, SP_A, 8, &theirs, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_ABOVE_RECEIVABLE);
+    CHECK(X->S.host.n_saves == saves && hp_hold_state(&req) == GZ_PAY_XH_OPEN);
     hi = host_answer(gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash));
     CHECK(member_accept(&hi, &why) == GZ_PAY_OK);
     fn_hold_paid(&X->f, req.payment_hash, HP_EXT, X->S.tip + C_EXT + 3u);

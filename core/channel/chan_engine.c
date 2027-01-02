@@ -370,11 +370,20 @@ uint64_t gz_che_balance_cap(const gz_che_t *e)
     return cap < sat ? cap : sat;   /* CH-14, which both signers hold */
 }
 
+/* The most the member may hold under the reserve it imposes on the host (7.2; terms.md 4.2a), nothing under one of
+ * the whole channel or more. */
+static uint64_t reserve_room(const gz_che_t *e)
+{
+    uint64_t sat = channel_sat(e);
+    return e->cfg.host_reserve < sat ? sat - e->cfg.host_reserve : 0;
+}
+
 int gz_che_offer_fits(const gz_che_t *e, uint64_t amount)
 {
     uint64_t cap, held;
     if (!e || amount > GZ_CH_MAX_AMOUNT) return 0;
     cap = gz_che_balance_cap(e);
+    if (cap > reserve_room(e)) cap = reserve_room(e);   /* RULE-CH:L2A_HOST_OFFER */
     held = l5_total(e);
     return held <= cap && amount <= cap - held;
 }
@@ -912,7 +921,7 @@ static uint64_t highest_rate(const gz_che_t *e)
 static int floor_ahead(gz_che_t *e)
 {
     gz_ch_state_t *st = &e->st;
-    uint64_t most = e->p.member_base, own = 0, sum = 0, hmin = gz_ch_htlc_min(e->cfg.base.penalty_rate), k = 0;
+    uint64_t most = e->p.member_base, own = 0, sum = 0, hmin = gz_ch_htlc_min(e->cfg.base.penalty_rate), k = 0, keep;
     uint32_t i, used = 0;
     int ok;
     if (!GZ_CH_RULE(GZ_CH_RULE_FLOOR_AHEAD)) return 1;
@@ -937,6 +946,14 @@ static int floor_ahead(gz_che_t *e)
         sum += u->amount;
     }
     if (most > e->cfg.base.funding_amount) return 0;
+    /* 7.2 (D-fix450m-3): above the factory's own rate, the fee is not paid from the reserve the member required. The
+     * host's own output, after every fee, keeps the larger of the two; at the factory's rate L2a's line alone stands.
+     * Of a record 34 above half the channel, the most a join may declare, only that half counts here: else a member
+     * could hold the host's rate at R for the channel's life (D-rev450d-1) */
+    keep = e->cfg.host_reserve;
+    if (keep > channel_sat(e) / 2) keep = channel_sat(e) / 2;   /* RULE-CH:AHEAD_RESERVE_CAP */
+    if (me(e) == GZ_CH_SIDE_HOST && st->commit_feerate > e->cfg.tree_rate && keep > st->payout_reserve)
+        st->payout_reserve = keep;   /* RULE-CH:AHEAD_RESERVE */
     if (me(e) == GZ_CH_SIDE_HOST && hmin) {   /* RULE-CH:AHEAD_FREE_SLOTS */
         k = used < GZ_CHE_MAX_EACH_WAY ? GZ_CHE_MAX_EACH_WAY - used : 0;
         if (k > most / hmin) k = most / hmin;
@@ -1177,8 +1194,9 @@ static uint64_t member_check(gz_che_t *e, gz_che_upd_t *u)
     tally(e, &bal, &pin);
     if (GZ_CH_RULE(GZ_CH_RULE_CAPS)) {
         if (bal + pin > channel_sat(e)) return GZ_CHE_WHY_CAP;                          /* L2 */
-        if (e->cfg.host_reserve && bal + pin + e->cfg.host_reserve > channel_sat(e))
-            return GZ_CHE_WHY_RESERVE;                                                  /* L2a */
+        /* L2a, over L5's sum: the member's own pending payments too. The host decides when they fail, and a room
+         * filled behind one would leave the balance above the reserve's line when it comes back (D-hostres-1) */
+        if (e->cfg.host_reserve && total > reserve_room(e)) return GZ_CHE_WHY_RESERVE;   /* RULE-CH:L2A */
     }
     if (count_way(e, them(e)) > GZ_CHE_MAX_EACH_WAY) return GZ_CHE_WHY_COUNT;           /* L3 */
     if (GZ_CH_RULE(GZ_CH_RULE_CAPS)) {

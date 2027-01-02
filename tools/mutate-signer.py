@@ -85,8 +85,9 @@ ALARM = 0.60    # of the job's timeout-minutes: the test signer_mutant_shards fa
 TARGET = 0.50   # of it: the shard count --plan proposes, so that added mutants do not reach ALARM at once
 
 # The files whose mutants rebuild and run the signer's tests: signer/ and the register of automatic families the
-# signer admits from (core/gazpacho/autospend.c, spec/safety-rule.md 3b).
-SIGNER_TREES = ("signer/", "core/gazpacho/autospend.c")
+# signer admits from (core/gazpacho/autospend.c, spec/safety-rule.md 3b), and the check of purpose 0x0612 (which is
+# off), wallet/sweep/, that test_signer_msweep links.
+SIGNER_TREES = ("signer/", "core/gazpacho/autospend.c", "wallet/sweep/")
 
 TOOL_TESTS = {
     "tools/check-tags.py": "tests/tools/test_check_tags.py",
@@ -312,7 +313,11 @@ def main(argv):
                      [os.path.join(build, "signer", "test_signer_round_ax_drop9")],
                      # the member's balance (signer-process.md P-5, S1-A A5): SP-14, the cap, the bind, the two engines;
                      # last, so that only a mutant no other test kills waits for it
-                     [os.path.join(build, "signer", "test_signer_balance")]]
+                     [os.path.join(build, "signer", "test_signer_balance")],
+                     # purpose 0x0612, which is off (signer-process.md 5.8): the shipped entry's refusal, and the
+                     # operation behind it, which only this test's build and test_signer_hold_solo's compile
+                     [os.path.join(build, "signer", "test_signer_msweep_off")],
+                     [os.path.join(build, "signer", "test_signer_msweep")]]
     targets = ["--target", "test_signer", "--target", "test_signer_vectors", "--target", "test_signer_sweep",
                "--target", "test_signer_sweep_raw", "--target", "test_signer_chan_sign", "--target",
                "test_signer_chan_sign_off35", "--target",
@@ -320,7 +325,8 @@ def main(argv):
                "test_signer_hold_solo",
                "--target", "test_signer_round", "--target", "test_signer_tower_session", "--target", "test_signer_tower",
                "--target", "test_signer_ax_drop1", "--target", "test_signer_ax_drop2",
-               "--target", "test_signer_ax_drop17", "--target", "test_signer_round_ax_drop9"]
+               "--target", "test_signer_ax_drop17", "--target", "test_signer_round_ax_drop9",
+               "--target", "test_signer_msweep_off", "--target", "test_signer_msweep"]
     # solo-3: a mutant of core/channel (CN-1b, the member commitment's nSequence) also runs the channel's own
     # commitment and engine tests, besides the signer's, which compile against it
     channel_tests = [[os.path.join(build, "core", "channel", "test_channel"),

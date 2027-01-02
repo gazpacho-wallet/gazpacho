@@ -90,6 +90,7 @@
 #define CHP_REC_INDEX   0x0005001cu   /* channel_index (journal.md 9.2; docs/notes/d2-open.md 4.1; B9-4) */
 #define CHP_REC_J1      0x00050020u   /* release_ladder (journal.md 9.2a; CLAIM-SAFETY 9.7 J-1) */
 #define CHP_REC_TERMS   0x00050022u   /* channel_terms (journal.md 9.2; B9c): a factory's channel's, with its channel_open */
+#define CHP_REC_RESERVE 0x00050024u   /* channel_reserve (journal.md 9.2; terms.md 4.2a): the host's evidence */
 #define CHP_REC_LIVE    0x00050026u   /* channel_live (journal.md 9.2; d2-open.md 3.2 R9): its factory went Live, its payment address */
 enum {   /* release_ladder's fields */
     J1F_ID = 2,          /* channel_id */
@@ -538,6 +539,10 @@ static gz_status_t ct_line(gz_action_list_t *out, const char *what, const chp_ch
     t_u64(&t, gz_ct_stop(a, k->role == GZ_CH_SIDE_MEMBER));
     t_str(&t, " force_by=");
     t_u64(&t, a->force_by);
+    if (a->host_reserve) {
+        t_str(&t, " host_reserve=");
+        t_u64(&t, a->host_reserve);
+    }
     return log_text(out, &t);
 }
 
@@ -620,6 +625,9 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
     st->commit_feerate = k->ct.rate;
     st->penalty_rate = CHP_PENALTY_RATE;
     cfg->tree_rate = k->ct.rate;
+    /* terms.md 4.2a: the member's L2a, and what the host offers up to; a host told more than the join by record 34
+     * routes by the larger */
+    cfg->host_reserve = k->said_reserve > k->ct.host_reserve ? k->said_reserve : k->ct.host_reserve;   /* RULE-NODE:RESERVE_LARGER */
     /* MT-58, the second lock (d2-open.md 10, S-C): until B9d no payment is kept, although the factory's own stop
      * date is known (k->ct) */
     cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;
@@ -1128,6 +1136,11 @@ static gz_status_t save_open(gz_node_t *c, const chp_chan_t *k, const gz_ch_base
         gz_ct_encode(&k->ct, ct);
         st = gz_rec_put(b, CHP_OPEN_MAX, &at, 2, k->channel_id, 32);
         if (st == GZ_OK) st = gz_rec_put(b, CHP_OPEN_MAX, &at, 4, ct, sizeof ct);
+        if (st == GZ_OK && k->ct.host_reserve) {   /* only one: a channel without it keeps its bytes (terms.md 4.2a) */
+            uint8_t u64[8];
+            gz_put_u64(u64, k->ct.host_reserve);
+            st = gz_rec_put(b, CHP_OPEN_MAX, &at, 6, u64, 8);                              /* RULE-NODE:CT_RESERVE_SAVED */
+        }
         if (st == GZ_OK) st = save_rec(out, CHP_REC_TERMS, b, at);                          /* RULE-NODE:CT_SAVED */
     }
     return st;
@@ -1136,7 +1149,7 @@ static gz_status_t save_open(gz_node_t *c, const chp_chan_t *k, const gz_ch_base
 /* channel_open's and channel_terms' even fields: another is a later version's (journal.md 9.2), and so are terms of a
  * version above this build's */
 static const uint8_t OPEN_KNOWN[] = {2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 34};
-static const uint8_t TERMS_KNOWN[] = {2, 4};
+static const uint8_t TERMS_KNOWN[] = {2, 4, 6};
 static const uint8_t LIVE_KNOWN[] = {2, 4, 6};
 static int even_known(gz_bytes_t b, const uint8_t *known, size_t nk, uint64_t *unknown);
 static int open_known(const gz_record_t *rec, uint64_t *unknown)
@@ -1247,10 +1260,45 @@ static gz_status_t load_terms(gz_node_t *c, const gz_record_t *rec)
     x = idx_by_id(P(c), k->channel_id);
     if (!x || !fix(rec->bytes, 4, GZ_CT_RECORD, &v) || !gz_ct_decode(v.data, v.len, &k->ct)) return GZ_ERR_CORRUPT;
     if (x->role == 2u && x->d != k->ct.d) return GZ_ERR_CORRUPT;                            /* RULE-NODE:CT_LOAD */
+    if (gz_rec_find(rec->bytes, 6, &v) == 1) {   /* terms.md 4.2a: never 0, never above half of channel_sat */
+        /* channel_sat, the bound's base in terms.md 4.2a: the leaf output less the payout's fee (chanterms.c) */
+        uint64_t sat = k->ct.capacity > k->ct.payout_reserve ? k->ct.capacity - k->ct.payout_reserve : 0;
+        if (v.len != 8 || gz_get_u64(v.data) == 0 || gz_get_u64(v.data) > sat / 2) return GZ_ERR_CORRUPT;   /* RULE-NODE:CT_RESERVE_LOAD */
+        k->ct.host_reserve = gz_get_u64(v.data);
+    }
     if ((k->kickoff_len == 0) != (k->ct.leaf_form == GZ_TREE_LEAF_FORM_SOLO)) return GZ_ERR_CORRUPT;   /* RULE-NODE:CT_LOAD_KICKOFF */
     /* CN-1a: the output its terms name, before anything of the channel is watched or its penalties are read */
     chp_place(k);
     gz_chw_init(k->file, k->chan_txid, k->chan_vout);                                       /* RULE-NODE:CT_LOAD_OUTPUT */
+    return GZ_OK;
+}
+
+/* terms.md 4.2a: the host's evidence that accept_channel's record 34 was not the join's record 10. Once, and only
+ * where they differ; the channel routes by the larger (config). */
+static gz_status_t save_said(gz_node_t *c, chp_chan_t *k, gz_action_list_t *out)
+{
+    uint8_t *b = P(c)->rec, u64[8];
+    size_t at = 0;
+    gz_status_t st = gz_rec_put(b, CHP_REC_MAX, &at, 2, k->channel_id, 32);
+    gz_put_u64(u64, k->said_reserve);
+    if (st == GZ_OK) st = gz_rec_put(b, CHP_REC_MAX, &at, 4, u64, 8);
+    k->said_unsaved = 0;
+    return st == GZ_OK ? save_rec(out, CHP_REC_RESERVE, b, at) : st;
+}
+
+static gz_status_t load_said(gz_node_t *c, const gz_record_t *rec)
+{
+    static const uint8_t KNOWN[] = {2, 4};
+    chp_chan_t *k;
+    gz_bytes_t v;
+    uint64_t unknown;
+    if (!gz_rec_valid(rec->bytes)) return GZ_ERR_CORRUPT;
+    if (!even_known(rec->bytes, KNOWN, sizeof KNOWN, &unknown)) return GZ_ERR_VERSION;
+    if (!fix(rec->bytes, 2, 32, &v) || !(k = find_id(P(c), v.data)) || k->role != GZ_CH_SIDE_HOST || k->said_have ||
+        !fix(rec->bytes, 4, 8, &v) || gz_get_u64(v.data) == k->ct.host_reserve)
+        return GZ_ERR_CORRUPT;                                                              /* RULE-NODE:SAID_LOAD */
+    k->said_reserve = gz_get_u64(v.data);
+    k->said_have = 1;
     return GZ_OK;
 }
 
@@ -2101,12 +2149,14 @@ static int j1_old_writer(const gz_node_t *c)
 }
 
 /* One engine batch: the state after the call and the entries a record adds. */
-static gz_status_t save_batch(gz_node_t *c, const chp_chan_t *k, uint32_t flags, const gz_che_persist_t *snap,
+static gz_status_t save_batch(gz_node_t *c, chp_chan_t *k, uint32_t flags, const gz_che_persist_t *snap,
                               const gz_che_out_t *o, gz_action_list_t *out)
 {
     uint8_t *b = P(c)->rec, u32[4], u64[8];
     size_t at = 0;
     gz_status_t st = GZ_OK;
+    /* only with an accept_channel the engine took (said_settle takes the value back otherwise; rev450a N1) */
+    if (k->said_unsaved && !k->e.p.failed && (k->e.p.open_flags & 2) && (st = save_said(c, k, out)) != GZ_OK) return st;
     /* J-1: the ladder first, checked as its reader will check it; a ladder that fails is a bug, and the node
      * stops before anything of this batch is handed over (journal.md 9.2a) */
     if ((flags & GZ_CHE_REC_J1) && (!o || !o->j1 || !(flags & GZ_CHE_REC_S4))) return gz_c_bug(c, ENG_CHAN);
@@ -2748,8 +2798,9 @@ static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int 
         }
     }
     NEED(34, 8);
-    /* the host imposes no reserve on the member (7.1); the member's is the host's own expectation */
-    if (gz_get_u64(v.data) != (kind == 1024 ? 0u : k->e.cfg.host_reserve)) {           /* RULE-NODE:OPEN_RESERVE */
+    /* the host imposes no reserve on the member (7.1). The member's is never a ground to refuse (terms.md 4.2a; messages.md
+     * 14.2): one that is not its join's is kept as evidence and routed by (said_take) */
+    if (kind == 1024 && gz_get_u64(v.data) != 0) {                                     /* RULE-NODE:OPEN_RESERVE */
         *malformed = 0;
         return "reserve";
     }
@@ -4862,6 +4913,47 @@ static gz_status_t cmd_pay_invoice(gz_node_t *c, gz_bytes_t cmd, gz_action_list_
     return np_command_result_o(out, cmd, 201, NULL, NULL, c->api.object);
 }
 
+/* terms.md 4.2a: record 34 of the accept_channel the engine takes, the first (its order rule), against the seat's join
+ * record 10. Another value aborts nothing: saved in the batch of the commitment this answers (save_batch), and the
+ * member is offered no payment above the room the larger one leaves. It is set before the engine is given the message,
+ * so that the engine's own batch carries it, and taken back after it (said_settle) if the engine did not take this
+ * accept_channel: a later one with another value is then still recorded (rev450a N1). Both openings ask it: the test
+ * command's (on_message) and the creation round's (op_message). 1: set, and said_settle is owed. */
+static int said_take(chp_chan_t *k, uint16_t kind, gz_bytes_t r, uint64_t *was)
+{
+    gz_bytes_t v;
+    if (kind != 1026 || k->role != GZ_CH_SIDE_HOST || k->e.p.failed || (k->e.p.open_flags & 3) != 1 || k->said_have ||
+        !fix(r, 34, 8, &v) || gz_get_u64(v.data) == k->ct.host_reserve)
+        return 0;
+    *was = k->e.cfg.host_reserve;
+    k->said_reserve = gz_get_u64(v.data);
+    k->said_have = k->said_unsaved = 1;                                                     /* RULE-NODE:RESERVE_EVIDENCE */
+    if (k->said_reserve > k->e.cfg.host_reserve) k->e.cfg.host_reserve = k->said_reserve;
+    return 1;
+}
+
+/* terms.md 4.2a, after the engine was given the accept_channel whose record 34 differs from the join's: kept (and
+ * said, once) only if the engine took it, that is, the member's opening is now in and the channel has not failed.
+ * Otherwise it is as if that message never came: save_batch wrote no record for it. "Differs" is all the record
+ * and the line say: no blame rests on them (journal.md 0x00050024; rev450a L2). */
+static gz_status_t said_settle(chp_chan_t *k, uint64_t was, gz_action_list_t *out)
+{
+    text_t t;
+    if (k->e.p.failed || !(k->e.p.open_flags & 2)) {                                    /* RULE-NODE:RESERVE_EVIDENCE_TAKEN */
+        k->said_have = k->said_unsaved = 0;
+        k->said_reserve = 0;
+        k->e.cfg.host_reserve = was;
+        return GZ_OK;
+    }
+    if (!out) return GZ_OK;
+    t_head(&t, "chan-reserve-differs", k);
+    t_str(&t, " join=");
+    t_u64(&t, k->ct.host_reserve);
+    t_str(&t, " accept=");
+    t_u64(&t, k->said_reserve);
+    return log_text(out, &t);
+}
+
 static void wipe(void *b, size_t n);
 static gz_status_t watch_outpoint(chp_chan_t *k, gz_action_list_t *out, const uint8_t txid[32], uint32_t vout,
                                   uint32_t depth);
@@ -5141,7 +5233,8 @@ static gz_status_t op_message(gz_node_t *c, chp_chan_t *k, const gz_event_t *ev,
     uint32_t dates[2] = {0, 0};
     const char *why;
     gz_status_t st;
-    int bad = 0;
+    int bad = 0, said_tried = 0;
+    uint64_t said_was = 0;
     if (!k->opening) return op_early(c, k, ev, out);
     if (op_over(c, k)) return op_fail(c, k, "round", out);                                   /* RULE-NODE:OP_ROUND_WAITS */
     if (held_bare(p, k)) return op_fail(c, k, "pay_held", out);
@@ -5155,8 +5248,10 @@ static gz_status_t op_message(gz_node_t *c, chp_chan_t *k, const gz_event_t *ev,
             memcpy(k->e.cfg.base.member_K, k->member_K, 33);
             if ((st = op_save_open(c, k, idx_by_id(p, k->channel_id), out)) != GZ_OK) return st;   /* RULE-NODE:OP_SAVED_BEFORE_O3 */
         }
+        said_tried = said_take(k, kind, rec, &said_was);                                     /* RULE-NODE:OP_RESERVE_EVIDENCE */
     }
     if ((st = engine_result(c, k, gz_che_recv(&k->e, m, &p->out), "recv", out)) != GZ_OK) return st;
+    if (said_tried && (st = said_settle(k, said_was, out)) != GZ_OK) return st;
     return op_after(c, k, out);
 }
 
@@ -5657,6 +5752,8 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
     gz_bytes_t v;
     chp_chan_t *k;
     gz_status_t st;
+    int said_tried = 0;
+    uint64_t said_was = 0;
     gz_che_msg_t *m = &p->msg;
     uint16_t kind = ev->u.message.kind;
     /* B9b: the host's open_channel for a channel of a round this member signed (O1) */
@@ -5678,6 +5775,11 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
     if (!k->active) return op_early(c, k, ev, out);                                          /* RULE-NODE:OP_PARKED_KEEPS */
     if (kind == 1052 && k->in_round && !k->opening && !held_bare(p, k)) return stop_heard(c, k, out);   /* RULE-NODE:STOP_HEARD */
     if (k->in_round && (k->opening || op_waits(c, k))) return op_message(c, k, ev, out);
+    /* the same lock as reestablish's, the other way: what came with a backup takes nothing either, whatever stopped it or did not */
+    if (k->in_round && k->from_backup) {                                                /* RULE-NODE:RESTORED_TAKES_NONE */
+        k->dropped++;
+        return log_line(out, "chan-drop", k, "why=restored");
+    }
     if (!decode(k, kind, ev->u.message.records, m)) {
         k->dropped++;
         return log_line(out, "chan-drop", k, "why=malformed");
@@ -5722,6 +5824,7 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
             k->open_stop_credit = dates[1];
         }
         if (k->role == GZ_CH_SIDE_MEMBER) k->started = 1;   /* its accept_channel answers this open */
+        said_tried = said_take(k, kind, ev->u.message.records, &said_was);
     }
     if (kind == 1032 && !held_bare(p, k)) return ready_take(c, k, m, out);
     if (paid_slot(p, k)) {
@@ -5746,13 +5849,16 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
         }
         pay_link(p, k);
         if ((st = pay_recv(c, k, out)) != GZ_OK) return st;
+        if (said_tried && (st = said_settle(k, said_was, out)) != GZ_OK) return st;
         return pay_commit_all(c, out);
     }
     if (held_bare(p, k)) {
         k->dropped++;
+        if (said_tried) (void)said_settle(k, said_was, NULL);
         return log_line(out, "chan-drop", k, "why=pay_held");   /* L-1 */
     }
     if ((st = engine_result(c, k, gz_che_recv(&k->e, m, &p->out), "recv", out)) != GZ_OK) return st;
+    if (said_tried && (st = said_settle(k, said_was, out)) != GZ_OK) return st;
     return commit_if_due(c, k, out);
 }
 
@@ -7612,6 +7718,7 @@ static gz_status_t chp_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     if (rec->type == CHP_REC_J1) return load_j1(c, rec);
     if (rec->type == CHP_REC_OPEN) return load_open(c, rec);
     if (rec->type == CHP_REC_TERMS) return load_terms(c, rec);
+    if (rec->type == CHP_REC_RESERVE) return load_said(c, rec);
     if (rec->type == CHP_REC_INDEX) return load_index(c, rec);
     if (rec->type == CHP_REC_LIVE) return load_live(c, rec);
     if (chan_snap_type(rec->type)) return load_batch(c, rec);

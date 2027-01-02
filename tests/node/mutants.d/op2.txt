@@ -68,6 +68,7 @@ op2-stop-why-running	core/node/chanpart.c	v.data[0] > CHP_STOP_OTHER || !k->snap
 op2-restored-asks-none	core/node/chanpart.c	            accepted = gz_lv_ask(&k->lv, &f, GZ_XQ_RESTORED) == GZ_LV_ASK_ACCEPT;	
 op2-late-restored-runs	core/node/chanpart.c	        stop_restored(k);                                                                    /* RULE-NODE:LIVE_RESTORED_STOPS */	
 op2-restored-reest	core/node/chanpart.c	    if (k->in_round && k->from_backup) return log_line(out, "chan-reest-held"	    if (0) return log_line(out, "chan-reest-held"
+op2-restored-takes	core/node/chanpart.c	    if (k->in_round && k->from_backup) {                                                /* RULE-NODE:RESTORED_TAKES_NONE */	    if (0) {
 op2-stop-early-lost	core/node/chanpart.c	        k->stop_early = 1; 	        
 op2-stop-early-unused	core/node/chanpart.c	        if (k->stop_early) chan_stop(k, CHP_STOP_OTHER); 	
 op2-told-then-restored	core/node/chanpart.c	    if (k->e.p.stopped) k->stop_why = CHP_STOP_RESTORED, k->stop_due = 1; 	

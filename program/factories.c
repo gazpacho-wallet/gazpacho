@@ -1029,7 +1029,8 @@ static void fac_json(const gzp_fac_t *f, const gzp_fac_ctx_t *x, gz_jw *w, int r
     gz_jw_knull(w, "exit");
     if (f->role == 0 && !strcmp(st, "live") && a.have_terms)
         gzp_api_exit_cost_json(w, gz_tree_member_profile(&a.o) == GZ_TREE_PROFILE_D2 ? &a.o : NULL,
-                               x ? x->planning_feerate : 0, a.members, GZ_TREE_LEAF_FORM_PAIR, 1);
+                               x ? x->planning_feerate : 0, a.members, GZ_TREE_LEAF_FORM_PAIR, 1,
+                               x && x->reserve ? x->reserve(x->lobby_ctx, f->scope) : GZP_RESERVE_UNKNOWN);
     else
         gz_jw_knull(w, "exit_cost");
     gz_jw_knull(w, "exit_progress");
