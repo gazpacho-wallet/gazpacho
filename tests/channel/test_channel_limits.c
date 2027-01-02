@@ -19,6 +19,8 @@
 #include "gazpacho/channel_standin.h"
 #include "gazpacho/node.h"
 #include "../check.h"
+static unsigned int LIM_FUNDING = 1000500;   /* the channel output: channel_sat + P(r) 500 (ch_world.h) */
+#define CHW_FUNDING LIM_FUNDING
 #include "sim_channel.h"
 
 #include <secp256k1.h>
@@ -137,6 +139,41 @@ static void pay(uint64_t amount)
     CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);
     CHECK(sim_sync(&S) == 0);
 }
+
+#if GZ_CH_RULE_OFF == 0
+/* ---- UNPROTECTED_MAX's own number (exit.md 4.6): 1 % of this channel is 30,000, and the cap is 10,000 ---- */
+static void cap_number(void)
+{
+    uint64_t id;
+    LIM_FUNDING = 3000500;
+    for (int copy = 0; copy < 2; copy++) {                         /* no copy acknowledged (L5); one that is lifts nothing (C3) */
+        start(0, 0);
+        env()->copy_any = (uint8_t)copy;
+        S.host.e->cfg.balance_cap = S.member.e->cfg.balance_cap = 0;   /* as shipped: the signers' cap is this number too */
+        CHECK(S.member.e->cfg.base.funding_amount - S.member.e->cfg.base.payout_reserve == 3000000);
+        CHECK(gz_che_unprotected_max(S.member.e) == 10000 && gz_che_unprotected_max(S.host.e) == 10000);
+        /* the host's side, asked before it offers */
+        CHECK(gz_che_offer_fits(S.host.e, 10000) && !gz_che_offer_fits(S.host.e, 10001));   /* kills ch-cap-number-low, ch-cap-number-high */
+        /* the member's, asked of what a host offers all the same */
+        S.host.e->cfg.balance_cap = UINT64_MAX;
+        CHECK(offer(10001, 900, &id) == GZ_CHE_WHY_COPY && S.member.e->p.own_state.n_htlcs == 0);
+        CHECK(offer(10000, 900, &id) == 0 && has_payment(&S.member.e->p.own_state, 10000));
+        CHECK(offer(1, 900, &id) == GZ_CHE_WHY_COPY);
+        S.host.e->cfg.balance_cap = 0;
+        CHECK(!gz_che_offer_fits(S.host.e, 1));
+        sim_free(&S);
+        /* the same held as a balance: 9,999 and one more pass, a second more does not */
+        start(0, 0);
+        env()->copy_any = (uint8_t)copy;
+        S.member.e->cfg.balance_cap = 0;
+        pay(9999);
+        CHECK(offer(2, 900, &id) == GZ_CHE_WHY_COPY && offer(1, 900, &id) == 0);
+        CHECK(S.member.e->p.own_state.member_balance == 9999);
+        sim_free(&S);
+    }
+    LIM_FUNDING = 1000500;
+}
+#endif
 
 /* The opt-in host reserve (terms.md 4.2a; tests 35 and 36), against a host that ignores it: 2,337 sat, C_leaf at
  * 10 sat/vB. HH-41 by amounts: in every commitment the member signed, what the host stands to lose is at least that,
@@ -943,6 +980,7 @@ int main(void)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
 #if GZ_CH_RULE_OFF == 0
+    cap_number();
     caps();
     host_reserve();
     reserve_and_fees();

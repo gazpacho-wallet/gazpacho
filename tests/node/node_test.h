@@ -480,6 +480,8 @@ typedef struct {
     size_t len;
 } h_arg_t;
 
+/* The request id of the next commands: a test that pays twice names each payment. */
+static const char *H_REQ = "req-1";
 static inline gz_status_t h_cmd(h_t *h, uint16_t code, const h_arg_t *args, size_t n)
 {
     static uint8_t buf[80000];
@@ -487,7 +489,7 @@ static inline gz_status_t h_cmd(h_t *h, uint16_t code, const h_arg_t *args, size
     size_t at = 0;
     gz_event_t ev;
     gz_put_u16(c2, code);
-    gz_rec_put(buf, sizeof buf, &at, 0, (const uint8_t *)"req-1", 5);
+    gz_rec_put(buf, sizeof buf, &at, 0, (const uint8_t *)H_REQ, strlen(H_REQ));
     gz_rec_put(buf, sizeof buf, &at, 8, c2, 2);
     for (size_t i = 0; i < n; i++) gz_rec_put(buf, sizeof buf, &at, args[i].type, args[i].v, args[i].len);
     memset(&ev, 0, sizeof ev);

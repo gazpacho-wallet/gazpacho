@@ -240,7 +240,7 @@ void gzp_usage(void)
         "  --test-withhold-result tier|complete   host: every round_tier_result and round_complete it would send\n"
         "                                is dropped (tier), or round_complete only (complete)\n"
         "  --test-unfinished-ms MS       member: an Unfinished round is Abandoned after MS, not an hour\n"
-        "  --test-pay-live               every channel taken as a design-2 factory's past the gate (payments)\n"
+        "  --test-pay-live               every stand-in channel taken as a design-2 factory's past the gate (payments)\n"
         "  --test-watch-by-hand          with --test-pay-live: a channel's funding watch is answered only by the\n"
         "                                test's chain-watch lines (synced, pending, failed), never taken as answered\n"
         "  --test-crash-before-record T  exit when a batch holding a record of type T (hex) is about to be saved:\n"

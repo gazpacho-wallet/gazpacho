@@ -948,19 +948,22 @@ static int sg_held_no(gz_zb_why_t *why, gz_zb_why_t w)
     return 0;
 }
 
-int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes, gz_zb_why_t *why)
+int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, uint32_t seat, size_t *n_nodes, gz_zb_why_t *why)
 {
     sg_d2_t *d = c->sg_d2;
     const gz_tree_proposal_t *p;
+    const gz_terms_outer_t *o;
     const slot_t *s;
     gz_zb_why_t w;
     uint8_t rule;
     int i, solo;
     *why = GZ_ZBW_NOT_HELD;
-    if (!d || !r || !r->def.design2 || r->me < 1 || r->me >= r->def.n_participants || r->def.n_items > GZ_NODE_MAX_TREE) return 0;
+    if (!d || !r || !r->def.design2 || seat < 1 || seat >= r->def.n_participants || r->def.n_items > GZ_NODE_MAX_TREE) return 0;
     if ((i = sg_slot(c, r->def.outer_digest)) < 0) return 0;
     s = &c->slots[i];
-    if (s->host || !s->lobby.m.have_terms || !s->lobby.m.payout_records) return 0;
+    if (r->me != (s->host ? 0u : seat)) return 0;                                            /* RULE-NODE:ZB_SEAT */
+    if (!s->host && (!s->lobby.m.have_terms || !s->lobby.m.payout_records)) return 0;
+    o = s->host ? &s->lobby.h.terms : &s->lobby.m.terms;
     if (!gz_sign_decode(r->proposal, r->proposal_len, &d->msg) || d->msg.kind != GZ_KIND_ROUND_PROPOSE ||
         !sg_same(d->msg.scope, r->def.outer_digest, 32) ||
         gz_rmsg_propose_decode(d->msg.records, d->msg.records_len, &d->prop) != GZ_RMSG_OK)
@@ -969,15 +972,16 @@ int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes, gz_zb
     /* P4: a proposal with record 54 or 56 is the solo tree's or no tree at all; every other is read as before */
     solo = p->has_leaf_form || p->has_slot_kinds;
     if (!p->has_distribution) return sg_held_no(why, GZ_ZBW_RECORDS);
+    if (s->host && !solo) return sg_held_no(why, GZ_ZBW_RECORDS);   /* a host answers for a solo tree alone */   /* RULE-NODE:ZB_HOST_SOLO_ONLY */
     if (solo) {
-        if ((w = sg_build_in_solo(c, &s->lobby.m.terms, p, &d->prm, &d->bi)) != GZ_ZBW_OK) return sg_held_no(why, w);
+        if ((w = sg_build_in_solo(c, o, p, &d->prm, &d->bi)) != GZ_ZBW_OK) return sg_held_no(why, w);
         /* the round is this proposal's: as many participants, and the payouts' lock time E (record 24) */
         if (p->n_participants != r->def.n_participants) return sg_held_no(why, GZ_ZBW_RECORDS);   /* RULE-NODE:ZB_SOLO_PARTICIPANTS */
         if (p->end_height != r->def.end_height) return sg_held_no(why, GZ_ZBW_RECORDS);           /* RULE-NODE:ZB_SOLO_END_HEIGHT */
-        /* the key at the member's seat is the one it holds for this lobby, as the exit's start asks (sg_exit_round) */
-        if (!sg_same(p->participants[r->me].factory_key, s->lobby.m.factory_key, 33))
+        /* the key at this side's own seat is the one it holds for this lobby, as the exit's start asks (sg_exit_round) */
+        if (!sg_same(p->participants[r->me].factory_key, s->host ? s->lobby.h.me.factory_key : s->lobby.m.factory_key, 33))
             return sg_held_no(why, GZ_ZBW_OWN_KEY);                                     /* RULE-NODE:ZB_SOLO_OWN_KEY */
-    } else if (!sg_build_in(c, &s->lobby.m.terms, p, &d->prm, &d->bi)) {
+    } else if (!sg_build_in(c, o, p, &d->prm, &d->bi)) {
         /* records that name no rule, or a rule that gives no tree under these terms */
         return sg_held_no(why, gz_tree_proposal_rule(p, GZ_TREE_PROFILE_D2, &rule) ? GZ_ZBW_REBUILD : GZ_ZBW_RECORDS);
     }
@@ -998,8 +1002,9 @@ int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes, gz_zb
     d->held.bi = &d->bi;
     d->held.crypto = sg_crypto(c);
     d->held.end_height = r->def.end_height;
-    d->held.own = (uint32_t)r->me - 1u;
-    d->held.own_script = s->lobby.m.payout_script;
+    d->held.own = seat - 1u;
+    /* the member's own script; at the host, the script record 64 names for that member (gz_tree_solo_records: one each) */
+    d->held.own_script = s->host ? p->payout_scripts[seat - 1u] : s->lobby.m.payout_script;   /* RULE-NODE:ZB_HOST_SCRIPT */
     d->held.held_tx = d->held_tx;
     d->held.held_len = d->held_len;
     d->held.n_held = r->def.n_items;
@@ -1919,6 +1924,9 @@ gz_status_t gz_sg_init(gz_node_t *c)
     sc.commit0 = sg_commit0;        /* G2 (B9-5): the channel part's answer; design-2 rounds only */
     sc.held = sg_held;              /* G2 (B9-2): payouts_held in the ack's batch; design-2 rounds only */
     sc.reserve = sg_reserve;        /* R3 (B9-2): the channel's index in the first partial signatures' batch */
+#ifdef GZ_TEST_KINDS
+    sc.keep = gz_chp_keeps_round;   /* a channel's factory stays readable for the zero-balance gate (D-fix462-1) */
+#endif
     sc.hook_ctx = c;
     if (gz_sign_init(c->sign, &sc, &c->ports, c->incarnation) != GZ_OK) return GZ_ERR_ARGUMENT;
     c->sign_on = 1;

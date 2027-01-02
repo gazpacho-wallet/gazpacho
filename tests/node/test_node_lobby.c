@@ -618,6 +618,9 @@ static int rs_count(int n, uint64_t f)
 /* What node `n` did since log entry `from`: its sends go on their way, its
  * CONNECTs and DISCONNECTs change the connections, its timers are kept. The
  * payloads are still in the node's list here. */
+#define RAW_KEPT 8
+static char RAW_LINE[NN][RAW_KEPT][1000];   /* each node's last chan-own-raw lines, whole (the log keeps 160 characters) */
+static unsigned RAW_NEXT[NN];
 static void post(int n, size_t from)
 {
     h_t *h = &N[n];
@@ -672,6 +675,8 @@ static void post(int n, size_t from)
                 c->up = -1;
                 c->closer = n;
             }
+        } else if (a->kind == GZ_ACTION_NOTIFY && a->u.notify.code == GZ_NOTIFY_LOG && !strncmp(h->log[i].text, "chan-own-raw", 12)) {
+            h_text(a->u.notify.bytes, 0, RAW_LINE[n][RAW_NEXT[n]++ % RAW_KEPT], sizeof RAW_LINE[0][0]);
         } else if (a->kind == GZ_ACTION_NOTIFY && a->u.notify.code == GZ_NOTIFY_COMMAND_RESULT) {
             RES_LEN[n] = a->u.notify.bytes.len <= sizeof RES[0] ? a->u.notify.bytes.len : 0;
             if (RES_LEN[n]) memcpy(RES[n], a->u.notify.bytes.data, RES_LEN[n]);
@@ -1356,6 +1361,7 @@ typedef struct {
  * after T1's (a different lobby for each `plus`); T2 for it. */
 static uint8_t W_TREE_DESIGN;   /* B9-1: term 40 of the next make_terms (0: absent, INTERIM) */
 static uint16_t W_CLAIM_DELAY = 144;   /* term 44 of the next make_terms of a design-2 lobby (0: absent) */
+static uint64_t W_CHANNEL_SAT;  /* channel_sat of the next make_terms (0: T1's 100,000) */
 static uint32_t W_RATE;         /* term 32 of the next make_terms, sat/kvB (0: T1's 100) */
 static void make_terms(terms_t *t, uint16_t target, uint16_t minimum, uint32_t plus)
 {
@@ -1378,6 +1384,7 @@ static void make_terms(terms_t *t, uint16_t target, uint16_t minimum, uint32_t p
     o.tree_design = W_TREE_DESIGN;
     o.claim_delay = W_TREE_DESIGN == 2 ? W_CLAIM_DELAY : 0;
     if (W_RATE) o.tree_feerate = W_RATE;
+    if (W_CHANNEL_SAT) o.channel_sat = W_CHANNEL_SAT;
     t->on = gz_terms_encode_outer(&o, t->outer, sizeof t->outer);
     CHECK(t->on > 0);
     gz_terms_outer_digest(t->outer, t->on, t->scope);
@@ -6440,6 +6447,8 @@ static void (*CT_BEFORE_JOIN)(void);   /* what member 1's person sets before the
  * solo-tree one, built by hand from the tree library's solo builder as signer/tests/test_signer_hold.c does (no host
  * proposes record 54 before the switch): record 54 = 1, no 52, no 56, the tree in ZD_T and its payouts in ZD_PS. */
 static int ZD_SOLO;
+/* Payments on (chan_pay_on.h): node 3, which op_rounds seats at 3 when node 1 is at 2, is a whole node too. */
+static int ZD_TWO;
 #define ZD_SOLO_E 5000u
 static uint8_t ZD_SOLO_KEYS[3][33];
 
@@ -6519,15 +6528,18 @@ static void zd_gate_at(uint32_t seat)
     ZD_IDX_REFUSE = 0;
     if (CT_BODY) {
         FC_ON[0] = FC_ON[1] = 3;
+        FC_ON[3] = ZD_TWO ? 3 : 0;
         w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
         FC_ON[0] = 0;
     } else {
         w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
     }
     w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
-    for (int n = 2; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    if (ZD_TWO) w_node_engine(3, 3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    else w_node(3, 3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
     W_PAYOUT = 0;
-    FC_ON[1] = 0;
+    FC_ON[1] = FC_ON[3] = 0;
     for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
     W_TREE_DESIGN = 2;
     make_terms(&t, 3, 3, 4300 + seat);
@@ -6561,6 +6573,7 @@ static void zd_gate_at(uint32_t seat)
     }
     for (uint32_t m = 0; m < 3; m++) {
         if (m == seat - 1) { memcpy(scripts[m], s->lobby.m.payout_script, 34); continue; }
+        if (ZD_TWO && m == 2) { memcpy(scripts[m], slot(3, &t)->lobby.m.payout_script, 34); continue; }
         scripts[m][0] = 0x51; scripts[m][1] = 0x20;
         memcpy(scripts[m] + 2, parts[m + 1].factory_key + 1, 32);
     }
@@ -10612,6 +10625,9 @@ static void test_chan_commit0_hook(void)
 #include "chan_opening.h" /* B9b: the openings O1 to O4 inside the creation round */
 #include "chan_ready.h"   /* B9b, part two: channel_ready at Live */
 #include "chan_solo.h"    /* CN-1a: a solo tree's channel on its own output of the last tree transaction */
+#if SC_ON
+#include "chan_pay_on.h"  /* payments on, by the zero-balance gate */
+#endif
 #include "solo_walk.h"    /* exit.md 6.4a: that member's end date in the whole node */
 #include "hostrec_solo.h" /* rows 15 and 16: the host's recovery over its own channels, its plan saved by the node */
 #include "solo_gate.h"    /* P4: the zero-balance gate on a held solo round (HH-42) */
@@ -14613,8 +14629,15 @@ static void test_breach_duty_held(void)
     ix_free(&h);
 }
 
+#ifdef PLAN_AND_WALK
+int plan_and_walk_main(int argc, char **argv);   /* test_node_planfirst.c, built into test_node_solo */
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef PLAN_AND_WALK
+    if (argc > 1 && !strcmp(argv[1], "plan-and-walk")) return plan_and_walk_main(argc - 1, argv + 1);   /* node_plan_and_walk */
+#endif
     if (argc > 1 && !strcmp(argv[1], "opening")) {   /* the ctest hostile_channel_opening (HH-33) */
         RUN_COUNTED(test_chan_opening);
         CHECK(LG_ERRORS == 0);
@@ -14631,6 +14654,16 @@ int main(int argc, char **argv)
         CHECK(LG_ERRORS == 0);
         return check_done();
     }
+#if SC_ON
+    if (argc > 1 && !strcmp(argv[1], "pay-on")) {   /* the ctests hostile_payments_on and _lost (HH-47), a part each */
+        const int part = argc > 2 ? atoi(argv[2]) : 0;   /* 0: both */
+        CHECK(part >= 0 && part <= 2);
+        if (part != 2) RUN_COUNTED(test_pay_on);
+        if (part != 1) RUN_COUNTED(test_pay_on_lost);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
+#endif
     if (argc > 1 && !strcmp(argv[1], "solo")) {   /* the ctests hostile_solo_channel and node_solo_locked */
         RUN_COUNTED(test_chan_solo);
         RUN_COUNTED(test_hostrec_solo);

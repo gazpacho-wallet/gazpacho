@@ -43,6 +43,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ["GZ_TEST_SOLO"] = "1"
 import d2_hostgone_regtest as hg  # noqa: E402
 import exit_regtest as xr  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
 
 FUNDING = 401783
 DIST = [100380, 100379, 100379, 100379]
@@ -325,7 +327,7 @@ def main():
         B = hg.Node(bindir, os.path.join(work, "b"), connect=p2p)
         A.rpc("createwallet", xr.WALLET)
         addr = A.rpc("getnewaddress", wallet=xr.WALLET)
-        A.rpc("generatetoaddress", 101, addr)
+        mine_blocks(A.rpc, 101, addr)
         hg.wait("the members' node", lambda: B.rpc("getbestblockhash") == A.rpc("getbestblockhash"))
         for s in chosen:
             SCENARIOS[s](A, B, addr, tool, work, solo)

@@ -1,5 +1,5 @@
 {
- "about": "Seconds each test takes in CI's job(s) for this build (ctest -LE slow, 4 at a time on a 4-core runner): the larger time of the merge-queue runs 53053621621 (green) and 53083356464 (cancelled late; all its build, clang and MemorySanitizer shards had finished). Refresh: python3 -I tools/ctest-weights.py clang-asan --run RUN_ID [--run RUN_ID ...] (read job by job); read by tools/ctest-shard.py --weights, which counts a test with PROCESSORS 2 (exit_mutants_1 to 14) as two. A test missing here counts as default_s. 'estimated' lists the weights not yet measured in CI: channel_refusals_broken0 to 5, six parts of what those runs ran as three: each the old part's time times the new part's share of it under memcheck (tools/valgrind-weights.json). Refresh them from the first green run with the six parts. node_hostrec with #464's new cases (2027-01-01) is an estimate too: the measured 46 s times its processor time on the build server with the cases over the time before them (136 s over 81 s). The saved plan before a funding (2027-01-01): node_planfirst and node_planfirst_release are estimates until the next refresh: measured under gcc's ASan and UBSan on the build server (47 s of processor time, 54 s elapsed), rounded up for clang's; the release twin ten times its 0.2 s. The twins on the test builds' copies (solocopy_*, tree_checks_solocopy; 2027-01-02) are estimates until the next refresh: each its original's weight, tree_checks_solocopy 1.13 times tree_checks' (its processor time over the original's). solo_flag_refused is an estimate too: 42 s of processor time on the build server, two at a time.",
+ "about": "Seconds each test takes in CI's job(s) for this build (ctest -LE slow, 4 at a time on a 4-core runner): the larger time of the merge-queue runs 53053621621 (green) and 53083356464 (cancelled late; all its build, clang and MemorySanitizer shards had finished). Refresh: python3 -I tools/ctest-weights.py clang-asan --run RUN_ID [--run RUN_ID ...] (read job by job); read by tools/ctest-shard.py --weights, which counts a test with PROCESSORS 2 (exit_mutants_1 to 14) as two. A test missing here counts as default_s. 'estimated' lists the weights not yet measured in CI: channel_refusals_broken0 to 5, six parts of what those runs ran as three: each the old part's time times the new part's share of it under memcheck (tools/valgrind-weights.json). Refresh them from the first green run with the six parts. node_hostrec with #464's new cases (2027-01-01) is an estimate too: the measured 46 s times its processor time on the build server with the cases over the time before them (136 s over 81 s). The saved plan before a funding (2027-01-01): node_planfirst and node_planfirst_release are estimates until the next refresh: measured under gcc's ASan and UBSan on the build server (47 s of processor time, 54 s elapsed), rounded up for clang's; the release twin ten times its 0.2 s. The first payments (2027-01-02): hostile_payments_on and hostile_payments_on_lost are estimates until the next refresh: 168 s for the two in one run on a CI runner, gcc's build (53240424197), shared 42 to 58 as their processor times are. The twins on the test builds' copies (solocopy_*, tree_checks_solocopy; 2027-01-02) are estimates until the next refresh: each its original's weight, tree_checks_solocopy 1.13 times tree_checks' (its processor time over the original's). solo_flag_refused is an estimate too: 42 s of processor time on the build server, two at a time.",
  "default_s": 14,
  "estimated": [
   "channel_refusals_broken0",
@@ -11,6 +11,8 @@
   "node_hostrec",
   "node_planfirst",
   "node_planfirst_release",
+  "hostile_payments_on",
+  "hostile_payments_on_lost",
   "solo_flag_refused",
   "solocopy_ax_drop_signer_1",
   "solocopy_ax_drop_signer_17",
@@ -285,6 +287,8 @@
   "hostile_host_recovery": 11,
   "hostile_leave": 1,
   "hostile_never_fund": 1,
+  "hostile_payments_on": 71,
+  "hostile_payments_on_lost": 98,
   "hostile_reorg_buried": 1,
   "hostile_reorg_unburied": 1,
   "hostile_replace_funding": 1,
