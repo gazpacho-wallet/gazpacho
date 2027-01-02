@@ -179,7 +179,7 @@ def main():
     if r.returncode:
         print("test_pay_states failed (%d)" % r.returncode)
         return 1
-    a = dict(docs=read("docs", "ux", "PAYMENT-STATES.md"), words=read("web", "js", "words.js"),
+    a = dict(docs=read("docs/ux/PAYMENT-STATES.md"), words=read("web", "js", "words.js"),
              view_h=read("core", "gazpacho", "include", "gazpacho", "view.h"), payment_h=read("core", "payment", "include", "gazpacho", "payment.h"),
              chanpart_c=read("core", "node", "chanpart.c"), lines=r.stdout.splitlines())
     bad = problems(**a)

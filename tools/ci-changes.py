@@ -88,6 +88,8 @@ GROUP_NEVER = re.compile(r"(^|/)tests?/|^fuzz/")
 #   docs/AFTER-1.0.md    afterlist_check (tests/tools/test_afterlist.py)
 #   spec/safety-rule.md  ax_register (tools/check-ax-register.py; it also
 #                        reads PRESIGN-MAP.md)
+#   docs/ux/PAYMENT-STATES.md
+#                        program_pay_states (tests/program/pay_states.py)
 # tests/tools/test_ci_changes.py scans the ctest registrations and the
 # scripts they run, and fails when a test reads a document missing here.
 # (tests/hostile/expected-red.txt, which the same check reads, is under a
@@ -95,7 +97,7 @@ GROUP_NEVER = re.compile(r"(^|/)tests?/|^fuzz/")
 TEST_INPUTS = frozenset({"spec/journal.md", "spec/watchtower.md", "spec/messages.md", "spec/rules.md",
                          "spec/diagnostics.md", "docs/design-2026-12/THREAT-MODEL-2.md",
                          "docs/design-2026-12/PRESIGN-MAP.md",
-                         "docs/AFTER-1.0.md", "spec/safety-rule.md"})
+                         "docs/AFTER-1.0.md", "spec/safety-rule.md", "docs/ux/PAYMENT-STATES.md"})
 # The hostile suite (THREAT-MODEL-2 5; docs/TESTING.md, the hostile-first
 # rule): its cheap checks run in every targeted pull request, whatever the
 # area; a change to the suite's own files (its cases, its list of expected
