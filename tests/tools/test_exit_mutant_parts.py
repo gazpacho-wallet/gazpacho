@@ -76,7 +76,7 @@ def main():
         rc, _, err = listed("--part", bad)
         check(rc != 0 and "--part wants K/N" in err, "--part %s is refused" % bad)
 
-    # ci.yml checks that the clang plain build registers the six parts.
+    # ci.yml checks that the clang plain build registers every part.
     ci = open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8").read()
     check("-R '^exit_mutants_[0-9]+$' | grep -q 'Total Tests: %d$'" % n in ci,
           "ci.yml's 'exit mutation list ran here' step counts %d parts" % n)

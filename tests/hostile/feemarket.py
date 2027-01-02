@@ -75,6 +75,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "program"))
+from mine_blocks import mine_blocks  # noqa: E402
 
 BLOCK_WEIGHT = 40000                    # WU: a compressed block, 8,000 vB of transactions
 RESERVED_WEIGHT = 8000                  # WU kept for the coinbase (-blockreservedweight, Core 29's default)
@@ -372,7 +373,7 @@ def selftest(bindir, work):
     try:
         node.wallet("miner")
         maddr = node.address("miner")
-        node.rpc("generatetoaddress", 110, maddr)
+        mine_blocks(node.rpc, 110, maddr)
         # The guard: a node that says it is not on regtest is refused before anything is sent.
         class Liar:
             def rpc(self, method, *p, **k):
@@ -429,7 +430,7 @@ def selftest(bindir, work):
     big = regtest_kit.Node(bindir, work, "bitcoind-full", listen=False)
     try:
         big.wallet("miner")
-        big.rpc("generatetoaddress", 110, big.address("miner"))
+        mine_blocks(big.rpc, 110, big.address("miner"))
         fm = FeeMarket(big)
         fm.prepare("1@5", fund_from="miner")
         try:
