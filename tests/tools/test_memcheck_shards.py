@@ -312,6 +312,8 @@ def test_twins():
     twins = {"solocopy_" + n: n for n in named}
     twins.update({t: t[len("solocopy_"):] for t in weighed if t.startswith("solocopy_")})
     twins.update({t: t[:-len("_solocopy")] for t in weighed if t.endswith("_solocopy")})
+    # a twin registered in a loop has no whole name there, and a new one no weight yet: every test of the signer in ARGS has one
+    twins.update({"solocopy_" + n: n for n in (a.split("=", 1)[0] for a in cv.ARGS) if re.match(r"(?:test_|hostile_)?signer", n)})
     check(len(named) >= 15 and len(twins) >= 30, "the twins are read (%d named, %d in all)" % (len(named), len(twins)))
     got = twins_without(cv.ARGS, twins)
     check(got == [], "ci-valgrind gives every twin the case of its original (without: %s)" % got)

@@ -8,13 +8,14 @@
   "channel_refusals_broken3",
   "channel_refusals_broken4",
   "channel_refusals_broken5",
-  "node_hostrec",
   "hostile_hh46_paid_twice",
-  "test_payment_payer",
-  "node_planfirst",
-  "node_planfirst_release",
   "hostile_payments_on",
   "hostile_payments_on_lost",
+  "node_hostrec",
+  "node_planfirst",
+  "node_planfirst_release",
+  "program_wport",
+  "test_payment_payer",
   "solocopy_ax_drop_signer_1",
   "solocopy_ax_drop_signer_17",
   "solocopy_ax_drop_signer_2",
@@ -47,8 +48,7 @@
   "solocopy_test_signer_chan_sign_off35",
   "solocopy_test_signer_chan_sign_off8",
   "solocopy_test_signer_chan_sign_off9",
-  "tree_checks_solocopy",
-  "program_wport"
+  "tree_checks_solocopy"
  ],
  "tests": {
   "action": 1,
