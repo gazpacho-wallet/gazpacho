@@ -330,11 +330,15 @@ lib=$<TARGET_LINKER_FILE:gazpacho_channel>;$<TARGET_LINKER_FILE:gazpacho_signing
   # Since 2026-12-30 the list holds 1,215 and the largest part 216 (18 %): by
   # the same time a mutant about 2 x 0.18 x 922 x 1,215 / 736 = 541 s, 45 % of
   # the limit, an estimate until a full CI run times the parts (rev449f N-2).
+  # Fourteen parts since 2027-01-01: with 1,313 mutants part 2 of six held 234
+  # and took 995 s in clang plain, 83 % of the limit, over the 80 % at which
+  # tools/check-test-times.py fails (merge-queue run 53195729065). Of fourteen
+  # the largest holds 108: 459 s at that run's time a mutant, 38 %.
   # A part that nears the limit is answered with more parts, never a longer
   # limit.
   # tests/tools/test_exit_mutant_parts.py checks that the parts hold every
   # mutant exactly once.
-  set(GZ_EXIT_MUTANT_PARTS 6)
+  set(GZ_EXIT_MUTANT_PARTS 14)
   foreach(k RANGE 1 ${GZ_EXIT_MUTANT_PARTS})
     add_test(NAME exit_mutants_${k}
       COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tools/mutate-exit.py --cfg ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg

@@ -915,9 +915,9 @@ jobs:
         # The shards' lists (checked in "clang (plain)") show it ran in one.
         if: matrix.shard == 1
         run: |
-          # six parts since 2026-12-25 (core/exit/CMakeLists.txt, GZ_EXIT_MUTANT_PARTS)
-          ctest --test-dir build -N -R '^exit_mutants_[0-9]+$' | grep -q 'Total Tests: 6$' ||
-            { echo "::error::exit_mutants_1 to _6 missing from the clang plain build"; exit 1; }
+          # fourteen parts since 2027-01-01, six before (core/exit/CMakeLists.txt, GZ_EXIT_MUTANT_PARTS)
+          ctest --test-dir build -N -R '^exit_mutants_[0-9]+$' | grep -q 'Total Tests: 14$' ||
+            { echo "::error::exit_mutants_1 to _14 missing from the clang plain build"; exit 1; }
       - name: Keep this shard's test list
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1133,7 +1133,7 @@ jobs:
         with:
           config: msan
       - name: This shard's tests
-        # exit_mutants (its parts exit_mutants_1 to _6) is not defined in this build (core/exit/CMakeLists.txt):
+        # exit_mutants (its parts exit_mutants_1 to _14) is not defined in this build (core/exit/CMakeLists.txt):
         # under MSan it took 939, 943 and 649 s on the last three green
         # merge-queue runs and timed out at its 1200 s limit in run
         # 49192855795. It runs un-instrumented in "build (OFF)" and
