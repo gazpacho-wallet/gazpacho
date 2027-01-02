@@ -52,7 +52,7 @@ from slice1 import Regtest, bury  # noqa: E402
 
 check = S.check
 TERM_FEE_BASE, TERM_FEE_PPM = 66, 68              # terms.md 4.6, in the current values
-LAST_SAT = {"m1": 300, "m2": 100, "m3": 100, "host": 100}     # what each pays at its last height: m1, at the cap, pays first
+LAST_SAT = {"m1": 300, "m2": 100, "m3": 100, "host": 100}     # what each pays at its last height
 WIND_DOWN = 36                                    # lobby.T1's, as written there
 
 
@@ -131,6 +131,16 @@ class Factory(P.Steps):
                 self.check(all(said), "%s's channel has its terms and its channel_ready at %s (%s)" % (n, who, said))
 
 
+def no_idle_lock(r, f):
+    """Each member's idle lock set to never, a test network's setting (local-api.md 4.10 IL-2), as its person would: signed in
+    afresh, the new value said twice. This run is longer than the 900 s after which a wallet nobody touches locks itself, and
+    a locked member makes no invoice and is paid nothing. It is saved, so a member started again has it too."""
+    for n in f.members:
+        said = PW.Api(r.w.ports[n]).call("PATCH", "/settings/application", {"wallet_lock_after_idle_s": None,
+                                         "confirm_wallet_lock_after_idle_s": None}, user=True)
+        check(said == (200, {"wallet_lock_after_idle_s": None}), "%s's wallet is set not to lock itself (%s)" % (n, said))
+
+
 def end_date(r, f):
     """In both runs, before anything is paid: E is the host's word, so every other party is asked for its own. Each saved
     it in its proposal, and each running program counts a channel to it by that channel's terms: a member that is
@@ -170,19 +180,17 @@ def the_dates(r, f):
     if not check(not bad and r.clock.net.tip() < plan[0][0], "every last payment comes before E - %d, the first start the notices name, and "
                  "is still ahead at E - %d (%s)" % (r.E - first, r.E - r.clock.net.tip(), bad)):
         return None
-    invs = {}
-
-    def invoice(n):
-        """n's invoice for what is refused later: made once, and by a member at the cap only after it has paid."""
-        invs[n] = inv = f.invoice(n, 100, expires=P.WEEK)
-        if inv is None:
-            return False
-        c = int.from_bytes(inv[73:77], "big")
-        return check(c == RD.invoice_c(f.depth[n]), "%s's invoice asks for %d blocks (%d)" % (n, RD.invoice_c(f.depth[n]), c))
-
-    full = [n for n in f.members if f.book.bal[n] + 100 > f.book.cap]
-    if not all([invoice(n) for n in f.members if n not in full]):
+    # A member at the cap (m1, after the refusals) can make no invoice and be paid nothing: it pays once first, whoever is
+    # alone on the root and so whoever's last payment comes first.
+    for n in [n for n in f.members if f.book.bal[n] + 200 > f.book.cap]:
+        if not check(f.pay(n, next(x for x in f.members if x != n), LAST_SAT[n]), "%s, at the cap, pays before the dates" % n):
+            return None
+    invs = {n: f.invoice(n, 100, expires=P.WEEK) for n in f.members}
+    if not all(invs.values()):
         return None
+    for n, inv in invs.items():
+        c = int.from_bytes(inv[73:77], "big")
+        check(c == RD.invoice_c(f.depth[n]), "%s's invoice asks for %d blocks (%d)" % (n, RD.invoice_c(f.depth[n]), c))
 
     def refused(payer, payee, when):
         if payer == "host":
@@ -198,8 +206,6 @@ def the_dates(r, f):
             refused(payer, payee, at)
         elif not check((f.host_pay(payee, sat, block=False) is not None) if payer == "host" else f.pay(payer, payee, sat, block=False),
                        "%s %s still pays %s" % (at, payer, payee)):
-            return None
-        elif payer in full and payer not in invs and not invoice(payer):
             return None
         check(r.clock.net.tip() == height, "no block came between")
     if not r.to(first - 1):
@@ -344,6 +350,7 @@ def case(exe, work, rt, name, folder, host_stays):
         if not S.restart_all(r):
             return
         f = Factory(r)
+        no_idle_lock(r, f)
         end_date(r, f)
         ok, said = PW.shows(r.w.ports["host"], {(r.funding, 1): r.change[1]})
         r.ok(ok, "the host's own wallet holds the change, %d, and no other coin (%s)" % (r.change[1], said))

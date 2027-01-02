@@ -201,12 +201,15 @@ class Api:
                 return
             time.sleep((j or {}).get("params", {}).get("retry_after_s", 0.3) + 0.1)
 
-    def call(self, method, path, body=None):
+    def call(self, method, path, body=None, user=False):
+        """user: as a person's own click sends it."""
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
         h = {"Origin": "http://127.0.0.1:%d" % self.port, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors",
              "Sec-Fetch-Dest": "empty", "Content-Type": "application/json"}
         if self.session:
             h["X-Gazpacho-Session"] = self.session
+        if user:
+            h["X-Gazpacho-User"] = "1"
         try:
             c.request(method, "/api/v1" + path, body=None if body is None else json.dumps(body), headers=h)
             r = c.getresponse()
