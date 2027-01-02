@@ -142,6 +142,39 @@ int main(void)
         }
     }
 
+    /* force_notice (messages.md 15.1): host to member, records 2, 4 and 6 each required and of one size. Their
+     * values are the node's to check. */
+    {
+        static const uint8_t v[5] = {0, 5, 9, 16, 1};
+        static const struct { int n2, n4, n6; gz_env_verdict_t want; } cs[] = {   /* -1: absent */
+            {4, 4, 1, GZ_ENV_DELIVER},                                   /* kills notice-env-row */
+            {-1, 4, 1, GZ_ENV_REFUSE},                                   /* kills notice-env-need-from */
+            {4, -1, 1, GZ_ENV_REFUSE},                                   /* kills notice-env-need-by */
+            {4, 4, -1, GZ_ENV_REFUSE},                                   /* kills notice-env-need-why */
+            {3, 4, 1, GZ_ENV_REFUSE}, {5, 4, 1, GZ_ENV_REFUSE},          /* kills notice-env-size-from */
+            {4, 3, 1, GZ_ENV_REFUSE}, {4, 5, 1, GZ_ENV_REFUSE},          /* kills notice-env-size-by */
+            {4, 4, 0, GZ_ENV_REFUSE}, {4, 4, 2, GZ_ENV_REFUSE}};         /* kills notice-env-size-why */
+        uint8_t nb[64];
+        gz_tlv_writer_t nw;
+        CHECK(GZ_ENV_KIND_FORCE_NOTICE == 257);
+        for (size_t c = 0; c < sizeof cs / sizeof cs[0]; c++) {
+            gz_tlv_writer_init(&nw, nb, sizeof nb);
+            if (cs[c].n2 >= 0) gz_tlv_put(&nw, 2, v, (size_t)cs[c].n2);
+            if (cs[c].n4 >= 0) gz_tlv_put(&nw, 4, v, (size_t)cs[c].n4);
+            if (cs[c].n6 >= 0) gz_tlv_put(&nw, 6, v, (size_t)cs[c].n6);
+            CHECK(nw.err == GZ_FRAME_OK);
+            CHECK(gz_env_check(GZ_ENV_KIND_FORCE_NOTICE, scope, nb, nw.len, GZ_ENV_AT_MEMBER, NULL) == cs[c].want);
+            CHECK(gz_env_check(GZ_ENV_KIND_FORCE_NOTICE, scope, nb, nw.len, GZ_ENV_AT_HOST, NULL) == GZ_ENV_REFUSE);   /* kills notice-env-way */
+        }
+        /* An unknown odd record after them is passed on, an unknown even one refused. */
+        for (int t = 7; t <= 8; t++) {
+            gz_tlv_writer_init(&nw, nb, sizeof nb);
+            gz_tlv_put(&nw, 2, v, 4); gz_tlv_put(&nw, 4, v, 4); gz_tlv_put(&nw, 6, v, 1); gz_tlv_put(&nw, (uint64_t)t, v, 2);
+            CHECK(gz_env_check(GZ_ENV_KIND_FORCE_NOTICE, scope, nb, nw.len, GZ_ENV_AT_MEMBER, NULL) ==
+                  (t & 1 ? GZ_ENV_DELIVER : GZ_ENV_REFUSE));
+        }
+    }
+
     /* Through the transport, both ways, kind and scope intact. */
     host = mk(0x21);
     mem = mk(0x11);

@@ -1,0 +1,10 @@
+# The host's notice that a forced exit is planned (force_notice, messages.md 15.1) at the transport's table: its row, its
+# direction and each record's requirement and size. Each is killed by net_test_kind (tests/net/test_testkind.c).
+notice-env-row	ports/net/envelope.c	    K(GZ_ENV_KIND_FORCE_NOTICE, DIR_H2M, R_FORCE_NOTICE),	    K(259, DIR_H2M, R_FORCE_NOTICE),
+notice-env-way	ports/net/envelope.c	K(GZ_ENV_KIND_FORCE_NOTICE, DIR_H2M, R_FORCE_NOTICE)	K(GZ_ENV_KIND_FORCE_NOTICE, DIR_EITHER, R_FORCE_NOTICE)
+notice-env-need-from	ports/net/envelope.c	R_FORCE_NOTICE[] = {FIX(2, 4, 1), FIX(4, 4, 1), FIX(6, 1, 1)}	R_FORCE_NOTICE[] = {FIX(2, 4, 0), FIX(4, 4, 1), FIX(6, 1, 1)}
+notice-env-need-by	ports/net/envelope.c	R_FORCE_NOTICE[] = {FIX(2, 4, 1), FIX(4, 4, 1), FIX(6, 1, 1)}	R_FORCE_NOTICE[] = {FIX(2, 4, 1), FIX(4, 4, 0), FIX(6, 1, 1)}
+notice-env-need-why	ports/net/envelope.c	R_FORCE_NOTICE[] = {FIX(2, 4, 1), FIX(4, 4, 1), FIX(6, 1, 1)}	R_FORCE_NOTICE[] = {FIX(2, 4, 1), FIX(4, 4, 1), FIX(6, 1, 0)}
+notice-env-size-from	ports/net/envelope.c	R_FORCE_NOTICE[] = {FIX(2, 4, 1), FIX(4, 4, 1), FIX(6, 1, 1)}	R_FORCE_NOTICE[] = {RANGE(2, 3, 5, 1, CHK_NONE), FIX(4, 4, 1), FIX(6, 1, 1)}
+notice-env-size-by	ports/net/envelope.c	R_FORCE_NOTICE[] = {FIX(2, 4, 1), FIX(4, 4, 1), FIX(6, 1, 1)}	R_FORCE_NOTICE[] = {FIX(2, 4, 1), RANGE(4, 3, 5, 1, CHK_NONE), FIX(6, 1, 1)}
+notice-env-size-why	ports/net/envelope.c	R_FORCE_NOTICE[] = {FIX(2, 4, 1), FIX(4, 4, 1), FIX(6, 1, 1)}	R_FORCE_NOTICE[] = {FIX(2, 4, 1), FIX(4, 4, 1), RANGE(6, 0, 2, 1, CHK_NONE)}

@@ -70,6 +70,9 @@
  * odd kind. */
 #ifdef GZ_TEST_KINDS
 #define GZ_ENV_KIND_TEST 32767
+/* force_notice (messages.md 15.1), the host's hint before it forces a member out. Known where its receiver is compiled
+ * (core/node/recslot.c), under the same lock: a release ignores it, like any unknown odd kind, until the solo switch. */
+#define GZ_ENV_KIND_FORCE_NOTICE 257
 #endif
 
 extern const uint8_t GZ_ENV_PROTOCOL[4]; /* 67 7a 66 01 */
