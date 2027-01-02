@@ -3189,8 +3189,8 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
         /* kept until the round_started of its batch, which names its tier and our key */
         if (gz_rmsg_fields(b, len, T_PROPOSAL, NFIELDS(T_PROPOSAL), g, NULL) != GZ_RMSG_OK ||
             !gz_sign_decode(g[1].v, g[1].len, &m) || m.kind != GZ_SIGN_MSG_PROPOSE || !same(m.round_id, g[0].v, 32)) {
-            if (!e->cfg.damaged || e->cfg.damaged(e->cfg.hook_ctx, NULL, NULL, 0, NULL) != 1) return 0;   /* RULE:DAMAGED_ASKED */
-            e->load_bad_prop = 1;                   /* its round_started, next in the batch, says which round it was */
+            if (!e->cfg.damaged) return 0;                                               /* RULE:DAMAGED_ASKED */
+            e->load_bad_prop = 1;                   /* its round_started, next in the batch, says which round and which funding */
             *pending_proposal = NULL;
             return 1;
         }
@@ -3209,7 +3209,8 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
              * (a restore), or of a scope whose keys the hook no longer gives: never derived, never resumed. */
             int current = 0, newer = 0;
             uint8_t pp;
-            if (!*pending_proposal && bad) return refuse_id(e, id);                      /* RULE:DAMAGED_REFUSED */
+            if (!*pending_proposal && bad)
+                return e->cfg.damaged(e->cfg.hook_ctx, NULL, g[1].v, 36, id) == 1 ? refuse_id(e, id) : 0;   /* RULE:DAMAGED_REFUSED */
             if (!*pending_proposal) return is_known(e, id);   /* a later tier of a round that left memory or is refused */
             /* the key the way the saved proposal's purpose signs (via_port): a creation's if it does not decode */
             if (gz_sign_decode(*pending_proposal, *pending_len, &m)) {

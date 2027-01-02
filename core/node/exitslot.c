@@ -402,7 +402,8 @@ static gz_status_t xs_att_load(gz_node_t *c, gz_xe_t *x, const gz_record_t *rec)
 {
     xs_att_t *a;
     if (!gz_xe_held_admitted()) return GZ_ERR_VERSION;           /* another build's: nothing of it acted on */
-    if (!(a = xs_att_place(c)) || !gz_xe_held_read(x, rec->bytes.data, rec->bytes.len, &a->held)) return GZ_ERR_CORRUPT;
+    if (!(a = xs_att_place(c))) return GZ_ERR_NO_SPACE;
+    if (!gz_xe_held_read(x, rec->bytes.data, rec->bytes.len, &a->held)) return GZ_ERR_CORRUPT;
     if (xs_att_find(c, x->scope, &a->held.funding)) return GZ_ERR_CORRUPT;              /* RULE-NODE:ATTEMPT_ONCE */
     a->used = 1;
     a->have_plan = a->watched = a->said = 0;
@@ -1804,6 +1805,27 @@ void gz_xs_forget(gz_node_t *c, const uint8_t scope[32])
         if (xs_att(c, k)->used && memcmp(xs_att(c, k)->held.scope, scope, 32) == 0) xs_att(c, k)->used = 0;
 }
 
+void gz_xs_live_damaged(gz_node_t *c, const uint8_t scope[32])
+{
+    uint8_t txid[32];
+    const gz_outpoint_t *op = NULL;
+    const int i = xs_find(c, scope), k = xs_live_add(c, scope);
+    if (c->cfg.host) {
+        xs_set_mark(c, scope, XS_HOST);
+        return;
+    }
+    c->xs_live[k].has_funding = 0;                /* an earlier one's may be another attempt's */
+    if (!gz_vs_live_funding(c, scope, txid)) return;
+    if (i >= 0 && xs_at(c, (size_t)i)->have_plan) op = &xs_at(c, (size_t)i)->plan.funding;
+    if (op && memcmp(op->txid, txid, 32) != 0) op = NULL;
+    for (size_t j = 0; !op && j < c->xs_att_cap; j++)
+        if (xs_att(c, j)->used && memcmp(xs_att(c, j)->held.scope, scope, 32) == 0 && memcmp(xs_att(c, j)->held.funding.txid, txid, 32) == 0)
+            op = &xs_att(c, j)->held.funding;                                           /* RULE-NODE:LIVE_FROM_ATTEMPT */
+    if (!op) return;                              /* not known: as before it went live, the chain view tells (EA-1) */
+    c->xs_live[k].has_funding = 1;
+    c->xs_live[k].funding = *op;
+}
+
 gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
 {
     gz_bytes_t v;
@@ -1858,7 +1880,7 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
         return GZ_ERR_CORRUPT;
     if (gz_rec_find(rec->bytes, 0, &v) != 1 || v.len != 32) return GZ_ERR_CORRUPT;
     if (xs_is_ended(c, v.data)) return GZ_OK;     /* an ended exit's later records: nothing to hold */
-    if ((i = xs_slot(c, v.data)) < 0) return GZ_ERR_CORRUPT;   /* more live plans than the memory holds: loud */
+    if ((i = xs_slot(c, v.data)) < 0) return GZ_ERR_NO_SPACE;   /* more live plans than the memory holds: loud, and no damage of this one */
     if (c->xs_att_cap && rec->type == GZ_XE_REC_PAYOUTS_HELD) return xs_att_load(c, xs_at(c, (size_t)i), rec);
     if (c->xs_att_cap && rec->type == GZ_XE_REC_PLAN) return xs_plan_load(c, xs_at(c, (size_t)i), rec, at);
     return gz_xe_load(xs_at(c, (size_t)i), rec, at);

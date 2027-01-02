@@ -15,10 +15,10 @@ vs-over-keeps-place	core/node/verstart.c	if (!x->used || x->over) e = x;	if (!x-
 vs-live-let-go	core/node/verstart.c	else if (!x->live && (!old	else if ((!old
 vs-none-let-go	core/node/verstart.c	else if (!x->live && (!old	else if (0 && (!old
 vs-lost-uncounted	core/node/verstart.c	        if (!c->vs.lost++) {	        if (!c->vs.lost) {
-vs-ended-every-attempt	core/node/verstart.c	(!last || e == last)) e->over = 1;	1) e->over = 1;
+vs-ended-every-attempt	core/node/verstart.c	(!last || e == last)) e->over = VS_OVER_EXIT;	1) e->over = VS_OVER_EXIT;
 vs-ended-first-plan	core/node/verstart.c	(!last || e->plan_seq > last->plan_seq)) last = e;	(!last || e->plan_seq < last->plan_seq)) last = e;
-vs-ended-compared	core/node/verstart.c	(!last || e == last)) e->over = 1;	(!last || e == last)) (void)0;
-vs-ended-any-lobby	core/node/verstart.c	if (e->used && memcmp(e->scope, scope, 32) == 0 && (!last || e == last)) e->over = 1;	if (e->used && (!last || e == last)) e->over = 1;
+vs-ended-compared	core/node/verstart.c	(!last || e == last)) e->over = VS_OVER_EXIT;	(!last || e == last)) (void)0;
+vs-ended-any-lobby	core/node/verstart.c	if (e->used && !e->over && memcmp(e->scope, scope, 32) == 0 && (!last	if (e->used && !e->over && (!last
 vs-dead-compared	core/node/verstart.c	if ((e = vs_find(c, sc.data, op.data)) != NULL) e->over = 1;	(void)0;
 vs-exit-read	core/node/verstart.c	if (!gz_xe_form_known(rec, GZ_CT_SOLO)) e->unread = 1;	if (0) e->unread = 1;
 vs-close-taken	core/node/verstart.c	if (!vs_field(r, PR_PURPOSE, 1, &v) || v.data[0] == GZ_SIGN_PURPOSE_CLOSE) return;	if (!vs_field(r, PR_PURPOSE, 1, &v)) return;
@@ -91,23 +91,49 @@ vs-shape-missing	core/node/verstart.c	if (!f[k].data) fit = 0;	if (0) fit = 0;
 vs-unfit-unmarked	core/node/verstart.c	        e->unfit = 1; 	        (void)0; 
 vs-unfit-passed	core/node/verstart.c	    if (e->unfit) return VS_MISMATCH; 	    (void)0; 
 vs-unfit-not-live	core/node/verstart.c	    e->live = 1;\n    if (!fit) {	    if (fit) e->live = 1;\n    if (!fit) {
-vs-stray-unseen	core/node/verstart.c	        c->vs.stray++;	        (void)0;
-vs-stray-passed	core/node/verstart.c	if (!e->has_profile && stray) return VS_MISMATCH;	(void)stray;
-vs-stray-locks-all	core/node/verstart.c	if (!e->has_profile && stray) return VS_MISMATCH;	if (stray) return VS_MISMATCH;
+vs-stray-unseen	core/node/verstart.c	if (!its) c->vs.stray++;	(void)its;
+vs-stray-passed	core/node/verstart.c	if (!e->has_profile && (stray || e->stray)) return VS_MISMATCH;	(void)stray;
+vs-stray-locks-all	core/node/verstart.c	if (!e->has_profile && (stray || e->stray)) return VS_MISMATCH;	if (stray || e->stray) return VS_MISMATCH;
 vs-stray-unsaid	core/node/verstart.c	if (c->vs.stray && !c->vs.stray_said) {	if (0) {
 vs-stray-host	core/node/verstart.c	if (c->cfg.host || !f[TP_SCOPE].data	if (!f[TP_SCOPE].data
 vs-pass-lost	core/node/verstart.c	if (!e) return c->vs.lost != 0; 	if (!e) return 0; 
 vs-pass-lost-steps	core/node/verstart.c	return !x || !x->have_plan; 	return 0; 
 vs-pass-lost-any	core/node/verstart.c	if (placed || !c->vs.lost) return 0;	if (!c->vs.lost) return 0;
 vs-exit-not-dropped	core/node/composite.c	return st == GZ_ERR_CORRUPT && gz_vs_drop_exit(c, rec) ? GZ_OK : st;	return st;
-vs-drop-unlocked	core/node/verstart.c	if (!vs_locks(e->finding)) e->finding = VS_NO_EXIT;	(void)0;
-vs-drop-every-lobby	core/node/verstart.c	if (!e->used || e->over || memcmp(e->scope, sc.data, 32) != 0) continue;	if (!e->used || e->over) continue;
+vs-drop-unlocked	core/node/verstart.c	if (!vs_locks(e->finding)) e->finding = (uint8_t)finding;	(void)finding;
+vs-drop-every-lobby	core/node/verstart.c	if (!e->used || memcmp(e->scope, scope, 32) != 0) continue;                     /* RULE-NODE:VS_DROP_ITS_OWN */	if (!e->used) continue;
 vs-drop-keeps	core/node/verstart.c	    gz_xs_forget(c, sc.data); 	    (void)0; 
 vs-dropped-read	core/node/verstart.c	if (vs_exit_scope(rec, &sc) && gz_vs_dropped(c, sc.data)) return 1;	(void)0;
 vs-drop-host	core/node/verstart.c	if (c->cfg.host) return 0;  	(void)0;  
 vs-planned-again	core/node/exitslot.c	if (gz_vs_dropped(c, scope)) return xs_pend_drop(c, scope), GZ_OK;	(void)0;
 vs-damaged-proposal-newer	core/node/verstart.c	if (err != GZ_RMSG_OK && err != GZ_RMSG_E_UNKNOWN_EVEN) version = 0;	if (0) version = 0;
 vs-damaged-hook	core/node/signslot.c	sc.damaged = gz_vs_round_damaged;	(void)0;
-vs-damaged-any-round	core/node/verstart.c	 && e->acked && memcmp(e->round, id, 32) != 0)) return 1;	 && 0)) return 1;
+vs-damaged-any-round	core/node/verstart.c	if (e->over || (!close && e->acked && memcmp(e->round, id, 32) != 0)) return;	(void)close; (void)id;\n    if (e->over) return;
 vs-damaged-unlocked	core/node/verstart.c	if (!vs_locks(e->finding)) e->finding = VS_NO_RECORDS;	(void)0;
-vs-damaged-host	core/node/verstart.c	if (!scope) return !c->cfg.host;	if (!scope) return 1;
+vs-damaged-host	core/node/verstart.c	    if (!scope) {	    if (!scope && c->cfg.host) return 0;\n    if (!scope) {
+vs-damaged-funding	core/node/verstart.c	memcmp(c->vs.ent[i].txid, records, 32) == 0) vs_round_lock(&c->vs.ent[i], 0, id);	memcmp(c->vs.ent[i].txid, records, 32) == 0) (void)0;
+vs-damaged-any-funding	core/node/verstart.c	if (c->vs.ent[i].used && memcmp(c->vs.ent[i].txid, records, 32) == 0) vs_round_lock	if (c->vs.ent[i].used) vs_round_lock
+vs-damaged-over	core/node/verstart.c	if (e->over || (!close && 	if ((!close && 
+vs-damaged-close	core/node/verstart.c	(!close && e->acked && 	(e->acked && 
+vs-none-saved-unsaid	core/node/verstart.c	return " kept=exit_only exit=none_saved";	return " kept=exit_only";
+vs-stray-its-lobby	core/node/verstart.c	its = c->vs.ent[i].stray = 1;	its = 0;
+vs-stray-every-lobby	core/node/verstart.c	if (c->vs.ent[i].used && memcmp(c->vs.ent[i].scope, f[TP_SCOPE].data, 32) == 0) its	if (c->vs.ent[i].used) its
+vs-stray-unknown	core/node/verstart.c	if (e->used && !e->known && (e->has_profile || e->unfit)) c->vs.stray++;	(void)e;
+vs-stray-known	core/node/verstart.c	            e->known = 1;	            (void)0;
+vs-step-drops-exit	core/node/verstart.c	if (step && (x = gz_xs_find(c, sc.data)) != NULL && x->have_plan) {	if (0 && step && (x = gz_xs_find(c, sc.data)) != NULL && x->have_plan) {
+vs-step-unlocked	core/node/verstart.c	        (void)vs_lock_lobby(c, sc.data, VS_NO_EXIT, 0);	        (void)0;
+vs-end-unread	core/node/verstart.c	memcmp(e->scope, sc.data, 32) == 0) e->over = 0;	memcmp(e->scope, sc.data, 32) == 0) (void)0;
+vs-end-unread-dead	core/node/verstart.c	e->used && e->over == VS_OVER_EXIT && memcmp	e->used && memcmp
+vs-drop-over	core/node/verstart.c	        if (e->over) continue;                                                          /* RULE-NODE:VS_DROP_NOT_OVER */	        (void)0;
+vs-drop-nobody	core/node/verstart.c	int its = c->vs.lost != 0;	int its = 1;
+vs-guard-not-dropped	core/node/composite.c	return st == GZ_ERR_CORRUPT && gz_vs_guard_damaged(c, rec) ? GZ_OK : st;	return st;
+vs-guard-any	core/node/verstart.c	if (rec->type != GZ_FUND_REC_GUARD || rec->bytes.len < 34	if (rec->bytes.len < 34
+vs-live-refused	core/node/verstart.c	if (!vs_exit_scope(rec, &sc) || !vs_lock_lobby(c, sc.data, VS_NO_EXIT, 0)) return 0;	return 0;
+vs-live-not-again	core/node/verstart.c	        gz_xs_live_damaged(c, sc.data);	        (void)0;
+vs-live-two	core/node/verstart.c	    return n == 1; 	    return n > 0; 
+vs-live-acked	core/node/verstart.c	if (!e->used || e->over || !e->live || memcmp(e->scope, scope, 32) != 0) continue;\n        n++;	if (!e->used || e->over || memcmp(e->scope, scope, 32) != 0) continue;\n        n++;
+vs-live-other-plan	core/node/exitslot.c	if (op && memcmp(op->txid, txid, 32) != 0) op = NULL;	(void)0;
+vs-live-no-attempt	core/node/exitslot.c	            op = &xs_att(c, j)->held.funding;  	            (void)0;  
+vs-live-stale	core/node/exitslot.c	    c->xs_live[k].has_funding = 0;  	    (void)0;  
+vs-full-is-damage	core/node/exitslot.c	return GZ_ERR_NO_SPACE;   /* more live plans	return GZ_ERR_CORRUPT;   /* more live plans
+vs-attempts-full-is-damage	core/node/exitslot.c	if (!(a = xs_att_place(c))) return GZ_ERR_NO_SPACE;	if (!(a = xs_att_place(c))) return GZ_ERR_CORRUPT;

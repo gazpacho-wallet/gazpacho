@@ -144,6 +144,9 @@ def program_words():
     # GZ_VS_MAX) more than the one factory told may be locked
     if m and ("if you host it, use Recover" not in m.group(1) or "more than 64" not in m.group(1)):
         bad.append("js/words.js: factory_exit_only does not tell a host to use Recover, or that the others go on only up to 64")
+    # a member whose saved plan or payouts are damaged has no exit here in any version (rev474d M-7, D-fix474a-7)
+    if m and "sends nothing to leave that factory" not in m.group(1):
+        bad.append("js/words.js: factory_exit_only does not say that a damaged exit cannot be left by this wallet")
     return bad
 
 

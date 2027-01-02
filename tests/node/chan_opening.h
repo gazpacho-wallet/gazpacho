@@ -1233,6 +1233,7 @@ static void op_cut(const ct_world_t *w, size_t upto)
 }
 
 /* A journal with one more record at its end: how the start ends. */
+static int OP_DROPPED;             /* op_load_with: the start locked the lobby and dropped its exit */
 static gz_status_t op_load_with(uint32_t type, const uint8_t *b, size_t n)
 {
     chp_chan_t *k;
@@ -1248,6 +1249,7 @@ static gz_status_t op_load_with(uint32_t type, const uint8_t *b, size_t n)
     t->n = 1;
     t->id.sequence++;
     st = op_replay(1, N[1].n_batches + 1, &k);
+    OP_DROPPED = st == GZ_OK && N[SCRATCH].n->vs.n_dropped == 1 && !gz_xs_find(N[SCRATCH].n, N[SCRATCH].n->vs.dropped[0]);
     *t = keep;
     op_replay_end();
     return st;
@@ -1326,19 +1328,19 @@ static void op_saves(const ct_world_t *w, int old)
         op_shows(w, SCRATCH, tag[live], 1);                        /* kills b9b3-attempt-any */
         op_replay_end();
     }
-    /* what is damage stays damage */
+    /* what is damage stays damage: no start is refused for it (journal.md 9.4), and the lobby has no exit here */
     {
         const gz_record_t *h0 = op_rec(GZ_XE_REC_PAYOUTS_HELD, tag[0]), *h2 = op_rec(GZ_XE_REC_PAYOUTS_HELD, tag[2]);
         const gz_record_t *p2 = op_rec(GZ_XE_REC_PLAN, tag[2]);
         uint8_t *bad;
         CHECK(h0 && h2 && p2);
         if (!h0 || !h2 || !p2) return;
-        CHECK(op_load_with(GZ_XE_REC_PAYOUTS_HELD, h0->bytes.data, h0->bytes.len) == GZ_ERR_CORRUPT);   /* doubled: an older one's */
-        CHECK(op_load_with(GZ_XE_REC_PAYOUTS_HELD, h2->bytes.data, h2->bytes.len) == GZ_ERR_CORRUPT);   /* the newest's; kills b9b3-attempt-twice */
+        CHECK(op_load_with(GZ_XE_REC_PAYOUTS_HELD, h0->bytes.data, h0->bytes.len) == GZ_OK && OP_DROPPED);   /* doubled: an older one's */
+        CHECK(op_load_with(GZ_XE_REC_PAYOUTS_HELD, h2->bytes.data, h2->bytes.len) == GZ_OK && OP_DROPPED);   /* the newest's; kills b9b3-attempt-twice */
         bad = malloc(h2->bytes.len);
         memcpy(bad, h2->bytes.data, h2->bytes.len);
         bad[h2->bytes.len / 2] ^= 1;
-        CHECK(op_load_with(GZ_XE_REC_PAYOUTS_HELD, bad, h2->bytes.len) == GZ_ERR_CORRUPT);
+        CHECK(op_load_with(GZ_XE_REC_PAYOUTS_HELD, bad, h2->bytes.len) == GZ_OK && OP_DROPPED);
         free(bad);
         /* the plan of an attempt whose saved payouts are of another member's path, or the other way about */
         {

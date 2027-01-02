@@ -135,6 +135,13 @@ static gz_status_t load_exit(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t
     return st == GZ_ERR_CORRUPT && gz_vs_drop_exit(c, rec) ? GZ_OK : st;                    /* RULE-NODE:VS_EXIT_DROPPED */
 }
 
+/* The same of a funding_guard. Every other funding record says which coins are committed, and is read or the start stops. */
+static gz_status_t load_funding(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
+{
+    const gz_status_t st = gz_fund_load(c->fund, rec, at);
+    return st == GZ_ERR_CORRUPT && gz_vs_guard_damaged(c, rec) ? GZ_OK : st;                /* RULE-NODE:VS_GUARD_DROPPED */
+}
+
 /* Give a record to the engines that read its area (7.3: one writer per
  * type; each engine reads its own area). An area no engine reads stops the
  * start: every Slice 1 type is even. */
@@ -147,7 +154,7 @@ static gz_status_t load_record(gz_node_t *c, const gz_record_t *rec, gz_batch_id
     if (area == GZ_AREA_LOBBY) return gz_ls_load_record(c, rec);
     /* A Round record to the signing engine, which finds its lobby by scope. */
     if (area == GZ_AREA_ROUND && c->sign_on) return gz_sign_load(c->sign, rec, at);
-    if (area == GZ_AREA_FUNDING && c->fund_on) return gz_fund_load(c->fund, rec, at);
+    if (area == GZ_AREA_FUNDING && c->fund_on) return load_funding(c, rec, at);
     /* Exit and Watch records to the exit engines (P4); a node without them stops. */
     if (area == GZ_AREA_EXIT || area == GZ_AREA_WATCH) return load_exit(c, rec, at);
     if (area == GZ_AREA_CHANNEL && c->chp_on) return gz_chp_ops()->load(c, rec, at);

@@ -1266,7 +1266,8 @@ typedef struct {
  * exit table plans 16; the rest is room for old entries no record ever ended. */
 #define GZ_VS_MAX 64
 typedef struct {
-    uint8_t used, over, live;       /* over: its funding is dead or its exit ended; live: a live funding_status, or a tree_profile */
+    uint8_t used, over, live;       /* over: its funding is dead or its exit ended (2); live: a live funding_status, or a tree_profile */
+    uint8_t known, stray;           /* a funding_status names it; a tree_profile of its lobby does not say of which funding */
     uint8_t has_profile, profile;   /* the tree_profile saved at Live */
     uint8_t pin, doubled;           /* its builder pin is this software's; a second one says something else */
     uint8_t unfit;                  /* one of it is not as this software writes them: a field short, missing or not known */
@@ -1306,10 +1307,18 @@ uint32_t gz_vs_version(void *ctx, const uint8_t scope[32], const gz_outpoint_t *
 gz_status_t gz_vs_resume(gz_node_t *c, gz_action_list_t *out, int *done);
 /* While the exit engines load: 1 when this exit record is of an exit this software cannot read (passed over). */
 int gz_vs_pass_exit(gz_node_t *c, const gz_record_t *rec);
-/* A start: the exit engine refuses this record as damage. 1: a member's lobby is named by it; its exit is not run (every
- * record of it is passed over, none is written), its factory is locked down. 0: the start is refused. */
+/* A start: the exit engine refuses this record as damage. 1: a lobby is named by it, its factory is locked down, and the
+ * start goes on. A step whose plan is held is passed over alone, and the exit stays; with a plan or payouts damaged it is not
+ * run (every record of it is passed over, none is written); an exit_live (a host's too) is made good from the funding's own
+ * status. 0: the start is refused. */
 int gz_vs_drop_exit(gz_node_t *c, const gz_record_t *rec);
 int gz_vs_dropped(const gz_node_t *c, const uint8_t scope[32]);
+/* The same for a funding_guard the funding engine refuses. */
+int gz_vs_guard_damaged(gz_node_t *c, const gz_record_t *rec);
+/* 1 and its txid when the funding's own records say of one factory of this lobby alone that it is live. */
+int gz_vs_live_funding(const gz_node_t *c, const uint8_t scope[32], uint8_t txid[32]);
+/* This lobby's exit_live cannot be read: which funding went live, from gz_vs_live_funding and the plans held (exitslot.c). */
+void gz_xs_live_damaged(gz_node_t *c, const uint8_t scope[32]);
 /* The signing engine's hook `damaged` (signing.h). */
 int gz_vs_round_damaged(void *ctx, const uint8_t *scope, const uint8_t *records, size_t len, const uint8_t *id);
 /* The exit of this lobby, its plan, payouts and steps, forgotten: nothing of it is acted on (exitslot.c). A start's. */

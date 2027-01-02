@@ -1676,11 +1676,11 @@ static void test_restart_keeps_unfinished(void)
  * so, and the start goes on with that round refused for good. Without the hook, or with its no, the start is refused as
  * ever (above). A record that cannot be read at all, and one that reads and is refused (its signature). */
 static int DMG_SAYS, DMG_READ, DMG_BLIND;
-static uint8_t DMG_ID[32];
+static uint8_t DMG_ID[32], DMG_OP[36];
 static int dmg_hook(void *ctx, const uint8_t *scope, const uint8_t *records, size_t len, const uint8_t *id)
 {
     (void)ctx;
-    if (!scope) { CHECK(!records && !len && !id); DMG_BLIND++; }
+    if (!scope) { CHECK(records && len == 36 && id); memcpy(DMG_OP, records, 36); memcpy(DMG_ID, id, 32); DMG_BLIND++; }
     else { CHECK(records && len); memcpy(DMG_ID, id, 32); DMG_READ++; }
     return DMG_SAYS;
 }
@@ -1688,13 +1688,14 @@ static void test_restart_damaged_proposal(void)
 {
     for (int how = 0; how < 4; how++) {             /* empty; the message cut; its signature; its round_started in another batch */
         harness_t h;
-        uint8_t id[32];
+        uint8_t id[32], fund[32];
         size_t at = SIZE_MAX;
         gz_bytes_t all, msg;
         h_init(&h, 3);
         CHECK(h_begin(&h, 2, 3, 0) == GZ_OK);
         h_flush(&h, 100000);
         memcpy(id, h_newest(&h, 1)->id, 32);
+        memcpy(fund, h_newest(&h, 1)->def.funding_txid, 32);
         for (size_t k = 0; k < h.p[1].n_recs && at == SIZE_MAX; k++) if (h.p[1].recs[k].type == GZ_SIGN_REC_ROUND_PROPOSAL) at = k;
         CHECK(at != SIZE_MAX);
         if (at == SIZE_MAX) { h_free(&h); return; }
@@ -1712,8 +1713,9 @@ static void test_restart_damaged_proposal(void)
             h_build(&h, 1);
             h.p[1].e->cfg.damaged = dmg_hook;
             CHECK(h_start(&h, 1) == (DMG_SAYS && how < 3 ? GZ_OK : GZ_ERR_CORRUPT));   /* kills DAMAGED_ASKED, DAMAGED_READ, DAMAGED_REFUSED */
-            CHECK(DMG_BLIND == (how != 2) && DMG_READ == (how == 2));
-            CHECK(how != 2 || memcmp(DMG_ID, id, 32) == 0);
+            CHECK(DMG_BLIND == (how < 2) && DMG_READ == (how == 2));
+            CHECK(how == 3 || memcmp(DMG_ID, id, 32) == 0);
+            CHECK(how > 1 || memcmp(DMG_OP, fund, 32) == 0);   /* its round_started says which factory's it was */
         }
         if (how < 3) CHECK(h_find(&h, 1, id) == NULL && h.p[1].e->n_known == 1);
         h_free(&h);

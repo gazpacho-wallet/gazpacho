@@ -591,8 +591,9 @@ typedef struct {
      * from, such as no tip: the round_complete is ignored and the host's next
      * one asks again). NULL: always ack, tip 0, no depth. */
     int (*may_ack)(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_t *depth);
-    /* A start: the saved round_proposal of round `id` is damaged. With `records` (its own, `len` bytes, of lobby `scope`) it can
-     * be read and is refused; without them (all NULL) it cannot. 1: whoever asks has seen to the factory of it (the node
+    /* A start: the saved round_proposal of round `id` is damaged. With a `scope`, `records` is its own
+     * (`len` bytes, of that lobby): it can be read and is refused. Without one it cannot, and `records` is the funding
+     * outpoint (36 bytes) its round_started names. 1: whoever asks has seen to the factory of it (the node
      * keeps it to its exit, journal.md 9.4), so the round's id stays refused, nothing of it is ever signed again, and the
      * start goes on. 0, or no hook: the start is refused, as for any damage. */
     int (*damaged)(void *ctx, const uint8_t *scope, const uint8_t *records, size_t len, const uint8_t *id);

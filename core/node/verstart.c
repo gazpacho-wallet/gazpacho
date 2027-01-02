@@ -35,11 +35,12 @@ enum {
 /* What a start found for one factory. NEWER: its proposal or its exit's records are of a form this
  * software does not know. */
 /* NO_EXIT: a record of its exit is damaged. */
-enum { VS_OK = 0, VS_OLD_WRITER, VS_MISMATCH, VS_NO_RECORDS, VS_NO_PLAN, VS_NEWER, VS_NO_EXIT };
+/* NO_GUARD: a record of its funding's guard is. */
+enum { VS_OK = 0, VS_OLD_WRITER, VS_MISMATCH, VS_NO_RECORDS, VS_NO_PLAN, VS_NEWER, VS_NO_EXIT, VS_NO_GUARD };
 
 static int vs_locks(int finding)
 {
-    if (finding == VS_NO_EXIT) return 1;                                                /* RULE-NODE:VS_LOCKS_NO_EXIT */
+    if (finding == VS_NO_EXIT || finding == VS_NO_GUARD) return 1;                      /* RULE-NODE:VS_LOCKS_NO_EXIT */
     return finding == VS_MISMATCH || finding == VS_NO_RECORDS || finding == VS_NEWER;   /* RULE-NODE:VS_LOCKS */
 }
 
@@ -132,6 +133,7 @@ static int vs_profile_read(gz_bytes_t b, gz_bytes_t f[TP_N])
     return fit;
 }
 
+enum { VS_OVER_EXIT = 2 };              /* vs_ent_t.over: by its exit's end, and not by its funding's */
 /* The exit that ended is the one of the plan saved last: another attempt of the lobby, live too, is not over by it. */
 static void vs_exit_ended(gz_node_t *c, const uint8_t scope[32])
 {
@@ -142,7 +144,7 @@ static void vs_exit_ended(gz_node_t *c, const uint8_t scope[32])
     }
     for (size_t i = 0; i < GZ_VS_MAX; i++) {
         vs_ent_t *e = &c->vs.ent[i];
-        if (e->used && memcmp(e->scope, scope, 32) == 0 && (!last || e == last)) e->over = 1;   /* RULE-NODE:VS_ENDED_NOT_COMPARED */
+        if (e->used && !e->over && memcmp(e->scope, scope, 32) == 0 && (!last || e == last)) e->over = VS_OVER_EXIT;   /* RULE-NODE:VS_ENDED_NOT_COMPARED */
     }
 }
 
@@ -156,7 +158,10 @@ static void vs_profile_rec(gz_node_t *c, gz_bytes_t b)
     int pin;
     const int fit = vs_profile_read(b, f);
     if (c->cfg.host || !f[TP_SCOPE].data || !f[TP_FUNDING].data) {                      /* RULE-NODE:VS_STRAY */
-        c->vs.stray++;
+        int its = 0;
+        for (size_t i = 0; !c->cfg.host && f[TP_SCOPE].data && i < GZ_VS_MAX; i++)
+            if (c->vs.ent[i].used && memcmp(c->vs.ent[i].scope, f[TP_SCOPE].data, 32) == 0) its = c->vs.ent[i].stray = 1;   /* one of this lobby's, then */   /* RULE-NODE:VS_STRAY_ITS_LOBBY */
+        if (!its) c->vs.stray++;
         return;
     }
     if ((e = vs_take(c, f[TP_SCOPE].data, f[TP_FUNDING].data)) == NULL) return;
@@ -192,6 +197,7 @@ static void vs_factory_rec(gz_node_t *c, const gz_record_t *rec)
         case GZ_FUND_ST_ACKED: case GZ_FUND_ST_ABANDONED: case GZ_FUND_ST_LIVE: case GZ_FUND_ST_LIVE_LATE:
         case GZ_FUND_ST_AWAITING: case GZ_FUND_ST_BROADCAST:
             if ((e = vs_take(c, sc.data, op.data)) == NULL) return;
+            e->known = 1;
             if (v.data[0] == GZ_FUND_ST_LIVE || v.data[0] == GZ_FUND_ST_LIVE_LATE) e->live = 1;
             if (vs_field(b, FS_TREE, 32, &w)) {
                 memcpy(e->tree, w.data, 32);
@@ -279,7 +285,7 @@ static int vs_judge(const vs_ent_t *e, int host, int stray)
     if (!e->live) return VS_OK;                                   /* its tree_profile is not due yet */   /* RULE-NODE:VS_NOT_DUE */
     if (!e->form) return e->plan ? VS_NO_RECORDS : VS_NO_PLAN;                          /* RULE-NODE:VS_NO_RECORDS */
     if (e->unfit) return VS_MISMATCH;                                                   /* RULE-NODE:VS_UNFIT_LOCKS */
-    if (!e->has_profile && stray) return VS_MISMATCH;                                   /* RULE-NODE:VS_STRAY_LOCKS */
+    if (!e->has_profile && (stray || e->stray)) return VS_MISMATCH;                                   /* RULE-NODE:VS_STRAY_LOCKS */
     if (!e->has_profile) return e->form == GZ_TREE_FORM_SOLO ? VS_MISMATCH : VS_OK;     /* RULE-NODE:VS_SOLO_HAS_ONE */
     if (e->doubled || !e->pin) return VS_MISMATCH;                                      /* RULE-NODE:VS_ONE_RECORD */
     want = e->form == GZ_TREE_FORM_INTERIM ? GZ_PROFILE_INTERIM : GZ_PROFILE_DESIGN2;
@@ -297,6 +303,7 @@ static const char *vs_name(int finding)
     case VS_NO_RECORDS: case VS_NO_PLAN: return "builder-version-no-records";
     case VS_NEWER: return "builder-version-newer";
     case VS_NO_EXIT: return "exit-records-damaged";
+    case VS_NO_GUARD: return "funding-guard-damaged";
     default: return NULL;
     }
 }
@@ -315,6 +322,11 @@ void gz_vs_scan(gz_node_t *c, const gz_storage_reader_t *storage)
     }
     storage->rewind(storage->ctx);
     memset(&c->fd_prop, 0, sizeof c->fd_prop);   /* it pointed into the reader's records */
+    /* a tree_profile of a factory no other record knows: its name is damaged, and it is one that names none */
+    for (size_t i = 0; i < GZ_VS_MAX; i++) {
+        const vs_ent_t *e = &c->vs.ent[i];
+        if (e->used && !e->known && (e->has_profile || e->unfit)) c->vs.stray++;   /* RULE-NODE:VS_STRAY_UNKNOWN */
+    }
     for (size_t i = 0; i < GZ_VS_MAX; i++)
         if (c->vs.ent[i].used) c->vs.ent[i].finding = (uint8_t)vs_judge(&c->vs.ent[i], c->cfg.host != 0, c->vs.stray != 0);
 }
@@ -349,48 +361,107 @@ int gz_vs_dropped(const gz_node_t *c, const uint8_t scope[32])
     return 0;
 }
 
-/* An exit is one a lobby: each of its factories that is not over is locked, since none of them has one here now. */
+/* Locks each factory of a lobby that is not over. 0: this wallet has none of that name. */
+static int vs_lock_lobby(gz_node_t *c, const uint8_t scope[32], int finding, int no_exit)
+{
+    int its = c->vs.lost != 0;                                    /* one no place was left for is locked as it is */
+    for (size_t i = 0; i < GZ_VS_MAX; i++) {
+        vs_ent_t *e = &c->vs.ent[i];
+        if (!e->used || memcmp(e->scope, scope, 32) != 0) continue;                     /* RULE-NODE:VS_DROP_ITS_OWN */
+        its = 1;
+        if (e->over) continue;                                                          /* RULE-NODE:VS_DROP_NOT_OVER */
+        if (no_exit) e->no_exit = 1;
+        if (!vs_locks(e->finding)) e->finding = (uint8_t)finding;                       /* RULE-NODE:VS_DROP_LOCKS */
+    }
+    return its;
+}
+
+/* The live-funding guard's record: its lobby is its first field. What the guard knew before it stays and is watched. */
+int gz_vs_guard_damaged(gz_node_t *c, const gz_record_t *rec)
+{
+    if (rec->type != GZ_FUND_REC_GUARD || rec->bytes.len < 34 || rec->bytes.data[0] != 2 || rec->bytes.data[1] != 32) return 0;   /* RULE-NODE:VS_GUARD_ALONE */
+    return vs_lock_lobby(c, rec->bytes.data + 2, VS_NO_GUARD, 0);
+}
+
+int gz_vs_live_funding(const gz_node_t *c, const uint8_t scope[32], uint8_t txid[32])
+{
+    int n = 0;
+    for (size_t i = 0; i < GZ_VS_MAX; i++) {
+        const vs_ent_t *e = &c->vs.ent[i];
+        if (!e->used || e->over || !e->live || memcmp(e->scope, scope, 32) != 0) continue;
+        n++;
+        memcpy(txid, e->txid, 32);
+    }
+    return n == 1;                                                                      /* RULE-NODE:VS_LIVE_ONE */
+}
+
+/* A step of an exit whose plan is held is passed over alone: what goes out is signed already, so that it may go out again,
+ * and what the record said comes back from the chain view. An exit is one a lobby: with its plan or its payouts damaged
+ * none of the lobby's factories has one here. */
 int gz_vs_drop_exit(gz_node_t *c, const gz_record_t *rec)
 {
     gz_bytes_t sc;
+    const gz_xe_t *x;
+    int step = 1;
+    if (!gz_xs_on(c)) return 0;                                   /* a node that reads no exit at all: no damage of one */
+    if (rec->type == GZ_XS_REC_LIVE) {
+        if (!vs_exit_scope(rec, &sc) || !vs_lock_lobby(c, sc.data, VS_NO_EXIT, 0)) return 0;   /* RULE-NODE:VS_LIVE_DAMAGED */
+        gz_xs_live_damaged(c, sc.data);                                                 /* RULE-NODE:VS_LIVE_AGAIN */
+        return 1;
+    }
     if (c->cfg.host) return 0;                                    /* its recovery holds coins back by them */   /* RULE-NODE:VS_DROP_MEMBER */
     switch (rec->type) {
-    case GZ_XE_REC_PLAN: case GZ_XE_REC_PAYOUTS_HELD: case GZ_XE_REC_STARTED: case GZ_XE_REC_STEP: case GZ_XE_REC_SWEEP:
-    case GZ_XE_REC_SWEEP_DONE: case GZ_XE_REC_ENDED: case GZ_XE_REC_SEEN: case GZ_XE_REC_SPEND:
+    case GZ_XE_REC_PLAN: case GZ_XE_REC_PAYOUTS_HELD:
+        step = 0;
+        break;
+    case GZ_XE_REC_STARTED: case GZ_XE_REC_STEP: case GZ_XE_REC_SWEEP: case GZ_XE_REC_SWEEP_DONE: case GZ_XE_REC_ENDED:
+    case GZ_XE_REC_SEEN: case GZ_XE_REC_SPEND:
         break;
     default:
         return 0;
     }
     if (!vs_exit_scope(rec, &sc)) return 0;                       /* whose it is, and so which exit may go on, is not known */
+    if (step && (x = gz_xs_find(c, sc.data)) != NULL && x->have_plan) {                 /* RULE-NODE:VS_STEP_ALONE */
+        for (size_t i = 0; rec->type == GZ_XE_REC_ENDED && i < GZ_VS_MAX; i++) {        /* the scan took its exit for ended */
+            vs_ent_t *e = &c->vs.ent[i];
+            if (e->used && e->over == VS_OVER_EXIT && memcmp(e->scope, sc.data, 32) == 0) e->over = 0;   /* RULE-NODE:VS_END_UNREAD */
+        }
+        (void)vs_lock_lobby(c, sc.data, VS_NO_EXIT, 0);
+        return 1;
+    }
     if (!gz_vs_dropped(c, sc.data)) {
         if (c->vs.n_dropped == GZ_NODE_EXIT_PLANS) return 0;
         memcpy(c->vs.dropped[c->vs.n_dropped++], sc.data, 32);
     }
     gz_xs_forget(c, sc.data);                                                           /* RULE-NODE:VS_DROP_FORGETS */
-    for (size_t i = 0; i < GZ_VS_MAX; i++) {
-        vs_ent_t *e = &c->vs.ent[i];
-        if (!e->used || e->over || memcmp(e->scope, sc.data, 32) != 0) continue;        /* RULE-NODE:VS_DROP_ITS_OWN */
-        e->no_exit = 1;
-        if (!vs_locks(e->finding)) e->finding = VS_NO_EXIT;                             /* RULE-NODE:VS_DROP_LOCKS */
-    }
+    (void)vs_lock_lobby(c, sc.data, VS_NO_EXIT, 1);
     return 1;
 }
 
-/* A proposal that cannot be read: the scan found none for its factory, which is kept to its exit for it (VS_NO_RECORDS).
- * A host has no plan saved to be told by: its start is refused. One that reads and is refused all the same (its
- * signature, its tree): kept to its exit here, if it is the one acked. */
+/* A factory of a damaged proposal is kept to its exit, live or not yet, a member's and a host's; not when the proposal it
+ * acked is another one, that reads. */
+static void vs_round_lock(vs_ent_t *e, int close, const uint8_t *id)
+{
+    if (e->over || (!close && e->acked && memcmp(e->round, id, 32) != 0)) return;       /* RULE-NODE:VS_DAMAGED_ACKED */
+    if (!vs_locks(e->finding)) e->finding = VS_NO_RECORDS;                              /* RULE-NODE:VS_DAMAGED_LOCKS */
+}
+
+/* A proposal that cannot be read is known by its round_started alone, which names its funding (`records` is that outpoint,
+ * there is no scope). One that reads and is refused all the same (its signature, its tree) names its lobby too. */
 int gz_vs_round_damaged(void *ctx, const uint8_t *scope, const uint8_t *records, size_t len, const uint8_t *id)
 {
     gz_node_t *c = ctx;
     gz_bytes_t r, op, pu;
     vs_ent_t *e;
-    if (!scope) return !c->cfg.host;                                                    /* RULE-NODE:VS_DAMAGED_HOST */
+    if (!scope) {
+        for (size_t i = 0; i < GZ_VS_MAX; i++)
+            if (c->vs.ent[i].used && memcmp(c->vs.ent[i].txid, records, 32) == 0) vs_round_lock(&c->vs.ent[i], 0, id);   /* RULE-NODE:VS_DAMAGED_FUNDING */
+        return 1;
+    }
     r.data = records;
     r.len = len;
     if (!vs_field(r, PR_FUNDING, 36, &op) || !vs_field(r, PR_PURPOSE, 1, &pu)) return 0;
-    e = vs_find(c, scope, op.data);
-    if (!e || e->over || (pu.data[0] != GZ_SIGN_PURPOSE_CLOSE && e->acked && memcmp(e->round, id, 32) != 0)) return 1;   /* RULE-NODE:VS_DAMAGED_ACKED */
-    if (!vs_locks(e->finding)) e->finding = VS_NO_RECORDS;                              /* RULE-NODE:VS_DAMAGED_LOCKS */
+    if ((e = vs_find(c, scope, op.data)) != NULL) vs_round_lock(e, pu.data[0] == GZ_SIGN_PURPOSE_CLOSE, id);
     return 1;
 }
 
@@ -468,6 +539,7 @@ static const char *vs_kept(const vs_ent_t *e, int host)
 {
     if (!vs_locks(e->finding)) return e->finding == VS_OLD_WRITER ? " kept=loaded" : " kept=passed_over";
     if (e->no_exit) return " kept=exit_only exit=unreadable";
+    if (e->finding == VS_NO_RECORDS && !e->plan && !e->unread && !host) return " kept=exit_only exit=none_saved";
     return e->finding == VS_NEWER && (e->unread || !e->plan) && !host ? " kept=exit_only exit=needs_newer_software" : " kept=exit_only";
 }
 
