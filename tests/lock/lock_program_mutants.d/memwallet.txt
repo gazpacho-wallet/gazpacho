@@ -23,9 +23,9 @@ mw-money-free-zero	ports/api/status.c	    if (f->on_chain_free_sat < 0) 	    if 
 mw-money-free-null	ports/api/status.c	    if (f->on_chain_free_sat < 0) 	    if (f->on_chain_free_sat <= 0) 
 mw-money-aside-zero	ports/api/status.c	    if (f->set_aside_sat < 0) 	    if (0) 
 mw-money-aside-null	ports/api/status.c	    if (f->set_aside_sat < 0) 	    if (f->set_aside_sat <= 0) 
-mw-above-tip	program/wport.c	outs[i].height == 0 || outs[i].height > tip.height) {	outs[i].height == 0) {
+mw-above-tip	program/wport.c	outs[i].height == 0 || outs[i].height > tip.height;	outs[i].height == 0;
 mw-no-height	program/wport.c	outs[i].height == 0 || outs[i].height > tip.height	outs[i].height > tip.height
-mw-waiting-not-apart	program/wport.c	< w->burial) {	< 1) {
+mw-waiting-not-apart	program/wport.c	< w->burial;	< 1;
 mw-waiting-dropped	program/wport.c	                    waiting.sat += outs[i].value;	                    (void)0;
 mw-waiting-one	program/wport.c	                    waiting.sat += outs[i].value;	                    waiting.sat = outs[i].value;
 mw-waiting-unlisted	program/wport.c	if (waiting.n < GZP_WPORT_WAITING) {	if (0) {

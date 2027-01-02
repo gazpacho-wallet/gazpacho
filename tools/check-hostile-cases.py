@@ -95,7 +95,7 @@ OUTSIDE = {"HH-16": ("test_payment_extpay", "test_payment_forward"), "HH-23": ("
                      "program_chain_real_two-slow", "program_chain_real_crowd1", "program_chain_real_crowd2",
                      "program_chain_real_crowd3", "program_chain_real_rows", "program_chain_real_backlog"),
            "HH-31": ("chain_guard", "program_chain_real_bytes", "program_chain_real_tip"),
-           "HH-48": ("node_planfirst", "node_planfirst_release")}
+           "HH-48": ("node_planfirst", "node_planfirst_release"), "HH-52": ("program_wport",)}
 NEVER = ("ci_changes", "hostile_cases_listed")
 OWN = "hostile_cases_listed"
 # The one command each red ctest may run (re-check 2, R2-M1 and M-R4), keyed by ctest: its script, which must

@@ -59,10 +59,9 @@ own-attention	program/wport.c	_QUIET) w->coin_list.attempts = 0;	_QUIET) (void)0
 own-attention-late	program/wport.c	if (w->overtaken <= GZP_WPORT_OVERTAKEN_QUIET)	if (w->overtaken > GZP_WPORT_OVERTAKEN_QUIET)
 own-attention-never	program/wport.c	        if (w->overtaken <= GZP_WPORT_OVERTAKEN_QUIET) w	        w
 own-in-a-row	program/wport.c	torn ? overtaken + 1 : 0;	torn ? overtaken * 0 + 1 : 0;
-own-stranger-confirmed	program/wport.c	&outs[i]) && change == 1 && !outs[i].confirmed) stranger	&outs[i]) && change == 1) stranger
-own-stranger-receive	program/wport.c	&outs[i]) && change == 1 && !outs[i].confirmed) stranger	&outs[i]) && !outs[i].confirmed) stranger
+own-stranger-receive	program/wport.c	&outs[i]) && change == 1 && (above	&outs[i]) && (above
 own-stranger-always	program/wport.c	made = own[k].found = 1;	own[k].found = 1;
-own-stranger	program/wport.c	!outs[i].confirmed) stranger = 1;	!outs[i].confirmed) stranger = 0;
+own-stranger	program/wport.c	if (above || !learnt) stranger = 1;	if (!learnt) stranger = 1;
 own-stranger-unsaid	program/wport.c	if (counts == OWN_MISSED || stranger) behind	if (counts == OWN_MISSED || stranger > 1) behind
 own-sign-unsaid	program/wport.c	            w->spends++;   /* it can be sent from here on */	            (void)0;
 own-adopt-unsaid	program/wport.c	    w->spends++;   /* the engine sends it again from here on */	    (void)0;

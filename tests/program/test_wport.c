@@ -340,6 +340,11 @@ typedef struct fake_chain {
     int stop_after;
     void (*mid)(struct fake_chain *f);   /* called once, at the output lookup mid_at: the chain moves while a read runs */
     int mid_at;
+    struct {                 /* transactions whose bytes it gives when asked */
+        uint8_t txid[32], tx[600];
+        size_t len;
+    } raw[2];
+    int n_raw, raw_calls;
 } fake_chain;
 
 static gz_chain_result fk_tip(void *ctx, gz_chain_tip *out)
@@ -434,7 +439,21 @@ static gz_chain_result fk_history(void *ctx, const uint8_t *script, size_t scrip
     return GZ_CHAIN_OK;
 }
 
-static const gz_chain_ops fk_ops = {.tip = fk_tip, .script_outputs = fk_outputs, .script_history = fk_history};
+static gz_chain_result fk_raw(void *ctx, const uint8_t txid[GZ_HASH_LEN], uint8_t *buf, size_t cap, size_t *len)
+{
+    fake_chain *f = ctx;
+    f->raw_calls++;
+    for (int i = 0; i < f->n_raw; i++)
+        if (memcmp(f->raw[i].txid, txid, 32) == 0) {
+            if (f->raw[i].len > cap) return GZ_CHAIN_TOO_LARGE;
+            memcpy(buf, f->raw[i].tx, f->raw[i].len);
+            *len = f->raw[i].len;
+            return GZ_CHAIN_OK;
+        }
+    return GZ_CHAIN_NOT_FOUND;
+}
+
+static const gz_chain_ops fk_ops = {.tip = fk_tip, .script_outputs = fk_outputs, .script_history = fk_history, .raw_tx = fk_raw};
 /* A server with no history call. */
 static const gz_chain_ops fk_ops_nohist = {.tip = fk_tip, .script_outputs = fk_outputs};
 
@@ -924,7 +943,8 @@ static void test_unburied_change_not_ranked(void)
     CHECK(gzp_wport_scan_view(&w, &view) == 1);
     CHECK(w.n_coins == GZP_WPORT_COINS);
     gzp_wport_coins(&w, &c);
-    CHECK(c.state == GZP_COINS_COMPLETE);
+    /* not incomplete: no coin was left out. What made the 300 is not known, and that alone is told (D-walletow-3) */
+    CHECK(c.state == GZP_COINS_SCANNING && c.reason && !strcmp(c.reason, "coin_spent"));
     gzp_wport_close(&w);
 }
 
@@ -3106,6 +3126,41 @@ static void test_shown_wallet(void)
 /* local-api.md 18: a funding's change is owned from its first confirmation, and shown from there on. Until it is B deep
  * the wallet may not use it: it is set aside, held for its burial, and free only after (M-1 of the first review). What a
  * plan may use is the same at every depth as before. */
+/* A transaction spending `in`, whose output `vout` is `c` (the others pay elsewhere): c's txid is its own, and the server
+ * gives its bytes. With no input given it spends one that is not the wallet's. */
+static void fk_make(fake_chain *f, gzt_coin *c, uint32_t vout, const gzt_coin *in, uint32_t n_in)
+{
+    static gzt_tx t;
+    size_t len = 0;
+    memset(&t, 0, sizeof t);
+    t.version = 2;
+    t.n_in = n_in ? n_in : 1;
+    memset(t.in[0].prev_txid, 0x99, 32);
+    for (uint32_t i = 0; i < n_in; i++) {
+        memcpy(t.in[i].prev_txid, in[i].txid, 32);
+        t.in[i].prev_vout = in[i].vout;
+    }
+    t.n_out = vout + 1;
+    for (uint32_t i = 0; i <= vout; i++) {
+        t.out[i].value = i == vout ? c->amount : 1000;
+        memcpy(t.out[i].script, i == vout ? c->script : factory, 34);
+        t.out[i].script_len = 34;
+    }
+    c->vout = vout;
+    CHECK(f->n_raw < 2);
+    CHECK(gzt_tx_serialize(&t, GZT_SER_NO_WITNESS, f->raw[f->n_raw].tx, sizeof f->raw[0].tx, &len) == GZT_OK);
+    f->raw[f->n_raw].len = len;
+    gz_tx_txid(f->raw[f->n_raw].tx, len, c->txid);
+    memcpy(f->raw[f->n_raw++].txid, c->txid, 32);
+}
+
+static void txid_shown(const uint8_t txid[32], unsigned vout, char out[100])
+{
+    size_t n = (size_t)sprintf(out, "\"coins\":[{\"txid\":\"");
+    for (int i = 31; i >= 0; i--) n += (size_t)sprintf(out + n, "%02x", txid[i]);
+    sprintf(out + n, "\",\"vout\":%u,", vout);
+}
+
 static void test_change_not_deep(void)
 {
     static gzp_api_t a;
@@ -3117,6 +3172,7 @@ static void test_change_not_deep(void)
     gzt_coin out[40];
     uint32_t ho[40], tip_at;
     uint8_t held[40];
+    char id[100];
     int pub;
     uint64_t have;
     size_t n;
@@ -3126,20 +3182,22 @@ static void test_change_not_deep(void)
     w.gap = 2;
     a.wport = &w;
     CHECK(w.burial == 3);
-    c = coin(&w, 1, 0, 90000, 0xc1);
-    c.vout = 3;
+    c = coin(&w, 1, 0, 90000, 0);
+    fk_make(&f, &c, 3, NULL, 0);
     fk_add(&f, &c, 110);
+    txid_shown(c.txid, 3, id);
     for (uint32_t tip = 109; tip <= 112; tip++) {
         f.tip_before = f.tip_later = tip;
         CHECK(gzp_wport_scan_view(&w, &view) == 1);
         if (tip == 109) {                           /* mined above the block the read stands at: not confirmed there */
-            CHECK(shown(&a, "{\"state\":\"complete\",\"free_sat\":0,\"unconfirmed_sat\":90000,\"set_aside_sat\":0,\"waiting_sat\":0,", &st));
+            /* what made it is not known to the program, so it may have spent a coin counted too (D-walletow-3) */
+            CHECK(shown(&a, "{\"state\":\"scanning\",\"free_sat\":0,\"unconfirmed_sat\":90000,\"set_aside_sat\":0,\"waiting_sat\":0,", &st));
             CHECK(shown(&a, "\"coins\":[],", &st) && st.set_aside_sat == 0);   /* kills mw-above-tip */
         } else if (tip < 112) {                     /* 1 and 2 deep */
             CHECK(shown(&a, "{\"state\":\"complete\",\"free_sat\":0,\"unconfirmed_sat\":0,\"set_aside_sat\":90000,\"waiting_sat\":90000,", &st));
             /* kills mw-waiting-dropped, mw-waiting-kept, mw-waiting-not-read, mw-waiting-not-published, mw-waiting-not-told,
              * mw-waiting-twice, mw-waiting-not-aside, mw-waiting-free, mw-waiting-field, mw-waiting-not-apart */
-            CHECK(shown(&a, "\"coins\":[{\"txid\":\"c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1\",\"vout\":3,", &st));
+            CHECK(shown(&a, id, &st));
             /* kills mw-waiting-unlisted, mw-waiting-no-txid, mw-waiting-no-vout, mw-waiting-no-coin */
             CHECK(shown(&a, tip == 110 ? "\"amount_sat\":90000,\"confirmations\":1,\"received_at\":null,\"held_for\":\"burial\"}]"
                                        : "\"amount_sat\":90000,\"confirmations\":2,\"received_at\":null,\"held_for\":\"burial\"}]", &st));
@@ -3155,7 +3213,7 @@ static void test_change_not_deep(void)
     }
     f.out[0].height = 0;                            /* said confirmed, at no height: not taken as confirmed */
     CHECK(gzp_wport_scan_view(&w, &view) == 1);
-    CHECK(shown(&a, "{\"state\":\"complete\",\"free_sat\":0,\"unconfirmed_sat\":90000,\"set_aside_sat\":0,\"waiting_sat\":0,", &st));   /* kills mw-no-height */
+    CHECK(shown(&a, "{\"state\":\"scanning\",\"free_sat\":0,\"unconfirmed_sat\":90000,\"set_aside_sat\":0,\"waiting_sat\":0,", &st));   /* kills mw-no-height */
     /* more of them than are listed one by one: the sums hold them all */
     f.n = 0;
     c = coin(&w, 1, 0, 1000, 0xc7);
@@ -3167,7 +3225,8 @@ static void test_change_not_deep(void)
     fk_add(&f, &c, 110);
     f.tip_before = f.tip_later = 110;
     CHECK(gzp_wport_scan_view(&w, &view) == 1);
-    CHECK(shown(&a, "{\"state\":\"complete\",\"free_sat\":500,\"unconfirmed_sat\":0,\"set_aside_sat\":34000,\"waiting_sat\":34000,", &st));   /* kills mw-waiting-one */
+    /* 34 transactions whose bytes it does not give: the sums as found, and not called complete */
+    CHECK(shown(&a, "{\"state\":\"scanning\",\"free_sat\":500,\"unconfirmed_sat\":0,\"set_aside_sat\":34000,\"waiting_sat\":34000,", &st));   /* kills mw-waiting-one */
     CHECK(shown(&a, "\"amount_sat\":500,\"confirmations\":1,\"received_at\":null,\"held_for\":null},{", &st));   /* the usable ones first */
     CHECK(w.n_coins == 1);
     CHECK(gzp_wport_snapshot(&w, out, ho, held, 40, &tip_at, &pub, NULL) == 1 + GZP_WPORT_WAITING);   /* kills mw-waiting-over */
@@ -3257,10 +3316,24 @@ static void fk_drop(fake_chain *f, const uint8_t txid[32], uint32_t vout)
         }
 }
 
+/* The server has this transaction (without witnesses) and gives it when asked; the oldest goes when there is no room. */
+static void fk_give(fake_chain *f, const uint8_t *tx, size_t len)
+{
+    CHECK(len <= sizeof f->raw[0].tx);
+    if (f->n_raw == 2) f->raw[0] = f->raw[--f->n_raw];
+    memcpy(f->raw[f->n_raw].tx, tx, len);
+    f->raw[f->n_raw].len = len;
+    gz_tx_txid(tx, len, f->raw[f->n_raw++].txid);
+}
+
 /* The chain takes the funding of plan `k`: its inputs go, its change comes, at `height` (0: in the mempool). */
 static gzt_coin fk_fund(fake_chain *f, const gzt_funding *p, uint32_t height)
 {
     gzt_coin ch = change_of(p, p->info.change_index);
+    uint8_t bytes[GZ_FUND_MAX_TX];
+    size_t len = 0;
+    CHECK(gzt_funding_unsigned(p, bytes, sizeof bytes, &len) == GZT_OK);
+    fk_give(f, bytes, len);
     for (uint32_t i = 0; i < p->priv_tx.n_in; i++) fk_drop(f, p->priv_tx.in[i].prev_txid, p->priv_tx.in[i].prev_vout);
     fk_add(f, &ch, height);
     f->out[f->n - 1].confirmed = height != 0;
@@ -3479,13 +3552,14 @@ static void test_figures_reorg_rescan(void)
     f.out[0].height = 113;
     f.tip_before = f.tip_later = 113;
     CHECK(gzp_wport_scan_view(&w, &view) == 1);
-    CHECK(row(&a, "mined again", (long long)ch.amount, (long long)ch.amount, "complete", ""));   /* kills own-stranger-confirmed */
+    CHECK(row(&a, "mined again", (long long)ch.amount, (long long)ch.amount, "complete", ""));
     w.th_on = 0;
     gzp_wport_close(&w);
 
     /* an input that is change, no longer deep enough after a reorganisation, and its funding then live */
     ev_open(&a, &w, &f, &view, &ms, 0);
-    ch = coin(&w, 1, 0, 500000, 0xe1);
+    ch = coin(&w, 1, 0, 500000, 0);
+    fk_make(&f, &ch, 0, NULL, 0);
     fk_add(&f, &ch, 108);
     CHECK(gzp_wport_scan_view(&w, &view) == 1 && w.n_coins == 1);
     CHECK(plan(&w, 100000, tx, &len) == 1);
@@ -3755,6 +3829,12 @@ static void test_overtaken_at_start(void)
     CHECK(row(&a, "a spend-back the journal no longer has", 499800 + 499750, 0, "scanning", "coin_spent"));   /* kills own-stranger, own-stranger-unsaid */
     CHECK(gzp_wport_scan_view(&w, &view) == 1);
     CHECK(row(&a, "and read again", 499750, 0, "complete", ""));   /* kills own-stranger-always */
+    /* the same, and the server gives its bytes: both spend the one coin, so that read is not shown (D-walletow-3) */
+    fk_drop(&f, ov_back[1].txid, 0);
+    ov_back0(&f);
+    fk_give(&f, ov_sb[0], ov_sbl[0]);
+    CHECK(ov_read(&w, &f, &view, ov_back1, 7) == 0);
+    CHECK(row(&a, "a spend-back the journal no longer has, its bytes given", 499750, 0, "scanning", "coin_spent"));
     gzp_wport_close(&w);
 }
 
@@ -4072,7 +4152,8 @@ static void test_journal_plan_ended_early(void)
      * the engine sends it all the same, and a read it overtakes is not shown */
     ev_open(&a, &w, &f, &view, &ms, 0);
     mid_w = &w;
-    c = coin(&w, 1, 1, 500000, 0xe1);
+    c = coin(&w, 1, 1, 500000, 0);
+    fk_make(&f, &c, 0, NULL, 0);
     fk_add(&f, &c, 108);
     CHECK(gzp_wport_scan_view(&w, &view) == 1);
     CHECK(plan_prev(&w, 100000, mid_tx, &mid_len, ov_prev, &ov_np) == 1);
@@ -4124,6 +4205,139 @@ static void test_journal_plan_ended_early(void)
     w.port.forget(w.port.ctx, t2, l2, ALL_SPENT, 1);
     CHECK(gzp_wport_scan_view(&w, &view) == 1);
     CHECK(row(&a, "the next attempt's funding, and nothing of the first", (long long)c.amount, 0, "complete", ""));   /* kills pend-replaced-kept */
+    gzp_wport_close(&w);
+}
+
+/* ---- HH-52: a chain server that shows, hides and shows again between two lookups of one read ---------------------------- */
+
+static gzt_coin hh_new, hh_coin[2];                  /* what the transaction makes, and the coins it spends */
+static uint32_t hh_height;
+static void hh_show(fake_chain *f)                   /* the coins stay as they were answered: hidden is what spent them */
+{
+    fk_add(f, &hh_new, hh_height);
+    f->out[f->n - 1].confirmed = hh_height != 0;
+}
+static void hh_move(fake_chain *f)                   /* an honest server: the coins go as it comes */
+{
+    for (int i = 0; i < 2; i++) fk_drop(f, hh_coin[i].txid, hh_coin[i].vout);
+    hh_show(f);
+}
+static void hh_hide(fake_chain *f) { fk_drop(f, hh_new.txid, hh_new.vout); }
+
+/* A transaction of the same wallet that the program does not know (a spend-back the journal no longer has; the wallet
+ * restored elsewhere) spends coins while they are read: 500,000 and 399,984 were shown as owned, `complete`. */
+static void test_hh52_shown_and_hidden(void)
+{
+    static gzp_api_t a;
+    static gzp_wport_t w;
+    static fake_chain f;
+    gz_chain view;
+    mark_store ms, lost;
+    gz_api_status_facts st;
+    gzt_coin other;
+    /* a: mined while the read runs; b: in the mempool; c, d: in a block put in another's place, at the read's tip and the one
+     * before. Each spends one coin, or two of which the second alone is counted */
+    static const uint32_t AT[] = {111, 0, 110, 109};
+    ev_open(&a, &w, &f, &view, &ms, 1);
+    hh_coin[0] = coin(&w, 0, 0, 500000, 0xd1);
+    for (int k = 0; k < 4; k++)
+        for (int how = 0; how < 4; how++) {          /* 0: its bytes are given; 1: not given; 2: others are; 3: by two inputs */
+            fake_chain before = f;
+            int dbl = how == 0 || how == 3;
+            int known = AT[k] == 109 || (dbl && AT[k]);   /* at the next read: B deep, or its bytes say what it spent */
+            hh_height = AT[k];
+            hh_new = coin(&w, 1, 1, 399984, 0);
+            other = coin(&w, 0, 3, 1, 0x77);
+            hh_coin[1] = hh_coin[0];
+            if (how == 3) hh_coin[0] = other;
+            fk_make(&f, &hh_new, 1, hh_coin, how == 3 ? 2 : 1);
+            hh_coin[0] = hh_coin[1];
+            if (how == 1) f.n_raw = 0;
+            if (how == 2) f.raw[0].tx[5] ^= 1;
+            CHECK(ov_read(&w, &f, &view, hh_move, 3) == !dbl);   /* kills str-shallow, str-not-found, str-no-inputs, str-one-input, str-seen-lost, str-seen-none */
+            if (dbl) CHECK(row(&a, "spent by one not known, both found", 500000, 0, "scanning", "coin_spent"));   /* as before it */
+            else CHECK(row(&a, "the same, and its bytes not to be had", 899984, AT[k] && AT[k] <= 110 ? 399984 : 0, "scanning", "coin_spent"));   /* kills str-unknown-unsaid, str-any-bytes */
+            f.tip_before = f.tip_later = 111;
+            CHECK(gzp_wport_scan_view(&w, &view) == 1);
+            /* kills own-stranger, str-shallow-told */
+            CHECK(row(&a, "read again", 399984, AT[k] >= 110 ? 399984 : 0, known ? "complete" : "scanning", known ? "" : "coin_spent"));
+            f.tip_before = f.tip_later = 113;
+            f.out[f.n - 1].confirmed = true;
+            if (!AT[k]) f.out[f.n - 1].height = 111;
+            CHECK(gzp_wport_scan_view(&w, &view) == 1);
+            CHECK(row(&a, "and B deep", 399984, 0, "complete", ""));
+            f = before;
+            CHECK(gzp_wport_scan_view(&w, &view) == 1);
+            CHECK(row(&a, "the next round", 500000, 0, "complete", ""));
+        }
+
+    /* the server's order the other way: the transaction first, then the coin it spends, which is change itself */
+    f.n = 0;
+    hh_coin[0] = coin(&w, 1, 2, 500000, 0xd7);
+    fk_add(&f, &hh_coin[0], 100);
+    hh_height = 110;
+    hh_new = coin(&w, 1, 1, 399984, 0);
+    fk_make(&f, &hh_new, 0, hh_coin, 1);
+    hh_show(&f);
+    CHECK(gzp_wport_scan_view(&w, &view) == 0);      /* its input is found after it */
+    CHECK(row(&a, "the spender first, then the coin", 500000, 0, "scanning", "coin_spent"));
+    gzp_wport_close(&w);
+
+    /* at a start nothing is shown before, so nothing is shown now */
+    ev_open(&a, &w, &f, &view, &ms, 1);
+    started_again(&w, &lost);
+    a.wport = &w;
+    hh_coin[0] = hh_coin[1] = coin(&w, 0, 0, 500000, 0xd1);
+    hh_height = 111;
+    hh_new = coin(&w, 1, 1, 399984, 0);
+    fk_make(&f, &hh_new, 0, hh_coin, 1);
+    CHECK(ov_read(&w, &f, &view, hh_move, 3) == 0);
+    CHECK(shown(&a, "{\"state\":\"scanning\",\"free_sat\":null,\"unconfirmed_sat\":null,", &st) && !w.published);
+    gzp_wport_close(&w);
+
+    /* the wallet's own funding, known: shown beside its coin, hidden with it gone, shown again */
+    ov_open(&a, &w, &f, &view, &ms);
+    hh_coin[0] = hh_coin[1] = coin(&w, 0, 0, 500000, 0xd1);
+    hh_new = change_of(&ov_plan, ov_plan.info.change_index);
+    hh_height = 111;
+    CHECK(ov_read(&w, &f, &view, hh_show, 3) == 0);
+    CHECK(row(&a, "shown beside its coin", 500000, 500000, "scanning", "coin_spent"));
+    fk_drop(&f, hh_coin[0].txid, 0);
+    CHECK(ov_read(&w, &f, &view, hh_hide, 2) == 1);
+    CHECK(row(&a, "and hidden, its coin gone", 0, 0, "scanning", "coin_spent"));
+    f.tip_before = f.tip_later = 113;
+    hh_show(&f);
+    CHECK(gzp_wport_scan_view(&w, &view) == 1);
+    CHECK(row(&a, "and shown again", 399984, 0, "complete", ""));
+    CHECK(f.raw_calls == 0);                         /* its own are not asked for. */
+    gzp_wport_close(&w);
+
+    /* many of them, which anyone can make: so many are asked for, and no more */
+    ev_open(&a, &w, &f, &view, &ms, 0);
+    other = coin(&w, 1, 0, 1000, 0xc7);
+    memcpy(f.dust2_script, other.script, 34);
+    f.dust2_n = 20;
+    f.dust2_value = 1000;
+    f.dust2_height = 110;
+    CHECK(gzp_wport_scan_view(&w, &view) == 1 && f.raw_calls == 8);   /* kills str-all-asked */
+    CHECK(row(&a, "twenty not known", 20000, 20000, "scanning", "coin_spent"));
+    f.dust2_height = 108;                            /* B deep: nothing asked, as before */
+    CHECK(gzp_wport_scan_view(&w, &view) == 1 && f.raw_calls == 8);   /* kills str-deep-asked */
+    CHECK(row(&a, "and B deep", 20000, 0, "complete", ""));
+    /* more outputs read before it than are kept to compare: not known whether it spends one */
+    other = coin(&w, 0, 0, 330, 0xd0);
+    memcpy(f.dust_script, other.script, 34);
+    f.dust2_n = 0;
+    f.dust_n = 1023;
+    hh_height = 110;
+    hh_new = coin(&w, 1, 1, 399984, 0);
+    fk_make(&f, &hh_new, 0, NULL, 0);
+    hh_show(&f);
+    CHECK(gzp_wport_scan_view(&w, &view) == 1 && f.raw_calls == 9);
+    hh_hide(&f);
+    f.dust_n = 1024;
+    hh_show(&f);
+    CHECK(gzp_wport_scan_view(&w, &view) == 1 && f.raw_calls == 9);   /* kills str-seen-full */
     gzp_wport_close(&w);
 }
 
@@ -4364,6 +4578,7 @@ int main(void)
     test_overtaken_read_again_soon();
     test_overtaken_by_payments();
     test_journal_plan_ended_early();
+    test_hh52_shown_and_hidden();
     test_refused_plan_keeps_its_coin();
     test_member_asks_refused();
     test_unsent_index_handed_back();

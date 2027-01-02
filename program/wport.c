@@ -1091,7 +1091,11 @@ typedef struct {
     gz_outpoint_t in[GZT_MAX_INPUTS];
     uint8_t counted[GZT_MAX_INPUTS];  /* the read counted this coin, which it spends */
 } own_t;
-#define OWN_MAX (2 * GZP_WPORT_PLANS + GZP_WPORT_BACKS)
+/* Others the read came across: of a transaction that pays a change address and is not one of these, the bytes are asked for
+ * (own_learn), for so many a read: anyone can pay a known address. */
+#define OWN_STRANGERS 8
+#define OWN_MAX (2 * GZP_WPORT_PLANS + GZP_WPORT_BACKS + OWN_STRANGERS)
+#define OWN_SEEN 1024   /* the outputs a read counted, kept for the inputs of one it learns of later */
 
 static void own_in(own_t *o, const uint8_t txid[32], uint32_t vout)
 {
@@ -1144,6 +1148,34 @@ static int own_seen(own_t *own, size_t n, const gz_chain_output *c)
     return made;
 }
 
+/* A transaction the program does not know made an output at a change address, which only the wallet's own do: a spend-back or
+ * a funding the journal no longer has, or the same wallet's elsewhere. What it spends is learnt from its bytes, whose hash
+ * is its txid, so the server cannot make them up: from here on it counts as one of the above, also for the outputs `seen`
+ * before. 0: its bytes cannot be had, or are more than a wallet's own would be. */
+static int own_learn(own_t own[OWN_MAX], size_t *n, const gz_chain *view, const uint8_t txid[32],
+                     const gz_outpoint_t *seen, size_t n_seen)
+{
+    static uint8_t raw[GZ_FUND_MAX_SIGNED], bare[GZ_FUND_MAX_SIGNED];
+    static gzt_tx t;
+    uint8_t id[32];
+    size_t len = 0, bl = 0;
+    own_t *o;
+    if (n_seen >= OWN_SEEN) return 0;   /* some were not kept: not known whether it spends one */
+    if (gz_chain_raw_tx(view, txid, raw, sizeof raw, &len) != GZ_CHAIN_OK ||
+        !gz_fund_tx_strip(raw, len, bare, sizeof bare, &bl) || gzt_tx_parse(bare, bl, &t) != GZT_OK)
+        return 0;
+    gz_tx_txid(bare, bl, id);
+    if (memcmp(id, txid, 32) != 0) return 0;
+    o = own_add(own, n, txid, 1);
+    o->found = 1;
+    for (uint32_t i = 0; i < t.n_in; i++) {
+        own_in(o, t.in[i].prev_txid, t.in[i].prev_vout);
+        for (size_t k = 0; k < n_seen; k++)
+            if (same_out(seen[k].txid, seen[k].vout, t.in[i].prev_txid, t.in[i].prev_vout)) o->counted[i] = 1;
+    }
+    return 1;
+}
+
 /* How often a read counted each coin that the wallet's own transactions spend: as itself, or as what one of them made of
  * it. OWN_TWICE: one of them more than once, so the read is of two moments. OWN_MISSED: one of them not at all, though
  * all that could have spent it pay the wallet: it fell out while the read ran, or another transaction spent the coin. */
@@ -1187,8 +1219,9 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
     int left_chain = -1, left_index = -1;
     unsigned attempt, spends;
     static own_t own[OWN_MAX];
-    size_t n_own;
-    int counts, torn, stranger = 0;
+    static gz_outpoint_t seen[OWN_SEEN];
+    size_t n_own, n_seen = 0;
+    int counts, torn, stranger = 0, asked = 0;
     unsigned overtaken;
     gz_chain_result tr;
     memset(&waiting, 0, sizeof waiting);
@@ -1405,15 +1438,28 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
             }
             for (size_t i = 0; i < n; i++) {
                 size_t at = nf;
+                /* not confirmed at the tip this read stands at; or confirmed, and less deep than B */
+                int above = !outs[i].confirmed || outs[i].height == 0 || outs[i].height > tip.height;
+                int shallow = !above && tip.height - outs[i].height + 1 < w->burial;
                 /* any output, in the mempool too, makes its change index used:
                  * the next one goes past it, never reused (N-2) */
                 if (change == 1 && j + 1 > next_change) next_change = j + 1;
                 if (change == 0 && j + 1 > recv_next) recv_next = j + 1;   /* in the mempool too (10.5) */
-                /* only the wallet's own transactions pay its change addresses. One in the mempool that is not known (a
-                 * spend-back the journal no longer has) may spend a coin that is counted too, as itself or as another's */
-                if (!own_seen(own, n_own, &outs[i]) && change == 1 && !outs[i].confirmed) stranger = 1;
+                /* only the wallet's own transactions pay its change addresses. One that is not known (a spend-back the
+                 * journal no longer has) may spend a coin that is counted too, as itself or as another's: in the mempool, in
+                 * a block that came while this read runs, or in one that a reorganisation may have put in another's place
+                 * since (D-walletow-3). What it spends is asked for; when that cannot be known, and always while it is not
+                 * confirmed at this read's tip, the list is not called complete */
+                if (!own_seen(own, n_own, &outs[i]) && change == 1 && (above || shallow)) {
+                    int learnt = asked++ < OWN_STRANGERS && own_learn(own, &n_own, view, outs[i].txid, seen, n_seen);
+                    if (above || !learnt) stranger = 1;
+                }
+                if (n_seen < OWN_SEEN) {
+                    memcpy(seen[n_seen].txid, outs[i].txid, 32);
+                    seen[n_seen++].vout = outs[i].vout;
+                }
                 /* confirmed coins only (review A of PR 56, M5), at the tip this read stands at; the others are told as a sum */
-                if (!outs[i].confirmed || outs[i].height == 0 || outs[i].height > tip.height) {
+                if (above) {
                     unconfirmed += outs[i].value;
                     continue;
                 }
@@ -1421,7 +1467,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
                  * not yet buried) is left out before the largest are chosen, so it
                  * cannot push out coins the list keeps (third review of PR 88);
                  * such change is owned, so it is told beside the list (18, waiting_sat) */
-                if (change == 1 && tip.height - outs[i].height + 1 < w->burial) {
+                if (change == 1 && shallow) {
                     waiting.sat += outs[i].value;
                     if (waiting.n < GZP_WPORT_WAITING) {
                         gzt_coin *wc = &waiting.coin[waiting.n];
