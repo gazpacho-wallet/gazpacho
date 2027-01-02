@@ -55,7 +55,12 @@ spec.loader.exec_module(dc)
 
 def recorded(run):
     with open(os.path.join(RUNS, "%d.json" % run)) as f:
-        return json.load(f)
+        d = json.load(f)
+    d["jobs"], more = dc.regtest_split(d["jobs"], d.get("results"))   # one job until 2027-01-02: read as today's two
+    return dict(d, results=more) if more else d
+
+
+REGTEST = dc.SUITES["regtest"][2]["regtest"]
 
 
 def turn_of(d):
@@ -80,7 +85,7 @@ def artifact_of(name):
     jid = dc.job_id(name)
     if jid in dc.NO_RESULT or jid is None:
         return None
-    return {"valgrind-ctime": "deep-valgrind-ctime", "regtest": "deep-regtest/tests", "onion-diff": "deep-onion-diff"}.get(
+    return {"valgrind-ctime": "deep-valgrind-ctime", "regtest": "deep-regtest-%s/tests" % name[9:10], "onion-diff": "deep-onion-diff"}.get(
         jid, "deep-%s-%s" % (jid, name[name.find("(") + 1:-1].replace(" ", "-")))
 
 
@@ -156,7 +161,7 @@ check("Not due tonight: " in md and "regtest" in md.split("Not due tonight: ")[1
 rc, out, md = summary(recorded(51942943341))
 red = red_of(md)
 late = not_run_of(md)
-check(rc == 1 and set(red) == {"valgrind (5)", "regtest (Bitcoin Core 29.2)"},
+check(rc == 1 and set(red) == {"valgrind (5)", *REGTEST},
       "2026-12-26: valgrind 5 and regtest failed: %s" % sorted(red))
 check(set(late) == {"msan (OpenSSL)", "msan"} and late["msan"] == "did not start: openssl-msan did not run",
       "2026-12-26: OpenSSL did not start and the msan shards behind it did not: not run")
@@ -168,7 +173,7 @@ check(rc == 1 and len(red_of(md)) + len(not_run_of(md)) == 49 and len(not_run_of
       "2026-12-25: all 49 mutation jobs named, %d red and %d not run" % (len(red_of(md)), len(not_run_of(md))))
 
 rc, out, md = summary(recorded(52176292154))
-check(rc == 1 and set(red_of(md)) == {"regtest (Bitcoin Core 29.2)"} and "Not due in this run: " in md,
+check(rc == 1 and set(red_of(md)) == set(REGTEST) and "Not due in this run: " in md,
       "a dispatch of regtest alone: its failure is named, the rest not due in this run")
 
 # The three nights rev469a replayed: each was green with jobs not run.
@@ -201,7 +206,7 @@ check("Not due tonight: mutation." in md, "2026-12-23: mutation was not due")
 # --- 2. made from them ----------------------------------------------------------------
 def with_job(name, jid, end, result, failed=()):
     d = copy.deepcopy(good)
-    d["jobs"] = [j for j in d["jobs"] if j["name"] != name] + [dict(name=name, conclusion=end, failed=list(failed))]
+    d["jobs"] = [j for j in d["jobs"] if j["name"] != name and not (jid == "regtest" and j["name"] in REGTEST)] + [dict(name=name, conclusion=end, failed=list(failed))]
     d["needs"][jid] = {"result": result, "outputs": {}}
     return d
 
@@ -214,9 +219,9 @@ for end, result, why in (("failure", "failure", "failed: Build"), ("cancelled", 
 rc, _, md = summary(with_job("diag overhead (DG-T6b, report)", "diag-overhead", "failure", "success", ["Build"]))
 check(rc == 1 and red_of(md) == {"diag overhead (DG-T6b, report)": "failed: Build"},
       "a report job that broke is named, though continue-on-error shows it green to its dependents")
-rc, _, md = summary(with_job("regtest (Bitcoin Core 29.2)", "regtest", "skipped", "skipped"))
+rc, _, md = summary(with_job("regtest (x)", "regtest", "skipped", "skipped"))
 check(rc == 1 and "did not start" in red_of(md).get("regtest", ""), "a due job that GitHub skipped: red")
-d = with_job("regtest (Bitcoin Core 29.2)", "regtest", "skipped", "skipped")
+d = with_job("regtest (x)", "regtest", "skipped", "skipped")
 d["needs"]["plan"]["outputs"].pop("run_regtest")
 check(summary(d)[0] == 1, "a plan output that is missing counts as due")
 d["needs"]["plan"]["outputs"]["run_regtest"] = "false"

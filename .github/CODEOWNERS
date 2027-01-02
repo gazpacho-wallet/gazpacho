@@ -43,6 +43,7 @@ CTestCustom*                          @8144225309
 /tools/ctest-weights-*.json           @8144225309
 /tools/msan-shard.py                  @8144225309
 /tools/msan-weights.json              @8144225309
+/tools/regtest-weights.json           @8144225309
 /tools/ci-valgrind.py                 @8144225309
 /tools/valgrind-tests.py              @8144225309
 /tools/valgrind-weights.json          @8144225309

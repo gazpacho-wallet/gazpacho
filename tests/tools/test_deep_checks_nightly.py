@@ -65,7 +65,7 @@ NAMES = {"sanitizers": ["sanitizers (%s %d)" % (c, i) for c in ("gcc", "clang") 
          "valgrind": ["valgrind (%d)" % i for i in range(6)] + ["valgrind (constant time)"],
          "msan": ["msan (OpenSSL)"] + ["msan (%d)" % i for i in range(5)],
          "fuzz": ["fuzz (build)"] + ["fuzz (fuzz_%d)" % i for i in range(31)] + ["onion differential"],
-         "regtest": ["regtest (Bitcoin Core 29.2)"]}
+         "regtest": ["regtest (1 of 2, Bitcoin Core 29.2)", "regtest (2 of 2, Bitcoin Core 29.2)"]}
 # The minutes each matrix job waited for a runner in the 18 nightly runs from 2026-12-16 to 2027-01-01 (waits_of, from
 # GitHub's own records)
 with open(os.path.join(HERE, "data", "deep-waits.json")) as f:
@@ -81,7 +81,7 @@ def fin(night, ok=True, minutes=30, run=7, parts=None):
 
 # Minutes of each job as GitHub gave them, 2026-12-15 to 2027-01-01 (valgrind: the highest of the last nights)
 TOOK = {"sanitizers": [69, 61, 55, 40, 33, 61, 2], "valgrind": [195, 82, 115, 155, 90, 80, 6], "msan": [6] + [30] * 5,
-        "fuzz": [13] + [10] * 31 + [13], "regtest": [104]}
+        "fuzz": [13] + [10] * 31 + [13], "regtest": [47, 64]}
 TOOK_MUTATION = {"api": 25, "net": 12, "storage": 14, "keys": 14, "s5s6": 35, "exit": 6, "funding": 3, "tower": 5, "chain-watch": 6,
                  "lobby": 20, "onion": 3, "lock": 1, "discovery": 2, "tower-chan": 2, "signer": 38, "tree": 35, "signing-rules": 37,
                  "lock-program": 74, "node": 45, "journal": 49, "signing": 70}
@@ -144,6 +144,7 @@ def nights(n=60, seed=0, lost_nights=0.0, lost_jobs=0.0, hang=(), covered=CI, va
     limit; the shards take their time VARY more or less, and the deadline refuses and cuts as the workflow's does. TOLD is
     given each night and the units that finished in it. BLIND: the turn counts no wait, as until 2027-01-02."""
     rnd, last, hist, worst, short = random.Random(seed), start(age), [], {True: 0, False: 0}, [0, 0]
+    second = random.Random(-1 - seed)   # regtest's second part draws apart, so splitting that job moved no other draw
     for night in range(100, 100 + n):
         if rnd.random() >= lost_nights:
             done, seen, late, real = {}, [], [], rnd.choice(waits)
@@ -164,7 +165,7 @@ def nights(n=60, seed=0, lost_nights=0.0, lost_jobs=0.0, hang=(), covered=CI, va
                         if dc.job_id(j) in dc.MATRICES:
                             parts[j] = record(m, finished=job(free, j, m, FUZZ_LIMIT if u == "fuzz" else 390)[1])
                         else:
-                            parts[j] = record(m, finished=rnd.random() >= lost_jobs)
+                            parts[j] = record(m, finished=(second if "(2 of 2," in j else rnd).random() >= lost_jobs)
                             if j in ("fuzz (build)", "msan (OpenSSL)"):
                                 free = [m + rnd.choice(real)] * len(free)
                     done[u] = record(sum(TOOK[u]), parts=parts, whole=True, finished=all(x["finished"] for x in parts.values()))
@@ -241,7 +242,7 @@ def results(unit, status="ok", **more):
     """The result.json of every job of UNIT that leaves one."""
     if " " not in unit:
         return [res("deep-" + re.sub(r"[ (]+", "-", n).rstrip(")") if "constant" not in n and "onion" not in n and "regtest" not in n
-                    else {"v": "deep-valgrind-ctime", "o": "deep-onion-diff", "r": "deep-regtest/tests"}[n[0]], status, kind="run", **more)
+                    else {"v": "deep-valgrind-ctime", "o": "deep-onion-diff", "r": "deep-regtest-%s/tests" % n[9:10]}[n[0]], status, kind="run", **more)
                 for n in (j["name"] for j in jobs_of(unit)) if dc.job_id(n) not in dc.NO_RESULT]
     tool, shard = unit.split(" ")
     i, of = shard.split("/")
@@ -285,7 +286,14 @@ check(n == {}, "the node mutants a signing rule brought are not the node suite")
 check(not dc.read_night(jobs_of("node 0/16"), [])["node 0/16p"]["finished"], "one shard with no result: of how many is unknown")
 js = [j for i in range(6) for j in jobs_of("tree %d/6" % i)]
 check(dc.read_night(js, [])["tree 5/6p"]["finished"], "the whole tool's shards, all green, with no result kept: finished")
-check(not dc.read_night(jobs_of("regtest", "failure", ["Every test"]), [res("deep-regtest/tests", "failed")])["regtest"]["finished"],
+for end, st, want in (("success", "ok", (True, True)), ("failure", "failed", (False, False))):
+    n = dc.read_night([job("regtest (Bitcoin Core 29.2)", end, ["Every test"] if end == "failure" else [])],
+                      [res("deep-regtest/tests", st), res("deep-regtest/hostile", "ok")])["regtest"]
+    check((n["finished"], n["ok"]) == want and n["whole"] and list(n["parts"]) == NAMES["regtest"],
+          "a night before the regtest job became two: its one job, %s, stands for both parts" % end)
+n = dc.read_night(jobs_of("regtest")[:1], results("regtest"))["regtest"]
+check(not n["finished"] and not n["whole"], "but one of today's two parts alone is not the suite")
+check(not dc.read_night(jobs_of("regtest", "failure", ["Every test"]), [res("deep-regtest-1/tests", "failed"), res("deep-regtest-2/tests", "failed")])["regtest"]["finished"],
       "a failed regtest job skipped its later parts: not finished")
 
 n = dc.read_night(jobs_of("tree 0/6"), results("tree 0/6", kept=False))

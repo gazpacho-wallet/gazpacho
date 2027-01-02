@@ -70,7 +70,7 @@ The guarded paths (PROTECTED below):
     tools/valgrind-weights.json, tools/mutate-node.py,
     tools/node-mutant-weights.json, tools/mutate-signer.py,
     tools/signer-mutant-weights.json; which deep checks and mutants a run
-    picks: tools/deep-checks.py; how long and on what the fuzzers run:
+    picks: tools/deep-checks.py, tools/regtest-weights.json; how long and on what the fuzzers run:
     tools/run-fuzz.sh; the node version every regtest run needs:
     tools/core-floor.py; and the tests of these tools (test_ctest_shards,
     test_msan_shards, test_memcheck_shards, test_node_mutant_shards,
@@ -149,7 +149,7 @@ PROTECTED = (
     # guarded here, runs or reads a file under tools/ (or a .json or .txt data file) that is neither
     # guarded nor named there as one that decides nothing about what runs.
     (re.compile(r"^(tools/(ctest-shard\.py|time_shards\.py|ctest-weights-[\w-]+\.json|msan-shard\.py"
-                r"|msan-weights\.json|ci-valgrind\.py|valgrind-tests\.py|valgrind-weights\.json|deep-checks\.py"
+                r"|msan-weights\.json|ci-valgrind\.py|valgrind-tests\.py|valgrind-weights\.json|deep-checks\.py|regtest-weights\.json"
                 r"|mutate-node\.py|mutate-signer\.py|node-mutant-weights\.json|signer-mutant-weights\.json"
                 r"|run-fuzz\.sh|core-floor\.py)"
                 r"|tests/tools/(test_ctest_shards|test_msan_shards|test_memcheck_shards|test_node_mutant_shards"

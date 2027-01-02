@@ -39,11 +39,16 @@ result.json, which the summary job merges.
       The regular expression that selects this shard's CTest tests (empty if
       none). --compiled: only tests whose program is built in BUILD (the ones
       tools/valgrind-tests.py runs).
-  deep-checks.py regtest-tests BUILD SRC
+  deep-checks.py regtest-tests BUILD SRC [PART OF] [--budget MIN]
       The regular expression of the CTest tests that run a script of SRC
       reading GZ_BITCOIN_BIN, itself or through a module it imports from its
       own folder (the tests that need a Bitcoin Core node); never an opt-in
-      live test (GZ_LIVE_TESTS).
+      live test (GZ_LIVE_TESTS). PART OF: those of part PART of OF (from 1),
+      split by time (tools/regtest-weights.json), each test in exactly one
+      part; a part planned above 70 % of --budget is a warning.
+  deep-checks.py regtest-times LOG...
+      The "tests" of tools/regtest-weights.json, from the logs of regtest
+      jobs: the larger time of each test outside the hostile-host suite.
   deep-checks.py tonight --repo OWNER/REPO --run-id ID --cron CRON --last-cron CRON --out DIR
       Does this nightly run go (the plan's first step on a schedule run)?
       Output go=yes or go=no. No if the night's other run already ran; no, put
@@ -1222,10 +1227,49 @@ def regtest_names(tests, src):
     return sorted(names)
 
 
+REGTEST_WEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "regtest-weights.json")
+REGTEST_JOBS = 2       # the tests ctest runs at once in the regtest job (its -j)
+REGTEST_SHARE = 0.7    # a part planned above this share of its budget is told
+
+
+def regtest_parts(names, of):
+    """[(part's names, its planned minutes)] of NAMES in OF parts: by time (time_shards.split, which proves each name in
+    exactly one part). The minutes are the most its tests can take on REGTEST_JOBS places in any order: ctest may start
+    the longest one last."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.append(here)   # tools/time_shards.py, under python3 -I too
+    from time_shards import load_weights, split
+    weights, default = load_weights(REGTEST_WEIGHTS)
+    parts, _ = split(names, of, weights, default)
+    took = [[weights.get(n, default) for n in p] for p in parts]
+    return [(sorted(p), (sum(t) + (REGTEST_JOBS - 1) * max(t, default=0)) / REGTEST_JOBS / 60) for p, t in zip(parts, took)]
+
+
 def cmd_regtest_tests(args):
-    build, src = os.path.abspath(args[0]), os.path.abspath(args[1])
+    pos, o = parse_opts(args, {"budget": 0})
+    build, src = os.path.abspath(pos[0]), os.path.abspath(pos[1])
     names = regtest_names(ctest_info(build).get("tests", []), src)
+    if len(pos) > 2:
+        part, of = int(pos[2]), int(pos[3])
+        if not 1 <= part <= of:
+            sys.exit("no part %d of %d" % (part, of))
+        every = len(names)
+        names, minutes = regtest_parts(names, of)[part - 1]
+        print("part %d of %d: %d of the %d tests, planned %.0f minutes" % (part, of, len(names), every, minutes), file=sys.stderr)
+        if o["budget"] and minutes > REGTEST_SHARE * o["budget"]:
+            print("::warning title=regtest part %d of %d::planned %.0f of its %d minutes: give the regtest job another part" % (
+                part, of, minutes, o["budget"]), file=sys.stderr)
     print("^(%s)$" % "|".join(re.escape(n) for n in names) if names else "")
+
+
+def cmd_regtest_times(args):
+    out = {}
+    for path in args:
+        with open(path, errors="replace") as f:
+            for name, took in re.findall(r"Test +#\d+: (\S+) \.+ *(?:Passed|\*\*\*\S+) +([\d.]+) sec", f.read().split("Total Test time", 1)[0]):
+                out[name] = max(out.get(name, 0), math.ceil(float(took)))
+    print(json.dumps(dict(sorted(out.items())), indent=1))
 
 
 # --- the nightly run's turn -------------------------------------------------------------
@@ -1242,7 +1286,7 @@ SUITES = {   # suite: (the half it runs in, the plan's output that asks for it, 
     "msan": ("second", "run_msan", {"openssl-msan": ["msan (OpenSSL)"], "msan": ["msan (%d)" % i for i in range(5)]}),
     "fuzz": ("first", "run_fuzz", {"fuzz-build": ["fuzz (build)"], "fuzz": None,   # one a target, as the build says
                                    "onion-diff": ["onion differential"]}),
-    "regtest": ("first", "run_regtest", {"regtest": ["regtest (Bitcoin Core 29.2)"]}),
+    "regtest": ("first", "run_regtest", {"regtest": ["regtest (%d of 2, Bitcoin Core 29.2)" % i for i in (1, 2)]}),
 }
 MATRICES = ("sanitizers", "valgrind", "msan", "fuzz", "mutation")
 NO_RESULT = ("plan", "fuzz-build", "openssl-msan", "tsan", "diag-overhead", "diag-off-wallclock")   # they upload no result.json
@@ -1252,7 +1296,7 @@ NO_RESULT = ("plan", "fuzz-build", "openssl-msan", "tsan", "diag-overhead", "dia
 RUNNERS = {"par_sanitizers": 2, "par_long": 3, "par_valgrind": 3, "par_msan": 1}
 # Runner-minutes of a unit: its last finished run's, and at least these (the job times of 2026-12-28 to 2027-01-01,
 # rounded up: a suite last finished weeks ago has grown since).
-COST = {"sanitizers": 330, "valgrind": 720, "msan": 160, "fuzz": 345, "regtest": 110, "signing": 70, "node": 90,
+COST = {"sanitizers": 330, "valgrind": 720, "msan": 160, "fuzz": 345, "regtest": 135, "signing": 70, "node": 90,
         "lock-program": 75, "signing-rules": 40, "tree": 40, "journal": 70}
 COST_ELSE = 30
 NIGHT_MINUTES = 330       # the work given to one night, wall clock: its 390-minute deadline less an hour's margin
@@ -1335,7 +1379,7 @@ def results_of(job, results):
     name = job.get("name", "")
     jid = job_id(name)
     arg = name[name.find("(") + 1:-1].replace(" ", "-") if name.endswith(")") else ""
-    want = {"valgrind-ctime": "deep-valgrind-ctime", "regtest": "deep-regtest",
+    want = {"valgrind-ctime": "deep-valgrind-ctime", "regtest": "deep-regtest-" + arg.split("-")[0],
             "onion-diff": "deep-onion-diff"}.get(jid, "deep-%s-%s" % (jid, arg))
     return [r for r in results if (r.get("artifact") or "").split("/")[0] == want]
 
@@ -1403,6 +1447,21 @@ def plan_start(jobs):
     return next((j.get("started_at") for j in jobs if j.get("name") == "plan"), None)
 
 
+REGTEST_WHOLE = "regtest (Bitcoin Core 29.2)"   # one job until 2027-01-02
+
+
+def regtest_split(jobs, results):
+    """(JOBS, RESULTS) of a night before the regtest job became two: its one job ran what both parts run, so it stands for
+    each of them, and its results with it."""
+    parts = SUITES["regtest"][2]["regtest"]
+    if not any(j.get("name") == REGTEST_WHOLE for j in jobs):
+        return jobs, results
+    jobs = [dict(j, name=n) for j in jobs for n in (parts if j.get("name") == REGTEST_WHOLE else [j.get("name", "")])]
+    more = [dict(r, artifact=(r["artifact"] + "/").replace("deep-regtest/", "deep-regtest-%d/" % (i + 1), 1).rstrip("/"))
+            for r in results or [] if (r.get("artifact") or "").split("/")[0] == "deep-regtest" for i in range(len(parts))]
+    return jobs, results and results + more
+
+
 def own_night(job, plan):
     """The night JOB ran in, if it was run again on a later one than that of its run, whose plan started at PLAN; or None."""
     if not plan or not job.get("started_at") or minutes_of({"started_at": plan, "completed_at": job["started_at"]}) <= RUN_MINUTES:
@@ -1418,6 +1477,7 @@ def read_night(jobs, results):
     cut by place in the list (before kept_shard). A night with no result left at all (they are kept 90 days) is read
     from its jobs alone."""
     out, plan = {}, plan_start(jobs)
+    jobs, results = regtest_split(jobs, results)
     jobs = [j for j in settled(jobs, results or None) if j.get("conclusion") != "skipped"]
     def told(mine):
         again = own_night(mine[0], plan) if len(mine) == 1 else None
@@ -2234,7 +2294,7 @@ def main():
         sys.exit(__doc__)
     cmd, args = sys.argv[1], sys.argv[2:]
     fn = {"plan": cmd_plan, "lists": cmd_lists, "mutate": cmd_mutate, "tests": cmd_tests,
-          "regtest-tests": cmd_regtest_tests, "run": cmd_run, "summary": cmd_summary,
+          "regtest-tests": cmd_regtest_tests, "regtest-times": cmd_regtest_times, "run": cmd_run, "summary": cmd_summary,
           "tonight": cmd_tonight, "nightly": cmd_nightly}.get(cmd)
     if not fn:
         sys.exit(__doc__)

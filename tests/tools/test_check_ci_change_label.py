@@ -90,6 +90,7 @@ GUARDED = [
     "tools/valgrind-tests.py",
     "tools/valgrind-weights.json",
     "tools/deep-checks.py",
+    "tools/regtest-weights.json",
     "tools/mutate-node.py",
     "tools/mutate-signer.py",
     "tools/node-mutant-weights.json",

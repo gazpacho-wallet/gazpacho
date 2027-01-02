@@ -1013,13 +1013,23 @@ jobs:
           if [ -f tools/pchain-tsan.sh ]; then sh tools/pchain-tsan.sh "$RUNNER_TEMP/pchain-tsan"; fi
 
   # --- regtest: a real Bitcoin Core 29.2 node, verified before it is run ------------
+  # Two parts since 2027-01-02, one after the other on one runner's place: the
+  # tests that need a node took 4,896 s of their 6,600 (2027-01-01), and 5,763
+  # (87 %) with the solo factory's test. Each part runs half of them by time
+  # (tools/regtest-weights.json); part 1 the T1 tree too, part 2 the
+  # hostile-host suite. A failed part does not stop the other.
   regtest:
-    name: regtest (Bitcoin Core 29.2)
+    name: regtest (${{ matrix.part }} of 2, Bitcoin Core 29.2)
     needs: [plan, fuzz]   # beside mutation: behind it, the nightly deadline refused it on a long mutation night
     if: ${{ !cancelled() && needs.plan.outputs.run_regtest == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240   # the node tests' 110-minute budget, the hostile-host suite's 75, the build and set-up
     continue-on-error: ${{ needs.plan.outputs.deadline != '' }}   # nightly: the summary judges (see Runners)
+    strategy:
+      fail-fast: false
+      max-parallel: 1   # one runner, as before the split
+      matrix:
+        part: [1, 2]
     env:
       # The floor is 29.2 (CVE-2025-62861: mempool corruption on reorg; exits rely on sibling
       # eviction): tools/core-floor.py refuses an older node below.
@@ -1051,6 +1061,8 @@ jobs:
           path: ci
           sparse-checkout: |
             tools/deep-checks.py
+            tools/time_shards.py
+            tools/regtest-weights.json
             tools/core-floor.py
             .github/actions/ci-sources
           sparse-checkout-cone-mode: false
@@ -1121,23 +1133,26 @@ jobs:
           bash "$GITHUB_WORKSPACE/ci/.github/actions/ci-sources/apt.sh" --playwright chromium
           bash "$GITHUB_WORKSPACE/ci/.github/actions/ci-sources/retry.sh" npx playwright install chromium
       - name: A T1 tree on regtest (tools/regtest-tree.py)
-        if: steps.has.outputs.run == 'true'
+        if: steps.has.outputs.run == 'true' && matrix.part == 1
         run: |
           tool=$(find build -type f -name tree_regtest -perm -u+x | head -n 1)
           b=40; d=${GZ_DEADLINE:-}; [ -z "$d" ] || { l=$(( (d - $(date -u +%s)) / 60 )); [ "$l" -ge "$b" ] || b=$(( l > 1 ? l : 1 )); }   # the nightly deadline
           python3 -I ci/tools/deep-checks.py run "regtest tree (Core $CORE_VERSION)" "$RUNNER_TEMP/out/tree" --budget "$b" -- \
             python3 -I src/tools/regtest-tree.py "$RUNNER_TEMP/core/bitcoin-$CORE_VERSION/bin" "$RUNNER_TEMP/regtest-data" "$tool"
-      - name: Every test that needs a node (those reading GZ_BITCOIN_BIN); none may skip
+      - name: This part's tests that need a node (those reading GZ_BITCOIN_BIN); none may skip
         if: steps.has.outputs.run == 'true'
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
         run: |
           set -eu
           export GZ_BITCOIN_BIN="$RUNNER_TEMP/core/bitcoin-$CORE_VERSION/bin"
-          re=$(python3 -I ci/tools/deep-checks.py regtest-tests build src)
+          re=$(python3 -I ci/tools/deep-checks.py regtest-tests build src "$PART" "$PARTS" --budget 110)
           if [ -z "$re" ]; then echo "::notice::no test reads GZ_BITCOIN_BIN on this ref"; exit 0; fi
           echo "$re"
           # A skipped test (exit 77: no node found) fails the run, in its result too.
           b=110; d=${GZ_DEADLINE:-}; [ -z "$d" ] || { l=$(( (d - $(date -u +%s)) / 60 )); [ "$l" -ge "$b" ] || b=$(( l > 1 ? l : 1 )); }   # the nightly deadline
-          python3 -I ci/tools/deep-checks.py run "regtest tests (Core $CORE_VERSION)" "$RUNNER_TEMP/out/tests" --budget "$b" -- \
+          python3 -I ci/tools/deep-checks.py run "regtest tests, part $PART of $PARTS (Core $CORE_VERSION)" "$RUNNER_TEMP/out/tests" --budget "$b" -- \
             bash -c 'set -o pipefail; rc=0
                      ctest --test-dir build -R "$1" -LE hostile --output-on-failure --no-tests=error --timeout 3600 -j 2 2>&1 | tee "$2" || rc=$?
                      if grep -q "\*\*\*Skipped" "$2"; then echo "FAIL: a regtest test was skipped"; exit 1; fi
@@ -1145,7 +1160,7 @@ jobs:
       # The hostile-host suite (tests/hostile, THREAT-MODEL-2 section 5): every case, slow ones included, on
       # Core 29.2. Its strict expected failures pass while their findings reproduce and fail on XPASS.
       - name: The hostile-host suite (ctest -L hostile); none may skip
-        if: steps.has.outputs.run == 'true'
+        if: steps.has.outputs.run == 'true' && matrix.part == 2
         run: |
           set -eu
           export GZ_BITCOIN_BIN="$RUNNER_TEMP/core/bitcoin-$CORE_VERSION/bin"
@@ -1161,7 +1176,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: deep-regtest
+          name: deep-regtest-${{ matrix.part }}
           path: ${{ runner.temp }}/out
           retention-days: 14
           if-no-files-found: warn
