@@ -143,6 +143,7 @@ FIRST = {"rec-own-seat": [("node_solo", ["solo"])], "rec-own-stop": [("node_solo
          "open-slot-": [("node_solo", ["pay-on"])],
          "pay-pick-": [("node_solo", ["pay-on"])],
          "lv-since-": [("node_solo", ["pay-on"])],
+         "chp-state-": [("node_solo", ["pay-on"])],
          "payon-": [("node_solo", ["pay-on"])]}   # payments on (tests/node/mutants.d/pay-on.txt)
 
 
