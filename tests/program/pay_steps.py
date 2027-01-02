@@ -117,7 +117,9 @@ class Steps(H.Factory):
                 for line in reversed(p.lines):
                     if "chan-own-raw channel=%s " % self.members[n].chan in line:
                         return line.rsplit("hex=", 1)[1]
-        return None
+        # none yet: the host prints it just after the chan-own line by which a channel's opening is known
+        m = self.hosts[-1].wait_for(r"chan-own-raw channel=%s .*hex=(\w+)" % self.members[n].chan, timeout=30) if self.hosts else None
+        return m.group(1) if m else None
 
     def view(self):
         live, txids = {}, {}
