@@ -905,7 +905,7 @@ static void vt_pair(const ct_world_t *w)
     rd_guard(SCRATCH, w, 0x3d, GZ_FUND_G_LIVE);
     w_tip(SCRATCH, 1002);
     /* a gate that failed with a balance held is that, locked down or not: said, and the factory left (CN-18). Locked down
-     * alone it is neither. kills vs-gate-failed-hidden */
+     * alone it is neither. kills vs-gate-failed-hidden, chp-cn18-start, chp-open-held-zero */
     CHECK(h_said(&N[SCRATCH], 0, "chan-gate-failed") == (VT_LOCK_FORM == 2) && k->vs_only == (VT_LOCK_FORM == 1));
     CHECK(h_said(&N[SCRATCH], 0, "kept=exit_only") == (VT_LOCK_FORM != 0));
     if (VT_LOCK_FORM == 2) {
@@ -921,6 +921,7 @@ static void vt_pair(const ct_world_t *w)
     (void)rd_pay_at(0, 0x75);
     rd_pump();
     if (!VT_LOCK_FORM) {
+        /* kills chp-open-no-callback */
         CHECK(CT_SG[1].signed_other > signs && k->e.p.own_n > state && k->e.p.own_state.n_htlcs == 0);
     } else {
         CHECK(CT_SG[1].signed_other == signs && k->e.p.own_n == state && !k->e.p.failed);
