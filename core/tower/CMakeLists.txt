@@ -17,7 +17,7 @@ target_compile_options(gazpacho_tower PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic 
 # service never links the wallet's signer.
 add_library(gazpacho_tower_member STATIC member.c)
 set_target_properties(gazpacho_tower_member PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-target_link_libraries(gazpacho_tower_member PUBLIC gazpacho_tower gazpacho_signer)
+target_link_libraries(gazpacho_tower_member PUBLIC gazpacho_tower gazpacho_signer_pick)
 target_compile_options(gazpacho_tower_member PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
 
 # A channel's blobs for the tower and the folder copy (tower_chan.h; SL2-B7):

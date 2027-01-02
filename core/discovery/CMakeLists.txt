@@ -16,7 +16,7 @@ set(GZ_DISC_SOURCES ${GZ_DISC_DIR}/listing.c ${GZ_DISC_DIR}/reader.c ${GZ_DISC_D
 add_library(gazpacho_discovery STATIC ${GZ_DISC_SOURCES})
 set_target_properties(gazpacho_discovery PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_discovery PUBLIC ${GZ_DISC_DIR}/include)
-target_link_libraries(gazpacho_discovery PUBLIC gazpacho_tree)
+target_link_libraries(gazpacho_discovery PUBLIC gazpacho_tree_pick)
 target_compile_options(gazpacho_discovery PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 
 # The isolation check, as the lobby's: the library with the core/tree sources

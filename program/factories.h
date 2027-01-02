@@ -206,6 +206,14 @@ typedef struct {
     /* The lobby's local id for a scope (7.3, saved by the node's API engine), or NULL. */
     const char *(*lobby_id)(void *ctx, const uint8_t scope[32]);
     int64_t (*reserve)(void *ctx, const uint8_t scope[32]);   /* gzp_api_lobby_reserve, with lobby_ctx */
+#ifdef GZ_SOLO_TEST_BUILD
+#ifndef GZ_SOLO_COPY_NOT_A_RELEASE
+#error "the solo tree's switch outside the test builds' own copies"
+#endif
+    /* gazpacho-test-solo alone (SOLO-SWITCHES.md row 45): the form of a factory's own tree as the node saved it
+     * (gz_node_factory_form, with lobby_ctx), 0 when it is not known */
+    uint8_t (*form)(void *ctx, const uint8_t scope[32], const uint8_t txid[32]);
+#endif
     void *lobby_ctx;
     uint32_t tip;                  /* the chain view's tip, 0 unknown (a fallback for the engine's) */
     int64_t now_s;

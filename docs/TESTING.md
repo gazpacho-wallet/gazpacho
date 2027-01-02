@@ -81,7 +81,7 @@ Added 2026-12-21. The suite is specified in `docs/design-2026-12/THREAT-MODEL-2.
 | `hostile_solo_channel` | HH-44: a solo tree's channel taken for its neighbour's on the same transaction; whole nodes over the test library, no program | no |
 | `hostile_solo_node` | HH-45: a member's end date in a solo tree, whole nodes over the test library: false tips, reorganisations, kills, a full journal, a locked wallet; no program | no |
 | `hostile_solo_leave` | HH-39: a member leaves a solo tree before its end date, judged for it and for every sibling; no program | no |
-| `node_solo_gate_walk` | HH-42h: no credit on a solo tree when the member's own exit engine lacks its plan or its payouts, each cause by name; whole nodes, no program | no |
+| `node_solo_gate_walk` | HH-42h: no credit on a solo tree when the member's own exit engine lacks its plan or its payouts, each cause by name; whole nodes, no program. The one test of the gate that sees a credit given; `tools/check-hostile-cases.py` requires it | no |
 | `hostile_solo_gate` | HH-42: a balance offered on a solo tree whose member lacks a signed item of its path, holds a signature for something else, or whose attempt is not live; whole nodes, no program | no |
 | `hostile_solo_locked` | HH-37: a wallet locked over the end date of a solo tree, its bundle and its locked watcher; no program | no |
 | `hostile_solo_walk` | HH-34: the end-date walk of a solo tree in the exit engine under each of its dangers; no program | no |
