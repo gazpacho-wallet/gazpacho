@@ -268,7 +268,11 @@ class Party:
         elif code == 0x0601:
             self.invoice(num(12), num(14), f)
         elif code in (0x0602, 0x7e98):
-            self.pay(body[12] if code == 0x0602 else body[14], f)
+            inv = body[12] if code == 0x0602 else body[14]
+            row = self.db.c.execute("select payee from inv where ref=?", (inv[:8].hex(),)).fetchone()
+            if code == 0x7e98 and row and body[12].hex() != self.OC.channel_id(*self.T.PLACE[row[0]]):
+                return self.answer(404)               # the host's order names the payee's channel, by its whole id
+            self.pay(inv, f)
         elif code == 0x7e93:
             n = next((n for n in self.mine() if f and self.OC.channel_id(*self.T.PLACE[n]) == body[12].hex()), None)
             if n is None:

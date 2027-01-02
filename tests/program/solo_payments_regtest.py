@@ -324,6 +324,16 @@ def run_2_end(r, f):
     f.everyone("m2 unlocked again")
 
 
+def at_node(r):
+    """The funding as the node has it, waited for: the host queues it, and sends it a moment later. {} when something
+    refuses first, or after a minute."""
+    tx, end = chain_tx(r.rt, r.funding), time.time() + 60
+    while not tx and time.time() < end and r.refusal() is None:
+        time.sleep(0.2)
+        tx = chain_tx(r.rt, r.funding)
+    return tx
+
+
 def case(exe, work, rt, name, folder, host_stays):
     r = Run(exe, work, rt, name, folder)
     try:
@@ -334,7 +344,9 @@ def case(exe, work, rt, name, folder, host_stays):
             return
         if not r.ok(not S.UNTIL, "the switch is open: put --until-payments for --until-the-switch in program/CMakeLists.txt"):
             return
-        tx = chain_tx(rt, r.funding)
+        tx = at_node(r)
+        if not r.ok(tx, "the node has the funding the host sent (refused: %s)" % (r.refusal(),)):
+            return
         r.funding = tx.get("txid", r.funding)
         S.funded(r, tx)
         if not r.ok(bury(rt, [p for _, p in r.all()], r.t), "it is buried, and every party is Live by its own chain view"):
