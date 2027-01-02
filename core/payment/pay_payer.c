@@ -137,6 +137,8 @@ static int add(gz_pay_t *p, gz_pay_outp_t *o, gz_pay_out_t *out, gz_che_err_t *c
 
 uint64_t pay_can_send(const gz_che_t *e) { return can_send(e); }
 
+uint64_t gz_pay_balance(const gz_che_t *e) { return e ? can_send(e) : 0; }
+
 /* PM-4's checks of a decoded invoice on channel slot `ch`, in order: the
  * reason it cannot be paid, or GZ_PAY_WHY_NONE with its amount in and its
  * incoming delta. One code for gz_pay_send and gz_pay_check. */

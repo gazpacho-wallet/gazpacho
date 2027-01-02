@@ -1645,6 +1645,7 @@ gz_status_t gz_xs_init(gz_node_t *c);
 gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at);
 const gz_engine_ops_t *gz_xs_ops(void);
 gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out);
+uint8_t gz_chp_state(const gz_node_t *c, const chp_chan_t *k);   /* chanpart.c: GZ_VCH_STATE of a member's channel, GZ_CST_* */
 gz_status_t gz_chp_views(gz_node_t *c, gz_action_list_t *out);   /* chanpart.c: the channels' objects that changed */
 gz_status_t gz_c_call(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_list_t *out);
 gz_status_t gz_c_bracket(gz_node_t *c, int eng, const gz_event_t *ev, gz_action_list_t *out);

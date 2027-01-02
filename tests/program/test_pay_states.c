@@ -61,6 +61,7 @@ static void chan(const char *id, int state, int amounts)
     }
     f8(&o, GZ_VCH_LIVE, 1);
     f8(&o, GZ_VCH_STATE, (uint8_t)state);
+    if (amounts) f64(&o, GZ_VCH_BALANCE, 4075);   /* more than it can send, as once the gate failed (rev473b H-1) */
     show(GZ_VIEW_CHANNEL, &o);
 }
 

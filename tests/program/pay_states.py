@@ -91,7 +91,8 @@ def problems(docs, words, view_h, payment_h, chanpart_c, lines):
             if not c:
                 continue
             want(c["live"] == (c["state"] in PAYS), "%s: live is %s" % (name, c["live"]))
-            want(c["balance_sat"] == (4000 if amounts else None), "%s: its amount is %s" % (name, c["balance_sat"]))
+            # what it holds, never what it can send in its place. Kills paystate-balance-can-send
+            want(c["balance_sat"] == (4075 if amounts else None), "%s: its amount is %s" % (name, c["balance_sat"]))
             can = (4000, 6000) if amounts and c["state"] in PAYS else (None, None)
             want((c["can_send_sat"], c["can_receive_sat"]) == can, "%s: it gives amounts to send and receive %s" % (name, (c["can_send_sat"], c["can_receive_sat"])))
         if r and name != "GZ_CST_OVER":

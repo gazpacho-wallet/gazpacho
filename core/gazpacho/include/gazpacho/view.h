@@ -343,6 +343,9 @@
                                         * payment calls' own gate answers from the same place (core/node/chanpart.c,
                                         * chan_shut) */
 #define GZ_VCH_FACTORY_ID          66  /* ASCII: its factory's view id, when one is kept */
+#define GZ_VCH_BALANCE             68  /* u64 sat: what the member holds in the channel, whether or not it can send it
+                                        * (GZ_VCH_CAN_SEND is 0 once the gate failed). Absent as CAN_SEND is (row 234),
+                                        * and of a restored channel: the backup's number may be an old one */
 /* GZ_VCH_STATE. Each has its words on the page (spec/local-api.md 17.2; web/js/words.js channelStates): a new one goes
  * before GZ_CST_END, and the tests of that table then ask for its words. */
 enum {

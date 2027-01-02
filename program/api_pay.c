@@ -464,7 +464,7 @@ static void channel_json(const gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *ch)
     gz_jw_kstr(w, "id", ch->id);
     gz_jw_kstr(w, "state", channel_word(ch));
     gz_jw_kstr(w, "factory_id", txt(ch, GZ_VCH_FACTORY_ID, fid, sizeof fid) ? fid : NULL);
-    amount_or_null(w, "balance_sat", ch, GZ_VCH_CAN_SEND, 1);   /* no part is kept back: D-payapi-6 */
+    amount_or_null(w, "balance_sat", ch, GZ_VCH_BALANCE, 1);
     amount_or_null(w, "can_send_sat", ch, GZ_VCH_CAN_SEND, pays(ch));   /* a channel that is shut sends nothing, whatever it holds */
     amount_or_null(w, "can_receive_sat", ch, GZ_VCH_CAN_RECEIVE, pays(ch));
     gz_jw_kint(w, "sending_sat", (int64_t)on_the_way(a, ch->id, 1));

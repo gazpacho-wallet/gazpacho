@@ -38,3 +38,16 @@ paystate-received-back	program/api_pay.c	sent ? failed_reason(num(o, GZ_VPY_WHY,
 paystate-failed-try-closed	program/api_pay.c	(st == 0 || st == GZ_PAY_ST_FAILED) && num(o, GZ_VIN_EXPIRES	st == 0 && num(o, GZ_VIN_EXPIRES
 paystate-other-dropped	program/api_pay.c	for (i = 1; i < nch; i++) channel_json(a, w, ch[i]);	for (i = nch; i < nch; i++) channel_json(a, w, ch[i]);
 paystate-given-up-kept	program/api_pay.c	&& a->pay) held_end(held_find(a->pay, rid));\n}	&& 0) held_end(held_find(a->pay, rid));\n}
+paystate-balance-can-send	program/api_pay.c	ch, GZ_VCH_BALANCE, 1);	ch, GZ_VCH_CAN_SEND, 1);
+# The node's word for a member's channel (gazpacho/view.h GZ_VCH_STATE, GZ_VCH_BALANCE; rev473b H-1, L-2), killed by
+# hostile_payments_on (tests/node/chan_pay_on.h po_states, po_restored).
+chp-state-restored-balance	core/node/chanpart.c	if (balance_shown(k) && state != GZ_CST_RESTORED) vput64	if (balance_shown(k)) vput64
+chp-state-on-chain	core/node/chanpart.c	if (k->on_chain) return GZ_CST_ON_CHAIN;	if (k->on_chain) return GZ_CST_STOPPED;
+chp-state-held	core/node/chanpart.c	return k->active ? GZ_CST_HELD : GZ_CST_NOT_BOUND;	return GZ_CST_NOT_BOUND;
+chp-state-frozen	core/node/chanpart.c	return GZ_CST_FROZEN;   /* CN-18	return GZ_CST_STOPPED;   /* CN-18
+chp-state-failed	core/node/chanpart.c	if (k->e.p.failed) return GZ_CST_FAILED;	if (k->e.p.failed) return GZ_CST_STOPPED;
+chp-state-stopped	core/node/chanpart.c	if (k->e.p.stopped) return GZ_CST_STOPPED;	if (k->e.p.stopped) return GZ_CST_FAILED;
+chp-state-opening	core/node/chanpart.c	if (k->in_round && !k->live.alias) return GZ_CST_OPENING;	if (k->in_round && !k->live.alias) return GZ_CST_STOPPED;
+chp-state-funding	core/node/chanpart.c	return GZ_CST_FUNDING;   /* spec/exit.md	return GZ_CST_CHECKING;   /* spec/exit.md
+chp-state-checking	core/node/chanpart.c	return GZ_CST_CHECKING;    /* after	return GZ_CST_FUNDING;    /* after
+chp-state-host-away	core/node/chanpart.c	return linked(k) ? GZ_CST_LIVE : GZ_CST_HOST_AWAY;	return GZ_CST_LIVE;

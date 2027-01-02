@@ -4151,7 +4151,6 @@ static int balance_shown(const chp_chan_t *k)
     return k->active && !k->on_chain && k->spends_unrecorded == 0;
 }
 
-static uint8_t chan_state_of(const gz_node_t *c, const chp_chan_t *k);
 static gz_status_t view_channel(gz_node_t *c, chp_chan_t *k, int force, gz_action_list_t *out)
 {
     chp_t *p = P(c);
@@ -4184,8 +4183,10 @@ static gz_status_t view_channel(gz_node_t *c, chp_chan_t *k, int force, gz_actio
     }
     if (k->role == GZ_CH_SIDE_MEMBER) {
         const char *fid = gz_api_local_id(c, k->scope);
-        vput8(&w, GZ_VCH_STATE, chan_state_of(c, k));
+        const uint8_t state = gz_chp_state(c, k);
+        vput8(&w, GZ_VCH_STATE, state);
         if (fid && fid[0]) vput(&w, GZ_VCH_FACTORY_ID, fid, cslen(fid));
+        if (balance_shown(k) && state != GZ_CST_RESTORED) vput64(&w, GZ_VCH_BALANCE, gz_pay_balance(&k->e));   /* RULE-NODE:BALANCE_NOT_RESTORED */
     }
     if (w.bad) return gz_c_bug(c, ENG_CHAN);
     return gz_view_emit(c, GZ_VIEW_CHANNEL, k->view_id, w.b, w.at, 0, &k->view_last, force, out);
@@ -4847,7 +4848,7 @@ int gz_chp_rec_peer(const gz_node_t *c, const uint8_t scope[32], const gz_link_t
 #endif
 
 /* Why the member's channel k is shut to payments now, whoever asks: GZ_CST_*, or 0. It changes nothing, so the view
- * asks it too (chan_state_of): what the person is shown and what a payment call is answered are one answer. What it is
+ * asks it too (gz_chp_state): what the person is shown and what a payment call is answered are one answer. What it is
  * comes first, then why it was stopped, then what it waits for. */
 static uint8_t chan_shut(const gz_node_t *c, const chp_chan_t *k)
 {
@@ -4876,7 +4877,7 @@ static uint8_t chan_shut(const gz_node_t *c, const chp_chan_t *k)
 
 /* GZ_VCH_STATE: chan_shut's answer, then what a payment call meets after it. The gate itself is not asked again here
  * (pay_still can freeze the channel): its last answer is the engine's gate_passed. */
-static uint8_t chan_state_of(const gz_node_t *c, const chp_chan_t *k)
+uint8_t gz_chp_state(const gz_node_t *c, const chp_chan_t *k)
 {
     const chp_t *p = c->chp;
     uint8_t s = chan_shut(c, k);

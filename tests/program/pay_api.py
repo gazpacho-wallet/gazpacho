@@ -686,6 +686,15 @@ def shut_channels(fac, webs, ledger):
     ledger["b"] += 210
     b.online()
     moved_to(webs, ledger, "after it")
+    # frozen: its factory fails the gate at a start, with a balance in the channel. The balance is shown, never 0
+    before = a.call("GET", "/payments?limit=200")[1]["items"]
+    fac.web["a"] = a.port = free_port()
+    fac.kill(fac.members["a"])
+    fac.start(fac.members["a"], ["--test-gate-failed"])
+    a.sign_in()
+    c = shut(a, "frozen", "its factory fails the gate")
+    check(ledger["a"] > 0 and c.get("balance_sat") == ledger["a"], "what it holds is shown, not what it can send (%s, %s)" % (c, ledger))
+    still_listed(a, before, "its factory fails the gate")
     # closing: b asks the host to close its channel
     before = b.call("GET", "/payments?limit=200")[1]["items"]
     full = full_id(fac, "b")
