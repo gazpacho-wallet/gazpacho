@@ -15,7 +15,10 @@ the check reads every line exactly as the runner will. Then:
      not empty and differs from NEW, and no name is used twice in a tool.
      The signing rules (tools/signing-mutants.py) and the lobby's named
      mutants (tools/lobby-mutate.py) are checked the same way; every
-     "# harmless NAME: why" line of tools/signing-mutants.d/ names a rule.
+     "# harmless NAME: why" line of tools/signing-mutants.d/ names a rule,
+     and every "# proven KEY: why" line there a mutant the signing tool makes
+     of today's code (its generated_keys(): a line that moved keeps its key,
+     a changed one loses it and is an orphan here).
   2. No orphaned triage note: every "# equivalent NAME:", "# untested NAME:"
      or "# survivor: NAME" line names a mutant of its own list, in a form its
      runner reads (a note the runner ignores leaves its survivor failing the
@@ -33,7 +36,7 @@ the check reads every line exactly as the runner will. Then:
      comments, or only in a test another runner runs, fails here.
 
   4. Guarded triage (tools/mutant_lists.py, GUARDED: the signing rules, the
-     signer, the key handling and the sealed journal and storage files,
+     signing engine's own mutants, the signer, the key handling and the sealed journal and storage files,
      s5s6): every triage line of such a tool gives a written reason (a bare
      "equivalent" fails) and has a row in the guarded allow list
      tools/mutant-triage-allowed.txt whose hash is the mutant's present
@@ -120,6 +123,7 @@ NOT_LISTED = "# not listed NAME: why"
 # (tools/check-ci-change-label.py's PROTECTED). The signer's "# equivalent" notes stay beside its mutants,
 # under signer/ (code-owned), and are held by the allow list alone.
 TRIAGE_FILE = {"signing-rules": "tools/signing-mutants.d/harmless.txt",
+               "signing": "tools/signing-mutants.d/proven.txt",
                "keys": "tests/program/keys_mutants.d/harmless.txt",
                "s5s6": "tools/mutants-s5s6.d/harmless.txt"}
 
@@ -449,15 +453,16 @@ def check(src, base=None, build=None):
 GUARDED_SEEN = {}   # tool -> the names its triage holds (filled by guarded_problems)
 
 
-def harmless_places(ml, path, src, folder_only=False):
-    """{name: "file:line"} of the "# harmless" lines of the list at PATH (relative file names; FOLDER_ONLY: of
-    its folder alone, as harmless() reads it)."""
+def harmless_places(ml, path, src, folder_only=False, mark=None):
+    """{name: "file:line"} of the "# harmless" lines (MARK: another form) of the list at PATH (relative file names;
+    FOLDER_ONLY: of its folder alone, as harmless() reads it)."""
+    mark = mark or ml.HARMLESS
     out = {}
     for where, line in ml.lines(path):
         if folder_only and where.startswith(path + ":"):
             continue
-        if line.startswith(ml.HARMLESS):
-            name = line[len(ml.HARMLESS):].partition(":")[0].strip()
+        if line.startswith(mark):
+            name = line[len(mark):].partition(":")[0].strip()
             out.setdefault(name, os.path.relpath(where.rsplit(":", 1)[0], src) + ":" + where.rsplit(":", 1)[1])
     return out
 
@@ -886,6 +891,13 @@ def named_rules(src, dc, lines):
             out += guarded_problems(ml, src, "signing-rules", reasons, ids, places)
             bad += [p[1] for p in out[n0:]]
             lines.append("%-14s %4d rules, %d problems" % ("signing-rules", len(variants), len(bad)))
+            # The tool's own operator mutants: "# proven KEY: why", under the same guard.
+            keys = sm.generated_keys(src)
+            n0 = len(out)
+            proven = ml.harmless(script, folder_only=True, mark=ml.PROVEN)
+            out += guarded_problems(ml, src, "signing", proven, sm.key_ids(keys),
+                                    harmless_places(ml, script, src, folder_only=True, mark=ml.PROVEN))
+            lines.append("%-14s %4d mutants made, %d proven, %d problems" % ("signing", len(keys), len(proven), len(out) - n0))
         except (SystemExit, Exception) as e:
             out.append(("signing-rules", "-", "tools/signing-mutants.py", "cannot read: %s" % e))
     if os.path.exists(os.path.join(src, "tools", "lobby-mutate.py")):

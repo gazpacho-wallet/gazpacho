@@ -1,0 +1,249 @@
+# The signing engine's own mutants that change no outcome (tools/signing-mutants.py mutants), one proof a line:
+#     # proven KEY: why
+# KEY is FILE/FUNCTION/HASH, the tool's generated_keys(): a hash of the file, the function, the line's code, the
+# mutation and which of the function's equal lines it is. A line that only moves keeps its key; one whose code
+# changes loses it, and its proof is then an orphan that fails "mutant lists apply": argue it again, or kill the
+# mutant. What a key does not see: a change of another line a proof rests on. So read the proofs of the functions
+# a change touches, and of those that call them.
+# Each line needs its row in tools/mutant-triage-allowed.txt (tool "signing") with the same hash. The line above
+# each proof shows the mutation and the code, for the reader alone. Line numbers are those of main f6cecc52.
+# Not here, so still reported as survivors: what a sanitizer alone sees (docs/notes/signing-survivors.md,
+# "memory-tested" and "memory-only"). To print the keys of some mutants: tools/signing-mutants.py keys SRC --names FILE
+# signing.c, < to <=: if (len < GZ_RMSG_HEADER) { em->st = GZ_ERR_NO_SPACE; return; }
+# proven signing.c/emit_send_r/4b30eec9411cec81: signing.c:188: every length that reaches it is 0 or a message the engine encoded or restored through saved_msg, each carrying at least its 34-byte round-id record after the 38-byte header: len == 38 never occurs.
+# signing.c, deleted: GZ_SIGN_DECLASSIFY(&ok, sizeof ok);
+# proven signing.c/take_keys/15886409cf0a193f: signing.c:324 is GZ_SIGN_DECLASSIFY, which outside the constant-time build is ((void)(p), (void)(n)) (265): no code. In that build test_signing_ctime, under valgrind, reports the branch on the secret when the line is gone.
+# signing.c, || to &&: if (j == i || !e->work_txok[j] || !same(e->work_txid[j], spent, 32)) continue;
+# proven signing.c/check_def/94fd155401097eeb: signing.c:529 parses as (j == i && !txok[j]) || !same: item i parsed at 509, so j == i differs only if an item's txid equals the txid it spends (a hash cycle); for j != i a stale work_txid[j] leads only to the re-parse at 530, which fails and continues.
+# signing.c, > to >=: if (e->keep_mono_set && m > e->keep_mono) e->keep_now += m - e->keep_mono;
+# proven signing.c/keep_clock/9349ae85484f4d60: signing.c:631: with m == keep_mono it adds 0.
+# signing.c, > to >=: if (w > e->keep_now) e->keep_now = w;
+# proven signing.c/keep_clock/770abe6f2aa18316: signing.c:634: with w == keep_now the assignment changes nothing.
+# signing.c, deleted: (void)e;
+# proven signing.c/filter_positions/7800522d6951b097: signing.c:651 is (void)e;: no effect. The cast only marks an argument as unused, so the program without it is the same.
+# signing.c, < to <=: size_t n = e->n_known < GZ_SIGN_MAX_KNOWN ? e->n_known : GZ_SIGN_MAX_KNOWN;
+# proven signing.c/known_exactly/33c0f7504ab7e210: signing.c:660: with n_known == GZ_SIGN_MAX_KNOWN both arms give the same value.
+# signing.c, deleted: memset(&e->exposures[e->n_exposures], 0, sizeof e->exposures[0]);
+# proven signing.c/drop_exposure/698d60c4bc715ee7: signing.c:773: gz_tree_exposure_t (32+4+32, no padding) is rewritten whole by add_exposure when the place is reused, and every reader (also gz_sign_exposures, which hands out the count) stays below n_exposures.
+# signing.c, < to <=: if (!k || c->seq < k->seq) k = c;
+# proven signing.c/keep_round/2d4cacc72d283bef: signing.c:796: kept seqs are copies of distinct round seqs (a round is kept at most once; next_seq resets only in reset_rounds, which clears kept[] too).
+# signing.c, < to <=: if (!running || r->seq < running->seq) running = r;
+# proven signing.c/take_slot/28fc30239d004189: signing.c:825: slot rounds have distinct seqs (load_round's ++next_seq, zeroed only by reset_rounds with every slot), so < and <= pick the same round.
+# signing.c, < to <=: if (!best || settled(r) > settled(best) || (settled(r) == settled(best) && r->seq < best->seq)) best = r;
+# proven signing.c/take_slot/6d312a4897d4f62d: signing.c:828 is reached only on a settled() tie, and the seqs it compares are distinct (825).
+# signing.c, deleted: memset(&e->pending, 0, sizeof e->pending);
+# proven signing.c/adopt/556662be847991fe: signing.c:849: the copy left in pending has sg_handle 0 (port_open runs on the slot after adopt) and every reader clears pending first (load_round 1157, kept_message 2855, host_begin 2949, gz_sign_begin 3708).
+# signing.c, > to >=: e->exposed[i].n_fin = n_fin > GZ_SIGN_FUND_INPUTS_KEPT ? GZ_SIGN_FUND_INPUTS_KEPT : n_fin;
+# proven signing.c/add_exposure/11a10732aeceda53: signing.c:892: with n_fin == GZ_SIGN_FUND_INPUTS_KEPT both arms are equal.
+# signing.c, < to <=: if (!x->has_scope || since_ms < x->since_ms) x->since_ms = since_ms;
+# proven signing.c/exposure_meta/691b967d42ebd9b6: signing.c:906: with since_ms == x->since_ms the assignment changes nothing.
+# signing.c, < to <=: if (t < 1) t = 1;
+# proven signing.c/nonce_deadline/f4c60b226975adfd: signing.c:960: the two differ only at t == 1, which the mutant sets to 1, the value it already has.
+# signing.c, > to >=: return t > 0xffffffffu ? 0xffffffffu : (uint32_t)t;
+# proven signing.c/nonce_deadline/e919d15497e43712: signing.c:962: t == 0xffffffff gives 0xffffffff either way.
+# signing.c, deleted: memset(r, 0, sizeof *r);
+# proven signing.c/load_round/9291f2a5e2ba5abd: signing.c:1157: pending is zero at every load_round call (cleared at 849, 1827, 2877, 3219; a refusal before 2949 never writes it) but host_begin's read-back, where the fields left from 2949-2951 are the def and check_def's outputs, which load_round rewrites (the round-id check forces the same items).
+# signing.c, || to &&: if (e->exposed[i].purpose == GZ_SIGN_PURPOSE_CLOSE || st == GZ_SIGN_ROUND_FREE ||
+# proven signing.c/load_round/730933dc6debe611: signing.c:1255: the only extra BUSY is a close exposure, unresolved, on this outpoint, which 1213-1216 (same close && !replay && !host branch) already refused BUSY; def_from_proposal copies the same txid and vout and nothing in between changes the entries.
+# signing.c, > to >=: if (!port_open(e, r) || !r->sg_handle || i > 0xffff ||
+# proven signing.c/make_nonce/5f9f007fc57788d8: signing.c:1318: i is an item's index, below n_items, which check_def keeps at most GZ_SIGN_MAX_ITEMS (512): it is never 0xffff, the one value the two tests judge differently.
+# signing.c, deleted: GZ_SIGN_DECLASSIFY(&ok, sizeof ok);
+# proven signing.c/make_nonce/adfb8dbc9f428b09: signing.c:1346 is GZ_SIGN_DECLASSIFY, which outside the constant-time build is ((void)(p), (void)(n)) (265): no code. In that build test_signing_ctime, under valgrind, reports the branch on the secret when the line is gone.
+# signing.c, deleted: GZ_SIGN_DECLASSIFY(&ok, sizeof ok);
+# proven signing.c/make_nonce/d11b00a6c78d7f3e: signing.c:1350 is GZ_SIGN_DECLASSIFY, which outside the constant-time build is ((void)(p), (void)(n)) (265): no code. In that build test_signing_ctime, under valgrind, reports the branch on the secret when the line is gone (#419).
+# signing.c, return 0; to return 1;: if (!ok) { wipe(&r->secnonce[i], sizeof r->secnonce[i]); return 0; }
+# proven signing.c/make_nonce/7d2bce694fb70adb: signing.c:1355: keypair_sec, musig_nonce_gen and pubnonce_serialize fail only on arguments the engine never passes (a keypair take_keys checked with keypair_pub, the round's keyagg cache, a fresh pubnonce); keep: the checklist requires checking the library's results
+# signing.c, return 0; to return 1;: !secp256k1_musig_nonce_process(e->cfg.ctx, &r->session[i], &agg, r->digest[i], &r->cache[i], NULL)) return 0;
+# proven signing.c/make_session/50ba26c470823fff: signing.c:1377: musig_nonce_agg and musig_nonce_process fail only on illegal arguments (every nonce parsed above, the round's keyagg cache); keep: the library's results are checked by rule
+# signing.c, deleted: GZ_AX_LABEL(DISTRIBUTION);
+# proven signing.c/sign_item/19fc4c6ef8ad3c2d: signing.c:1394 is GZ_AX_LABEL, a _Static_assert that the name is in the register (autospend.h): it makes no code, so the program without it is the same program.
+# signing.c, <= to <: int combined = e->keys_held == KEYS_BOTH && r->sg_handle && i <= 0xffff && make_session(e, r, i);
+# proven signing.c/sign_item/7711f6fe6c14ce15: signing.c:1403: i is an item's index, below n_items, which check_def keeps at most GZ_SIGN_MAX_ITEMS (512): it is never 0xffff, the one value the two tests judge differently.
+# signing.c, < to <=: if (pos_of(&r->def.items[i], j) < 0) continue;
+# proven signing.c/held_digest/5e74a7eddea1ce14: signing.c:1434: held_digest gets member_complete's r->me or host_message's j, both >= 1; signers[0] == 0 and signers rise (check_def 497), so position 0 is never theirs.
+# signing.c, >= to >: if (r->def.items[i].tier == tier && pos_of(&r->def.items[i], r->me) >= 0) { wr32(q, (uint32_t)i); q += 4; }
+# proven signing.c/build_abort/8ec7bd237a427de0: signing.c:1463 runs for tier >= 0 only from member paths (1744 member_fail, 1773 member_answer_known), where me >= 1 is never at position 0; the host passes tier -1 or r NULL.
+# signing.c, >= to >: if (r->def.items[i].tier == tier && pos_of(&r->def.items[i], j) >= 0) len += 6 + 130u * r->def.items[i].n_signers;
+# proven signing.c/build_all_nonces/766ba0af36c42cfe: signing.c:1475: build_all_nonces runs only from host_distribute, whose callers loop j from 1 (2629, 3079): signers[0] is 0 and signers rise (check_def), so a member's place is never 0. The proof of its second loop (1482) is the same.
+# signing.c, < to <=: if (it->tier != tier || pos_of(it, j) < 0) continue;
+# proven signing.c/build_all_nonces/98e44b21acbf52ef: signing.c:1482: build_all_nonces runs only from host_distribute, whose callers loop j from 1 (2629, 3079-3081): position 0 is never a member's.
+# signing.c, return 0; to return 1;: if (!n || !(q = gz_rmsg_reserve(&m.w, 6, 68u * n))) return 0;
+# proven signing.c/build_result/1eef6a41b8a0e2cf: signing.c:1500: its callers pass a tier with j's items (2390 and 2531 test count_items, 3086 uses last_tier_of), so n > 0, and 68 n <= 68 x 32 always fits the scratch: the return is never reached.
+# signing.c, >= to >: if (r->def.items[i].tier == tier && pos_of(&r->def.items[i], j) >= 0) { wr32(q, (uint32_t)i); memcpy(q + 4, r->final_sig[i], 64); q += 68; }
+# proven signing.c/build_result/4c6b3fb27fd88ff3: signing.c:1502: build_result runs only for a member j >= 1 (its callers loop from 1, or pass the index host_message found past its j == 0 return): signers[0] is 0 and signers rise (check_def), so that member's place is never 0.
+# signing.c, <= to <: for (unsigned r = 0; r <= GZ_RULES_SAFETY_LAST - GZ_RULES_SAFETY_FIRST; r++)
+# proven signing.c/gate_count/19da2f70efc60e29: signing.c:1561: the last number of the registry's safety range is registered in neither of the two gates gate_count is asked for (1690, 2037), so gz_rule_gate_has says no to it and n is the same. test_sn_gate_range holds the registry to that: a last rule that is in a gate fails it.
+# signing.c, < to <=: while (t < r->def.n_tiers && !count_items(r, r->me, t)) {
+# proven signing.c/skip_empty_tiers/d9fbaa5c4c1b4562: signing.c:1598: skip_empty_tiers' only caller (member_begin_tier) passes t < n_tiers (1857, and 2126 and 3484 guarded) and the loop returns at t + 1 == n_tiers, so the condition never runs at t == n_tiers.
+# signing.c, deleted: (void)e;
+# proven signing.c/started_record/705ee937b50bdb67: signing.c:1623 is (void)e;: no effect. The cast only marks an argument as unused, so the program without it is the same.
+# signing.c, deleted: m.purpose = r->def.purpose;
+# proven signing.c/member_begin_tier/19ed2cf66971336c: signing.c:1667: m.purpose is read by msg_end_signed alone, and round_nonces is closed by msg_end (1679), unsigned; msg_begin has given the field a value already. Nothing reads it.
+# signing.c, < to <=: if (r->def.items[i].tier != t || s < 0) continue;
+# proven signing.c/member_begin_tier/866625a7c8f838a0: signing.c:1673: member_begin_tier runs on member paths only (1857, 2126, 3484 under !host), me >= 1, so s is never 0.
+# signing.c, deleted: put_keys(e, took);
+# proven signing.c/member_begin_tier/48a3ddc465025bd5: signing.c:1684: took is 1 only via 2126 (member_result), after which control returns through member_message to gz_sign_handle's arm_timer and drop_keys (3689), or via resume 3484, where an action or an error always follows and the loop ends in drop_keys (3496) or fail_engine; at 1857 keys are held since 1819 (took 0).
+# signing.c, deleted: e->no_key = 0;
+# proven signing.c/member_fail/76fdee1e6221a61e: signing.c:1743: in a member no_key is 0 here: cleared at every entry (3455, 3670), and every failed signing goes through emit_send (which clears it), 2233 (clears) or an error.
+# signing.c, deleted: e->no_key = 0;
+# proven signing.c/send_abort_for/7a5c8c4e0a860bc2: signing.c:1755: send_abort_for runs only from member_propose, where nothing signs before it and no_key was cleared at the call's start.
+# signing.c, deleted: e->no_key = 0;
+# proven signing.c/member_answer_known/6c0f9ca2da561acb: signing.c:1772: member_answer_known's only caller is member_propose's known-round branch (1805), right after 3670 cleared no_key; nothing on the way signs.
+# signing.c, deleted: memset(&e->pending, 0, sizeof e->pending);
+# proven signing.c/member_propose/9d05cec197f119e5: signing.c:1827: after a refused load_round pending holds only public fields, sg_handle 0; every later reader clears it first (1157, 2855, 2949).
+# signing.c, deleted: drop_keys(e);
+# proven signing.c/member_propose/fd2a0000676cd2e9: signing.c:1833: member_propose then returns to gz_sign_handle, which runs only arm_timer before drop_keys (3689); the abort was signed before 1833.
+# signing.c, deleted: drop_keys(e);
+# proven signing.c/member_propose/1d6a1d8c90054bd9: signing.c:1858: member_propose's only caller is member_message under gz_sign_handle, whose next steps are arm_timer (no keys) and drop_keys (3689).
+# signing.c, < to <=: if (r->def.items[i].tier != t || pos_of(&r->def.items[i], r->me) < 0) continue;
+# proven signing.c/exposure_record/8865b405da6a7508: signing.c:1878: exposure_record is a member's (its caller is member_all_nonces), me >= 1: signers[0] is 0 and signers rise (check_def), so the member's place in an item is at least 1, or -1 for none, and never 0.
+# signing.c, < to <=: if (it->tier != t || me < 0 || be16(p + 4) != it->n_signers) { member_fail(e, r, GZ_SIGN_WHY_BAD_MESSAGE, em); return; }
+# proven signing.c/member_all_nonces/43f0d3cf750dce56: signing.c:1946: member_all_nonces runs on members only; me >= 1 with signers[0] == 0 and rising, so pos_of is >= 1 or -1, never 0.
+# signing.c, < to <=: if (r->def.items[i].tier != t || pos_of(&r->def.items[i], r->me) < 0) continue;
+# proven signing.c/member_all_nonces/1329d3b31c849c1c: signing.c:2019: a member path; pos_of is >= 1 or -1 (me >= 1, signers[0] == 0, rising), so < 0 and <= 0 agree.
+# signing.c, deleted: e->no_key = 0;
+# proven signing.c/member_all_nonces/bfe1dc5db41ffd7d: signing.c:2027: no_key is 0 here: a member clears it at every entry (3455, 3670) and nothing between member_message and 2027 signs; a failing msg_end_signed sets it itself and leads to NO_SPACE.
+# signing.c, deleted: put_keys(e, took);
+# proven signing.c/member_all_nonces/03bb26702219f3d1: signing.c:2029: the keys stay held until gz_sign_handle's drop (3689); in between run only save_exposure, the gate diagnostic, send_host_r and arm_timer: no signature, no key-hook call.
+# signing.c, >= to >: if (m->tier >= r->def.n_tiers || m->n != count_items(r, r->me, m->tier)) return 0;
+# proven signing.c/check_result/40b37799374768bc: signing.c:2047: with m->tier == n_tiers no item is in that tier (check_def 494), count_items is 0 and record 6 holds 1..256 entries (m->n >= 1): returns 0 either way, nothing read by tier first.
+# signing.c, < to <=: if (i >= r->def.n_items || seen[i] || r->def.items[i].tier != m->tier || pos_of(&r->def.items[i], r->me) < 0) return 0;
+# proven signing.c/check_result/1a0e5dc37d195d21: signing.c:2050: check_result runs on members only (2101; replay 3284 under !host), so pos_of is never 0.
+# signing.c, >= to >: for (int i = 0; i < r->def.n_items; i++) n += r->def.items[i].tier == t && (e->cfg.host || pos_of(&r->def.items[i], r->me) >= 0);
+# proven signing.c/save_signed/ae824409955e9527: signing.c:2075: a host short-circuits on e->cfg.host; a member's me >= 1 is never at position 0.
+# signing.c, >= to >: if (r->def.items[i].tier == t && (e->cfg.host || pos_of(&r->def.items[i], r->me) >= 0)) {
+# proven signing.c/save_signed/4298822d704c9d7b: signing.c:2081: a host never reaches the comparison (e->cfg.host is true before it); a member's me is at least 1, and with signers[0] == 0 and rising (check_def) its place is never 0. As the count three lines above (2075).
+# signing.c, > to >=: if (t < r->def.n_tiers && r->tier_state[t] == GZ_SIGN_TIER_DONE && r->tier > t && r->state == GZ_SIGN_ROUND_ACTIVE &&
+# proven signing.c/member_result/d88db71dbff6ae19: signing.c:2091 (r->tier >= t): r->tier == t would need tier_state[t] DONE and NONCES at once in the same condition.
+# signing.c, && to ||: int fin = port_open(e, r) && r->sg_handle != 0;
+# proven signing.c/member_complete/3a9ea7612f884f25: signing.c:2219: port_open returns 1 exactly when it set sg_handle != 0 (or one was set), so both operands agree and && and || give the same value with the same single port_open call.
+# signing.c, >= to >: if (pos_of(&r->def.items[i], r->me) >= 0 &&
+# proven signing.c/member_complete/6eb6e0e614c54377: signing.c:2221: member_complete is a member's, me >= 1: signers[0] is 0 and signers rise (check_def), so its place in an item is at least 1, or -1 for none: every item of its own is still told to the signer.
+# signing.c, deleted: e->no_key = 0;
+# proven signing.c/member_complete/13a4019abd8cd7ff: signing.c:2230: only a member reaches it, and a member's no_key is 0 here (every earlier failure in the call was consumed by its zero-length send); a failure at 2231 is cleared at 2233.
+# signing.c, || to &&: if (!m->round_id || m->kind == GZ_SIGN_MSG_FUNDED) return;
+# proven signing.c/member_message/89e6b5b842def573: signing.c:2318: every decoder but FUNDED requires record 2 (round_id set) and gz_rmsg_funded_decode never sets it: !round_id <=> kind == FUNDED, so || and && agree.
+# signing.c, deleted: break;
+# proven signing.c/member_message/2fe0cd1f1aec49a4: signing.c:2340: the deleted break falls into default: break;, which does nothing.
+# signing.c, deleted: put_keys(e, took);
+# proven signing.c/host_begin_tier/63edd3673e69d0a1: signing.c:2356: host_begin_tier's callers hold KEYS_BOTH already (host_begin's take at 2935, host_combine_held under hold_keys), so hold_keys gives took 0 and put_keys(e, 0) does nothing.
+# signing.c, deleted: e->no_key = 0;
+# proven signing.c/host_aborts/3da5347c13b034aa: signing.c:2426: a stale no_key = 1 can reach a host (a begin refused at 2960), but a host reads no_key only in emit_send on a zero-length message, and each such message comes from a fresh signing failure that sets it.
+# signing.c, || to &&: if (!sign_item(e, r, i, mine) || !slots_full(r, i, GZ_SIGN_SLOT_PSIG)) { host_fail(e, r, none(), GZ_SIGN_WHY_BAD_PARTIAL, em); return 0; }
+# proven signing.c/host_result_held/de64cb4002221098: signing.c:2480: host_combine asks for a result only while none is saved, and its callers then have every member's partial signature (host_waiting_release, 2667): every member's slot of the tier is full and the host's own (s = 0) is filled by sign_item alone, once a tier, so slots_full holds exactly when sign_item succeeds.
+# signing.c, deleted: c.purpose = r->def.purpose;
+# proven signing.c/host_release_held/2683986c12fa4b18: signing.c:2512: host_release_held runs only under host_combine's successful hold_keys (KEYS_BOTH), so msg_end_signed's sign_env has own == 0 and never reads the purpose (403 is its only reader).
+# signing.c, < to <=: if (r->def.items[i].tier != m->tier || pos_of(&r->def.items[i], j) < 0) continue;
+# proven signing.c/exact_items/189bd2853f6c8224: signing.c:2573: exact_items gets host_message's j >= 1 only (2601, 2644).
+# signing.c, return 0; to return 1;: if (r->tier_state[r->tier] != GZ_SIGN_TIER_NONCES || !none_missing(r, 0)) return 0;
+# proven signing.c/host_nonces_complete/aae758dfdd4463b9: signing.c:2624: host_nonces_complete's result is read by no one (both callers, 2540 and 2619, cast it to void); a follow-up can make it void
+# signing.c, return 0; to return 1;: if (r->def.items[i].tier == r->tier && !make_session(e, r, i)) { host_fail(e, r, none(), GZ_SIGN_WHY_BAD_NONCE, em); return 0; }
+# proven signing.c/host_nonces_complete/a6da567a2956840c: signing.c:2626: host_fail has run, and the value returned is read by no one: both callers (2540, 2619) cast it to void. As the function's other two returns (2624, 2630).
+# signing.c, < to <=: for (uint8_t q = 1; q < r->def.n_participants; q++) host_distribute(e, r, q, em);
+# proven signing.c/host_nonces_complete/e472125c75e638d4: signing.c:2629: the extra q = n_participants (<= 65) is never a signer (check_def), count_items reads no array by q, so host_distribute returns at once.
+# signing.c, return 1; to return 0;: return 1;
+# proven signing.c/host_nonces_complete/856b89ada5fb31fc: signing.c:2630: as 2624, the result is never read
+# signing.c, < to <=: if (r->def.items[i].tier != r->tier || s < 0) continue;
+# proven signing.c/holds_nonces_of/7a14b464e5ebb397: signing.c:2705: holds_nonces_of runs only from abort_blame (2736), from host_message after its j == 0 return: s is never 0.
+# signing.c, deleted: memset(r, 0, sizeof *r);
+# proven signing.c/kept_message/b1334d5db6a03d3c: signing.c:2855: pending is zero whenever kept_message starts (after adopt, 1827, 2877, 3219, 3708), so the clear is a no-op.
+# signing.c, deleted: e->no_key = 0;
+# proven signing.c/kept_message/ba1f28c86ae206ee: signing.c:2873: kept_message runs from host_message right after gz_sign_handle cleared no_key (3670), nothing signed between.
+# signing.c, deleted: memset(r, 0, sizeof *r);
+# proven signing.c/host_begin/de5145d7f400dfe3: signing.c:2949: pending is zero at every host_begin (3708, 2969); 2950 and check_def write the fields they read, and load_round clears r again before anything else reads it.
+# signing.c, deleted: memset(r, 0, sizeof *r); drop_keys(e); return GZ_ERR_REFUSED;
+# proven signing.c/host_begin/dfe393ecd56ab8c9: signing.c:2961: without this return the begin goes on with the signature sign_env left, all zero; a zero BIP 340 signature never verifies, so the read-back (load_round at 2968) refuses on the branch that clears the round, drops the keys and returns GZ_ERR_REFUSED as this line does, before anything is saved, sent or given a slot. As HOST_PROPOSE_SIGNED in harmless.txt.
+# signing.c, == to !=: w.n = n; w.last = b->p->purpose == GZ_SIGN_PURPOSE_CLOSE ? 96 : 50;
+# proven signing.c/host_begin/3f56e8ae9bc6fc22: signing.c:2964: w.last only has to be below the record appended next, the signature, type 240; 50 and 96 both are, and no record follows it. The bytes written are the same.
+# signing.c, deleted: memset(&o, 0, sizeof o);
+# proven signing.c/report_of/3e14710afd636abf: signing.c:2998: report_of assigns all eight fields of gz_sign_outcome_t (signing_outcome.h 33-44) before the hook; only padding bytes differ.
+# signing.c, < to <=: for (uint8_t j = 1; j < r->def.n_participants; j++) {
+# proven signing.c/host_tick_resend/0f1bd6c12de0a86b: signing.c:3079: the extra j is n_participants, and members_missing adds only the signers of items, each below n_participants (check_def, at most 65): gz_pset_has is false for it (the set has 72 bits) and the loop goes on to its end.
+# signing.c, deleted: e->no_key = 0;
+# proven signing.c/host_tick_resend/e7631d67ec5c519c: signing.c:3085: earlier work in the same tick leaves no_key 0 (host_combine's sends clear it; host_fail_as ends with host_aborts, which clears before each build at 2426; host_send_results clears per build); the tick starts after 3670.
+# signing.c, return 0; to return 1;: if (!(r = adopt(e, 1))) return 0;
+# proven signing.c/replay/4826502f24af3018: signing.c:3227: adopt(e, 1) gives NULL only when take_slot does, and while it replays take_slot takes the oldest running round if no other slot is free: some slot always is taken, so the return is never reached.
+# signing.c, >= to >: if (t >= r->def.n_tiers || be32(g[1].v + 32) != r->def.funding_vout || !same(g[1].v, r->def.funding_txid, 32)) return 0;
+# proven signing.c/replay/907199a13cc5956c: signing.c:3237: only t == n_tiers differs; count_items(r, me, n_tiers) is 0 (check_def keeps tiers below n_tiers) while T_STARTED's list has >= 1 entry, so 3239 returns 0 with nothing written between.
+# signing.c, > to >=: (void)add_exposure(e, g[2].v, be32(g[2].v + 32), g[4].v, g[0].v, (const uint8_t (*)[36])fin, k > 0 ? (uint8_t)k : 0,
+# proven signing.c/replay/c9bc8bf91f317217: signing.c:3248: k >= 0 ? k : 0 differs from k > 0 only at k == 0, where both give 0.
+# signing.c, > to >=: if (at > e->keep_now) e->keep_now = at;
+# proven signing.c/replay/d5504bed90931124: signing.c:3255: at at == keep_now the assignment stores the value already held.
+# signing.c, >= to >: if (t >= r->def.n_tiers || g[3].present == e->cfg.host) return 0;
+# proven signing.c/replay/fb766b88a184ebb5: signing.c:3279: only t == n_tiers differs. No item has that tier (check_def), so want is 0 two lines on, while the record's list holds at least one entry (T_SIGNED): refused with 0 there, with nothing read by tier or written between.
+# signing.c, >= to >: for (int i = 0; i < r->def.n_items; i++) want += r->def.items[i].tier == t && (e->cfg.host || pos_of(&r->def.items[i], r->me) >= 0);
+# proven signing.c/replay/bc911d1a016a7253: signing.c:3280: a host short-circuits; a member's r->me (check_def in load_round) is >= 1.
+# signing.c, deleted: e->failed = 0;
+# proven signing.c/gz_sign_init/3a609b50d148a342: signing.c:3537: memset(e, 0, sizeof *e) four lines above has set the field to 0 already, and the three assignments between are to other fields.
+# signing.c, < to <=: if (x->ticks < e->cfg.unfinished_ticks) x->ticks++;
+# proven signing.c/tick/3677aabc65f49d39: signing.c:3641: at the limit the original leaves ticks there and the mutant adds one; unfinished_due asks only whether ticks >= the limit, true for both (the limit is a configured count of ticks, far below 2^32), and nothing else reads an exposure's ticks.
+# signing.c, deleted: arm_timer(e, em);
+# proven signing.c/tick/31c11dcefe14786e: signing.c:3647: tick's only caller is gz_sign_handle (3678), whose next statement is arm_timer (3688); arm_timer is idempotent (timer_on), so the same SET_TIMER lands at the same place in the list.
+# signing.c, return 0; to return 1;: if (!ev->u.message.records.data || len > sizeof e->work_env - GZ_RMSG_HEADER) return 0;
+# proven signing.c/envelope_of/3b7cb83507c3078a: signing.c:3655: gz_sign_decode(b, 1) fails at gz_rmsg_open's len < GZ_RMSG_HEADER before reading anything; the message is counted REJECTED as with 0.
+# signing.c, deleted: e->no_key = 0;
+# proven signing.c/gz_sign_handle/5a3e035d40cf0a93: signing.c:3670: members never end a call with no_key = 1; a host may (a 2960 refusal), but it reads no_key only on zero-length sends, each caused by a fresh failure that sets it; 1675 is member-only. Premise: a zero-length message comes only from a failed signature (the writers cannot overflow: 1500).
+# signing.c, deleted: e->no_key = 0;
+# proven signing.c/gz_sign_begin/0e04196936b217f1: signing.c:3703: a host reads no_key only in emit_send, for a message of no bytes, and a begin sends only the proposal it has just encoded, signed and read back, never empty. What is left set is cleared by the next entry or by the writer before each message it could touch, as for 3670.
+# signing.c, deleted: memset(&e->pending, 0, sizeof e->pending);
+# proven signing.c/gz_sign_begin/1e102f2f0c78adee: signing.c:3708: pending is zero at every refusal that reaches 3708: zero at entry (adopt, 3219, kept_message and reset clear it), untouched by refusals before 2949, and each refusal after 2949 clears it or goes through adopt.
+# signing.c, deleted: out->count = count; out->used = used;
+# proven signing.c/gz_sign_begin/f20fe6c8e6671b60: signing.c:3709: host_begin appends no action before any REFUSED return (actions start at host_begin_tier, after which it returns GZ_OK), so count and used already hold those values.
+# signing.c, deleted: e->no_key = 0;
+# proven signing.c/gz_sign_cancel/bc258cb5dab05b16: signing.c:3738: a refused begin can leave no_key 1, but cancel's host path reads it only through host_aborts' emit_send after its own clear (2426), the member path sends nothing, and every later host call that sends clears it first. Premise: a zero-length message comes only from a failed signature (the writers cannot overflow: 1500).
+# signing.c, deleted: e->no_key = 0;
+# proven signing.c/gz_sign_member_left/b4d0d8ef259f1735: signing.c:3775: as 3738: in host_fail_as nothing reads no_key before host_aborts' per-member clear (2426). Premise: a zero-length message comes only from a failed signature (the writers cannot overflow: 1500).
+# signing.c, deleted: e->no_key = 0;
+# proven signing.c/gz_sign_commit0_stored/62ffd4bf12bfd783: signing.c:3792: no_key may be 1 on entry (after a begin refused at 2960), but this call is host-only and a host reads no_key only on zero-length sends, each from a fresh failure that sets it. Premise: a zero-length message comes only from a failed signature (the writers cannot overflow: 1500).
+# signing.c, deleted: x->ticks = 0;
+# proven signing.c/abandon_stale/0dbbf496e3deeaae: signing.c:3853: an exposure's ticks are read only in tick (3641, 3642), for an entry that is Unfinished, and the entry has just become Abandoned. It is never Unfinished again without its ticks being set to 0: 746 and 895 clear them, and 3262 acts on an entry made in the same load.
+# signing.c, > to >=: if (e->rounds[i].state != GZ_SIGN_ROUND_FREE && (!best || e->rounds[i].seq > best->seq)) best = &e->rounds[i];
+# proven signing.c/gz_sign_latest/dbc6f405e9a228ea: signing.c:4047: a held round's seq is ++next_seq, so no two are equal (reset_rounds, which sets next_seq back, clears every round as well).
+# sign_tx.c, < to <=: size_t at = (size_t)(s->n % 64), take = 64 - at < len ? 64 - at : len;
+# proven sign_tx.c/gz_sign_sha256_write/588100fbff0a4b0e: sign_tx.c:51: when 64 - at == len both arms give take = len.
+# sign_tx.c, < to <=: if (len - *at < n) return 0;
+# proven sign_tx.c/varint/387fc480472dfcd6: sign_tx.c:89: only a multi-byte compact size ending exactly at len is refused in addition; such a value is >= 0xfd and every caller refuses it anyway (it cannot be 0 or 1 at 108/110/123, nor fit in the bytes left at 118/124/211/233/244, and each count needs bytes after it at 113/228/238).
+# sign_tx.c, < to <=: if (len < 10 || len > 100000) return 0;
+# proven sign_tx.c/gz_sign_tx_parse/6d15421ac229fa76: sign_tx.c:101: only len == 10 differs; after the input count at most 5 bytes are left, so 108 (len - at < 41) refuses either way. Only the reader's output struct differs after a 0 return, which signing.h leaves unspecified and no caller reads.
+# sign_tx.c, < to <=: if (!varint(p, len, &at, &v) || v != 1 || len - at < 36 + 1 + 4) return 0;
+# proven sign_tx.c/gz_sign_tx_parse/ccf2bf060d46dad9: sign_tx.c:108: with exactly 41 left: the outpoint, a 1-byte script length that must be 0, 4 bytes of sequence, then the output count's varint at at == len refuses (85); a longer script length is refused at 110.
+# sign_tx.c, + 1 to - 1: if (!varint(p, len, &at, &v) || v != 1 || len - at < 36 + 1 + 4) return 0;
+# proven sign_tx.c/gz_sign_tx_parse/e58e3189c600595a: sign_tx.c:108: with 39 or 40 bytes left the mutant skips 36 and 110 refuses (2 or 3 bytes < 4); every read stays in bounds; only the output struct after a 0 return differs (unspecified, never read).
+# sign_tx.c, < to <=: if (!varint(p, len, &at, &v) || v != 0 || len - at < 4) return 0;
+# proven sign_tx.c/gz_sign_tx_parse/ac5dfcc9ae7d5095: sign_tx.c:110: with exactly 4 bytes left the original reads the sequence and the varint at 113 fails at at == len: 0 either way; only the unread tx->sequence differs.
+# sign_tx.c, < to <=: if (len - at < 8) return 0;
+# proven sign_tx.c/gz_sign_tx_parse/e535ccc66b20b457: sign_tx.c:116: with exactly 8 bytes left the original's varint at 118 fails at at == len: 0 either way, no output field differs.
+# sign_tx.c, > to >=: if (!varint(p, len, &at, &v) || v > len - at) return 0;
+# proven sign_tx.c/gz_sign_tx_parse/c0f8b3db7423eebd: sign_tx.c:118: v == len - at leaves at == len and 116, 123 or 128 refuses (no lock time left): 0 either way; only the unread outputs_end differs.
+# sign_tx.c, > to >=: if (!varint(p, len, &at, &v) || v > len - at) return 0;
+# proven sign_tx.c/gz_sign_tx_parse/b0470c1f8c700748: sign_tx.c:124: a witness item of v == len - at leaves at == len and 128 (4 bytes of lock time) refuses; nothing is written between.
+# sign_tx.c, >= to >: if (at >= tx->outputs_end || tx->outputs_end - at < 9) return 0;
+# proven sign_tx.c/gz_sign_tx_output/8d3dc874ddd14179: sign_tx.c:207: at at == outputs_end the second clause (0 < 9) still returns 0.
+# sign_tx.c, || to &&: if (at >= tx->outputs_end || tx->outputs_end - at < 9) return 0;
+# proven sign_tx.c/gz_sign_tx_output/4ba7a70b58c9891d: sign_tx.c:207: both callers (signing.c 532, signer/rebuild.c 280) pass a fresh gz_sign_tx_parse result whose outputs end exactly at outputs_end, where both clauses hold together.
+# sign_tx.c, || to &&: if (!varint(tx->bytes, tx->outputs_end, &at, &v) || v > tx->outputs_end - at) return 0;
+# proven sign_tx.c/gz_sign_tx_output/832a1f0e2c373182: sign_tx.c:211: both callers pass a fresh parse result; the parse read the same canonical sizes and bounded each script inside outputs_end, so the varint never fails here and v <= outputs_end - at.
+# sign_tx.c, return 0; to return 1;: if (!varint(tx->bytes, tx->outputs_end, &at, &v) || v > tx->outputs_end - at) return 0;
+# proven sign_tx.c/gz_sign_tx_output/f31e205c1c4fdd78: sign_tx.c:211: for a parse result the guarded condition is never true (the comparison before it, on the same line), so the return is never reached.
+# sign_tx.c, < to <=: if (len < 10 || len > 100000 || p[4] == 0) return 0;
+# proven sign_tx.c/tx_scan/77b4e0f4a9be0cb8: sign_tx.c:227: only len == 10 is refused in addition, and after the input count at most 5 bytes are left, so the original refuses it at 230 (len - at < 36).
+# sign_tx.c, > to >=: if (!varint(p, len, &at, &n) || n == 0 || n > len) return 0;
+# proven sign_tx.c/tx_scan/51517653352387a0: sign_tx.c:228: n == len inputs need 41n > len bytes, so tx_scan returns 0 either way; only the caller's ins buffer after -1 differs, which no caller reads (signing.c 1185 checks the same bytes first, 3247 then has n_fin 0, signer/round.c refuses).
+# sign_tx.c, < to <=: if (len - at < 36) return 0;
+# proven sign_tx.c/tx_scan/fad34638915b251b: sign_tx.c:230: with exactly 36 left the original copies the outpoint and the varint at the end refuses (85): same -1; only an in-bounds write of ins[] on a -1 return differs (unspecified; no caller reads it).
+# sign_tx.c, > to >=: if (!varint(p, len, &at, &v) || v > len - at) return 0;
+# proven sign_tx.c/tx_scan/1331f347cfeef7c6: sign_tx.c:233: v == len - at leaves at == len, so 235 (len - at < 4) refuses; nothing happens between the two checks.
+# sign_tx.c, < to <=: if (len - at < 4) return 0;
+# proven sign_tx.c/tx_scan/444c3c1c7894bdf5: sign_tx.c:235: with exactly 4 bytes left the original sets at = len and 230 or 238 refuses before any write: same 0, ins untouched.
+# sign_tx.c, < to <=: if (len - at < 8) return 0;
+# proven sign_tx.c/tx_scan/bb84d553a595175f: sign_tx.c:241: with exactly 8 bytes left the amount ends the bytes, and the script's compact size that follows fails at at == len (85): 0 either way; only *amount on a 0 return differs (unspecified; the only caller returns at once), as at 244.
+# sign_tx.c, > to >=: if (!varint(p, len, &at, &v) || v > len - at) return 0;
+# proven sign_tx.c/tx_scan/06cc52e32c161e9a: sign_tx.c:244: v == len - at leaves at == len, so 248 (or the next output's 241) refuses; only *amount/*script written on a 0 return differ (unspecified; the only caller, signing.c 1182, returns at once).
+# sign_tx.c, == to !=: err = kind == GZ_SIGN_MSG_PARTIALS ? gz_rmsg_partial_sigs_decode(r, rn, &d.l) : gz_rmsg_tier_result_decode(r, rn, &d.l);
+# proven sign_tx.c/gz_sign_decode/c3adf52d032c6b50: sign_tx.c:311 only swaps two decoders that are the same function (return list68(...), round_msg.c 411-412).
+# round_msg.c, deleted: p->placement = 0;
+# proven round_msg.c/gz_rmsg_propose_decode/ab61be0662a49ccd: round_msg.c:260 (p->placement = 0): m was zeroed at 205 before any return, and p is &m->p.
+# round_msg.c, > to >=: p->n_slot_kinds > 1000)) return 0;
+# proven round_msg.c/gz_rmsg_propose_encode/e96f0e9a153ce01e: round_msg.c:301: N is fixed at 64 (sign_ceiling.h), so a value of 1000 or more was already refused by line 300 (> GZ_RMSG_MAX_PARTICIPANTS - 1).
+# round_msg.c, < to <=: if (n == GZ_RMSG_MAX_ENTRIES || g[2].len - at < 6) { memset(m, 0, sizeof *m); return GZ_RMSG_E_VALUE; }
+# proven round_msg.c/gz_rmsg_all_nonces_decode/4380777ed51388bd: round_msg.c:385: with exactly 6 bytes left the next entry's count k is read first: k < 1 is refused, and k >= 1 fails (6 - 6) / 130 < k on the next line, with the same return value and the same cleared view.

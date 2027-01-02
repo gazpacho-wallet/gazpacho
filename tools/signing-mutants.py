@@ -6,7 +6,10 @@ usage:
                                               triaged in tools/signing-mutants.d/ as "# harmless NAME: why",
                                               tools/mutant_lists.py's form, prints TRIAGED, not SURVIVOR)
   signing-mutants.py mutants SRC BUILD... [--limit N] [--file F] [--names FILE]
-                                              (--names: only the mutants named, one per line, e.g. earlier survivors)
+                                              (--names: only the mutants named, one per line, e.g. earlier survivors;
+                                              a survivor proven in tools/signing-mutants.d/ as "# proven KEY: why"
+                                              prints TRIAGED, not SURVIVOR: generated_keys())
+  signing-mutants.py keys    SRC [--names FILE]   the key of each mutant, for such a line; nothing is built
 
 SRC is a checkout; each BUILD is a configured CMake build directory of its own
 copy of SRC (one per parallel worker: the copy is given as BUILD/../src).
@@ -390,6 +393,58 @@ def code_lines(text):
     return out
 
 
+FUNCTION = re.compile(r"^[A-Za-z_][\w\s*]*?\b(\w+)\(")
+
+
+def functions(text):
+    """The function each line stands in ("-" outside one): the last name before a "(" that starts a line at depth 0."""
+    out, depth, name = [], 0, "-"
+    for l in text:
+        if depth == 0:
+            m = FUNCTION.match(l)
+            if m: name = m.group(1)
+        out.append(name)
+        depth += l.count("{") - l.count("}")
+    return out
+
+
+def generated_keys(src):
+    """{mutant name: key} of every mutant of a `mutants` run. A key names the mutant by what it changes, never by its
+    line number: FILE/FUNCTION/HASH, HASH being tools/mutant_lists.py's identity() of the file, the function, the
+    line's code (without its comment and indent), the mutation, and which of the function's lines of that very text
+    it is, of how many. So a line that only moves keeps its key, and one that changes, moves to another function or
+    gets a twin in its own loses it, and its proof with it. What a key does not see is a change of another line the
+    proof rests on."""
+    out = {}
+    for f in ENGINE:
+        text = open(os.path.join(src, f)).read().split("\n")
+        fn = functions(text)
+        code = [l.split("/*")[0].strip() for l in text]
+        twins = {}
+        for i in code_lines(text):
+            twins.setdefault((fn[i], code[i]), []).append(i)
+        for name, rel, _ in mutant_variants(src, f):
+            where, op = name.split(" ", 1)
+            i = int(where.rsplit(":", 1)[1]) - 1
+            same = twins[(fn[i], code[i])]
+            out[name] = "%s/%s/%s" % (os.path.basename(f), fn[i], mutant_lists.identity(
+                f, fn[i] + "\n" + code[i], op, "%d/%d" % (same.index(i) + 1, len(same))))
+    return out
+
+
+def key_ids(keys):
+    """{key: its hash} for the guarded allow list (tools/mutant_lists.py), from generated_keys()."""
+    return {k: k.rsplit("/", 1)[1] for k in keys.values()}
+
+
+def proven_of(src, keys):
+    """The honoured proofs of a mutants run: tools/signing-mutants.d/'s "# proven KEY: why" lines, less any
+    tools/mutant_lists.py refuses (no written reason, or no matching row of the guarded allow list)."""
+    proven = mutant_lists.harmless(os.path.join(src, "tools", "signing-mutants.py"), folder_only=True,
+                                   mark=mutant_lists.PROVEN)
+    return mutant_lists.honoured("signing", src, proven, key_ids(keys))
+
+
 def mutant_variants(src, only=None):
     out = []
     for f in ENGINE:
@@ -467,6 +522,10 @@ def main():
         elif a == "--file": only = rest.pop(0)
         elif a == "--names": names = set(l.strip() for l in open(rest.pop(0)) if l.strip())
         else: builds.append(a)
+    if mode == "keys":
+        for n, k in generated_keys(src).items():
+            if names is None or n in names: print("%s  %s" % (k, n))
+        return
     if mode == "rules":
         variants, args, timeout = rule_variants(src), [], 5400
         if names is not None: variants = [v for v in variants if v[0] in names]
@@ -502,16 +561,28 @@ def main():
     # allow list naming the rule's present text (tools/mutant_lists.py, GUARDED; review A of #383, H1, M1): it then
     # prints TRIAGED with its reason; any other prints REFUSED and its survivor stays a SURVIVOR. A triage line
     # naming no rule fails a whole run (ORPHAN), and one naming a killed rule fails any run (STALE).
-    triaged = triage_of(src) if mode == "rules" else {}
+    # A mutants run reads the "# proven KEY: why" lines there the same way, under the guard's tool name "signing".
+    keys = {} if mode == "rules" else generated_keys(src)
+    if mode == "rules": triaged = triage_of(src)
+    else:
+        proven = proven_of(src, keys)
+        triaged = {n: "%s (%s)" % (proven[k], k) for n, k in keys.items() if k in proven}
     killed = [name for name, (k, _) in results if k == "killed"]
     survived = [name for name, (k, _) in results if k == "survived"]
-    _, orphans = mutant_lists.triage_report(list(RULES) if mode == "rules" else [], killed, survived, triaged,
-                                            mode == "rules" and names is None, "signing-rules")
+    if mode == "rules":
+        _, orphans = mutant_lists.triage_report(list(RULES), killed, survived, triaged, names is None, "signing-rules")
+    else:
+        for n in killed:
+            if n in triaged: print("STALE mutant: %s" % n)
+        _, orphans = mutant_lists.triage_report(list(keys.values()), [keys[n] for n in killed], [], proven,
+                                                names is None and not only and not limit, "signing")
     for name, (k, _) in sorted(results):
-        if k == "survived" and name in triaged: print("TRIAGED %s harmless: %s" % (name, triaged[name]))
+        if k == "survived" and name in triaged:
+            print("TRIAGED %s %s: %s" % (name, "harmless" if mode == "rules" else "proven", triaged[name]))
         elif k in ("survived", "marker-missing"): print("SURVIVOR" if k == "survived" else "MISSING", name)
     if orphans:
-        print("FAIL: %d triage line(s) naming no rule or a killed rule: %s" % (len(orphans), " ".join(orphans)))
+        print("FAIL: %d triage line(s) naming no %s or a killed one: %s"
+              % (len(orphans), "rule" if mode == "rules" else "mutant", " ".join(orphans)))
         sys.exit(1)
     # A rule whose marker or text no longer matches the code is not checked at all: never a quiet pass.
     if counts.get("marker-missing"):
