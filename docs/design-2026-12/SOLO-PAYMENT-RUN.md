@@ -103,7 +103,7 @@ Joined here: #460 and #458 (the member's end-date walk), #462 (payments on, in t
 
 ## 5. Time
 
-@TIME@
+One ending mines about 320 blocks and makes some 40 comparisons. Here, beside other work: 2,075 s with the host there, 1,272 s with the host gone, under a limit of an hour. Together with the two tests of `solo_factory_regtest.py` they take a large part of the 110 minutes `deep-checks.yml` has for the node tests, which it runs two at a time: to be measured there.
 
 `program_pay_ledger` and `program_solo_payments_dry` need no node, but their cases are many: on a machine with 1.8 processors, shared, they passed their limit of 120 s. Each is three tests now, with `_keys` and `_chain`, `_stays` and `_gone`; run with no `--part`, a script does all of it. No case and no limit changed.
 
@@ -155,4 +155,17 @@ Waits lengthened for a loaded runner: 30 s for the decoded invoice (5), 10 s for
 
 ## 8. The runs
 
-@RUNS@
+2027-01-02, regtest, Bitcoin Core 29.2, one after the other, each once, on the join of #461, #462, #466 and #472; no check failed. In satoshi:
+
+| | The host stays | The host is gone |
+|---|---|---|
+| Checks | 434 | 281 |
+| The payments' ledger: m1, m2, m3 | 9,596 + 2,907 + 2,754 = 15,257 | 10,000 + 2,309 + 2,656 = 14,965 |
+| The host gave, and earned in fees | 15,300 and 43 | 15,000 and 35 |
+| The chain: m1, m2, m3 | 9,596, 2,907, 2,754: the ledger's | 1,000,338, 1,000,337, 1,000,337: a third each, more than it was owed |
+| The chain: the host | 990,400 + 997,089 + 997,242 = 2,984,731 | 0 |
+| The chain: anchors left | 1,200 | 0 |
+| The chain: fees after the funding | 85 | 261 |
+| Sum, the funding's output | 3,001,273 | 3,001,273 |
+
+Beside the funding's output, in both: 6,998,711 of change and 16 of its own fee, with 3,001,273 the host's coin of 10,000,000. In both endings each member's own wallet, started again, showed its coin, and its words alone spent it.
