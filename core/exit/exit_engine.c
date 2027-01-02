@@ -799,19 +799,26 @@ static int fields_ok(gz_bytes_t s, const uint8_t *allowed, size_t n_allowed)
     return 1;
 }
 
+/* An even field of s that is not in `allowed`; 0 also for a record that is not well formed (its load's to refuse). */
+static int field_unknown(gz_bytes_t s, const uint8_t *allowed, size_t n_allowed)
+{
+    return gz_rec_valid(s) && !fields_ok(s, allowed, n_allowed);
+}
+
 static int field(gz_bytes_t s, uint64_t type, size_t len, gz_bytes_t *v)
 {
     if (gz_rec_find(s, type, v) != 1) return 0;
     return len == 0 || v->len == len;
 }
 
+static const uint8_t PLAN_FIELDS[] = { F_SCOPE, PL_ROLE, PL_FUND, PL_E, PL_MEMBER, PL_CONSTS, PL_NODES, PL_STEPS, PL_OWED,
+                                       PL_PROFILE, PL_CHAN, PL_SOLO };
+
 static int dec_plan(gz_bytes_t s, gz_xe_plan_t *p)
 {
-    static const uint8_t allowed[] = { F_SCOPE, PL_ROLE, PL_FUND, PL_E, PL_MEMBER, PL_CONSTS, PL_NODES, PL_STEPS, PL_OWED,
-                                       PL_PROFILE, PL_CHAN, PL_SOLO };
     gz_bytes_t v;
     int r;
-    if (!fields_ok(s, allowed, sizeof allowed)) return 0;
+    if (!fields_ok(s, PLAN_FIELDS, sizeof PLAN_FIELDS)) return 0;
     memset(p, 0, sizeof *p);
     if (!field(s, F_SCOPE, 32, &v)) return 0;
     memcpy(p->scope, v.data, 32);
@@ -3382,10 +3389,22 @@ int gz_xe_held_decode(const uint8_t *bytes, size_t len, gz_xe_held_t *out)
     return held_decode(bytes, len, 0, out);
 }
 
+static const uint8_t HELD_FIELDS[] = { F_SCOPE, PH_FUND, PH_E, PH_MEMBER, PH_PAYOUTS, PH_LEAF };
+
+int gz_xe_form_known(const gz_record_t *rec, int solo)
+{
+    gz_bytes_t v;
+    if (!rec || (rec->type != GZ_XE_REC_PLAN && rec->type != GZ_XE_REC_PAYOUTS_HELD)) return 1;
+    if (rec->type == GZ_XE_REC_PLAN)
+        return !field_unknown(rec->bytes, PLAN_FIELDS, sizeof PLAN_FIELDS) &&           /* RULE-EXIT:FORM_PLAN_FIELDS */
+               (solo || gz_rec_find(rec->bytes, PL_SOLO, &v) != 1);                     /* RULE-EXIT:FORM_PLAN_SOLO */
+    return !field_unknown(rec->bytes, HELD_FIELDS, sizeof HELD_FIELDS) &&               /* RULE-EXIT:FORM_HELD_FIELDS */
+           (solo || gz_rec_find(rec->bytes, PH_LEAF, &v) != 0);         /* RULE-EXIT:FORM_HELD_SOLO */
+}
+
 /* `solo_ok`: a set with no leaf transaction, a solo tree's, is read too (journal.md 9.4). */
 static int held_decode(const uint8_t *bytes, size_t len, int solo_ok, gz_xe_held_t *out)
 {
-    static const uint8_t allowed[] = { F_SCOPE, PH_FUND, PH_E, PH_MEMBER, PH_PAYOUTS, PH_LEAF };
     gz_bytes_t s, v;
     size_t at = 0, bl;
     unsigned n_kind[GZ_PAYOUT_SPARE + 1] = { 0 };
@@ -3393,7 +3412,7 @@ static int held_decode(const uint8_t *bytes, size_t len, int solo_ok, gz_xe_held
     if (!bytes || !out) return 0;
     s.data = bytes; s.len = len;
     memset(out, 0, offsetof(gz_xe_held_t, work));
-    if (!fields_ok(s, allowed, sizeof allowed) || !field(s, F_SCOPE, 32, &v)) return 0;
+    if (!fields_ok(s, HELD_FIELDS, sizeof HELD_FIELDS) || !field(s, F_SCOPE, 32, &v)) return 0;
     memcpy(out->scope, v.data, 32);
     if (!field(s, PH_FUND, 36, &v)) return 0;
     get_outpoint(v.data, &out->funding);

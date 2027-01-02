@@ -188,6 +188,41 @@
     return dl;
   }
 
+  /* The wallet's figures (local-api.md 18), the same on every page that shows them. No figure yet: said in words, never
+     shown as 0; null when there are figures. */
+  function walletUnknown(w) {
+    if (w.free_sat !== null) return null;
+    return h("div", { class: "notice warn", "data-wallet-unknown": w.state || "" }, h("b", {}, "Not known yet."), h("span", {}, " ", w.state === "not_open"
+      ? "This wallet's coins are not being read, so Gazpacho cannot say what it owns. This does not mean it owns nothing."
+      : "Gazpacho is still reading this wallet's coins."));
+  }
+  function coinsReason() { return ((gz.app.status || {}).coins || {}).reason; }
+  function serverFailed() {
+    var r = coinsReason();
+    return r === "tip" || r === "lookup";
+  }
+  /* state "incomplete": some coins could not be read, so the figures are the least it owns. "scanning" with figures: they
+     are those of the last read, and another is still to come: why it has not been made is in the status (coins.reason). */
+  function walletPartly(w) {
+    if (w.free_sat === null) return null;
+    if (w.state === "scanning" && coinsReason() === "coin_spent") return notice("warn", "Not up to date.",
+      "A coin of this wallet moved, and Gazpacho has not read all that came of it, so a figure may be too high or too low until the next read. It reads again by itself.");
+    if (w.state === "scanning") return notice("warn", "Not up to date.", "Gazpacho still has to read this wallet's coins again, so coins that came since may be missing. " + (serverFailed()
+      ? "A figure may also be too high, if a coin moved during the last read. The chain server did not answer as it should when it was last asked; Gazpacho keeps asking." : "It does this by itself, once no funding is under way."));
+    return w.state === "incomplete" ? notice("warn", "Not all coins were read.", "Some of this wallet's coins could not be read, so it may own more than is shown. A figure may also be too high, if a coin moved during the read.") : null;
+  }
+  /* The number of coins listed; the list is cut short, the sums are not. */
+  function coinCount(w) {
+    var coins = w.coins || [], sum = coins.reduce(function (n, c) { return n + c.amount_sat; }, 0);
+    return u.count(coins.length, "coin", "coins") + (sum < w.free_sat + w.set_aside_sat ? ", and more not listed" : "");
+  }
+  /* What is set aside, and why: for a lobby, or change that is not deep enough to use yet. */
+  function setAsideWhy(w) {
+    var wait = w.waiting_sat > 0 ? u.sats(w.waiting_sat) + " of it is change, or coins back, from a funding: free once it is a few blocks deep and no other funding is under way." : "";
+    if (wait && w.waiting_sat === w.set_aside_sat) return wait;
+    return (wait ? wait + " The rest is for" : "For") + " lobbies you host, and free again if the lobby is cancelled.";
+  }
+
   /* A value from a fit row or a term: a number, a word, a list or a range. */
   function value(v) {
     if (v === null || v === undefined) return "none";
@@ -283,6 +318,7 @@
   gz.ui = {
     notice: notice, factoriesIncomplete: factoriesIncomplete, error: error, toast: toast, actions: actions, button: button, run: run, holdOff: holdOff,
     field: field, passField: passField, askPassphrase: askPassphrase, dropDialogs: dropDialogs, confirm: confirm, facts: facts, value: value,
-    fitTable: fitTable, terms: terms, dates: dates, pill: pill
+    fitTable: fitTable, terms: terms, dates: dates, pill: pill,
+    walletUnknown: walletUnknown, walletPartly: walletPartly, coinCount: coinCount, setAsideWhy: setAsideWhy
   };
 })();

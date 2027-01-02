@@ -511,7 +511,7 @@ static void add_earlier_batch_once(void *ctx)
 {
     h_t *h = ctx;
     /* At the second rewind of the first call: between the walk that takes
-     * the fence and the walk that loads. */
+     * the fence and every later one, the walk that loads among them. */
     if (h->rewinds == 2) h_add_batch(h, 1, 3, GZ_RECORD_RESTORED, NULL, 0);
 }
 
@@ -531,7 +531,7 @@ static void test_the_fence(void)
     h.on_rewind = add_earlier_batch_once;
     h.rewinds = 0;
     CHECK(start_step(&h, &more) == GZ_ERR_CORRUPT && h.list.count == 0);
-    CHECK(h.rewinds == 2 && h.n_batches == 3);
+    CHECK(h.rewinds == 5 && h.n_batches == 3);   /* the fence; the builder versions, twice, and back; the load */
     h_free(&h);
     /* The same storage, whole before the first call: a journal. */
     h_init(&h, 1, 1);

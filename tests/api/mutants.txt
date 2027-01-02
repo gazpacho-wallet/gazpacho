@@ -168,3 +168,4 @@ fact256-route-show-any	ports/api/route.c	if (r->route->call == GZ_API_C_FACTORIE
 # Job fix458t: the tiers of a channel that carries no payment (channel.md 12.3). Killed by test_status.c.
 channel-at-risk-quiet	ports/api/status.c	{"restored_channel_at_risk", "at_risk"}	{"restored_channel_at_risk", "important"}
 channel-not-usable-loud	ports/api/status.c	{"channel_not_usable", "important"}	{"channel_not_usable", "at_risk"}
+factory-exit-only-loud	ports/api/status.c	{"factory_exit_only", "important"}	{"factory_exit_only", "at_risk"}

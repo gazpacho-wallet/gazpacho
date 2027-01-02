@@ -709,8 +709,15 @@ void gzp_api_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row
      * pays nobody at the end date (INTERIM, rev2nd194 M1). The leaf pair's figures until the
      * switch: solo-6 passes GZ_TREE_LEAF_FORM_SOLO here when new proposals become solo trees
      * (exit.md 5.10a; the order rule, D-solospec-12). */
+#ifdef GZ_SOLO_TEST_BUILD
+    /* SOLO-SWITCHES.md row 32, gazpacho-test-solo alone: this program's new proposals are solo trees, so the cost
+     * shown before joining is the solo tree's (exit.md 5.10a) */
+    gzp_api_exit_cost_json(w, t.ok && gz_tree_member_profile(&t.o) == GZ_TREE_PROFILE_D2 ? &t.o : NULL,
+                           gzp_api_planning_feerate(a), 0, GZ_TREE_LEAF_FORM_SOLO, !row, lobby_reserve(a, o, &t));
+#else
     gzp_api_exit_cost_json(w, t.ok && gz_tree_member_profile(&t.o) == GZ_TREE_PROFILE_D2 ? &t.o : NULL,
                            gzp_api_planning_feerate(a), 0, GZ_TREE_LEAF_FORM_PAIR, !row, lobby_reserve(a, o, &t));
+#endif
     if (a->answer_replayed) gz_jw_kbool(w, "replayed", 1);
     gz_jw_end_obj(w);
 }
@@ -823,20 +830,24 @@ int gzp_api_scope_of(gzp_api_t *a, const char *id, int host, uint8_t scope[32], 
     return 1;
 }
 
-int gzp_api_factory_scope(gzp_api_t *a, const char *id, uint8_t scope[32])
+/* The factory object of a factory id, or of its lobby's. The node names the object by the lobby's local id (exitslot.c);
+ * GET /factories lists that factory as "fac_" and the rest of it (factories.c), the id a person's Leave alone carries. */
+static const gzp_view_obj_t *factory_of(gzp_api_t *a, const char *id)
 {
     const gzp_view_obj_t *o = gzp_api_find(a, GZ_VIEW_FACTORY, id);
+    char lob[GZ_LOCAL_ID_MAX + 1];
+    if (o || !id || strncmp(id, "fac_", 4) != 0 || strlen(id) > GZ_LOCAL_ID_MAX) return o;
+    snprintf(lob, sizeof lob, "lob_%s", id + 4);
+    return gzp_api_find(a, GZ_VIEW_FACTORY, lob);
+}
+
+int gzp_api_factory_scope(gzp_api_t *a, const char *id, uint8_t scope[32])
+{
+    const gzp_view_obj_t *o = factory_of(a, id);
     gz_bytes_t v;
     if (!o || !field(o, GZ_VFA_FINGERPRINT, &v) || v.len != 32) return 0;
     memcpy(scope, v.data, 32);
     return 1;
-}
-
-/* The factory object of a lobby id, or of its own id. */
-static const gzp_view_obj_t *factory_of(gzp_api_t *a, const char *id)
-{
-    const gzp_view_obj_t *o = gzp_api_find(a, GZ_VIEW_FACTORY, id);
-    return o;
 }
 
 /* The names come from the API's list (api_exit.h), indexed by the engine's

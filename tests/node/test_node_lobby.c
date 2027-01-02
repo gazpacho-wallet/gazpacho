@@ -6505,6 +6505,23 @@ static void zd_solo_propose(gz_tree_proposal_t *pr, const gz_tree_params_t *prm,
     pr->tier_sizes[0] = (uint32_t)ZD_T.n_nodes + ZD_PS.n;
 }
 
+/* 1: the funding transaction is one (verstart.h), so that a funding engine takes the factory; else bytes and an id made up. */
+static int ZD_REAL;
+static uint8_t ZD_RTX[94];
+static void zd_real_tx(gz_tree_proposal_t *pr)
+{
+    uint8_t *p = ZD_RTX;
+    memset(ZD_RTX, 0, sizeof ZD_RTX);
+    p[0] = 2; p += 4;
+    *p++ = 1; memset(p, 0x6a, 32); p += 37; memset(p, 0xff, 4); p += 4;
+    *p++ = 1; for (int k = 0; k < 8; k++) *p++ = (uint8_t)(pr->funding_amount >> (8 * k));
+    *p++ = 34; memcpy(p, pr->funding_script, 34); p += 34 + 4;
+    CHECK((size_t)(p - ZD_RTX) == sizeof ZD_RTX);
+    pr->funding_tx = ZD_RTX;
+    pr->funding_tx_len = sizeof ZD_RTX;
+    gz_tx_txid(ZD_RTX, sizeof ZD_RTX, pr->funding_txid);
+}
+
 static void zd_gate_at(uint32_t seat)
 {
     terms_t t;
@@ -6587,6 +6604,7 @@ static void zd_gate_at(uint32_t seat)
     for (size_t k = 0; k < sizeof ZD_FTX; k++) ZD_FTX[k] = (uint8_t)k;
     pr.funding_tx = ZD_FTX; pr.funding_tx_len = sizeof ZD_FTX;
     memset(pr.funding_txid, 0x3d, 32);
+again:
     pr.funding_vout = 0;
     pr.funding_amount = prm.funding_amount;
     pr.funding_script[0] = 0x51; pr.funding_script[1] = 0x20;
@@ -6606,6 +6624,12 @@ static void zd_gate_at(uint32_t seat)
     di.buf = ZD_BUF; di.buf_cap = sizeof ZD_BUF;
     if (ZD_SOLO) zd_solo_propose(&pr, &prm, &cr, parts, (const uint8_t(*)[34])scripts, &s->lobby.m.terms);
     else CHECK(gz_tree_d2_propose(&di, &pr) == GZ_D2H_OK);
+    if (ZD_REAL == 1) {   /* the transaction of that output; the tree again, over its id */
+        zd_real_tx(&pr);
+        ZD_REAL = 2;
+        goto again;
+    }
+    if (ZD_REAL) ZD_REAL = 1;
     /* the held round, as the member holds it once acked */
     gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
     memset(r, 0, sizeof *r);
@@ -7775,6 +7799,146 @@ static uint16_t said_propose(gz_node_t *c, const uint8_t scope[32], const uint8_
             *said_it |= !memcmp(a->u.notify.bytes.data + o, w, strlen(w));
     }
     return rv;
+}
+
+/* HH-49 (THREAT-MODEL-2 5.5; SOLO-SWITCHES.md 7, step 7: row 4): node `c`'s answer to a new proposal for the check
+ * it accepted, design 2's (records 44 and 64) or INTERIM's, with record 52 (`rec52`: 0 absent, else its value + 1)
+ * and record 54 (`rec54`: the same). *said_it: refused by the switch's own line, "sign-refused-not-solo". */
+static uint16_t ss_propose(gz_node_t *c, const uint8_t scope[32], const uint8_t check[32], int design2, int rec52,
+                           int rec54, int *said_it)
+{
+    static gz_rmsg_propose_t pm;
+    static gz_sign_def_t def;
+    static uint8_t pscripts[3][34], dist[64];
+    const char *w = "sign-refused-not-solo";
+    gz_sign_build_in_t bin;
+    gz_action_list_t al;
+    uint16_t rv;
+    *said_it = 0;
+    memset(&pm, 0, sizeof pm);
+    memset(&bin, 0, sizeof bin);
+    pm.check_id = check;
+    pm.p.purpose = 1;
+    pm.p.n_participants = 4;
+    pm.p.tree_feerate = 100;
+    if (design2) {
+        pm.p.has_distribution = 1;
+        pm.distribution = dist;
+        pm.distribution_len = sizeof dist;
+        pm.p.payout_scripts = (const uint8_t(*)[34])pscripts;
+        pm.p.n_payout_scripts = 3;
+    }
+    if (rec52) { pm.p.has_spare_rule = 1; pm.p.spare_rule = (uint8_t)(rec52 - 1); }
+    if (rec54) { pm.p.has_leaf_form = 1; pm.p.leaf_form = (uint8_t)(rec54 - 1); }
+    bin.msg = &pm;
+    bin.scope = scope;
+    gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+    c->sg_out = &al;
+    c->sg_line_st = GZ_OK;
+    rv = c->sign->cfg.build(c->sign->cfg.build_ctx, &bin, &def);
+    c->sg_out = NULL;
+    for (size_t k = 0; k < al.count; k++) {
+        const gz_action_t *a = &al.slots[k];
+        if (a->kind != GZ_ACTION_NOTIFY) continue;
+        for (size_t o = 0; o + strlen(w) <= a->u.notify.bytes.len; o++)
+            *said_it |= !memcmp(a->u.notify.bytes.data + o, w, strlen(w));
+    }
+    return rv;
+}
+
+/* HH-49a to c: a host that proposes, to a member of the test builds' node, a new design-2 factory that is not the
+ * solo tree: the leaf pair (record 52 = 1, no record 54), neither record, record 54 of another value. Each is
+ * refused with reason 9 and the switch's line before the rules are asked and before any nonce, and counted. The
+ * solo tree's records go on to the rules (which refuse this empty proposal by their own names), and so does an
+ * INTERIM lobby's proposal: the switch asks nothing of it. Over the library every program people install links
+ * (ctest node_solo_switch_locked) the line is never said: there the rules refuse record 54 themselves. */
+static void solo_switch_in(int design)
+{
+#ifdef GZ_SOLO_TEST_BUILD
+    const int on = 1;
+#else
+    const int on = 0;
+#endif
+    terms_t t;
+    gz_tree_crypto_t cr1;
+    w_reset();
+    memset(PAYN, 0, sizeof PAYN);
+    W_PAYOUT = 1;
+    w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, 0);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 2; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    W_PAYOUT = 0;
+    for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+    W_TREE_DESIGN = design;
+    make_terms(&t, 3, 3, 4330 + (uint32_t)design);
+    W_TREE_DESIGN = 0;
+    CHECK(host_open(&t, 0) == 200);
+    {
+        /* What the host sets aside for the lobby (row 44, RULE:SOLO_SET_ASIDE): in the test builds' copy a design-2
+         * lobby's is the solo tree's R_S(root), to the satoshi and below the leaf pair's; an INTERIM lobby's, and
+         * every lobby's in the library people install, is the amount it always was. Kills solo-set-aside-pair. */
+        gz_terms_outer_t o;
+        gz_tree_params_t pair, solo;
+        memset(&solo, 0, sizeof solo);
+        CHECK(lt_outer(t.outer, t.on, &o) && gz_tree_params(&o, 3, &pair) == GZ_TREE_P_OK);
+        if (design == 2) CHECK(gz_tree_params_solo(&o, 3, &solo) == GZ_TREE_P_OK && solo.funding_amount < pair.funding_amount);
+        CHECK(gz_fund_set_aside_sat(&o) == (on && design == 2 ? solo.funding_amount : pair.funding_amount));
+    }
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3);
+    gz_node_t *c1 = N[1].n;
+    slot_t *s1 = slot(1, &t);
+    for (int k = 0; k < 400 && s1 && !s1->lobby.m.has_answered; k++) w_run(200, 50);   /* to the check's answer */
+    CHECK(s1 && c1->sign_on && s1->lobby.m.has_answered);
+    if (s1 && c1->sign_on && s1->lobby.m.has_answered) {
+        const uint8_t *ck = s1->lobby.m.answered_check;
+        const int d2 = design == 2;
+        int said_it = 0;
+        uint32_t refused = c1->sg_refused;
+        uint16_t rv;
+        int held = 0;
+        for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) held += c1->sign->rounds[i].state != 0;
+        gz_tree_secp_crypto(TCTX, &cr1);
+        c1->cfg.tree_crypto = &cr1;
+        c1->cfg.tree_import = d2p_import;
+        c1->cfg.tree_import_dist = d2p_import_dist;
+        /* a: the leaf pair's records. Kills solo-required-skipped. */
+        rv = ss_propose(c1, t.scope, ck, d2, 2, 0, &said_it);
+        CHECK(rv != 0 && said_it == (on && d2) && (!(on && d2) || (rv == 9 && c1->sg_refused == refused + 1)));
+        /* b: neither record */
+        /* the refusal is counted, once. Kills solo-required-uncounted. */
+        refused = c1->sg_refused;
+        rv = ss_propose(c1, t.scope, ck, d2, 0, 0, &said_it);
+        CHECK(rv != 0 && said_it == (on && d2) && (!(on && d2) || (rv == 9 && c1->sg_refused == refused + 1)));
+        /* c: record 54 of another value, alone and beside record 52. Kills solo-required-any-54. */
+        rv = ss_propose(c1, t.scope, ck, d2, 0, 3, &said_it);
+        CHECK(rv != 0 && said_it == (on && d2) && (!(on && d2) || rv == 9));
+        rv = ss_propose(c1, t.scope, ck, d2, 2, 1, &said_it);
+        CHECK(rv != 0 && said_it == (on && d2) && (!(on && d2) || rv == 9));
+        /* the solo tree's records, alone and beside record 52: on to the rules, never this line (the rules refuse
+         * this empty proposal, and record 52 beside record 54, by their own names). In an INTERIM lobby the
+         * switch's line is never said: kills solo-required-interim. */
+        rv = ss_propose(c1, t.scope, ck, d2, 0, 2, &said_it);
+        CHECK(rv != 0 && !said_it);
+        rv = ss_propose(c1, t.scope, ck, d2, 2, 2, &said_it);
+        CHECK(rv != 0 && !said_it);
+        {   /* and no round began at the member: nothing to sign a nonce for */
+            int now = 0;
+            for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) now += c1->sign->rounds[i].state != 0;
+            CHECK(now == held);
+        }
+        c1->cfg.tree_crypto = NULL;
+        c1->cfg.tree_import = NULL;
+        c1->cfg.tree_import_dist = NULL;
+    }
+    w_free(3);
+}
+
+static void test_solo_switch(void)
+{
+    solo_switch_in(2);
+    solo_switch_in(0);
 }
 
 static uint16_t jr_propose(gz_node_t *c, const uint8_t scope[32], const uint8_t check[32], uint64_t rate, int *said_it)
@@ -10490,7 +10654,9 @@ static void test_chan_commit0_hook(void)
 #endif
 #include "solo_walk.h"    /* exit.md 6.4a: that member's end date in the whole node */
 #include "hostrec_solo.h" /* rows 15 and 16: the host's recovery over its own channels, its plan saved by the node */
+#include "verstart.h"     /* journal.md 9.4: the builder version at a start (HH-50) */
 #include "solo_gate.h"    /* P4: the zero-balance gate on a held solo round (HH-42) */
+#include "solo_round.h"   /* the switch: a new design-2 factory's whole round, by what was proposed and reserved (HH-49) */
 
 /* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
  * Live factory with a channel. While its guard has heard from the chain this start, a payment call passes the guard
@@ -14531,6 +14697,17 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcmp(argv[1], "solo-walk")) {   /* the ctests hostile_solo_node (HH-45) and node_solo_walk_locked */
         RUN_COUNTED(test_solo_walk);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
+    if (argc > 1 && !strcmp(argv[1], "verstart")) {   /* the ctests hostile_version_start (HH-50) and hostile_version_start_solo */
+        RUN_COUNTED(test_version_start);
+        CHECK(LG_ERRORS == 0);
+        return check_done();
+    }
+    if (argc > 1 && !strcmp(argv[1], "solo-switch")) {   /* the ctests hostile_solo_switch (HH-49) and node_solo_switch_locked */
+        RUN_COUNTED(test_solo_switch);
+        RUN_COUNTED(test_solo_round);
         CHECK(LG_ERRORS == 0);
         return check_done();
     }

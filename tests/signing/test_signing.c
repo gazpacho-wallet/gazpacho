@@ -1669,6 +1669,103 @@ static void test_restart_keeps_unfinished(void)
     h_free(&h);
 }
 
+/* A saved proposal with a record this software does not know is newer software's, not damage (journal.md 9.4; the owner's
+ * rule): the start goes on, that round is refused for good and never taken up, whatever else its journal says of it, and
+ * the next round of this member runs as ever. The same proposal cut short is damage, as before. */
+/* A damaged saved proposal and the hook `damaged` (journal.md 9.4; rev474b H-1b): whoever keeps the factory to its exit says
+ * so, and the start goes on with that round refused for good. Without the hook, or with its no, the start is refused as
+ * ever (above). A record that cannot be read at all, and one that reads and is refused (its signature). */
+static int DMG_SAYS, DMG_READ, DMG_BLIND;
+static uint8_t DMG_ID[32], DMG_OP[36];
+static int dmg_hook(void *ctx, const uint8_t *scope, const uint8_t *records, size_t len, const uint8_t *id)
+{
+    (void)ctx;
+    if (!scope) { CHECK(records && len == 36 && id); memcpy(DMG_OP, records, 36); memcpy(DMG_ID, id, 32); DMG_BLIND++; }
+    else { CHECK(records && len); memcpy(DMG_ID, id, 32); DMG_READ++; }
+    return DMG_SAYS;
+}
+static void test_restart_damaged_proposal(void)
+{
+    for (int how = 0; how < 4; how++) {             /* empty; the message cut; its signature; its round_started in another batch */
+        harness_t h;
+        uint8_t id[32], fund[32];
+        size_t at = SIZE_MAX;
+        gz_bytes_t all, msg;
+        h_init(&h, 3);
+        CHECK(h_begin(&h, 2, 3, 0) == GZ_OK);
+        h_flush(&h, 100000);
+        memcpy(id, h_newest(&h, 1)->id, 32);
+        memcpy(fund, h_newest(&h, 1)->def.funding_txid, 32);
+        for (size_t k = 0; k < h.p[1].n_recs && at == SIZE_MAX; k++) if (h.p[1].recs[k].type == GZ_SIGN_REC_ROUND_PROPOSAL) at = k;
+        CHECK(at != SIZE_MAX);
+        if (at == SIZE_MAX) { h_free(&h); return; }
+        all.data = h.p[1].recs[at].b;
+        all.len = h.p[1].recs[at].len;
+        CHECK(gz_rec_find(all, 4, &msg) == 1);
+        if (how == 0 || how == 3) h.p[1].recs[at].len = 0;
+        if (how == 1) h.p[1].recs[at].len -= 1;
+        if (how == 2) h.p[1].recs[at].b[(size_t)(msg.data - all.data) + msg.len - 1] ^= 1;
+        if (how == 3) for (size_t k = at + 1; k < h.p[1].n_recs; k++) h.p[1].recs[k].batch++;
+        CHECK(h_restart(&h, 1) == GZ_ERR_CORRUPT);
+        for (DMG_SAYS = 0; DMG_SAYS <= 1; DMG_SAYS++) {
+            DMG_READ = DMG_BLIND = 0;
+            gz_sign_wipe(h.p[1].e);
+            h_build(&h, 1);
+            h.p[1].e->cfg.damaged = dmg_hook;
+            CHECK(h_start(&h, 1) == (DMG_SAYS && how < 3 ? GZ_OK : GZ_ERR_CORRUPT));   /* kills DAMAGED_ASKED, DAMAGED_READ, DAMAGED_REFUSED */
+            CHECK(DMG_BLIND == (how < 2) && DMG_READ == (how == 2));
+            CHECK(how == 3 || memcmp(DMG_ID, id, 32) == 0);
+            CHECK(how > 1 || memcmp(DMG_OP, fund, 32) == 0);   /* its round_started says which factory's it was */
+        }
+        if (how < 3) CHECK(h_find(&h, 1, id) == NULL && h.p[1].e->n_known == 1);
+        h_free(&h);
+    }
+}
+
+static void test_restart_newer_proposal(void)
+{
+    static const uint8_t more[5] = {238, 3, 1, 2, 3};
+    harness_t h;
+    uint8_t id[32];
+    size_t at = SIZE_MAX;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 2, 3, 0) == GZ_OK);
+    h_flush(&h, 100000);
+    memcpy(id, h_newest(&h, 1)->id, 32);
+    CHECK(h_newest(&h, 1)->state == GZ_SIGN_ROUND_COMPLETE);
+    for (size_t k = 0; k < h.p[1].n_recs && at == SIZE_MAX; k++) if (h.p[1].recs[k].type == GZ_SIGN_REC_ROUND_PROPOSAL) at = k;
+    CHECK(at != SIZE_MAX);
+    if (at == SIZE_MAX) { h_free(&h); return; }
+    for (int newer = 0; newer <= 1; newer++) {
+        const h_rec_t keep = h.p[1].recs[at];
+        gz_bytes_t old = {keep.b, keep.len}, msg;
+        uint8_t *m, *b;
+        size_t n = 0, ml;
+        CHECK(gz_rec_find(old, 4, &msg) == 1 && msg.len > 66);
+        ml = msg.len - 66;                          /* the signature is its last record */
+        m = malloc(msg.len + sizeof more);
+        b = malloc(keep.len + 64);
+        memcpy(m, msg.data, ml);
+        if (newer) { memcpy(m + ml, more, sizeof more); ml += sizeof more; }
+        else ml -= 1;                               /* the last byte of the record before it lost */
+        memcpy(m + ml, msg.data + msg.len - 66, 66);
+        ml += 66;
+        CHECK(gz_rec_put(b, keep.len + 64, &n, 2, id, 32) == GZ_OK && gz_rec_put(b, keep.len + 64, &n, 4, m, ml) == GZ_OK);
+        h.p[1].recs[at].b = b;
+        h.p[1].recs[at].len = n;
+        CHECK(h_restart(&h, 1) == (newer ? GZ_OK : GZ_ERR_CORRUPT));   /* kills REPLAY_NEWER */
+        if (newer) CHECK(h_find(&h, 1, id) == NULL && h.p[1].e->n_known == 1);
+        free(m);
+        if (!newer) { free(b); h.p[1].recs[at] = keep; }
+        else free(keep.b);
+    }
+    h_host_settle(&h);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    h_flush(&h, 100000);
+    CHECK(memcmp(h_newest(&h, 1)->id, id, 32) != 0 && h_newest(&h, 1)->state == GZ_SIGN_ROUND_COMPLETE);
+    h_free(&h);
+}
+
 /* ---- review B ---- */
 
 /* Deliver every queued message but those from party `silent`, which stay queued (drop: are lost). */
@@ -4768,6 +4865,8 @@ static void errors_1(void)
     test_errors();
     test_eviction_order();
     test_restart_keeps_unfinished();
+    test_restart_newer_proposal();
+    test_restart_damaged_proposal();
     test_handoff_calls();
     test_key_gone_mid_round();
     test_abort_blame();

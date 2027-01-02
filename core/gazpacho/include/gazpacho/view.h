@@ -264,6 +264,11 @@
 #define GZ_UNUSABLE_UNGUARDED      3   /*   the wallet had no room to follow its funding */
 #define GZ_UNUSABLE_NO_ADDRESS     4   /*   the host found it no payment address */
 #define GZ_UNUSABLE_NOT_BOUND      5   /*   the signer did not take it; tried again at every new block */
+/* factory_exit_only (local-api.md 11.4; docs/design-2026-12/SOLO-SWITCHES.md 9): the node's own item ("att_xo_" and 16
+ * hex digits of the funding txid), with the funding txid and the factory's view id (GZ_VAT_FACTORY_ID) when one is kept. */
+#define GZ_ATT_FACTORY_EXIT_ONLY   17  /* a factory whose saved records disagree on which tree it is, or are newer
+                                          software's: nothing new is signed in it, and it is watched. Withdrawn when
+                                          its exit has ended */
 #define GZ_VAT_AMOUNT_LOST         36  /* u64: funding_double_spent, amount_lost_sat */
 /* host_recovery_unswept (local-api.md 11.4; docs/design-2026-12/HOST-RECOVERY.md part 2): the host's node's own item
  * ("att_hr_" and 16 hex digits of the funding txid): what its recovery brought to outputs that only the host can spend

@@ -384,7 +384,7 @@
     host_can_start: "Enough members are ready in a lobby you host: you can start it now.",
     host_funds_short: "A lobby you host needs more coins than this wallet has free.",
     coins_unknown: "Gazpacho cannot yet tell which coins this wallet holds, so it cannot fund a lobby. It keeps asking the chain server.",
-    coins_incomplete: "Gazpacho could not read all of this wallet's coins. Some may be missing from what it can spend on a lobby.",
+    coins_incomplete: "Gazpacho could not read all of this wallet's coins. Some may be missing from what it shows, and from what it can spend on a lobby.",
     member_refused: "A member of a lobby you host refused its values. Open the lobby to see which.",
     lobby_left_out: "A lobby you are in is waiting: this start could not get its keys. Nothing is signed or sent for it until it can.",
     /* the audit's missing words (UX plan UX-S6), and Slice 1.5's codes */
@@ -398,6 +398,8 @@
     /* local-api.md 11.4; exit.md 6.7, channel.md 12.3 */
     restored_channel_at_risk: "This wallet came back from a backup, so what it knows of a channel may be old. The channel is stopped and Gazpacho asks the host to close it. Until that is on the chain, your balance in it is at risk. Keep Gazpacho running.",
     channel_not_usable: "A channel is stopped and no payment runs over it: one side came back from a backup, or this wallet could not set it up. What you hold in it stays yours and is paid out at the factory's end date, or earlier if you leave.",
+    /* local-api.md 11.4; journal.md 9.4 */
+    factory_exit_only: "What this wallet saved about one of your factories does not agree with itself, or a newer version of Gazpacho made it. Gazpacho uses that factory only to leave it: no payment goes in or out of it, and Gazpacho keeps watching it. You can leave it on your own; if you host it, use Recover instead. If this version cannot do that, install the newest version of Gazpacho and open this wallet with it. If that one cannot either, what was saved for leaving it is damaged, and this wallet sends nothing to leave that factory. Your other factories work as before, unless this wallet has more than 64 at once. Keep Gazpacho running, and do not restore this wallet from a backup.",
     /* local-api.md 11.4; docs/notes/d2-open.md 6.5 */
     exit_not_started: "A factory is past its end date and Gazpacho has not started leaving it yet: it cannot tell which of the lobby's attempts was funded, or it holds no exit plan for the one that was. Nothing is lost by waiting. If this stays, check that this wallet can reach its chain sources.",
     funding_unwatched: "A factory you signed is not being watched for its funding. Gazpacho signs nothing more for it until it is.",

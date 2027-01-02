@@ -128,6 +128,20 @@ static int id_after(gz_batch_id_t a, gz_batch_id_t b)
     return b.incarnation > a.incarnation || (b.incarnation == a.incarnation && b.sequence > a.sequence);
 }
 
+/* One exit's damaged record keeps that factory from its exit, never the start from the others (journal.md 9.4). */
+static gz_status_t load_exit(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
+{
+    const gz_status_t st = gz_xs_load(c, rec, at);
+    return st == GZ_ERR_CORRUPT && gz_vs_drop_exit(c, rec) ? GZ_OK : st;                    /* RULE-NODE:VS_EXIT_DROPPED */
+}
+
+/* The same of a funding_guard. Every other funding record says which coins are committed, and is read or the start stops. */
+static gz_status_t load_funding(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
+{
+    const gz_status_t st = gz_fund_load(c->fund, rec, at);
+    return st == GZ_ERR_CORRUPT && gz_vs_guard_damaged(c, rec) ? GZ_OK : st;                /* RULE-NODE:VS_GUARD_DROPPED */
+}
+
 /* Give a record to the engines that read its area (7.3: one writer per
  * type; each engine reads its own area). An area no engine reads stops the
  * start: every Slice 1 type is even. */
@@ -140,9 +154,9 @@ static gz_status_t load_record(gz_node_t *c, const gz_record_t *rec, gz_batch_id
     if (area == GZ_AREA_LOBBY) return gz_ls_load_record(c, rec);
     /* A Round record to the signing engine, which finds its lobby by scope. */
     if (area == GZ_AREA_ROUND && c->sign_on) return gz_sign_load(c->sign, rec, at);
-    if (area == GZ_AREA_FUNDING && c->fund_on) return gz_fund_load(c->fund, rec, at);
+    if (area == GZ_AREA_FUNDING && c->fund_on) return load_funding(c, rec, at);
     /* Exit and Watch records to the exit engines (P4); a node without them stops. */
-    if (area == GZ_AREA_EXIT || area == GZ_AREA_WATCH) return gz_xs_load(c, rec, at);
+    if (area == GZ_AREA_EXIT || area == GZ_AREA_WATCH) return load_exit(c, rec, at);
     if (area == GZ_AREA_CHANNEL && c->chp_on) return gz_chp_ops()->load(c, rec, at);
     /* The payment records: the channel part's payment engine (SL2-E2b). */
     if (area == GZ_AREA_PAYMENT && c->chp_on) return gz_chp_ops()->load(c, rec, at);
@@ -180,6 +194,8 @@ static gz_status_t load(gz_node_t *c, const gz_storage_reader_t *storage)
         }
         c->fenced = 1;
     }
+    /* Which tree each factory is, by its two saved records, before one of them is acted on (journal.md 9.4) */
+    gz_vs_scan(c, storage);                                                             /* RULE-NODE:VS_BEFORE_LOAD */
     storage->rewind(storage->ctx);
     /* Known before the walk: a restored journal's keys are of an epoch the restore batch replaces, so no
      * member key is given while it loads; otherwise only the journal's final epoch's (signslot.c,
@@ -216,7 +232,7 @@ static gz_status_t load(gz_node_t *c, const gz_storage_reader_t *storage)
 /* Phase 2's order (10): the restore batch, the node part, the test engines,
  * then the view (each engine emits its own view objects in its resume). */
 enum { R_RESTORE = 0, R_NODE, R_SIGN, R_SLOT0, R_SLOT_LAST = R_SLOT0 + GZ_NODE_MAX_SLOTS - 1, R_FUND, R_EXIT, R_CHAN, R_TEST0,
-       R_TEST1, R_VIEW, R_DONE };
+       R_TEST1, R_VERSION, R_VIEW, R_DONE };
 
 static gz_status_t resume_step(gz_node_t *c, gz_action_list_t *out, int *finished)
 {
@@ -336,6 +352,13 @@ static gz_status_t resume_step(gz_node_t *c, gz_action_list_t *out, int *finishe
             if ((st = gz_c_release_held(c, e, out)) != GZ_OK) return st;
             c->resume_at++;
         }
+        return GZ_OK;
+    }
+    case R_VERSION: {
+        /* What the comparison of the builder versions found (verstart.c): said, one factory a call. */
+        int done = 0;
+        if ((st = gz_vs_resume(c, out, &done)) != GZ_OK) return st;
+        if (done) c->resume_at++;
         return GZ_OK;
     }
     case R_VIEW: {

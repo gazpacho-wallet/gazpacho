@@ -1,0 +1,9 @@
+# Which exit_plan and payouts_held are of a form this software knows (gz_xe_form_known; journal.md 9.4): another one is newer
+# software's and its factory is locked down, never the whole start refused. Killed by test_exit_engine (test_form_known).
+xe-form-plan-fields ## exit_engine.c ## return !field_unknown(rec->bytes, PLAN_FIELDS, sizeof PLAN_FIELDS) && ## return
+xe-form-plan-solo ## exit_engine.c ## (solo || gz_rec_find(rec->bytes, PL_SOLO, &v) != 1); ## ((void)v, (void)solo, 1);
+xe-form-plan-solo-never ## exit_engine.c ## (solo || gz_rec_find(rec->bytes, PL_SOLO, &v) != 1); ## gz_rec_find(rec->bytes, PL_SOLO, &v) != 1;
+xe-form-held-fields ## exit_engine.c ## return !field_unknown(rec->bytes, HELD_FIELDS, sizeof HELD_FIELDS) && ## return
+xe-form-held-solo ## exit_engine.c ## (solo || gz_rec_find(rec->bytes, PH_LEAF, &v) != 0); ## 1;
+xe-form-held-solo-never ## exit_engine.c ## (solo || gz_rec_find(rec->bytes, PH_LEAF, &v) != 0); ## gz_rec_find(rec->bytes, PH_LEAF, &v) != 0;
+xe-form-damage-newer ## exit_engine.c ## return gz_rec_valid(s) && !fields_ok(s, allowed, n_allowed); ## return !fields_ok(s, allowed, n_allowed);

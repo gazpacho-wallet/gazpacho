@@ -683,6 +683,9 @@ typedef struct {
     uint32_t tip;                  /* the funding engine's, else the chain view's; 0 unknown */
     uint32_t members;              /* 0 unknown */
     uint32_t E;
+#ifdef GZ_SOLO_TEST_BUILD
+    uint8_t form;                  /* gazpacho-test-solo alone: the saved tree's own form (GZ_TREE_FORM_*), 0 unknown */
+#endif
 } facts_t;
 
 static void facts(const gzp_fac_ctx_t *x, const gzp_fac_t *f, facts_t *a)
@@ -694,6 +697,9 @@ static void facts(const gzp_fac_ctx_t *x, const gzp_fac_t *f, facts_t *a)
     a->tip = a->fund_known && a->fund.tip ? a->fund.tip : x ? x->tip : 0;
     a->members = f->have_basis ? f->n_parts - 1 : 0;
     a->E = f->end_height;
+#ifdef GZ_SOLO_TEST_BUILD
+    if (x && x->form && f->have_txid) a->form = x->form(x->lobby_ctx, f->scope, f->txid);
+#endif
 }
 
 static int is_live(int s) { return s == GZ_FUND_ST_LIVE || s == GZ_FUND_ST_LIVE_LATE; }
@@ -786,6 +792,14 @@ static void funding_json(gz_jw *w, const gzp_fac_t *f, const facts_t *a)
 static int shape(const facts_t *a, gz_tree_params_t *p)
 {
     if (!a->have_terms || a->members < 3) return 0;
+#ifdef GZ_SOLO_TEST_BUILD
+    /* SOLO-SWITCHES.md row 45, gazpacho-test-solo alone: a design-2 factory's shape by its saved tree's own form;
+     * a form the node does not tell gives no shape, never the other tree's */
+    if (gz_tree_member_profile(&a->o) == GZ_TREE_PROFILE_D2) {
+        if (a->form == GZ_TREE_FORM_SOLO) return gz_tree_params_solo(&a->o, a->members, p) == GZ_TREE_P_OK;
+        if (a->form != GZ_TREE_FORM_D2_RULE0 && a->form != GZ_TREE_FORM_D2_RULE1) return 0;
+    }
+#endif
     return gz_tree_params(&a->o, a->members, p) == GZ_TREE_P_OK;
 }
 
@@ -1027,10 +1041,20 @@ static void fac_json(const gzp_fac_t *f, const gzp_fac_ctx_t *x, gz_jw *w, int r
     gz_jw_key(w, "dates");
     dates_json(w, f, &a, x, st);
     gz_jw_knull(w, "exit");
+#ifdef GZ_SOLO_TEST_BUILD
+    /* SOLO-SWITCHES.md row 45, gazpacho-test-solo alone: the exit cost of the saved tree's own form; none for a
+     * design-2 factory whose form the node does not tell (gzp_api_exit_cost_json writes null for no terms) */
+    if (f->role == 0 && !strcmp(st, "live") && a.have_terms)
+        gzp_api_exit_cost_json(w, gz_tree_member_profile(&a.o) == GZ_TREE_PROFILE_D2 && a.form >= GZ_TREE_FORM_D2_RULE0 ? &a.o : NULL,
+                               x ? x->planning_feerate : 0, a.members,
+                               a.form == GZ_TREE_FORM_SOLO ? GZ_TREE_LEAF_FORM_SOLO : GZ_TREE_LEAF_FORM_PAIR, 1,
+                               x && x->reserve ? x->reserve(x->lobby_ctx, f->scope) : GZP_RESERVE_UNKNOWN);
+#else
     if (f->role == 0 && !strcmp(st, "live") && a.have_terms)
         gzp_api_exit_cost_json(w, gz_tree_member_profile(&a.o) == GZ_TREE_PROFILE_D2 ? &a.o : NULL,
                                x ? x->planning_feerate : 0, a.members, GZ_TREE_LEAF_FORM_PAIR, 1,
                                x && x->reserve ? x->reserve(x->lobby_ctx, f->scope) : GZP_RESERVE_UNKNOWN);
+#endif
     else
         gz_jw_knull(w, "exit_cost");
     gz_jw_knull(w, "exit_progress");

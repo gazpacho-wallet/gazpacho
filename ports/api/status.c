@@ -96,6 +96,7 @@ static const char *const ATTENTION[][2] = {
     {"gate_failed", "at_risk"},             /* safety-rule.md 12, channel.md CN-18: frozen, leaving alone */
     {"restored_channel_at_risk", "at_risk"},   /* exit.md 6.7: stopped, its close asked of the host */
     {"channel_not_usable", "important"},    /* channel.md 12.3: a Live factory's channel that carries no payment, and why */
+    {"factory_exit_only", "important"},     /* journal.md 9.4: its records disagree; watched and exits, nothing new signed in it */
     {"exit_not_started", "at_risk"},        /* docs/notes/d2-open.md 6.5: past the end date, the funded attempt not known or without a plan */
 };
 
@@ -419,8 +420,10 @@ static int write_unlocked(gz_api_server *srv, gz_api_status_facts *f, gz_jw *w)
     gz_jw_kint(w, "can_send_sat", f->can_send_sat);
     gz_jw_kint(w, "can_receive_sat", f->can_receive_sat);
     gz_jw_kraw(w, "take_out_alone", f->take_out_alone_json);
-    gz_jw_kint(w, "on_chain_free_sat", f->on_chain_free_sat);
-    gz_jw_kint(w, "set_aside_sat", f->set_aside_sat);
+    if (f->on_chain_free_sat < 0) gz_jw_knull(w, "on_chain_free_sat");   /* not known: never a 0 (11.2) */
+    else gz_jw_kint(w, "on_chain_free_sat", f->on_chain_free_sat);
+    if (f->set_aside_sat < 0) gz_jw_knull(w, "set_aside_sat");
+    else gz_jw_kint(w, "set_aside_sat", f->set_aside_sat);
     gz_jw_kint(w, "inside_factories_sat", f->inside_factories_sat);
     gz_jw_kint(w, "forming_sat", f->forming_sat);
     gz_jw_kint(w, "hosted_factories_sat", f->hosted_factories_sat);

@@ -558,7 +558,7 @@ A release build compiles none of it: both lines stand there, and `program_releas
 | Section 7 | **Row 591 / C569** (tentative, coordinator) | (b), the hold | Section 7; no fallback to (c) once B9b merges |
 | Every balance | **Row 289** (dectrack H4) | FORCE consumed by the node | No balance (DZ-3) |
 | Every balance | **Row 590 (#236, CN-18)** and **D-cn18-6** | Freeze and leave; the UNKNOWN split | No balance; DZ-2 is this note's answer to D-cn18-6. #236 keeps the leave; B9d adds the cause code (DZ-2) |
-| Every balance | **SL2-D3b**, the claim broadcast (row 590 precondition) | Released payments claimed on chain | No balance |
+| Every balance | **SL2-D3b**, the claim broadcast (row 590 precondition) | Released payments claimed on chain; a channel locked down to its exit (`spec/journal.md` 9.4) goes on chain at `go_on_chain_by` too | No balance |
 | Every balance above `UNPROTECTED_MAX` | **D-upcmp-7** [CRITICAL] (`docs/design-2026-12/UPSTREAM-COMPARE.md` X-9, X-10, section 3a; added by #387's fix round 1, tentative) | The member's own `to_local` sweep and its second-stage HTLC output sweeps (signer purpose 0x0612), tested on regtest with exact amounts; SL2-D3a lands with or after them | No balance above the cap |
 | Every balance | **#235, OD-30/OD-37** (idle lock, B0-4/B0-13) | The lock waits for claims | No balance |
 | Every balance (B9d) | None: owed by B9b's second part (#439), else by B9d | An opening at a reservation between two real programs with the real signer, asserting commitment 0 and the journal on both sides. `program_chan_index` case 9 did it until B9c, which refuses a channel with no round held; since then only whole nodes with a stand-in signer do | No balance |

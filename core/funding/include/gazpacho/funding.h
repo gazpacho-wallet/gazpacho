@@ -156,12 +156,13 @@ _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engi
  * builder pin (the import's commit, 20 bytes), 10 the builder's version
  * (u32), 12 the tip (u32). One per live factory, never replaced. */
 #define GZ_FUND_REC_PROFILE 0x00030008u
-#define GZ_FUND_BUILDER_VERSION 1u         /* Gazpacho's design-2 payout builder (core/tree/payout.c) */
-/* The highest builder version a start loads (journal.md 9.4; gz_tree.h's
- * GZ_TREE_BUILDER_VERSION_MAX): a record above it is "this factory needs
- * newer software", refused and nothing written. 2 until the solo tree's exit
- * piece (solo-4) loads its version 3. */
-#define GZ_FUND_BUILDER_VERSION_MAX 2u
+#define GZ_FUND_BUILDER_VERSION 1u         /* INTERIM's, and design 2's before spare rule 1 (core/tree/payout.c) */
+/* Whether a saved profile, pin or version fits the factory is not this
+ * engine's to say: it cannot see the proposal. The node compares the two
+ * before it loads either and locks the factory down to its exit where they do
+ * not agree (journal.md 9.4; core/node/verstart.c): never damage here. */
+/* The pin field 8 is written with (20 bytes). */
+const uint8_t *gz_fund_builder_pin(void);
 /* funding_guard (journal.md 9; spec/exit.md C-9; register row 232), both roles: the live-funding guard's entry
  * for one Live factory, saved at each change. Fields: 2 scope (32), 4 the funding outpoint (36), 6 state (u8,
  * GZ_FUND_G_*), 8 the watched inputs (36 each, 1 or 2), 10 the burial depth (u32), 12 the tip (u32), 14 the
@@ -282,13 +283,23 @@ typedef struct {
                       const uint8_t script[34], uint64_t amount, uint64_t feerate);
     /* Optional (may be NULL): the factory of this plan has ended (live,
      * dead or failed); the wallet frees what it holds for it (M-1, review B
-     * of PR 101). spent[i] is 1 for each of the plan's n_in inputs now spent
-     * on chain (all of a live funding's; a dead one's spent elsewhere), whose
-     * coin leaves the wallet's list (F-1, review B of PR 101, round 2); 0 for
-     * an input still the wallet's. A plan it does not hold is ignored. */
+     * of PR 101). spent[i], for each of the plan's n_in inputs, is a
+     * GZ_FUND_SPENT_*: any but NOT and its coin leaves the wallet's list
+     * (F-1, review B of PR 101, round 2); which one says what the wallet may
+     * own instead. A plan the wallet was given back and does not hold yet
+     * is dropped with it; one it does not know is ignored. */
     void (*forget)(void *ctx, const uint8_t *tx, size_t tx_len, const uint8_t *spent, size_t n_in);
     void *ctx;
 } gz_wallet_port_t;
+
+/* forget's word on an input. */
+enum {
+    GZ_FUND_SPENT_NOT = 0,       /* still the wallet's */
+    GZ_FUND_SPENT_FUNDED = 1,    /* spent by this plan's own transaction, live */
+    GZ_FUND_SPENT_BACK = 2,      /* spent by the last spend-back the wallet made for this plan */
+    GZ_FUND_SPENT_ELSEWHERE = 3, /* spent by another transaction, which the engine does not know */
+    GZ_FUND_SPENT_UNSEEN = 4     /* a dead funding's input that was not watched: taken as spent until the coins are read again */
+};
 
 /* ---- what the engine tells the composite ------------------------------- */
 
@@ -346,6 +357,9 @@ typedef struct {
     /* Optional (NULL: 0): what this side stands to lose in factory `scope` if its tree is void, sat (a member: its
      * channel balances there). Asked once, when the guard finds the funding void, and saved with it. */
     uint64_t (*lost)(void *ctx, const uint8_t scope[32]);
+    /* Member, optional (NULL: GZ_FUND_BUILDER_VERSION): the builder version tree_profile saves for the factory going
+     * live, as its signed proposal's records give it (journal.md 9.4). 0: not known, and no tree_profile is saved. */
+    uint32_t (*builder_version)(void *ctx, const uint8_t scope[32], const gz_outpoint_t *funding, uint8_t profile);
     /* (UNWATCH is an action now: the engine appends it, step P4.5.) */
 
 } gz_fund_hooks_t;
@@ -765,6 +779,10 @@ gz_fund_scope_t gz_fund_scope_state(const gz_fund_t *f, const uint8_t scope[32],
  * Pure, from the outer terms alone; the node reads it for the host's view
  * and checks the start's echo against it (setaside.c). */
 uint64_t gz_fund_set_aside_sat(const gz_terms_outer_t *t);
+#ifdef GZ_SOLO_TEST_BUILD
+/* The test builds' own copy of this library alone: its mark, which the library people install does not have. */
+uint32_t gz_fund_solo_copy(void);
+#endif
 
 /* ---- fees (14.3) -------------------------------------------------------- */
 

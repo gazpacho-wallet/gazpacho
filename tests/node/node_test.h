@@ -251,10 +251,12 @@ static inline void h_text(gz_bytes_t b, uint64_t type, char *out, size_t cap)
 }
 
 /* Carry out one list: saves are durable at once. */
+static void (*h_trace)(const void *h, const gz_action_t *a);   /* every action of every node, for a test that compares runs */
 static inline void h_execute(h_t *h, const gz_action_list_t *l)
 {
     for (size_t i = 0; i < l->count; i++) {
         const gz_action_t *a = &l->slots[i];
+        if (h_trace) h_trace(h, a);
         if (h->on_action) h->on_action(h, a);
         h_log_t *g = !h->mute && h->n_log < H_MAX_LOG ? &h->log[h->n_log++] : NULL;
         if (g) {

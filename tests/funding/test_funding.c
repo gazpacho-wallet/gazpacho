@@ -151,6 +151,7 @@ static void test_auto_live(void)
     CHECK(memcmp(t->h.r[0].funding.txid, p.funding.txid, 32) == 0);
     CHECK(t->w.forgot == 1);   /* the wallet frees its hold: the factory is live (M-1, review B of PR 101) */
     CHECK(t->w.forgot_n > 0 && t->w.forgot_spent == t->w.forgot_n);   /* every input spent (F-1) */
+    CHECK(t->w.forgot_spent0 == GZ_FUND_SPENT_FUNDED);   /* kills forget-funded-untold */
     /* live: the live-funding guard keeps the funding's watch and its input's (spec/exit.md C-9), nothing given back */
     {
         gz_outpoint_t g;
@@ -575,7 +576,7 @@ static void test_abandon_replace(void)
     CHECK(ft_saved_state(t) == GZ_FUND_ST_DEAD && t->h.n == 1 && t->f.n_watches == 0);
     CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_DEAD);
     /* dead: only the input spent elsewhere (the spend-back's) is told spent (F-1) */
-    CHECK(t->w.forgot == 1 && t->w.forgot_n >= 1 && t->w.forgot_spent == 1 && t->w.forgot_spent0 == 1);
+    CHECK(t->w.forgot == 1 && t->w.forgot_n >= 1 && t->w.forgot_spent == 1 && t->w.forgot_spent0 == GZ_FUND_SPENT_BACK);   /* kills forget-back-untold */
     free(t);
 }
 
@@ -615,7 +616,9 @@ static void test_host_dead_and_reorg(void)
     uint8_t in0[36], other[32];
     memset(other, 0x99, 32);
     CHECK(ft_ev(t, &e) == GZ_OK);
+    t->w.n_in = 3;
     p = host_fund(t, SCOPE_A, 0);
+    t->w.n_in = 0;
     q = host_fund(t, SCOPE_B, 0);
     memcpy(in0, p.tx + 5, 36);
     /* Reorganised away before burial: not live. */
@@ -643,6 +646,9 @@ static void test_host_dead_and_reorg(void)
     drain(t);
     CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_DEAD && t->h.r[0].cancel_reason == 4);
     CHECK(memcmp(t->h.r[0].scope, SCOPE_A, 32) == 0);
+    /* the wallet is told of each input what the engine knows: spent by a transaction not its own; not spent; not watched */
+    CHECK(t->w.forgot == 1 && t->w.forgot_n == 3 && t->w.forgot_word[0] == GZ_FUND_SPENT_ELSEWHERE);
+    CHECK(t->w.forgot_word[1] == GZ_FUND_SPENT_NOT && t->w.forgot_word[2] == GZ_FUND_SPENT_UNSEEN);   /* kills forget-unseen-untold */
     /* Both due at once: one change per tick. */
     e = ev_conf(q.funding.txid, 3, 603);
     CHECK(ft_ev(t, &e) == GZ_OK);
@@ -1092,6 +1098,11 @@ static void test_spend_back_settled(void)
         CHECK(ft_ev(t, &e) == GZ_OK && ft_count(t, GZ_ACTION_BROADCAST) == 0 && ft_count(t, GZ_ACTION_SAVE) == 0);
     }
     CHECK(x->sb_escalated == esc && t->w.sb_n == 1 && x->used);
+    /* that block taken back, and the input spent by a transaction that is not the spend-back, buried */
+    e = ev_spent(in0, other, 3);
+    CHECK(ft_ev(t, &e) == GZ_OK);
+    drain(t);
+    CHECK(t->w.forgot == 1 && t->w.forgot_word[0] == GZ_FUND_SPENT_ELSEWHERE);   /* kills forget-elsewhere-ours */
     free(t);
 }
 
@@ -1700,6 +1711,18 @@ static long c4_find(const ft_t *t, uint32_t type, size_t from)
     return -1;
 }
 
+/* The node's answer to "which builder version is this factory's" (hook builder_version). */
+static uint32_t C4_VER, C4_ASKED;
+static gz_outpoint_t C4_FUNDING;
+static uint32_t c4_version(void *ctx, const uint8_t scope[32], const gz_outpoint_t *funding, uint8_t profile)
+{
+    (void)ctx;
+    C4_ASKED++;
+    CHECK(memcmp(scope, SCOPE_A, 32) == 0 && profile == 2 && funding->vout == C4_FUNDING.vout &&
+          memcmp(funding->txid, C4_FUNDING.txid, 32) == 0);
+    return C4_VER;
+}
+
 static void test_tree_profile_c4(void)
 {
     static const uint8_t pin[20] = { 0x50, 0xf7, 0xfa, 0x13, 0x8b, 0x43, 0x7a, 0xf9, 0xb7, 0xa1,
@@ -1749,7 +1772,7 @@ static void test_tree_profile_c4(void)
             CHECK(gz_rec_find(u->jrec[pr].bytes, 8, &f8) == 1 && f8.len == 20 && memcmp(f8.data, pin, 20) == 0);
             CHECK(gz_rec_find(u->jrec[pr].bytes, 10, &f10) == 1 && f10.len == 4 && gz_get_u32(f10.data) == GZ_FUND_BUILDER_VERSION);
             CHECK(gz_rec_find(u->jrec[pr].bytes, 12, &f12) == 1 && f12.len == 4 && gz_get_u32(f12.data) == 1005);
-            {   /* a start loads it; a record not as written is refused */
+            {   /* a start loads it, whatever it says and whatever its shape */
                 ft_t *w = ft_restart(u);
                 gz_batch_id_t b = { 1, 1 };
                 uint8_t bad[256];
@@ -1762,35 +1785,74 @@ static void test_tree_profile_c4(void)
                 r.bytes.len = L;
                 memcpy(bad, u->jrec[pr].bytes.data, L);
                 CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);
+                /* journal.md 9.4: what its fields say stops no start here (the owner's rule, D-chat-72): the node has judged
+                 * it before this load, beside the factory's proposal, and locked that factory down to its exit, it alone
+                 * (tests/node/verstart.h vt_damaged). */
                 bad[f6.data - u->jrec[pr].bytes.data] = 3;                         /* no such profile */
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);            /* kills fund-profile-judged */
                 bad[f6.data - u->jrec[pr].bytes.data] = 0;
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);
                 memcpy(bad, u->jrec[pr].bytes.data, L);
                 bad[f8.data - u->jrec[pr].bytes.data] ^= 1;                        /* another pin */
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);            /* kills fund-pin-judged */
                 memcpy(bad, u->jrec[pr].bytes.data, L);
                 memset(bad + (f10.data - u->jrec[pr].bytes.data), 0, 4);         /* version 0 */
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
-                /* solo-1 (journal.md 9.4): a builder version above this software's own is "needs newer software":
-                 * refused, nothing loaded; version 3 (the solo tree) until solo-4, and 4. Version 2 (rule 1) loads. */
-                gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), 2);
-                CHECK(GZ_FUND_BUILDER_VERSION_MAX == 2 && gz_fund_load(&w->f, &r, b) == GZ_OK);
-                gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), 3);
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
-                gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), 4);
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
-                r.bytes.len = L - 1;                                               /* cut short */
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);            /* kills fund-version-zero-judged */
+                for (uint32_t ver = 2; ver <= 5; ver++) {
+                    gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), ver == 5 ? UINT32_MAX : ver);
+                    CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);       /* kills fund-version-judged */
+                }
+                /* Its shape neither (rev474b H-1b; until then a short one was refused here, and with it the whole start):
+                 * the node names the factory of it and locks that one. */
                 memcpy(bad, u->jrec[pr].bytes.data, L);
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                for (size_t cut = 0; cut < L; cut++) {                             /* cut short anywhere, and empty */
+                    r.bytes.len = cut;
+                    CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);        /* kills fund-profile-shape-judged */
+                }
+                CHECK(L + 3 <= sizeof bad);
+                memcpy(bad + L, "\016\001\001", 3);                                 /* an even field more, 14 */
+                r.bytes.len = L + 3;
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);            /* kills fund-profile-field-judged */
+                CHECK(gz_fund_scope_state(&w->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
                 free(w);
-                w = ft_new(1, GZ_HOST_FUNDING_AUTO);                                /* a host has none */
+                w = ft_new(1, GZ_HOST_FUNDING_AUTO);                                /* a host writes none: a line of the node's */
                 r.bytes.len = L;
-                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_OK);            /* kills fund-profile-host-judged */
                 free(w);
             }
         }
         free(u);
+        free(t);
+    }
+    /* The version saved is the one the node gives for the factory (journal.md 9.4), asked once, for it alone; with none
+     * known no tree_profile is saved, and Live is saved as ever. */
+    for (uint32_t ver = 0; ver <= 3; ver++) {
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        uint8_t tx[400];
+        size_t len;
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+        gz_event_t e;
+        gz_bytes_t v;
+        long pr;
+        a.profile = 2;
+        C4_VER = ver;
+        C4_ASKED = 0;
+        C4_FUNDING = a.funding;
+        t->f.cfg.hooks.builder_version = c4_version;
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+        ft_after(t);
+        CHECK(C4_ASKED == 0);
+        e = ev_tip(1005);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_conf(a.funding.txid, 3, 1003);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        /* kills fund-version-not-asked */
+        CHECK(C4_ASKED == 1 && gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
+        pr = c4_find(t, GZ_FUND_REC_PROFILE, 0);
+        CHECK((pr >= 0) == (ver != 0));                         /* kills c4-profile-unsaved, fund-version-unknown-saved */
+        if (pr >= 0) CHECK(gz_rec_find(t->jrec[pr].bytes, 10, &v) == 1 && v.len == 4 && gz_get_u32(v.data) == ver);   /* kills fund-version-constant */
         free(t);
     }
     {   /* no such profile given: refused at the ack */

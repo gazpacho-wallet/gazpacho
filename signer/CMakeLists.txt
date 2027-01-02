@@ -19,9 +19,58 @@ target_include_directories(gazpacho_signer PUBLIC ${GZ_SIGNER_DIR}/include
 # (tower_session.c, signer-process.md 5.9).
 # gazpacho_lobby: the lobby's own decoder, for the records that commit a
 # party (decode.c, signer-process.md 5.10 P-2).
-target_link_libraries(gazpacho_signer PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+target_link_libraries(gazpacho_signer PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree_pick
                       gazpacho_channel gazpacho_superscalar gazpacho_signer_tower gazpacho_lobby secp256k1)
 target_compile_options(gazpacho_signer PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
+
+# The test builds' own copy of the signer (top-level CMakeLists.txt, "The solo tree's switch"; D-switch1-3 (b), the
+# owner's answer of 2027-01-01): the same sources with GZ_SOLO_TEST_BUILD, under which a creation round may name the
+# solo tree (round.c shape_of, rebuild.c sg_rebuild) and the hold keeps one (hold.c). It differs in nothing else, and
+# every test and every mutant of the signer runs against both (gz_signer_solo_twin below, tools/mutate-signer.py).
+# No program people install links it (tests/isolation/check_solo_copies.py, tests/program/release_build.py).
+add_library(gazpacho_signer_solo STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_balance.c chan_pay.c
+            tower_session.c round.c rebuild.c decode.c chan_sweep.c)
+set_target_properties(gazpacho_signer_solo PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_signer_solo PUBLIC ${GZ_SIGNER_DIR}/include
+  PRIVATE ${GZ_ROOT_DIR}/core/lobby/include)
+target_link_libraries(gazpacho_signer_solo PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree_pick
+                      gazpacho_channel gazpacho_superscalar gazpacho_signer_tower gazpacho_lobby secp256k1)
+target_compile_options(gazpacho_signer_solo PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
+gz_solo_copies(gazpacho_signer_solo)
+
+# Every test of the signer runs against both copies: gz_sg_twin(), written under a test's add_test() with the same
+# words, registers the same command on the test's twin (NAME solocopy_<name>, the executable <target>_solocopy),
+# which gz_signer_solo_twin() builds at the end of this file from the test's own sources, options and libraries, with GZ_SOLO_TEST_BUILD and the copies in the place of the
+# release libraries.
+function(gz_sg_twin)
+  cmake_parse_arguments(T "" "NAME" "COMMAND" ${ARGN})
+  list(POP_FRONT T_COMMAND exe)
+  add_test(NAME solocopy_${T_NAME} COMMAND ${exe}_solocopy ${T_COMMAND})
+  set_property(GLOBAL APPEND PROPERTY GZ_SG_TWIN_TARGETS ${exe})
+endfunction()
+function(gz_signer_solo_twin t)
+  set(twin ${t}_solocopy)
+  get_target_property(src ${t} SOURCES)
+  add_executable(${twin} ${src})
+  foreach(prop C_STANDARD C_STANDARD_REQUIRED C_EXTENSIONS INCLUDE_DIRECTORIES COMPILE_OPTIONS COMPILE_DEFINITIONS)
+    get_target_property(v ${t} ${prop})
+    if(NOT v STREQUAL "v-NOTFOUND")
+      set_property(TARGET ${twin} PROPERTY ${prop} "${v}")
+    endif()
+  endforeach()
+  get_target_property(libs ${t} LINK_LIBRARIES)
+  set(out)
+  foreach(l ${libs})
+    if(l STREQUAL "gazpacho_tree" OR l STREQUAL "gazpacho_signer" OR l STREQUAL "gazpacho_signer_vectors")
+      list(APPEND out ${l}_solo)
+    else()
+      list(APPEND out ${l})
+    endif()
+  endforeach()
+  target_link_libraries(${twin} PRIVATE ${out})
+  target_compile_definitions(${twin} PRIVATE GZ_SOLO_TEST_BUILD=1)
+  gz_solo_copies(${twin})
+endfunction()
 
 # The tower keys (gazpacho/signer_tower.h; spec/watchtower.md WT-8, gap G25):
 # the tower's static key and a member's session keys sign tower messages
@@ -59,6 +108,7 @@ target_link_libraries(test_signer_tower_session PRIVATE gazpacho_signer)
 target_include_directories(test_signer_tower_session PRIVATE ${GZ_ROOT_DIR}/tests/program)
 target_compile_options(test_signer_tower_session PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME signer_tower_session COMMAND test_signer_tower_session)
+gz_sg_twin(NAME signer_tower_session COMMAND test_signer_tower_session)
 
 # The vectors build: the same sources with GZ_SG_VECTORS (other entry-point
 # names) plus vectors_aux.c, the only source with a fixed-aux path, so that
@@ -70,8 +120,19 @@ target_include_directories(gazpacho_signer_vectors PUBLIC ${GZ_SIGNER_DIR}/inclu
   PRIVATE ${GZ_ROOT_DIR}/core/lobby/include)
 target_compile_definitions(gazpacho_signer_vectors PRIVATE GZ_SG_VECTORS GZ_SG_VECTORS_BUILD_TARGET)
 target_link_libraries(gazpacho_signer_vectors PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx
-                      gazpacho_tree gazpacho_channel gazpacho_lobby secp256k1)
+                      gazpacho_tree_pick gazpacho_channel gazpacho_lobby secp256k1)
 target_compile_options(gazpacho_signer_vectors PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
+# The vectors build of the test builds' own copy: for test_signer_vectors_solocopy alone.
+add_library(gazpacho_signer_vectors_solo STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_balance.c
+            vectors_aux.c round.c rebuild.c decode.c)
+set_target_properties(gazpacho_signer_vectors_solo PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_signer_vectors_solo PUBLIC ${GZ_SIGNER_DIR}/include
+  PRIVATE ${GZ_ROOT_DIR}/core/lobby/include)
+target_compile_definitions(gazpacho_signer_vectors_solo PRIVATE GZ_SG_VECTORS GZ_SG_VECTORS_BUILD_TARGET)
+target_link_libraries(gazpacho_signer_vectors_solo PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx
+                      gazpacho_tree_pick gazpacho_channel gazpacho_lobby secp256k1)
+target_compile_options(gazpacho_signer_vectors_solo PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
+gz_solo_copies(gazpacho_signer_vectors_solo)
 
 # Test signing for tests/regtest/exit_regtest.c (core/exit): the test keys of
 # terms.md 11 and every signature that regtest driver needs, kept under
@@ -98,7 +159,7 @@ set_target_properties(gazpacho_signer_sweep_test_hook PROPERTIES C_STANDARD 11 C
 target_include_directories(gazpacho_signer_sweep_test_hook PUBLIC ${GZ_SIGNER_DIR}/tests
   PRIVATE ${GZ_SIGNER_DIR} ${GZ_ROOT_DIR}/core/lobby/include)
 target_compile_definitions(gazpacho_signer_sweep_test_hook PRIVATE GZ_SWEEP_TEST_HOOK=1)
-target_link_libraries(gazpacho_signer_sweep_test_hook PUBLIC gazpacho_signer gazpacho_wallet_sweep gazpacho_wallet_keys secp256k1)
+target_link_libraries(gazpacho_signer_sweep_test_hook PUBLIC gazpacho_signer_pick gazpacho_wallet_sweep gazpacho_wallet_keys secp256k1)
 target_compile_options(gazpacho_signer_sweep_test_hook PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
 # The stand-in tree hold (tests/standin_hold.h; [MILESTONE-ONLY] MT-54): the
@@ -110,7 +171,7 @@ add_library(gazpacho_signer_test_hold STATIC tests/standin_hold.c)
 set_target_properties(gazpacho_signer_test_hold PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_signer_test_hold PUBLIC ${GZ_SIGNER_DIR}/tests
   PRIVATE ${GZ_SIGNER_DIR} ${GZ_ROOT_DIR}/core/lobby/include)
-target_link_libraries(gazpacho_signer_test_hold PUBLIC gazpacho_signer)
+target_link_libraries(gazpacho_signer_test_hold PUBLIC gazpacho_signer_pick)
 target_compile_options(gazpacho_signer_test_hold PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
 # Test checks for tests/program/test_lobby_keys.c (G35, B0-5): a secret's
@@ -157,12 +218,14 @@ target_link_libraries(test_signer PRIVATE gazpacho_signer)
 target_compile_options(test_signer PRIVATE ${GZ_NEW_CODE_WARNINGS})
 target_compile_definitions(test_signer PRIVATE GZ_SIGNER_VECTORS="${GZ_SIGNER_DIR}/tests/vectors.txt")
 add_test(NAME signer COMMAND test_signer ${GZ_SIGNER_DIR}/tests/vectors.txt)
+gz_sg_twin(NAME signer COMMAND test_signer ${GZ_SIGNER_DIR}/tests/vectors.txt)
 add_executable(test_signer_vectors tests/test_signer.c)
 target_link_libraries(test_signer_vectors PRIVATE gazpacho_signer_vectors)
 target_compile_options(test_signer_vectors PRIVATE ${GZ_NEW_CODE_WARNINGS})
 target_compile_definitions(test_signer_vectors PRIVATE GZ_SG_VECTORS GZ_SG_VECTORS_BUILD_TARGET
   GZ_SIGNER_VECTORS="${GZ_SIGNER_DIR}/tests/vectors.txt")
 add_test(NAME signer_vectors COMMAND test_signer_vectors ${GZ_SIGNER_DIR}/tests/vectors.txt)
+gz_sg_twin(NAME signer_vectors COMMAND test_signer_vectors ${GZ_SIGNER_DIR}/tests/vectors.txt)
 
 # The host's timeout sweep (signer.md 2.3, Slice 1.5 P5, INTERIM): its outcome
 # and refusal tests over T1's tree rebuilt by core/tree (gazpacho_tree_import
@@ -172,6 +235,7 @@ target_link_libraries(test_signer_sweep PRIVATE gazpacho_signer gazpacho_tree_im
 target_compile_options(test_signer_sweep PRIVATE ${GZ_NEW_CODE_WARNINGS})
 target_compile_definitions(test_signer_sweep PRIVATE GZ_SIGNER_VECTORS="${GZ_SIGNER_DIR}/tests/vectors.txt")
 add_test(NAME signer_sweep COMMAND test_signer_sweep ${GZ_SIGNER_DIR}/tests/vectors.txt)
+gz_sg_twin(NAME signer_sweep COMMAND test_signer_sweep ${GZ_SIGNER_DIR}/tests/vectors.txt)
 
 # The checks behind the hold's rebuild (the profile, the 5% share and the
 # dust limit on a changed tree, the tree's shape, the key's self-check),
@@ -185,6 +249,7 @@ target_link_libraries(test_signer_sweep_raw PRIVATE gazpacho_signing gazpacho_wa
                       gazpacho_tree_import gazpacho_channel gazpacho_lobby secp256k1)
 target_compile_options(test_signer_sweep_raw PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
 add_test(NAME signer_sweep_raw COMMAND test_signer_sweep_raw)
+gz_sg_twin(NAME signer_sweep_raw COMMAND test_signer_sweep_raw)
 
 # The same sweeps on a real Bitcoin Core regtest node (GZ_BITCOIN_BIN: the
 # folder holding bitcoind and bitcoin-cli; skipped without it): the tree,
@@ -209,6 +274,7 @@ target_link_libraries(test_signer_channel PRIVATE gazpacho_signing gazpacho_wall
                       gazpacho_channel gazpacho_lobby secp256k1)
 target_compile_options(test_signer_channel PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME signer_channel COMMAND test_signer_channel ${GZ_ROOT_DIR}/tests/channel/vectors.txt)
+gz_sg_twin(NAME signer_channel COMMAND test_signer_channel ${GZ_ROOT_DIR}/tests/channel/vectors.txt)
 foreach(rule 6 7)
   add_executable(test_signer_channel_off${rule} tests/test_signer_channel.c ${GZ_SG_CH_SRC})
   set_target_properties(test_signer_channel_off${rule} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
@@ -219,6 +285,7 @@ foreach(rule 6 7)
   target_compile_options(test_signer_channel_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   target_compile_definitions(test_signer_channel_off${rule} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
   add_test(NAME signer_channel_off${rule} COMMAND test_signer_channel_off${rule} ${GZ_ROOT_DIR}/tests/channel/vectors.txt)
+  gz_sg_twin(NAME signer_channel_off${rule} COMMAND test_signer_channel_off${rule} ${GZ_ROOT_DIR}/tests/channel/vectors.txt)
 endforeach()
 
 # The commitments' MuSig2 signatures (SL2-B3: CN-7 to CN-10, CN-13, CH-1),
@@ -252,6 +319,7 @@ foreach(rule 0 8 9 10 35)
     target_compile_definitions(${t} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
   endif()
   add_test(NAME ${t} COMMAND ${t})
+  gz_sg_twin(NAME ${t} COMMAND ${t})
 endforeach()
 
 # The member's balance in the signer (S1-A piece A5; signer-process.md P-5: SP-14, the cap, the bind after a
@@ -274,13 +342,16 @@ foreach(rule 0 37)
     target_compile_definitions(${t} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
   endif()
   add_test(NAME ${t} COMMAND ${t})
+  gz_sg_twin(NAME ${t} COMMAND ${t})
 endforeach()
 foreach(side host member)
   add_test(NAME signer_balance_kill_${side} COMMAND test_signer_balance kill ${side})
+  gz_sg_twin(NAME signer_balance_kill_${side} COMMAND test_signer_balance kill ${side})
 endforeach()
 # Two honest programs at and around the cap, 40 random histories (test_signer_balance.c race): none fails the channel.
 # The study of a change runs thousands: test_signer_balance race FROM TO.
 add_test(NAME signer_balance_race COMMAND test_signer_balance race 0 40)
+gz_sg_twin(NAME signer_balance_race COMMAND test_signer_balance race 0 40)
 # Refused payments (channel.md 7.4, 12.1; rule 38): random histories of two honest programs, of a hacked host and of a
 # hacked member, a few of each here. The study of a change runs thousands: test_refusal_histories WHO FROM TO.
 add_executable(test_refusal_histories tests/test_refusal_histories.c ${GZ_SG_CH_SRC})
@@ -292,9 +363,13 @@ target_link_libraries(test_refusal_histories PRIVATE gazpacho_signing gazpacho_w
 target_compile_options(test_refusal_histories PRIVATE ${GZ_NEW_CODE_WARNINGS})
 # The honest range holds seed 458, whose version is overtaken by the member's own update.
 add_test(NAME refusal_histories COMMAND test_refusal_histories honest 440 500)
+gz_sg_twin(NAME refusal_histories COMMAND test_refusal_histories honest 440 500)
 add_test(NAME refusal_hacked_host COMMAND test_refusal_histories host 0 60)
+gz_sg_twin(NAME refusal_hacked_host COMMAND test_refusal_histories host 0 60)
 add_test(NAME refusal_hacked_member COMMAND test_refusal_histories member 0 60)
+gz_sg_twin(NAME refusal_hacked_member COMMAND test_refusal_histories member 0 60)
 add_test(NAME hostile_signer_balance COMMAND test_signer_balance hostile)
+gz_sg_twin(NAME hostile_signer_balance COMMAND test_signer_balance hostile)
 set_tests_properties(hostile_signer_balance PROPERTIES LABELS hostile)
 
 # Signer purpose 0x0612, the member's sweep of its own delayed outputs (chan_sweep.c), which is OFF (D-sweeps-1).
@@ -313,7 +388,9 @@ target_link_libraries(test_signer_msweep PRIVATE gazpacho_wallet_sweep gazpacho_
 target_compile_options(test_signer_msweep PRIVATE ${GZ_NEW_CODE_WARNINGS})
 target_compile_definitions(test_signer_msweep PRIVATE GZ_SWEEP_TEST_HOOK=1)
 add_test(NAME signer_msweep COMMAND test_signer_msweep)
+gz_sg_twin(NAME signer_msweep COMMAND test_signer_msweep)
 add_test(NAME hostile_signer_msweep COMMAND test_signer_msweep hostile)
+gz_sg_twin(NAME hostile_signer_msweep COMMAND test_signer_msweep hostile)
 set_tests_properties(hostile_signer_msweep PROPERTIES LABELS hostile)
 add_executable(test_signer_msweep_off tests/test_signer_msweep_off.c)
 set_target_properties(test_signer_msweep_off PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
@@ -322,6 +399,7 @@ target_link_libraries(test_signer_msweep_off PRIVATE gazpacho_signer_test_hold g
                       gazpacho_wallet_keys secp256k1)
 target_compile_options(test_signer_msweep_off PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME signer_msweep_off COMMAND test_signer_msweep_off)
+gz_sg_twin(NAME signer_msweep_off COMMAND test_signer_msweep_off)
 add_test(NAME signer_msweep_off_guard
   COMMAND sh ${GZ_SIGNER_DIR}/tests/msweep_off_guard.sh $<TARGET_FILE:gazpacho_signer>
           $<TARGET_FILE:gazpacho_signer_sweep_test_hook>)
@@ -345,6 +423,7 @@ foreach(drop 1 2 17)
   target_compile_options(${t} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   target_compile_definitions(${t} PRIVATE GZ_AX_TEST_DROP=${drop})
   add_test(NAME ax_drop_signer_${drop} COMMAND ${t})
+  gz_sg_twin(NAME ax_drop_signer_${drop} COMMAND ${t})
 endforeach()
 
 # The tree hold for both roles (SL2-B9 B9-3; docs/notes/d2-open.md 7, TH-1
@@ -361,9 +440,11 @@ target_link_libraries(test_signer_hold PRIVATE gazpacho_signing gazpacho_wallet_
                       gazpacho_tree_import gazpacho_channel gazpacho_onion gazpacho_superscalar gazpacho_lobby secp256k1)
 target_compile_options(test_signer_hold PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME signer_hold COMMAND test_signer_hold)
+gz_sg_twin(NAME signer_hold COMMAND test_signer_hold)
 # HH-38 (THREAT-MODEL-2 5.2; terms.md 9 "The claim delay"): a hacked member program hands the signer another D than the
 # host-signed terms', and who can spend the payment at each height, by amounts, against a model of its own.
 add_test(NAME hostile_hh38_claim_signer COMMAND test_signer_hold claim-delay)
+gz_sg_twin(NAME hostile_hh38_claim_signer COMMAND test_signer_hold claim-delay)
 set_tests_properties(hostile_hh38_claim_signer PROPERTIES LABELS "hostile")
 # solo-3 (SOLO-TREE.md 6, RS-6): the same test with the solo tree's hold
 # switched on (GZ_SG_SOLO_HOLD). The product build above holds no solo
@@ -383,6 +464,7 @@ target_compile_options(test_signer_hold_solo PRIVATE ${GZ_NEW_CODE_WARNINGS})
 target_compile_definitions(test_signer_hold_solo PRIVATE GZ_SG_SOLO_HOLD=1)
 target_compile_definitions(test_signer_hold_solo PRIVATE GZ_SWEEP_TEST_HOOK=1)
 add_test(NAME signer_hold_solo COMMAND test_signer_hold_solo)
+gz_sg_twin(NAME signer_hold_solo COMMAND test_signer_hold_solo)
 
 # The round operations and the creation checks in the signer (S1-A piece
 # A1a part 1; docs/notes/signer-process.md 5.10 P-1a, 5.11, 5.12, 9): an
@@ -401,6 +483,7 @@ target_link_libraries(test_signer_round PRIVATE gazpacho_signing gazpacho_wallet
 target_compile_options(test_signer_round PRIVATE ${GZ_NEW_CODE_WARNINGS})
 target_compile_definitions(test_signer_round PRIVATE GZ_SG_TEST_HOOKS)
 add_test(NAME signer_round COMMAND test_signer_round)
+gz_sg_twin(NAME signer_round COMMAND test_signer_round)
 # spec/safety-rule.md 3b and 3b.1 (review b H-1): the same round test with the register compiled without AX-9, the
 # INTERIM round still signing: a design-2 round, which signs the distribution, is refused by every party.
 add_executable(test_signer_round_ax_drop9 tests/test_signer_round.c ${GZ_SG_CH_SRC} ${GZ_ROOT_DIR}/core/gazpacho/autospend.c)
@@ -412,6 +495,7 @@ target_link_libraries(test_signer_round_ax_drop9 PRIVATE gazpacho_signing gazpac
 target_compile_options(test_signer_round_ax_drop9 PRIVATE ${GZ_NEW_CODE_WARNINGS})
 target_compile_definitions(test_signer_round_ax_drop9 PRIVATE GZ_SG_TEST_HOOKS GZ_AX_TEST_DROP=9)
 add_test(NAME ax_drop_signer_9 COMMAND test_signer_round_ax_drop9)
+gz_sg_twin(NAME ax_drop_signer_9 COMMAND test_signer_round_ax_drop9)
 
 # The vectors the test reads, recomputed by an independent pure-Python
 # implementation (tools/signer-vectors.py).
@@ -440,9 +524,12 @@ if(GZ_SIGNER_HAVE_MEMCHECK_H)
   target_link_libraries(test_signer_ctime PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx secp256k1
                         gazpacho_tree_import gazpacho_channel gazpacho_lobby)
   target_compile_options(test_signer_ctime PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
+  set_property(GLOBAL APPEND PROPERTY GZ_SG_TWIN_TARGETS test_signer_ctime)
   if(GZ_VALGRIND AND NOT GZ_SANITIZE AND NOT CMAKE_C_FLAGS MATCHES "-fsanitize")
     add_test(NAME signer_ctime COMMAND ${GZ_VALGRIND} --quiet --error-exitcode=9 --track-origins=yes
              $<TARGET_FILE:test_signer_ctime>)
+    add_test(NAME solocopy_signer_ctime COMMAND ${GZ_VALGRIND} --quiet --error-exitcode=9 --track-origins=yes
+             $<TARGET_FILE:test_signer_ctime_solocopy>)
   endif()
 endif()
 
@@ -506,4 +593,13 @@ foreach(rule 0 27)
   endif()
   string(REPLACE "test_" "" _n ${_t})
   add_test(NAME ${_n} COMMAND ${_t})
+  gz_sg_twin(NAME ${_n} COMMAND ${_t})
+endforeach()
+
+# The twins of the signer's tests (gz_sg_twin above): one executable a test target, against the test builds' own
+# copies. test_signer_tower is not among them: gazpacho_signer_tower is one library, no lock in it.
+get_property(GZ_SG_TWINS GLOBAL PROPERTY GZ_SG_TWIN_TARGETS)
+list(REMOVE_DUPLICATES GZ_SG_TWINS)
+foreach(t ${GZ_SG_TWINS})
+  gz_signer_solo_twin(${t})
 endforeach()

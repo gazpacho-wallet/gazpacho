@@ -19,9 +19,11 @@
  * GZ_SG_SOLO_HOLD). Until then a saved proposal with record 54 gives a channel no terms (chanterms.c), and a member no
  * exit plan and no end-date walk (signslot.c, exitslot.c), in every program; the node's own solo test library
  * (gazpacho_node_test_solo) defines it to 1 to run that code, as the signer's test does with GZ_SG_SOLO_HOLD; no
- * program links that library. */
+ * program links that library. Given from outside to a node without the test kinds, a release's, it is a compile error. */
 #ifndef GZ_CT_SOLO
 #define GZ_CT_SOLO (GZ_TREE_BUILDER_VERSION_MAX >= 3u)
+#elif !defined(GZ_TEST_KINDS)
+#error "the solo tree's switch outside the test builds' own copies"
 #endif
 
 typedef struct {

@@ -672,6 +672,9 @@ static const char *ct_at_start(gz_node_t *c, chp_chan_t *k)
 #endif
     }
     if (!k->ct.factory) return "older";                                                     /* RULE-NODE:CT_OLDER_REFUSED */
+    /* a host's factory locked down to its exit (verstart.c): no new state is signed over a tree it cannot read. The
+     * member's channel is frozen instead (config): its own penalties and claims stay its engine's */
+    if (k->role == GZ_CH_SIDE_HOST && gz_vs_locked(c, k->scope, &k->fund_op)) return "newer";   /* RULE-NODE:VS_HOST_CHANNEL */
     for (uint32_t i = 0; i < CHP_IDX_MAX && !x; i++)
         if (P(c)->idx[i].used && memcmp(P(c)->idx[i].channel_id, k->channel_id, 32) == 0) x = &P(c)->idx[i];
     if (!x) return "reservation";
@@ -697,6 +700,7 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
 {
     uint64_t held;
     gz_zb_t z;
+    gz_outpoint_t op;
     gz_ch_state_t *st = &cfg->base;
     memset(cfg, 0, sizeof *cfg);
     cfg->role = (gz_ch_side_t)k->role;
@@ -747,8 +751,21 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
     z = chp_zb(c, k, held, k->funding_amount > held ? k->funding_amount : held + 1u, NULL);
     cfg->gate_passed = z == GZ_ZB_OK;
     cfg->gate_failed = k->role == GZ_CH_SIDE_MEMBER && z == GZ_ZB_GATE_FAILED;   /* RULE-NODE:CN18_START */
+    /* A factory locked down to its exit (verstart.c): frozen as a failed gate freezes it, with a balance or without one.
+     * Not a failed gate: nothing says its money is in danger, so it is not left on its own. Asked before the payments
+     * are: no answer of the gate opens them over such a factory. */
+    k->vs_only = 0;
 #ifdef GZ_TEST_KINDS
-    (void)pay_opens(c, k, cfg);   /* S-B and S-C together, by that same gate (D-payon-1) */
+    k->pay_open = 0;
+#endif
+    chp_factory(c, k, &op);
+    if (k->role == GZ_CH_SIDE_MEMBER && gz_vs_locked(c, k->scope, &op)) {                /* RULE-NODE:VS_FREEZES */
+        k->vs_only = !cfg->gate_failed;
+        cfg->gate_passed = 0;
+        cfg->gate_failed = 1;
+    }
+#ifdef GZ_TEST_KINDS
+    else (void)pay_opens(c, k, cfg);   /* S-B and S-C together, by that same gate (D-payon-1) */   /* RULE-NODE:VS_NO_PAYMENTS */
 #endif
     cfg->gate = chp_gate;
     cfg->gate_ctx = k;
@@ -8229,6 +8246,7 @@ static gz_status_t gate_failed_check(gz_node_t *c, gz_action_list_t *out)
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
         chp_chan_t *k = &p->ch[i];
         if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER || !gz_che_frozen(&k->e)) continue;
+        if (k->vs_only) continue;   /* locked down to its exit, told by its own notice */   /* RULE-NODE:VS_NOT_LEFT */
         /* asked again at every event until the exit slot has room (revcna L-2) */
         if (!k->gf_queued) k->gf_queued = gz_xs_gate_failed(c, k->scope);           /* RULE-NODE:CN18_LEAVE */
         if (k->gf_raised) continue;

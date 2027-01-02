@@ -281,14 +281,18 @@ static void finish(gz_fund_t *f, gz_fund_factory_t *x, int state)
         uint8_t spent[GZ_FUND_MAX_INPUTS];
         size_t n = x->n_in < GZ_FUND_MAX_INPUTS ? x->n_in : GZ_FUND_MAX_INPUTS;
         /* which of its inputs are spent on chain (F-1, review B of PR 101,
-         * round 2): a live funding's, all; a dead one's, those spent
-         * elsewhere (an input past the watched ones counts as spent: its coin
-         * is left out until the next start's scan, never offered spent);
-         * a failed plan's, none */
-        for (size_t k = 0; k < n; k++)
-            spent[k] = state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE ? 1
-                       : state == GZ_FUND_ST_DEAD ? (uint8_t)(k >= GZ_FUND_WATCH_INPUTS || x->spender_known[k])
-                                                  : 0;
+         * round 2), and by what: a live funding's, all by it; a dead one's,
+         * those spent elsewhere, its own spend-back told apart (an input past
+         * the watched ones counts as spent: its coin is left out until the
+         * next scan, never offered spent); a failed plan's, none */
+        for (size_t k = 0; k < n; k++) {
+            spent[k] = GZ_FUND_SPENT_NOT;
+            if (state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE) spent[k] = GZ_FUND_SPENT_FUNDED;
+            else if (state != GZ_FUND_ST_DEAD) continue;
+            else if (k >= GZ_FUND_WATCH_INPUTS) spent[k] = GZ_FUND_SPENT_UNSEEN;
+            else if (x->spender_known[k])
+                spent[k] = memcmp(x->spender[k], x->sb_txid, 32) == 0 ? GZ_FUND_SPENT_BACK : GZ_FUND_SPENT_ELSEWHERE;
+        }
         f->cfg.wallet.forget(f->cfg.wallet.ctx, x->tx, x->tx_len, spent, n);
     }
     drop_watches(f, x);
@@ -688,6 +692,8 @@ static const uint8_t BUILDER_PIN[20] = { 0x50, 0xf7, 0xfa, 0x13, 0x8b, 0x43, 0x7
 static gz_status_t guard_enc(const gz_fund_t *f, const gz_fund_guard_t *g, uint8_t state, uint8_t *buf, size_t cap,
                              gz_record_t *r);
 
+const uint8_t *gz_fund_builder_pin(void) { return BUILDER_PIN; }
+
 /* The status record; at Live with the factory's tree_profile (C4) and its live-funding guard entry (`g`, spec/exit.md
  * C-9): one save, one batch (journal.md 9.1). */
 static gz_status_t save_status_g(gz_fund_t *f, gz_fund_factory_t *x, int state, int first, const gz_fund_guard_t *g,
@@ -695,13 +701,18 @@ static gz_status_t save_status_g(gz_fund_t *f, gz_fund_factory_t *x, int state, 
 {
     gz_record_t r[3];
     gz_status_t st;
+    uint32_t version = 0;
     size_t nr = 1, n = enc_status(x, state, f->tip, first, f->scratch, sizeof f->scratch, &st);
     if (st != GZ_OK) return st;
     r[0].type = GZ_FUND_REC_STATUS;
     r[0].bytes.data = f->scratch;
     r[0].bytes.len = n;
     /* C4: a member's factory going live carries its tree_profile in the same batch (journal.md 9). */
-    if (!f->cfg.host && x->profile && (state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE)) {
+    if (!f->cfg.host && x->profile && (state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE))
+        version = f->cfg.hooks.builder_version
+                      ? f->cfg.hooks.builder_version(f->cfg.hooks.ctx, x->scope, &x->funding, x->profile)
+                      : GZ_FUND_BUILDER_VERSION;                                         /* RULE:BUILDER_VERSION_ASKED */
+    if (version) {                                                                       /* RULE:BUILDER_UNKNOWN_NOT_SAVED */
         enc_t e = { f->scratch + n, sizeof f->scratch - n, 0, GZ_OK };
         uint8_t op[36];
         memcpy(op, x->funding.txid, 32);
@@ -710,7 +721,7 @@ static gz_status_t save_status_g(gz_fund_t *f, gz_fund_factory_t *x, int state, 
         put(&e, 4, op, 36);
         put_u8(&e, 6, x->profile);
         put(&e, 8, BUILDER_PIN, 20);
-        put_u32(&e, 10, GZ_FUND_BUILDER_VERSION);
+        put_u32(&e, 10, version);
         put_u32(&e, 12, f->tip);
         if (e.st != GZ_OK) return e.st;
         r[1].type = GZ_FUND_REC_PROFILE;
@@ -1509,23 +1520,6 @@ static gz_status_t load_status(gz_fund_t *f, gz_bytes_t s)
     return GZ_OK;
 }
 
-/* tree_profile (C4): a member's, every field as save_status writes it; the
- * profile 1 or 2, the pin a known one. Memory keeps nothing of it: the gate
- * derives the profile again from the held set at every call (safety-rule.md 12). */
-static gz_status_t load_profile(gz_fund_t *f, gz_bytes_t s)
-{
-    static const uint8_t allowed[] = { 2, 4, 6, 8, 10, 12 };
-    gz_bytes_t sc, op, pr, pin, ver, tip;
-    if (f->cfg.host || !fields_ok(s, allowed, sizeof allowed) || !field(s, 2, 32, 0, &sc) || !field(s, 4, 36, 0, &op)
-        || !field(s, 6, 1, 0, &pr) || !field(s, 8, 20, 0, &pin) || !field(s, 10, 4, 0, &ver) || !field(s, 12, 4, 0, &tip))
-        return GZ_ERR_CORRUPT;
-    if (pr.data[0] < 1 || pr.data[0] > 2 || memcmp(pin.data, BUILDER_PIN, 20) != 0 || gz_get_u32(ver.data) == 0)
-        return GZ_ERR_CORRUPT;
-    /* solo-1: a version above this software's own needs newer software (journal.md 9.4): not loaded */
-    if (gz_get_u32(ver.data) > GZ_FUND_BUILDER_VERSION_MAX) return GZ_ERR_CORRUPT;      /* RULE:BUILDER_NEWER */
-    return GZ_OK;
-}
-
 gz_status_t gz_fund_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
 {
     gz_fund_t *f = (gz_fund_t *)e;
@@ -1535,7 +1529,12 @@ gz_status_t gz_fund_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     case GZ_FUND_REC_PLAN: return load_plan(f, rec->bytes);
     case GZ_FUND_REC_SIGNED: return load_signed(f, rec->bytes);
     case GZ_FUND_REC_STATUS: return load_status(f, rec->bytes);
-    case GZ_FUND_REC_PROFILE: return load_profile(f, rec->bytes);
+    /* tree_profile (C4): nothing of it is judged here, neither what its fields say nor whether they are there. One that
+     * does not fit its factory's proposal, whatever its shape, was found by the node before this load, and keeps that
+     * factory to its exit, it alone (journal.md 9.4; core/node/verstart.c): a refusal here would stop the watch and the
+     * exits of every other one. Memory keeps nothing of it: the gate derives the profile again from the held set at every
+     * call (safety-rule.md 12). */
+    case GZ_FUND_REC_PROFILE: return GZ_OK;   /* RULE:PROFILE_NOT_JUDGED */
     case GZ_FUND_REC_GUARD: return load_guard(f, rec->bytes);
     default: return GZ_ERR_CORRUPT;   /* every type of the area is even: must be understood */
     }

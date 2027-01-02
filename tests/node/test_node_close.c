@@ -1225,6 +1225,36 @@ static void test_retry_too_late(void)
     free_all();
 }
 
+/* ---- 17b. the host's factory is locked down to its exit (journal.md 9.4; verstart.c): no close is begun for it, and one
+ * begun before asks for no further attempt. A start that found more factories than it can compare locks those it could
+ * not, which is how this one is locked here (vs.lost). --------------------------------------------------------------- */
+
+static void test_host_locked_down(void)
+{
+    world();
+    for (uint32_t i = 0; i < NP; i++) party(i);
+    start_all();
+    for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+    size_t m0 = h_mark(&H[0]);
+    H[0].n->vs.lost = 1;
+    CHECK(close_cmd() == GZ_OK);
+    CHECK(strstr(result_of(0, m0), "result 503 close_unavailable") != NULL);           /* kills vs-host-closes */
+    CHECK(h_count(&H[0], m0, GZ_ACTION_SEND) == 0 && h_count(&H[0], m0, GZ_ACTION_SAVE) == 0);
+    H[0].n->vs.lost = 0;
+    LOSE_KIND[2] = GZ_KIND_ROUND_ALL_NONCES;
+    m0 = h_mark(&H[0]);
+    CHECK(close_cmd() == GZ_OK);
+    pump();
+    CHECK(tick_until(0, m0, "close-recheck", 120));
+    LOSE_KIND[2] = 0;
+    H[0].n->vs.lost = 1;
+    CHECK(tick_until(0, m0, "close-cancel", 60));
+    CHECK(h_said(&H[0], m0, "close-cancel scope=5c5c5c5c reason=1"));                    /* kills vs-host-next-close */
+    CHECK(!h_said(&H[0], m0, "close-propose scope=5c5c5c5c attempt=2"));
+    CHECK(NBC == 0);
+    free_all();
+}
+
 /* ---- 18. H1: more factories than the basis table holds; a factory with a close record keeps its basis ------
  * A member's journal: F's basis and the person's approval, then 32 later factories' bases (the table holds
  * CL_BASES = 32), then the person's decline of F. Before the fix the load gave F's basis up for the 33rd
@@ -2385,6 +2415,7 @@ int main(void)
     test_answers_spoiled(3);
     test_retry_never_returns();
     test_retry_too_late();
+    test_host_locked_down();
     test_many_factories();
     test_stale_epoch();
     test_proposal_not_from_host();

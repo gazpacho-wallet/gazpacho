@@ -91,6 +91,8 @@ static void test_constants(void)
         /* Channel, area 0x0005 (journal.md 9.2; SL2-E1a) */
         0x00050002, 0x00050004, 0x00050006, 0x00050008, 0x0005000a, 0x0005000c, 0x0005000e, 0x00050010,
         0x00050012, 0x00050014, 0x00050018,
+        0x00030008,   /* tree_profile (journal.md 9.4): a member's journal holds one from Live on; without it here no start
+                       * after that was possible */
         0x0003000a};  /* funding_guard (spec/exit.md C-9): a restart after a factory went Live reads it */
     for (size_t i = 0; i < sizeof known / sizeof known[0]; i++)
         CHECK(gz_journal_type_known(known[i]) == 1 && gz_journal_type_known(known[i] + 1) == 0);

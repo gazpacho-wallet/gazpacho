@@ -1260,6 +1260,62 @@ static void test_life(void)
     CHECK_EQ(ledger().host[0], 100000);
 }
 
+/* One batch more: a factory's round_proposal that cannot be read, and the round_started that came with it. */
+static void damaged_round(int how, const uint8_t funding[32])
+{
+    static const size_t len[4] = { 0, 1, 40, 300 };
+    const gz_batch_id_t last = N.batches[N.n_batches - 1u].id;
+    uint8_t p[300] = { 2, 32 }, s[200], id[32], op[36] = { 0 }, key[33] = { 2 }, z[4] = { 0, 1 };
+    h_batch_t *b;
+    size_t n = 0;
+    memset(id, 0x5d, 32);
+    memcpy(op, funding, 32);
+    h_add_batch(&N, last.incarnation, last.sequence + 1u, GZ_SIGN_REC_ROUND_PROPOSAL, p, len[how]);
+    CHECK(gz_rec_put(s, sizeof s, &n, 2, id, 32) == GZ_OK && gz_rec_put(s, sizeof s, &n, 4, op, 36) == GZ_OK &&
+          gz_rec_put(s, sizeof s, &n, 6, z + 1, 1) == GZ_OK && gz_rec_put(s, sizeof s, &n, 8, z, 2) == GZ_OK &&
+          gz_rec_put(s, sizeof s, &n, 10, z, 1) == GZ_OK && gz_rec_put(s, sizeof s, &n, 12, z, 4) == GZ_OK &&
+          gz_rec_put(s, sizeof s, &n, 14, key, 33) == GZ_OK);
+    h_add_batch(&N, last.incarnation, last.sequence + 2u, GZ_SIGN_REC_ROUND_STARTED, s, n);
+    b = &N.batches[N.n_batches - 2u];
+    b->recs = realloc(b->recs, 2u * sizeof *b->recs);
+    if (!b->recs) abort();
+    b->recs[1] = b[1].recs[0];
+    b->n = 2;
+    free(b[1].recs);
+    memset(&b[1], 0, sizeof b[1]);
+    N.n_batches--;
+}
+
+/* rev474d H-2: a damaged proposal in the host's journal, of another factory or of this one, while a recovery runs, under the
+ * node's own signing and funding engines. The start goes on, and the recovery sends and ends as without it. */
+static void test_damaged_proposal(void)
+{
+    static const uint8_t other[32] = { 0x5c };
+    ledger_t as = ledger(), l;
+    uint32_t sends = 0;
+    for (int k = 0; k < 9; k++) {                          /* 0: none; 1 to 4 another factory's, 5 to 8 this one's */
+        world_new(FORCE_BY - 144u - 1008u - 20u, FORCE_BY);
+        for (uint32_t m = 0; m < NM; m++) connect_member(m, 1);
+        fair(FORCE_BY + 1u - CH.tip);
+        real_config();
+        restart();
+        CHECK(N.n->fund_on == 1 && N.n->sign_on);
+        look(HONEST, 0);
+        fair(1);
+        CHECK(status(0).started_at != 0 && S.sends > 0);
+        if (k) damaged_round((k - 1) % 4, k < 5 ? other : IN.funding_txid);
+        restart();                                         /* kills vs-damaged-hook, vs-damaged-host */
+        look(HONEST, 0);
+        while (CH.tip < E0 + 130u) { push_payouts(); fair(1); }
+        l = ledger();
+        if (!k) { as = l; sends = S.sends; CHECK(sends > NM); }
+        CHECK(memcmp(&l, &as, sizeof l) == 0 && S.sends == sends);
+        restart();
+        CHECK(status(0).started_at != 0);
+    }
+    real_over();
+}
+
 /* rev443g L-1 (and rev449a L-4): the depth that settles a channel, and ends the resending, is the count the source
  * tells for that spend, never the tip less a height told once. */
 static void test_depth(void)
@@ -1758,6 +1814,7 @@ static void rules(void)
     test_next_attempt_killed();
     test_attempts_real();
     test_life();
+    test_damaged_proposal();
     test_depth();
     test_away();
     test_unconfirmed();

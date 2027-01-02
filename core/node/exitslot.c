@@ -402,7 +402,8 @@ static gz_status_t xs_att_load(gz_node_t *c, gz_xe_t *x, const gz_record_t *rec)
 {
     xs_att_t *a;
     if (!gz_xe_held_admitted()) return GZ_ERR_VERSION;           /* another build's: nothing of it acted on */
-    if (!(a = xs_att_place(c)) || !gz_xe_held_read(x, rec->bytes.data, rec->bytes.len, &a->held)) return GZ_ERR_CORRUPT;
+    if (!(a = xs_att_place(c))) return GZ_ERR_NO_SPACE;
+    if (!gz_xe_held_read(x, rec->bytes.data, rec->bytes.len, &a->held)) return GZ_ERR_CORRUPT;
     if (xs_att_find(c, x->scope, &a->held.funding)) return GZ_ERR_CORRUPT;              /* RULE-NODE:ATTEMPT_ONCE */
     a->used = 1;
     a->have_plan = a->watched = a->said = 0;
@@ -673,6 +674,7 @@ void gz_xs_want_plan(gz_node_t *c, const uint8_t scope[32])
 static gz_status_t xs_plan_scope(gz_node_t *c, const uint8_t scope[32], gz_action_list_t *out)
 {
     int lv = xs_live_find(c, scope), i = xs_find(c, scope);
+    if (gz_vs_dropped(c, scope)) return xs_pend_drop(c, scope), GZ_OK;   /* what it did before is not known: none anew */   /* RULE-NODE:VS_NOT_PLANNED_AGAIN */
     const gz_outpoint_t *funding = lv >= 0 && c->xs_live[lv].has_funding ? &c->xs_live[lv].funding : NULL;
     const xs_att_t *a;
     int sure;
@@ -1795,6 +1797,35 @@ int gz_xs_recovering(gz_node_t *c, const uint8_t scope[32])
 
 /* ---- load, resume, handle ------------------------------------------------------- */
 
+void gz_xs_forget(gz_node_t *c, const uint8_t scope[32])
+{
+    const int i = gz_xs_on(c) ? xs_find(c, scope) : -1;
+    if (i >= 0) c->xs_used[i] = 0;
+    for (size_t k = 0; c->xs_mem && k < c->xs_att_cap; k++)
+        if (xs_att(c, k)->used && memcmp(xs_att(c, k)->held.scope, scope, 32) == 0) xs_att(c, k)->used = 0;
+}
+
+void gz_xs_live_damaged(gz_node_t *c, const uint8_t scope[32])
+{
+    uint8_t txid[32];
+    const gz_outpoint_t *op = NULL;
+    const int i = xs_find(c, scope), k = xs_live_add(c, scope);
+    if (c->cfg.host) {
+        xs_set_mark(c, scope, XS_HOST);
+        return;
+    }
+    c->xs_live[k].has_funding = 0;                /* an earlier one's may be another attempt's */
+    if (!gz_vs_live_funding(c, scope, txid)) return;
+    if (i >= 0 && xs_at(c, (size_t)i)->have_plan) op = &xs_at(c, (size_t)i)->plan.funding;
+    if (op && memcmp(op->txid, txid, 32) != 0) op = NULL;
+    for (size_t j = 0; !op && j < c->xs_att_cap; j++)
+        if (xs_att(c, j)->used && memcmp(xs_att(c, j)->held.scope, scope, 32) == 0 && memcmp(xs_att(c, j)->held.funding.txid, txid, 32) == 0)
+            op = &xs_att(c, j)->held.funding;                                           /* RULE-NODE:LIVE_FROM_ATTEMPT */
+    if (!op) return;                              /* not known: as before it went live, the chain view tells (EA-1) */
+    c->xs_live[k].has_funding = 1;
+    c->xs_live[k].funding = *op;
+}
+
 gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
 {
     gz_bytes_t v;
@@ -1802,6 +1833,8 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
     if (gz_cl_owns(rec->type)) return gz_cl_load(c, rec);   /* the cooperative close's (closeslot.c) */
     if (gz_rec_owns(rec->type)) return gz_rec_load(c, rec);   /* the host's design-2 recovery's (recslot.c) */
     if (!gz_xs_on(c)) return GZ_ERR_CORRUPT;      /* records no engine of this node reads */
+    /* an exit of newer software's: its factory is locked down and the person told; the journal keeps it (verstart.c) */
+    if (rec->type != GZ_XS_REC_LIVE && gz_vs_pass_exit(c, rec)) return GZ_OK;           /* RULE-NODE:EXIT_UNREAD_PASSED */
     /* B0-10: an automatic spend as the fee cap judged it. Its engine reads a refusal back, so it is not saved
      * again after a restart (revfcb L-1); an ended exit's, retired from the table, has nothing to hold. */
     if (rec->type == GZ_XE_REC_SPEND) {
@@ -1847,7 +1880,7 @@ gz_status_t gz_xs_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
         return GZ_ERR_CORRUPT;
     if (gz_rec_find(rec->bytes, 0, &v) != 1 || v.len != 32) return GZ_ERR_CORRUPT;
     if (xs_is_ended(c, v.data)) return GZ_OK;     /* an ended exit's later records: nothing to hold */
-    if ((i = xs_slot(c, v.data)) < 0) return GZ_ERR_CORRUPT;   /* more live plans than the memory holds: loud */
+    if ((i = xs_slot(c, v.data)) < 0) return GZ_ERR_NO_SPACE;   /* more live plans than the memory holds: loud, and no damage of this one */
     if (c->xs_att_cap && rec->type == GZ_XE_REC_PAYOUTS_HELD) return xs_att_load(c, xs_at(c, (size_t)i), rec);
     if (c->xs_att_cap && rec->type == GZ_XE_REC_PLAN) return xs_plan_load(c, xs_at(c, (size_t)i), rec, at);
     return gz_xe_load(xs_at(c, (size_t)i), rec, at);
@@ -2415,6 +2448,8 @@ gz_status_t gz_xs_views(gz_node_t *c, int force, gz_action_list_t *out)
         gz_xe_t *x = xs_at(c, i);
         const char *id;
         size_t n;
+        if (c->xs_used[i] && x->have_plan && x->ended && (st = gz_vs_over(c, x->scope, &x->plan.funding, out)) != GZ_OK)
+            return st;                                                                  /* RULE-NODE:VS_ENDED_TOLD */
         if (!xs_plan_current(c, (int)i)) continue;   /* another attempt's plan: shown missing above (H1) */
         if (!(id = gz_api_local_id(c, x->scope))) id = run_id(c, i);
         if (c->xs_last_id[i][0] && !xs_same_id(c->xs_last_id[i], id)) {
